@@ -45,7 +45,7 @@ struct DirCacheEntry {
 }
 
 impl DirCache {
-    const TTL_SECS: u64 = 120;
+    const TTL_SECS: u64 = 600;
     const MAX_ENTRIES: usize = 512;
 
     pub fn get(
@@ -88,6 +88,54 @@ impl DirCache {
     }
 }
 
+/// 演员名 → 已验证目录 的持久缓存（重启后第一次匹配也不用重新扫桶目录）。
+#[derive(Default)]
+pub struct ActorPathCache {
+    path: std::path::PathBuf,
+    map: parking_lot::RwLock<HashMap<String, Vec<String>>>,
+}
+
+impl ActorPathCache {
+    pub fn new(state_dir: &str) -> Self {
+        let path = FsPath::new(state_dir).join("actor_paths.json");
+        let map = read_json(&path)
+            .and_then(|v| serde_json::from_value::<HashMap<String, Vec<String>>>(v).ok())
+            .unwrap_or_default();
+        Self {
+            path,
+            map: parking_lot::RwLock::new(map),
+        }
+    }
+
+    fn key(account_id: i64, name: &str) -> String {
+        format!("{account_id}:{}", norm_actor_name(name).to_lowercase())
+    }
+
+    pub fn get(&self, account_id: i64, name: &str) -> Vec<String> {
+        self.map
+            .read()
+            .get(&Self::key(account_id, name))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn set(&self, account_id: i64, name: &str, dirs: &[String]) {
+        let key = Self::key(account_id, name);
+        {
+            let mut map = self.map.write();
+            if dirs.is_empty() {
+                map.remove(&key);
+            } else {
+                map.insert(key, dirs.to_vec());
+            }
+        }
+        let snapshot: HashMap<String, Vec<String>> = self.map.read().clone();
+        if let Ok(raw) = serde_json::to_vec(&snapshot) {
+            let _ = atomic_write(&self.path, &raw, None);
+        }
+    }
+}
+
 pub struct AppState {
     pub cfg: Config,
     pub state: Arc<StateStore>,
@@ -96,6 +144,7 @@ pub struct AppState {
     pub search: Arc<SearchStore>,
     pub fileindex: Arc<FileIndex>,
     pub dir_cache: Arc<DirCache>,
+    pub actor_paths: Arc<ActorPathCache>,
     pub pending: Arc<PendingStore>,
     pub jobs: Arc<JobStore>,
     pub actors: Arc<ActorService>,
@@ -1837,7 +1886,15 @@ async fn validate_index_hits(
             let client = client.clone();
             let known = dir_ids.get(&parent).cloned();
             async move {
-                let res = dir_listing(&cache, &client, account_id, &parent, known.as_deref()).await;
+                let res = match tokio::time::timeout(
+                    Duration::from_secs(10),
+                    dir_listing(&cache, &client, account_id, &parent, known.as_deref()),
+                )
+                .await
+                {
+                    Ok(r) => r,
+                    Err(_) => Err("timeout".to_string()),
+                };
                 (parent, res)
             }
         }))
@@ -2640,8 +2697,14 @@ async fn discover_actor_dirs(
             }
         }
         let rp = format!("/{}", root_path);
-        let Ok(resolved) = client.resolve_dir(account_id, &rp, false).await else {
-            continue;
+        let resolved = match tokio::time::timeout(
+            Duration::from_secs(6),
+            client.resolve_dir(account_id, &rp, false),
+        )
+        .await
+        {
+            Ok(Ok(v)) => v,
+            _ => continue,
         };
         let pid = resolved.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
         if pid.is_empty() {
@@ -2656,8 +2719,14 @@ async fn discover_actor_dirs(
                 buckets.push(parent.to_string());
             }
         }
-        let Ok(listed) = client.list_dir(account_id, &pid, "", None).await else {
-            continue;
+        let listed = match tokio::time::timeout(
+            Duration::from_secs(6),
+            client.list_dir(account_id, &pid, "", None),
+        )
+        .await
+        {
+            Ok(Ok(v)) => v,
+            _ => continue,
         };
         let items = listed.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
         for it in items {
@@ -2772,7 +2841,7 @@ async fn discover_actor_dirs(
     // 一批探测就会把 /api/actor/dirs 拖成 504。
     let targets: Vec<(String, Option<String>)> = buckets
         .iter()
-        .take(32)
+        .take(24)
         .map(|b| (b.clone(), bucket_ids.get(b).cloned()))
         .collect();
     tracing::info!(
@@ -2785,13 +2854,19 @@ async fn discover_actor_dirs(
         let client = client.clone();
         let cache = st.dir_cache.clone();
         async move {
-            match dir_listing(&cache, &client, account_id, &base, id.as_deref()).await {
-                Ok((_, rows)) => (base, rows.as_ref().clone()),
-                Err(_) => (base, Vec::new()),
+            // 单个桶最多等 5 秒：远端反代下一个卡死的目录请求不能拖垮整次匹配。
+            match tokio::time::timeout(
+                Duration::from_secs(6),
+                dir_listing(&cache, &client, account_id, &base, id.as_deref()),
+            )
+            .await
+            {
+                Ok(Ok((_, rows))) => (base, rows.as_ref().clone()),
+                _ => (base, Vec::new()),
             }
         }
     }))
-    .buffer_unordered(12)
+    .buffer_unordered(20)
     .collect()
     .await;
 
@@ -2852,8 +2927,37 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         None => 0,
     };
     let all_dirs = st.fileindex.all_dirs_cached();
+    // 先读持久缓存：重启后第一次匹配也能秒回，不用重新扫 mov-A* 桶。
+    if account_id > 0 {
+        if let Some(client) = &validator {
+            for name in &names {
+                let cached = st.actor_paths.get(account_id, name);
+                if cached.is_empty() {
+                    continue;
+                }
+                let live = filter_existing_dirs(
+                    st.dir_cache.clone(),
+                    client.clone(),
+                    st.fileindex.clone(),
+                    account_id,
+                    cached,
+                )
+                .await;
+                if !live.is_empty() {
+                    map.insert(name.clone(), json!(live));
+                } else {
+                    // 缓存里的目录已不存在：删掉，下次重新探测。
+                    st.actor_paths.set(account_id, name, &[]);
+                }
+            }
+        }
+    }
     for name in &names {
-        let mut dirs = Vec::new();
+        let mut dirs: Vec<String> = map
+            .get(name)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
         for it in st.fileindex.search(name, 300, 0) {
             if !json_bool(&it, "is_dir", false) {
                 continue;
@@ -2880,28 +2984,25 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             map.insert(name.clone(), json!(dirs));
         }
     }
-    // 索引没收录的新演员目录，用“桶目录”定向补搜（替代原来的整棵树 BFS）。
+    // 索引没收录的新演员目录，用“桶目录”定向补搜。
     // 只有“存在完全同名目录”才算命中；模糊命中不能挡住精确补搜。
-    let missing: Vec<String> = names
-        .iter()
-        .filter(|n| {
-            let want = norm_actor_name(n).to_lowercase();
-            let has_exact = map
-                .get(*n)
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter().filter_map(Value::as_str).any(|p| {
-                        norm_actor_name(p.rsplit('/').next().unwrap_or("")).to_lowercase() == want
-                    })
+    let has_exact = |name: &str| {
+        let want = norm_actor_name(name).to_lowercase();
+        map.get(name)
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter().filter_map(Value::as_str).any(|p| {
+                    norm_actor_name(p.rsplit('/').next().unwrap_or("")).to_lowercase() == want
                 })
-                .unwrap_or(false);
-            !has_exact
-        })
-        .cloned()
-        .collect();
-    if !missing.is_empty() {
+            })
+            .unwrap_or(false)
+    };
+    // 只有前 2 个名字（通常是女演员及别名）没命中时才扫桶；
+    // 男演员/片商名没有目录很正常，不能因此每次都跑一遍慢扫描。
+    let need_discover = names.iter().take(2).any(|n| !has_exact(n));
+    if need_discover {
         if let Some(client) = &validator {
-            let live = discover_actor_dirs(&st, client.clone(), account_id, &missing, &root_hint).await;
+            let live = discover_actor_dirs(&st, client.clone(), account_id, &names, &root_hint).await;
             for (name, dirs) in live {
                 if !dirs.is_empty() {
                     let mut merged: Vec<String> = map
@@ -2954,6 +3055,17 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             }
         }
         map = clean;
+    }
+    // 只持久化“命中”的结果：下次重启后第一次匹配也能直接秒回。
+    if account_id > 0 {
+        for name in &names {
+            if let Some(arr) = map.get(name).and_then(Value::as_array) {
+                let dirs: Vec<String> = arr.iter().filter_map(Value::as_str).map(str::to_string).collect();
+                if !dirs.is_empty() {
+                    st.actor_paths.set(account_id, name, &dirs);
+                }
+            }
+        }
     }
     Ok(ok(json!({"ok": true, "map": map, "source": "fileindex+live", "tree": {"ready": true, "building": false, "age": 0, "scanned": 0}})))
 }
