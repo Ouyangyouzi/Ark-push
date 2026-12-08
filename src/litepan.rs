@@ -8,7 +8,7 @@ use reqwest::{Client as HttpClient, Method, Response, StatusCode};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use url::Url;
@@ -73,6 +73,8 @@ pub struct LitePanClient {
     http: HttpClient,
     jar: Arc<Jar>,
     logged_in: AtomicBool,
+    /// net-search 插件 404 后短时间内不再请求，避免每次搜索白等超时
+    net_search_off: AtomicI64,
     login_lock: tokio::sync::Mutex<()>,
     timeout: Duration,
 }
@@ -108,6 +110,7 @@ impl LitePanClient {
             http,
             jar,
             logged_in: AtomicBool::new(false),
+            net_search_off: AtomicI64::new(0),
             login_lock: tokio::sync::Mutex::new(()),
             timeout: Duration::from_secs(30),
         };
@@ -382,6 +385,12 @@ impl LitePanClient {
         dirs_only: bool,
         timeout: Option<u64>,
     ) -> LpResult<Vec<Value>> {
+        let now = chrono::Utc::now().timestamp();
+        if self.net_search_off.load(Ordering::Relaxed) > now {
+            return Err(LitePanError::Message(
+                "net-search plugin unavailable (cached)".into(),
+            ));
+        }
         let body = json!({
             "method": "search",
             "params": {"keyword": keyword.trim(), "account_id": account_id, "limit": limit}
@@ -397,6 +406,10 @@ impl LitePanClient {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
+            if status == StatusCode::NOT_FOUND {
+                self.net_search_off
+                    .store(now + 600, Ordering::Relaxed);
+            }
             return Err(LitePanError::Message(format!(
                 " HTTP {}:{}",
                 status.as_u16(),

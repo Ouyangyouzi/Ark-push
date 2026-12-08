@@ -80,6 +80,7 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         &cfg.avatar_dir_resolved(),
     ));
     let actor_paths = Arc::new(server::ActorPathCache::new(&cfg.state_dir));
+    let bucket_cache = Arc::new(server::BucketCache::new(&cfg.state_dir));
     Ok(Arc::new(server::AppState {
         cfg,
         state,
@@ -89,6 +90,7 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         fileindex,
         dir_cache: Arc::new(server::DirCache::default()),
         actor_paths,
+        bucket_cache,
         pending,
         jobs,
         actors,

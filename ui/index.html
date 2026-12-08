@@ -1466,25 +1466,27 @@
 <!-- 登录浮层:默认账号 admin(出厂密码见部署说明),登录后可在设置里修改 -->
 <div class="search-ov hidden" id="loginOv" style="align-items:center;justify-content:center">
   <div class="settings-card" style="width:min(92vw,380px);box-shadow:var(--shadow-lg)">
-    <h3 style="margin-bottom:2px">Ark-push</h3>
-    <div class="desc">请登录后继续;账号与密码可在「设置 → 账号与安全」里更改。</div>
-    <div class="field">
-      <label>账号</label>
-      <input id="loginUser" type="text" autocomplete="username" placeholder="admin">
-    </div>
-    <div class="field">
-      <label>密码</label>
-      <input id="loginPass" type="password" autocomplete="current-password" placeholder="●●●●●●●●">
-    </div>
-    <div class="banner hidden" id="loginErr" style="border-color:rgba(248,113,113,.4)">
-      <span class="sub" id="loginErrText" style="color:var(--err)"></span>
-    </div>
-    <div class="row" style="margin-top:12px">
-      <button class="btn primary grow" id="btnLogin" style="width:100%">登 录</button>
-    </div>
-    <div class="banner hidden" id="loginDefaultTip" style="border-color:rgba(216,180,90,.4);margin-top:10px">
-      <span class="sub" style="color:#d8b45a">当前仍在使用出厂默认密码,建议立即在「设置 → 账号与安全」里改掉。</span>
-    </div>
+    <form id="loginForm" action="/api/auth/login" method="post" autocomplete="on">
+      <h3 style="margin-bottom:2px">Ark-push</h3>
+      <div class="desc">请登录后继续；点击「账号」可用浏览器/密码管理器一次填充账号和密码。</div>
+      <div class="field">
+        <label for="loginUser">账号</label>
+        <input id="loginUser" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="admin">
+      </div>
+      <div class="field">
+        <label for="loginPass">密码</label>
+        <input id="loginPass" name="password" type="password" autocomplete="current-password" placeholder="●●●●●●●●">
+      </div>
+      <div class="banner hidden" id="loginErr" style="border-color:rgba(248,113,113,.4)">
+        <span class="sub" id="loginErrText" style="color:var(--err)"></span>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button type="submit" class="btn primary grow" id="btnLogin" style="width:100%">登 录</button>
+      </div>
+      <div class="banner hidden" id="loginDefaultTip" style="border-color:rgba(216,180,90,.4);margin-top:10px">
+        <span class="sub" style="color:#d8b45a">当前仍在使用出厂默认密码,建议立即在「设置 → 账号与安全」里改掉。</span>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -4845,7 +4847,8 @@ function showLogin(msg){
   $("loginOv").classList.remove("hidden");
   $("loginErr").classList.toggle("hidden", !msg);
   if (msg) $("loginErrText").textContent = msg;
-  setTimeout(() => { try{ $("loginPass").focus(); }catch(e){} }, 60);
+  // 聚焦账号框，浏览器/密码管理器会弹出已保存的账号，选中后一次填充账号+密码
+  setTimeout(() => { try{ $("loginUser").focus(); }catch(e){} }, 60);
 }
 async function checkSession(){
   try {
@@ -4869,9 +4872,8 @@ async function doLogin(){
     btn.disabled = false; btn.textContent = "登 录";
   }
 }
-$("btnLogin").addEventListener("click", doLogin);
-$("loginPass").addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
-$("loginUser").addEventListener("keydown", e => { if (e.key === "Enter") $("loginPass").focus(); });
+$("loginForm").addEventListener("submit", e => { e.preventDefault(); doLogin(); });
+$("loginUser").addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); $("loginPass").focus(); } });
 /* 设置 → 账号与安全 */
 $("btnAuthSave").addEventListener("click", async () => {
   const cur = $("authOld").value;

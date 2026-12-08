@@ -136,6 +136,90 @@ impl ActorPathCache {
     }
 }
 
+/// 演员桶目录的持久缓存：mov-A1 这类目录的内容列表存盘，重启/搜索时不用再扫一遍网盘。
+#[derive(Default)]
+pub struct BucketCache {
+    path: std::path::PathBuf,
+    map: parking_lot::RwLock<HashMap<String, (i64, Vec<(String, String)>)>>,
+}
+
+impl BucketCache {
+    pub fn new(state_dir: &str) -> Self {
+        let path = FsPath::new(state_dir).join("bucket_cache.json");
+        let mut map = HashMap::new();
+        if let Some(obj) = read_json(&path).and_then(|v| v.as_object().cloned()) {
+            for (k, val) in obj {
+                let at = val.get("at").and_then(Value::as_i64).unwrap_or(0);
+                let dirs = val
+                    .get("dirs")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| {
+                                let arr = x.as_array()?;
+                                Some((arr.first()?.as_str()?.to_string(), arr.get(1)?.as_str()?.to_string()))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                map.insert(k, (at, dirs));
+            }
+        }
+        Self {
+            path,
+            map: parking_lot::RwLock::new(map),
+        }
+    }
+
+    fn key(account_id: i64, path: &str) -> String {
+        format!("{account_id}:{}", path.trim_matches('/'))
+    }
+
+    pub fn get(&self, account_id: i64, path: &str, ttl: i64) -> Option<Vec<(String, String)>> {
+        let map = self.map.read();
+        let (at, dirs) = map.get(&Self::key(account_id, path))?;
+        if chrono::Utc::now().timestamp() - *at <= ttl {
+            Some(dirs.clone())
+        } else {
+            None
+        }
+    }
+
+    pub fn put(&self, account_id: i64, path: &str, rows: &[Value]) {
+        let mut dirs = Vec::new();
+        for it in rows {
+            if !json_bool(it, "is_dir", false) {
+                continue;
+            }
+            let name = json_str(it, "name");
+            let id = json_str(it, "id");
+            if !name.is_empty() {
+                dirs.push((name, id));
+            }
+        }
+        let mut map = self.map.write();
+        if map.len() > 4096 {
+            let now = chrono::Utc::now().timestamp();
+            map.retain(|_, (at, _)| now - *at <= 12 * 3600);
+        }
+        map.insert(Self::key(account_id, path), (chrono::Utc::now().timestamp(), dirs));
+    }
+
+    pub fn save(&self) {
+        let mut out = serde_json::Map::new();
+        for (k, (at, dirs)) in self.map.read().iter() {
+            let arr: Vec<Value> = dirs
+                .iter()
+                .map(|(n, id)| json!([n, id]))
+                .collect();
+            out.insert(k.clone(), json!({"at": at, "dirs": arr}));
+        }
+        if let Ok(raw) = serde_json::to_vec(&Value::Object(out)) {
+            let _ = atomic_write(&self.path, &raw, None);
+        }
+    }
+}
+
 pub struct AppState {
     pub cfg: Config,
     pub state: Arc<StateStore>,
@@ -145,6 +229,7 @@ pub struct AppState {
     pub fileindex: Arc<FileIndex>,
     pub dir_cache: Arc<DirCache>,
     pub actor_paths: Arc<ActorPathCache>,
+    pub bucket_cache: Arc<BucketCache>,
     pub pending: Arc<PendingStore>,
     pub jobs: Arc<JobStore>,
     pub actors: Arc<ActorService>,
@@ -1857,6 +1942,7 @@ async fn validate_index_hits(
     cache: Arc<DirCache>,
     client: Arc<crate::litepan::LitePanClient>,
     fileindex: Arc<FileIndex>,
+    buckets: Arc<BucketCache>,
     account_id: i64,
     items: Vec<Value>,
 ) -> (Vec<Value>, HashSet<String>) {
@@ -1879,13 +1965,29 @@ async fn validate_index_hits(
         return (valid, HashSet::new());
     }
     let dir_ids = dir_id_map(&fileindex);
-    let parents: Vec<String> = by_parent.keys().cloned().collect();
+    let parents: Vec<(String, bool)> = by_parent
+        .iter()
+        .map(|(p, g)| {
+            (
+                p.clone(),
+                g.iter().all(|x| json_bool(x, "is_dir", false)),
+            )
+        })
+        .collect();
     let results: Vec<(String, Result<(Arc<HashSet<String>>, Arc<Vec<Value>>), String>)> =
-        futures::stream::iter(parents.into_iter().map(|parent| {
+        futures::stream::iter(parents.into_iter().map(|(parent, dirs_only)| {
             let cache = cache.clone();
             let client = client.clone();
+            let buckets = buckets.clone();
             let known = dir_ids.get(&parent).cloned();
             async move {
+                // 演员目录（纯目录校验）优先用持久桶缓存，重启后也不用再列网盘。
+                if dirs_only {
+                    if let Some(list) = buckets.get(account_id, &parent, 6 * 3600) {
+                        let names: HashSet<String> = list.into_iter().map(|(n, _)| n).collect();
+                        return (parent, Ok((Arc::new(names), Arc::new(Vec::new()))));
+                    }
+                }
                 let res = match tokio::time::timeout(
                     Duration::from_secs(10),
                     dir_listing(&cache, &client, account_id, &parent, known.as_deref()),
@@ -1895,12 +1997,18 @@ async fn validate_index_hits(
                     Ok(r) => r,
                     Err(_) => Err("timeout".to_string()),
                 };
+                if dirs_only {
+                    if let Ok((_, rows)) = &res {
+                        buckets.put(account_id, &parent, rows.as_ref());
+                    }
+                }
                 (parent, res)
             }
         }))
         .buffer_unordered(8)
         .collect()
         .await;
+    buckets.save();
 
     let mut stale = HashSet::new();
     for (parent, res) in results {
@@ -1932,6 +2040,7 @@ async fn filter_existing_dirs(
     cache: Arc<DirCache>,
     client: Arc<crate::litepan::LitePanClient>,
     fileindex: Arc<FileIndex>,
+    buckets: Arc<BucketCache>,
     account_id: i64,
     paths: Vec<String>,
 ) -> Vec<String> {
@@ -1942,7 +2051,7 @@ async fn filter_existing_dirs(
             json!({"path": p, "name": name, "is_dir": true})
         })
         .collect();
-    let (valid, _) = validate_index_hits(cache, client, fileindex, account_id, items).await;
+    let (valid, _) = validate_index_hits(cache, client, fileindex, buckets, account_id, items).await;
     valid
         .iter()
         .map(|v| json_str(v, "path").trim_matches('/').to_string())
@@ -2064,6 +2173,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                     st.dir_cache.clone(),
                     client.clone(),
                     st.fileindex.clone(),
+                    st.bucket_cache.clone(),
                     aid,
                     candidates,
                 )
@@ -2525,6 +2635,7 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 st.dir_cache.clone(),
                 client,
                 st.fileindex.clone(),
+                st.bucket_cache.clone(),
                 account_id,
                 dirs,
             )
@@ -2690,6 +2801,17 @@ fn containerish(name: &str) -> bool {
         low.as_str(),
         "mov" | "movies" | "91" | "fc2" | "步兵" | "骑兵" | "无码" | "無碼" | "有码" | "有碼" | "素人" | "糖心vlog"
     ) || low.contains("movies")
+}
+
+fn has_exact_dir(out: &HashMap<String, Vec<String>>, want: &str) -> bool {
+    let k = norm_actor_name(want).to_lowercase();
+    out.get(want)
+        .map(|v| {
+            v.iter().any(|p| {
+                norm_actor_name(p.rsplit('/').next().unwrap_or("")).to_lowercase() == k
+            })
+        })
+        .unwrap_or(false)
 }
 
 async fn discover_actor_dirs(
@@ -2887,28 +3009,37 @@ async fn discover_actor_dirs(
         buckets.len(),
         targets.len()
     );
-    let listed: Vec<(String, Vec<Value>)> = futures::stream::iter(targets.into_iter().map(|(base, id)| {
+    let mut stream = futures::stream::iter(targets.into_iter().map(|(base, id)| {
         let client = client.clone();
         let cache = st.dir_cache.clone();
+        let buckets = st.bucket_cache.clone();
         async move {
-            // 单个桶最多等 5 秒：远端反代下一个卡死的目录请求不能拖垮整次匹配。
+            // 桶目录内容持久缓存：重启后也不用重新扫网盘。
+            if let Some(dirs) = buckets.get(account_id, &base, 6 * 3600) {
+                let rows = dirs
+                    .into_iter()
+                    .map(|(n, i)| json!({"name": n, "id": i, "is_dir": true}))
+                    .collect();
+                return (base, rows);
+            }
             match tokio::time::timeout(
                 Duration::from_secs(6),
                 dir_listing(&cache, &client, account_id, &base, id.as_deref()),
             )
             .await
             {
-                Ok(Ok((_, rows))) => (base, rows.as_ref().clone()),
+                Ok(Ok((_, rows))) => {
+                    buckets.put(account_id, &base, rows.as_ref());
+                    (base, rows.as_ref().clone())
+                }
                 _ => (base, Vec::new()),
             }
         }
     }))
-    .buffer_unordered(20)
-    .collect()
-    .await;
+    .buffer_unordered(32);
 
     let mut upserts = Vec::new();
-    for (base, rows) in listed {
+    while let Some((base, rows)) = stream.next().await {
         for it in rows {
             if !json_bool(&it, "is_dir", false) {
                 continue;
@@ -2931,7 +3062,13 @@ async fn discover_actor_dirs(
                 }
             }
         }
+        // 女演员（前 2 个名字）已精确命中就不必再扫剩下的桶，直接返回。
+        if names.iter().take(2).any(|w| has_exact_dir(&out, w)) {
+            break;
+        }
     }
+    drop(stream);
+    st.bucket_cache.save();
     if !upserts.is_empty() {
         let _ = st.fileindex.upsert(account_id, &upserts);
     }
@@ -2976,6 +3113,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                     st.dir_cache.clone(),
                     client.clone(),
                     st.fileindex.clone(),
+                    st.bucket_cache.clone(),
                     account_id,
                     cached,
                 )
@@ -3069,6 +3207,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 st.dir_cache.clone(),
                 client.clone(),
                 st.fileindex.clone(),
+                st.bucket_cache.clone(),
                 account_id,
                 paths,
             )
