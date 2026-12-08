@@ -1950,6 +1950,13 @@ async fn filter_existing_dirs(
         .collect()
 }
 
+fn looks_like_actor_query(k: &str) -> bool {
+    k.chars().any(|c| {
+        let u = c as u32;
+        (0x3040..=0x30ff).contains(&u) || (0x4e00..=0x9fff).contains(&u)
+    })
+}
+
 async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let keyword = json_str(&v, "keyword");
@@ -2149,6 +2156,35 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                         }
                         if !upsert_rows.is_empty() {
                             let _ = st.fileindex.upsert(aid, &upsert_rows);
+                        }
+                    }
+                }
+                // 索引很小 / 没有收录演员目录时，按演员名实时找目录。
+                // 只对中文/日文关键词生效，避免英文番号搜索也去扫桶。
+                if got == 0 && looks_like_actor_query(&keyword) {
+                    let live = discover_actor_dirs(&st, client.clone(), aid, &[keyword.clone()], "", 80).await;
+                    if let Some(paths) = live.get(&keyword) {
+                        for p in paths.iter().take(20) {
+                            if !seen.insert((aid, p.clone())) {
+                                continue;
+                            }
+                            let id = client
+                                .resolve_dir(aid, p, false)
+                                .await
+                                .ok()
+                                .and_then(|v| {
+                                    v.get("parent_id")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_string)
+                                })
+                                .unwrap_or_default();
+                            let name = p.rsplit('/').next().unwrap_or("").to_string();
+                            out.push(json!({
+                                "id": id, "name": name, "path": p,
+                                "is_dir": true, "size": 0,
+                                "account_id": aid, "account_label": label,
+                            }));
+                            got += 1;
                         }
                     }
                 }
@@ -2662,6 +2698,7 @@ async fn discover_actor_dirs(
     account_id: i64,
     names: &[String],
     root_hint: &str,
+    max_targets: usize,
 ) -> HashMap<String, Vec<String>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
     let mut buckets: Vec<String> = Vec::new();
@@ -2841,7 +2878,7 @@ async fn discover_actor_dirs(
     // 一批探测就会把 /api/actor/dirs 拖成 504。
     let targets: Vec<(String, Option<String>)> = buckets
         .iter()
-        .take(24)
+        .take(max_targets)
         .map(|b| (b.clone(), bucket_ids.get(b).cloned()))
         .collect();
     tracing::info!(
@@ -3002,7 +3039,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let need_discover = names.iter().take(2).any(|n| !has_exact(n));
     if need_discover {
         if let Some(client) = &validator {
-            let live = discover_actor_dirs(&st, client.clone(), account_id, &names, &root_hint).await;
+            let live = discover_actor_dirs(&st, client.clone(), account_id, &names, &root_hint, 24).await;
             for (name, dirs) in live {
                 if !dirs.is_empty() {
                     let mut merged: Vec<String> = map
