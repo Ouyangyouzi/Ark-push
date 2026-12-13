@@ -2,7 +2,9 @@
 FROM rust:1.90-bookworm
 
 # cargo-watch is only used by the dev container.
-RUN cargo install cargo-watch --version 8.5.3 --locked
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    cargo install cargo-watch --version 8.5.3 --locked
 
 WORKDIR /app
 

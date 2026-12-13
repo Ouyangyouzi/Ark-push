@@ -100,6 +100,32 @@ ark-push push --magnet <URL> [--target <路径>] [--file-name <名称>]
 
 搜索后端由 Meilisearch 改为 SQLite FTS5 trigram + BM25；中文用 trigram 子串匹配并写入拼音别名，错字容忍弱于 Meili；改用 HTTP/1.1 keep-alive；索引文件由 Meili 数据目录改为 `/state/search_fts.db`。接口入口保持兼容，排序结果可能与旧版不同。
 
+## 更新与磁盘占用
+
+更新时不需要重新下载整个镜像：Docker 会按层复用，只有二进制层会变化。
+
+推荐用自带脚本更新并清理被替换下来的旧镜像层：
+
+```bash
+sh scripts/update.sh
+```
+
+等价于：
+
+```bash
+docker compose pull
+docker compose up -d --force-recreate
+docker image prune -f
+docker builder prune -f --filter "until=24h"
+```
+
+注意：
+
+- `docker image prune -f` 只删除 dangling 镜像（旧 `latest` 被替换后留下的层），不会删除运行中容器的镜像。
+- 不要使用 `docker image prune -a`，它会删除所有未被容器引用的镜像（包括你其它服务的旧镜像）。
+- UI 层已经在 Dockerfile 中放在二进制之前，只改 Rust 代码时 UI 层会被复用。
+- `/state` 是唯一需要持久化的数据卷，不要放进镜像。
+
 ## 许可
 
 仅限个人学习与自用，跟随上游 LitePan 项目用途。
