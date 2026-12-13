@@ -2015,8 +2015,50 @@ async fn validate_index_hits(
         let group = by_parent.remove(&parent).unwrap_or_default();
         match res {
             Ok((names, _)) => {
+                let mut final_names = names;
+                // LitePan 的目录列表有缓存：刚下载的文件可能还不在缓存里。
+                // 有名字对不上时强制刷新该目录一次，避免把真实文件误判为已删除。
+                if group
+                    .iter()
+                    .any(|it| !final_names.contains(&json_str(it, "name")))
+                {
+                    let resolved = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        client.resolve_dir(account_id, &parent, false),
+                    )
+                    .await;
+                    if let Ok(Ok(resolved)) = resolved {
+                        let pid = resolved
+                            .get("parent_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        if !pid.is_empty() {
+                            let listed = tokio::time::timeout(
+                                Duration::from_secs(10),
+                                client.list_dir_fresh(account_id, &pid, "", None),
+                            )
+                            .await;
+                            if let Ok(Ok(listed)) = listed {
+                                let rows = listed
+                                    .get("items")
+                                    .and_then(Value::as_array)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                let set: HashSet<String> = rows
+                                    .iter()
+                                    .map(|x| json_str(x, "name"))
+                                    .collect();
+                                final_names = Arc::new(set);
+                                if group.iter().all(|x| json_bool(x, "is_dir", false)) {
+                                    buckets.put(account_id, &parent, &rows);
+                                }
+                            }
+                        }
+                    }
+                }
                 for it in group {
-                    if names.contains(&json_str(&it, "name")) {
+                    if final_names.contains(&json_str(&it, "name")) {
                         valid.push(it);
                     } else {
                         stale.insert(json_str(&it, "path").trim_matches('/').to_string());

@@ -326,6 +326,16 @@
     transition:all var(--dur-1) var(--ease)}
   .op:hover{color:var(--text);border-color:var(--btn-hov-line);background:var(--btn-hov-bg);transform:translateY(-1px)}
   .op.danger:hover{color:var(--err);border-color:rgba(255,122,122,.4);background:rgba(255,122,122,.1)}
+.op svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.browse-count{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--glass-2);color:var(--muted);font-size:11.5px;font-weight:700;white-space:nowrap}
+.file-filter{position:relative;display:inline-flex}
+.file-filter-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:40;min-width:200px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--top-bg);box-shadow:var(--shadow-lg);backdrop-filter:blur(18px) saturate(1.4)}
+.file-filter-menu label{display:flex;align-items:center;gap:8px;padding:6px 7px;border-radius:7px;font-size:12px;color:var(--text);cursor:pointer;user-select:none}
+.file-filter-menu label:hover{background:var(--btn-hov-bg)}
+.file-filter-menu input{accent-color:var(--accent)}
+.file-filter-foot{display:flex;gap:6px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
+.file-filter-foot button{flex:1;height:26px;border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--muted);font-size:11.5px;font-weight:700;cursor:pointer}
+.file-filter-foot button:hover{color:var(--text);background:var(--btn-hov-bg)}
   .sort-h{cursor:pointer;user-select:none}
   .sort-h:hover{color:var(--text)}
   .sort-i{font-size:10px;opacity:.75}
@@ -950,6 +960,22 @@
       <div class="toolbar browse-toolbar">
         <select id="accountSel" style="max-width:200px"></select>
         <div class="crumbs" id="crumbs"></div>
+        <span class="browse-count" id="browseCount" title="当前目录文件数">文件 0 · 文件夹 0</span>
+        <div class="file-filter">
+          <button class="btn sm ghost" id="btnFileFilter" aria-haspopup="true" aria-expanded="false">文件筛选 ▾</button>
+          <div class="file-filter-menu hidden" id="fileFilterMenu">
+            <label><input type="checkbox" data-fkind="video" checked> 视频</label>
+            <label><input type="checkbox" data-fkind="image" checked> 图片</label>
+            <label><input type="checkbox" data-fkind="audio" checked> 音频</label>
+            <label><input type="checkbox" data-fkind="doc" checked> 文档 / 字幕</label>
+            <label><input type="checkbox" data-fkind="archive" checked> 应用 / 压缩包</label>
+            <label><input type="checkbox" data-fkind="other" checked> 其他</label>
+            <div class="file-filter-foot">
+              <button type="button" id="fileFilterAll">全选</button>
+              <button type="button" id="fileFilterNone">全不选</button>
+            </div>
+          </div>
+        </div>
         <input id="browseSearch" type="search" placeholder="搜索网盘文件 / 文件夹…" style="max-width:240px">
         <button class="btn sm" id="btnBrowseSearch">搜索</button>
         <button class="btn sm ghost hidden" id="btnBrowseClear">返回目录</button>
@@ -2804,13 +2830,47 @@ function fileKind(name, isDir){
   if (["mp3","flac","wav","m4a","aac","ogg","opus"].includes(ext)) return "audio";
   if (["srt","ass","ssa","sub","sup","vtt"].includes(ext)) return "sub";
   if (["zip","rar","7z","tar","gz","bz2","xz"].includes(ext)) return "archive";
+  if (["exe","msi","apk","ipa","dmg","pkg","deb","rpm","appimage","bat","cmd","sh","ps1"].includes(ext)) return "app";
   if (["nfo","json","xml","txt","md","html","csv","log"].includes(ext)) return "doc";
   return "other";
 }
+/* ---------- 文件筛选(视频/图片/音频/文档/应用压缩包/其他) ---------- */
+const FILE_FILTER_LS = "lps.fileFilter.v1";
+const FILE_FILTER_KINDS = ["video", "image", "audio", "doc", "archive", "other"];
+let fileFilter = new Set(FILE_FILTER_KINDS);
+try {
+  const saved = JSON.parse(localStorage.getItem(FILE_FILTER_LS) || "null");
+  if (Array.isArray(saved)) fileFilter = new Set(saved.filter(k => FILE_FILTER_KINDS.includes(k)));
+} catch(e){}
+function filterKindOf(kind){
+  if (kind === "video" || kind === "strm") return "video";
+  if (kind === "sub" || kind === "doc") return "doc";
+  if (kind === "app" || kind === "archive") return "archive";
+  if (kind === "image" || kind === "audio") return kind;
+  return "other";
+}
+function filterActive(){ return fileFilter.size < FILE_FILTER_KINDS.length; }
+function saveFileFilter(){
+  try { localStorage.setItem(FILE_FILTER_LS, JSON.stringify([...fileFilter])); } catch(e){}
+}
+function syncFileFilterBoxes(){
+  document.querySelectorAll("#fileFilterMenu input[data-fkind]").forEach(cb => {
+    cb.checked = fileFilter.has(cb.dataset.fkind);
+  });
+}
 function renderRows(){
-  if (!browse.items.length){ $("rows").innerHTML = '<div class="empty">这个目录是空的 · 右键可新建文件夹</div>'; return; }
-  const dirs = browse.items.filter(i => i.is_dir);
-  const files = browse.items.filter(i => !i.is_dir);
+  const allDirs = browse.items.filter(i => i.is_dir);
+  const allFiles = browse.items.filter(i => !i.is_dir);
+  const visibleFiles = allFiles.filter(it => !filterActive() || fileFilter.has(filterKindOf(fileKind(it.name, false))));
+  const badge = $("browseCount");
+  if (badge) badge.textContent = "文件 " + allFiles.length + " · 文件夹 " + allDirs.length + (filterActive() ? " · 显示 " + visibleFiles.length : "");
+  if (!allDirs.length && !visibleFiles.length){
+    $("rows").innerHTML = '<div class="empty">' + (browse.items.length ? "当前筛选没有匹配文件" : "这个目录是空的 · 右键可新建文件夹") + '</div>';
+    const sa0 = $("selAll"); if (sa0) sa0.checked = false;
+    return;
+  }
+  const dirs = allDirs;
+  const files = visibleFiles;
   const key = browse.sortKey || "name", dir = browse.sortDir || 1;
   const cmp = (a, b) => {
     if (key === "size") return (Number(a.size) - Number(b.size)) * dir;
@@ -2830,8 +2890,8 @@ function renderRows(){
     const editing = browse.editing && String(browse.editing.id) === String(it.id);
     const ops = []
       + (it.is_dir ? "" : '<button class="op" data-open="' + idx + '" title="' + (isPlayable(it.name) ? "播放" : "打开") + '">' + (isPlayable(it.name) ? "▶" : "↗") + '</button>')
-      + '<button class="op" data-rename="' + idx + '" title="重命名"></button>'
-      + '<button class="op danger" data-del="' + idx + '" title="删除(进回收站)"></button>';
+      + '<button class="op" data-rename="' + idx + '" title="重命名"><svg viewBox="0 0 24 24"><path d="M4 20h4L18 10l-4-4L4 16z"/><path d="m13 7 4 4"/></svg></button>'
+      + '<button class="op danger" data-del="' + idx + '" title="删除(进回收站)"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6m4-6v6"/></svg></button>';
     return '<div class="li' + (checked ? " sel" : "") + '" data-fid="' + esc(String(it.id)) + '">'
       + '<div class="row-check-cell"><input type="checkbox" class="pcheck row-check" data-sel="' + esc(String(it.id)) + '"' + checked + '></div>'
       + '<div class="name" data-idx="' + idx + '">'
@@ -3626,6 +3686,37 @@ $("dpickFavs").addEventListener("click", async e => {
     }
     dpickNav(r.parentId, f.path, r.stack);
   } catch(err){ toast("打开收藏失败:" + err.message, true); }
+});
+// ---- 文件筛选 ----
+syncFileFilterBoxes();
+$("btnFileFilter").addEventListener("click", e => {
+  e.stopPropagation();
+  const menu = $("fileFilterMenu");
+  menu.classList.toggle("hidden");
+  $("btnFileFilter").setAttribute("aria-expanded", String(!menu.classList.contains("hidden")));
+});
+$("fileFilterMenu").addEventListener("click", e => e.stopPropagation());
+document.addEventListener("click", () => {
+  $("fileFilterMenu").classList.add("hidden");
+  $("btnFileFilter").setAttribute("aria-expanded", "false");
+});
+document.querySelectorAll("#fileFilterMenu input[data-fkind]").forEach(cb => {
+  cb.addEventListener("change", () => {
+    if (cb.checked) fileFilter.add(cb.dataset.fkind);
+    else fileFilter.delete(cb.dataset.fkind);
+    saveFileFilter();
+    renderRows();
+  });
+});
+$("fileFilterAll").addEventListener("click", e => {
+  e.stopPropagation();
+  fileFilter = new Set(FILE_FILTER_KINDS);
+  saveFileFilter(); syncFileFilterBoxes(); renderRows();
+});
+$("fileFilterNone").addEventListener("click", e => {
+  e.stopPropagation();
+  fileFilter = new Set();
+  saveFileFilter(); syncFileFilterBoxes(); renderRows();
 });
 $("btnBrowseSearch").addEventListener("click", browseSearch);
 $("browseSearch").addEventListener("keydown", e => { if (e.key === "Enter") browseSearch(); });

@@ -538,10 +538,37 @@ impl LitePanClient {
         path: &str,
         timeout: Option<u64>,
     ) -> LpResult<Value> {
+        self.list_dir_with(account_id, parent_id, path, timeout, false)
+            .await
+    }
+
+    /// 绕过 LitePan 目录缓存强制刷新，用于搜索/校验“刚下载的文件看不到”的情况。
+    pub async fn list_dir_fresh(
+        &self,
+        account_id: i64,
+        parent_id: &str,
+        path: &str,
+        timeout: Option<u64>,
+    ) -> LpResult<Value> {
+        self.list_dir_with(account_id, parent_id, path, timeout, true)
+            .await
+    }
+
+    async fn list_dir_with(
+        &self,
+        account_id: i64,
+        parent_id: &str,
+        path: &str,
+        timeout: Option<u64>,
+        force_refresh: bool,
+    ) -> LpResult<Value> {
         let mut query = vec![
             ("account_id".to_string(), account_id.to_string()),
             ("parent_id".to_string(), parent_id.to_string()),
         ];
+        if force_refresh {
+            query.push(("force_refresh".to_string(), "true".to_string()));
+        }
         if !path.is_empty() {
             query.push(("path".to_string(), path.to_string()));
         }
