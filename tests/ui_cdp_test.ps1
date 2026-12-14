@@ -454,12 +454,44 @@ Start-Sleep -Milliseconds 500
 Send-Cdp "Runtime.evaluate" @{ expression = "document.getElementById('btnStorageAdd').click(); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 1
 $accountAddEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "({shown:document.getElementById('storageAcctOv').classList.contains('show'),title:document.getElementById('storageAcctTitle').innerText,drivers:document.querySelectorAll('#storageDriverGrid [data-driver]').length,specials:[...document.querySelectorAll('#storageDriverGrid [data-special]')].map(x=>x.dataset.special),nativeText:(document.querySelector('#storageDriverGrid [data-special=native115]')?.innerText||'')})"
+    expression = "({shown:document.getElementById('storageAcctOv').classList.contains('show'),title:document.getElementById('storageAcctTitle').innerText,drivers:document.querySelectorAll('#storageDriverGrid [data-driver]').length,driverNames:[...document.querySelectorAll('#storageDriverGrid [data-driver]')].map(x=>x.dataset.driver),specials:[...document.querySelectorAll('#storageDriverGrid [data-special]')].map(x=>x.dataset.special),nativeText:(document.querySelector('#storageDriverGrid [data-special=native115]')?.innerText||'')})"
     returnByValue = $true
 }
 $accountAdd = $accountAddEval.result.result.value
 Write-Output ("accountAdd=" + ($accountAdd | ConvertTo-Json -Compress))
-if (-not $accountAdd.shown -or $accountAdd.title -notlike "*添加存储账号*" -or [int]$accountAdd.drivers -lt 1 -or @($accountAdd.specials).Count -ne 2 -or $accountAdd.nativeText -notlike "*Cookie*") { $failures += "storage-account-add-modal" }
+if (-not $accountAdd.shown -or $accountAdd.title -notlike "*添加存储账号*" -or [int]$accountAdd.drivers -lt 2 -or @($accountAdd.driverNames) -notcontains "115_open" -or @($accountAdd.driverNames) -notcontains "123_open" -or @($accountAdd.specials).Count -ne 2 -or $accountAdd.nativeText -notlike "*Cookie*") { $failures += "storage-account-add-modal" }
+$profileGuardEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({bad:nativeProfileReady({ok:false}),empty:nativeProfileReady({ok:true,nickname:''}),good:nativeProfileReady({ok:true,nickname:'Mock115'})})"
+    returnByValue = $true
+}
+$profileGuard = $profileGuardEval.result.result.value
+Write-Output ("nativeProfileGuard=" + ($profileGuard | ConvertTo-Json -Compress))
+if ($profileGuard.bad -or $profileGuard.empty -or -not $profileGuard.good) { $failures += "native-profile-status-guard" }
+$cloudDriverClickEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(() => {
+  const card = document.querySelector('#storageDriverGrid [data-driver="115_open"]');
+  if (!card) return { card: false };
+  card.click();
+  return {
+    card: true,
+    lpStep: !document.getElementById('storageLpStep').classList.contains('hidden'),
+    form: !document.getElementById('storageFormStep').classList.contains('hidden'),
+    pending: storagePendingDriver,
+    selected: storageCurrentDriver ? storageCurrentDriver.name : ''
+  };
+})()
+'@
+    returnByValue = $true
+}
+$cloudDriverClick = $cloudDriverClickEval.result.result.value
+Write-Output ("cloudDriverClick=" + ($cloudDriverClick | ConvertTo-Json -Compress))
+$cloudGateOk = $cloudDriverClick.card -and (
+    ($cloudDriverClick.lpStep -and $cloudDriverClick.pending -eq "115_open") -or
+    ($cloudDriverClick.form -and $cloudDriverClick.selected -eq "115_open")
+)
+if (-not $cloudGateOk) { $failures += "cloud-driver-login-gate" }
+Send-Cdp "Runtime.evaluate" @{ expression = "closeStorageAcct(); 'ok'"; returnByValue = $true } | Out-Null
 $localPickerStartEval = Send-Cdp "Runtime.evaluate" @{
     expression = @'
 (() => {

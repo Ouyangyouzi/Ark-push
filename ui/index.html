@@ -2590,6 +2590,21 @@ function hasCreds(){
   if (serverCredsSaved || (settings.url && settings.user && settings.pass)) return true;
   return native115Online;
 }
+function nativeProfileReady(profile){
+  return !!(profile && profile.ok && (
+    String(profile.nickname || "").trim()
+    || Number(profile.used_bytes || 0) > 0
+    || Number(profile.total_bytes || 0) > 0
+  ));
+}
+async function pan115AccountReady(){
+  try{
+    const p = await api("/api/pan115/status");
+    if (!p.connected) return false;
+    const profile = await api("/api/pan115/profile").catch(() => ({}));
+    return nativeProfileReady(profile);
+  }catch(e){ return false; }
+}
 function fmtSize(n){
   if (!n) return "—";
   const u = ["B","KB","MB","GB","TB"]; let i = 0, v = Number(n);
@@ -2694,14 +2709,11 @@ async function checkLpStatus(){
   if (!$("lpConnState")) return;
   const configured = serverCredsSaved || !!(settings.url && settings.user && settings.pass);
   if (!configured){
-    try{
-      const p = await api("/api/pan115/status");
-      if (p.connected){
-  setLpConnState("ok", "115 已连接", "LitePan 未配置；当前使用 115 网页 Cookie");
-        return;
-      }
-    }catch(e){}
-    setLpConnState("", "未配置", "尚未保存 LitePan 账号密码");
+    if (await pan115AccountReady()){
+      setLpConnState("ok", "115 已连接", "LitePan 未配置；当前使用 115 网页 Cookie");
+      return;
+    }
+    setLpConnState("", "未登录", "尚未登录 LitePan 或 115 网页 Cookie");
     return;
   }
   setLpConnState("busy", "检测中", "正在检测 LitePan 连接…");
@@ -2711,23 +2723,17 @@ async function checkLpStatus(){
       setLpConnState("ok", "已连接", "LitePan 已连接:" + (d.url || "") +
         (d.accounts != null ? " · " + d.accounts + " 个网盘账号" : ""));
     } else {
-      try{
-        const p = await api("/api/pan115/status");
-        if (p.connected){
-  setLpConnState("ok", "115 已连接", "LitePan 连接失败，但 115 网页 Cookie 可用");
-          return;
-        }
-      }catch(e){}
+      if (await pan115AccountReady()){
+        setLpConnState("ok", "115 已连接", "LitePan 连接失败，但 115 网页 Cookie 可用");
+        return;
+      }
       setLpConnState("err", "未连接", "LitePan 连接失败:" + (d.error || "请检查地址/账号密码"));
     }
   } catch(e){
-    try{
-      const p = await api("/api/pan115/status");
-      if (p.connected){
-  setLpConnState("ok", "115 已连接", "LitePan 连接失败，但 115 网页 Cookie 可用");
-        return;
-      }
-    }catch(err){}
+    if (await pan115AccountReady()){
+      setLpConnState("ok", "115 已连接", "LitePan 连接失败，但 115 网页 Cookie 可用");
+      return;
+    }
     setLpConnState("err", "未连接", "检测失败:" + (e.message || e));
   }
 }
@@ -6854,17 +6860,21 @@ async function loadNativeSettings(){
     const s = await api("/api/settings");
     const p = s.pan115 || {};
     native115Online = !!p.connected;
+    if (native115Online){
+      const profile = await api("/api/pan115/profile").catch(() => ({}));
+      native115Online = nativeProfileReady(profile);
+    }
     currentStorageDriver = native115Online ? "115" : "litepan";
     $("nativePlayback").value = s.playback_mode || "redirect";
     $("nativeStrmBase").value = s.strm_base_url || "";
     const statusEl = $("native115Status");
-    if (statusEl) statusEl.textContent = p.connected
+    if (statusEl) statusEl.textContent = native115Online
       ? ("115 已连接（剩余约 " + Math.round((p.expires_in || 0) / 60) + " 分钟）")
       : "115 未登录";
     const state = $("nativeConnState");
     if (state){
-      state.className = "conn-state " + (p.connected ? "ok" : "err");
-      state.querySelector(".txt").textContent = p.connected ? "已连接" : "未连接";
+      state.className = "conn-state " + (native115Online ? "ok" : "err");
+      state.querySelector(".txt").textContent = native115Online ? "已连接" : "未连接";
     }
   }catch(e){
     native115Online = false;
@@ -7054,6 +7064,7 @@ let storageAccountsCache = [];
 let storageEngineStatus = {};
 let storageSettingsCache = {};
 let storageAddViaEngine = false;
+let storagePendingDriver = null;
 let storageDriversError = "";
 let storageCurrentDriver = null;
 let storageEditingAccount = null;
@@ -7210,20 +7221,20 @@ async function loadStorageAccounts(){
     storageDriversCache = remoteDrivers.length ? remoteDrivers : STORAGE_FALLBACK_DRIVERS;
     storageDriversError = remoteDrivers.length
       ? ""
-      : "LitePan 未连接：当前只显示 115 网页 Cookie 和本地存储；123/百度/夸克等网盘需连接 LitePan 多平台引擎。";
+      : "当前显示内置驱动入口；115/123/百度/夸克等网盘需先登录 LitePan 多平台引擎，本地存储和 115 网页 Cookie 可直接使用。";
     const nativeMerged = storageMergeNative115(Array.isArray(ac && ac.data) ? ac.data : [], pan115, nativeProfile);
     const mergedAccounts = storageMergeLocal(nativeMerged.accounts, localStatus);
+    const nativeReady = nativeProfileReady(nativeProfile);
     storageAccountsCache = mergedAccounts.accounts;
     storageSettingsCache = s || {};
     storageEngineStatus = lp || {};
     const engineCard = $("engineSettingsCard");
     if (engineCard) engineCard.classList.toggle("hidden", !storageEngineStatus.connected);
     renderStorageAccounts();
-    const visibleDrivers = storageDriversCache.filter(d =>
-      !d.internal_experimental && (storageEngineStatus.connected || d.name === "localfs")).length;
-    if (hint) hint.textContent = "可用驱动 " + visibleDrivers + " 个 · 已配置账号 "
+    const visibleDrivers = storageDriversCache.filter(d => !d.internal_experimental).length;
+    if (hint) hint.textContent = (storageEngineStatus.connected ? "可用驱动 " : "驱动入口 ") + visibleDrivers + " 个 · 已配置账号 "
       + storageAccountsCache.length + " 个"
-      + (pan115.connected ? " · 115 网页 Cookie 已在线" : "")
+      + (nativeReady ? " · 115 网页 Cookie 已在线" : "")
       + (nativeMerged.merged115 ? " · 已合并 " + nativeMerged.merged115 + " 个 LitePan 115 账号" : "")
       + (mergedAccounts.mergedLocal ? " · 本地存储已启用" : "");
   }catch(e){
@@ -7506,6 +7517,7 @@ function storageStopAuthTimers(){
 function closeStorageAcct(){
   storageStopAuthTimers();
   storageAddViaEngine = false;
+  storagePendingDriver = null;
   $("storageAcctOv").classList.remove("show");
   $("storageQrBox").classList.add("hidden");
   $("storageAuthBox").classList.add("hidden");
@@ -7521,8 +7533,7 @@ function storageShowDriverStep(){
 }
 function storageRenderDriverGrid(){
   const grid = $("storageDriverGrid");
-  const drivers = storageDriversCache.filter(d =>
-    !d.internal_experimental && (storageEngineStatus.connected || d.name === "localfs"));
+  const drivers = storageDriversCache.filter(d => !d.internal_experimental);
   const special = storageAddViaEngine ? "" :
     '<button class="driver-card" type="button" data-special="litepan">'
       + '<span class="drv-logo">🔗</span><span style="min-width:0"><span class="drv-name">LitePan 账号登录</span>'
@@ -7540,7 +7551,7 @@ function storageRenderDriverGrid(){
   const detail = storageDriversError ? ('<div class="hint" style="grid-column:1/-1;margin-top:8px">' + esc(storageDriversError) + '</div>') : "";
   const empty = drivers.length ? "" :
     '<div class="sa-empty" style="grid-column:1/-1">'
-      + (storageEngineStatus.connected ? "驱动列表读取失败或为空。" : "LitePan 多平台引擎尚未连接；可先用上面的「LitePan 账号登录」建立连接。")
+      + (storageEngineStatus.connected ? "驱动列表读取失败或为空。" : "驱动列表读取失败或为空；本地存储与 115 网页 Cookie 仍可直接使用。")
       + (storageEngineStatus.connected ? '<div class="row" style="margin-top:10px"><button class="btn sm primary" type="button" data-storage-retry-drivers="1">重新读取驱动</button></div>' : "")
       + '</div>';
   grid.innerHTML = driverCards + special + empty + detail;
@@ -7649,6 +7660,7 @@ async function openStorageAcct(account, viaEngine){
   }
   storageEditingAccount = account || null;
   storageAddViaEngine = !account && viaEngine === true;
+  storagePendingDriver = null;
   storageCurrentDriver = account ? storageDriverOf(account.driver_type) : null;
   if (account && (account.native_local || String(account.id) === "-2")
       && (!storageCurrentDriver || !(storageCurrentDriver.fields || []).length)){
@@ -7718,8 +7730,17 @@ $("storageDriverGrid").addEventListener("click", async e => {
   }
   const card = e.target.closest("[data-driver]");
   if (!card) return;
-  storageCurrentDriver = storageDriverOf(card.dataset.driver);
-  if (!storageCurrentDriver) return;
+  const driver = storageDriverOf(card.dataset.driver);
+  if (!driver) return;
+  if (!storageEngineStatus.connected && driver.name !== "localfs"){
+    storagePendingDriver = driver.name;
+    await storageShowLitePanStep();
+    $("storageLpHint").textContent = "「" + (driver.display_name || driver.name)
+      + "」需要先连接 LitePan 多平台引擎；登录成功后会自动进入该网盘配置。";
+    return;
+  }
+  storagePendingDriver = null;
+  storageCurrentDriver = driver;
   storageBaseConfig = {};
   storageShowForm();
 });
@@ -7749,8 +7770,18 @@ $("btnStorageLpConnect").addEventListener("click", async () => {
     loadCleanupScope();
     loadNativeSettings();
     toast("LitePan 连接成功，发现 " + (s.accounts || 0) + " 个网盘账号");
+    const pending = storagePendingDriver;
+    storagePendingDriver = null;
     storageShowDriverStep();
     storageRenderDriverGrid();
+    if (s.connected && pending){
+      const driver = storageDriverOf(pending);
+      if (driver){
+        storageCurrentDriver = driver;
+        storageBaseConfig = {};
+        storageShowForm();
+      }
+    }
   }catch(err){
     $("storageLpHint").textContent = "连接失败：" + err.message;
     toast("LitePan 连接失败:" + err.message, true);

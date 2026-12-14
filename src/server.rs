@@ -2544,16 +2544,33 @@ async fn litepan_status(State(st): State<Arc<AppState>>) -> Response {
     }
 }
 
+fn pan115_profile_ready(profile: &Value) -> bool {
+    profile.get("ok").and_then(Value::as_bool).unwrap_or(false)
+        && (profile
+            .get("nickname")
+            .and_then(Value::as_str)
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+            || profile.get("used_bytes").and_then(Value::as_i64).unwrap_or(0) > 0
+            || profile.get("total_bytes").and_then(Value::as_i64).unwrap_or(0) > 0)
+}
+
 async fn lp_accounts(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let mut out = Vec::new();
     if st.pan115.is_connected() {
-        out.push(json!({
-            "id": NATIVE_ACCOUNT_ID,
-            "name": "115 网页 Cookie",
-            "driver": "115_open",
-            "native": true,
-        }));
+        let ready = match tokio::time::timeout(Duration::from_secs(3), st.pan115.profile(false)).await {
+            Ok(Ok(profile)) => pan115_profile_ready(&profile),
+            _ => false,
+        };
+        if ready {
+            out.push(json!({
+                "id": NATIVE_ACCOUNT_ID,
+                "name": "115 网页 Cookie",
+                "driver": "115_open",
+                "native": true,
+            }));
+        }
     }
     let (_, _, pwd) = st.pool.creds();
     if !pwd.trim().is_empty() {
