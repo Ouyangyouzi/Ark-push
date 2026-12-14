@@ -1,8 +1,10 @@
 use crate::indexer::detect_code;
 use crate::litepan::LitePanClient;
+use crate::pan115::Pan115Store;
 use crate::util::ext_lower;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Default)]
 pub struct OrganizeOptions {
@@ -191,9 +193,9 @@ fn suffixes(name: &str, code: &str) -> Vec<String> {
     let order = ["C", "8K", "4K", "1080P", "720P", "VR", "60FPS", "120FPS", "LTX", "破解", "流出"];
     tags.sort_by_key(|t| order.iter().position(|x| x == t).unwrap_or(if t.starts_with("cd") { 20 } else { 30 }));
     tags.dedup();
-    // 如果文件名已经完全等于 code，则不再重复加 code
-    if name.to_uppercase().starts_with(&code.to_uppercase()) {
-        tags.retain(|t| t != "C" || !name.to_uppercase().starts_with(&format!("{code}-C")));
+    // 番号本身已经带 C 后缀时，不再重复追加一个 C。
+    if code.to_uppercase().ends_with("-C") {
+        tags.retain(|t| t != "C");
     }
     tags
 }
@@ -211,8 +213,109 @@ fn target_name(original: &str, code: &str) -> String {
     }
 }
 
+/// 整理/改名只依赖这几项文件能力，LitePan 与原生 115 共用同一套整理逻辑。
+pub enum OrganizeBackend {
+    Lite(Arc<LitePanClient>),
+    Native(Arc<Pan115Store>),
+}
+
+impl OrganizeBackend {
+    pub async fn resolve_dir(
+        &self,
+        account_id: i64,
+        path: &str,
+        create: bool,
+    ) -> Result<Value, String> {
+        match self {
+            Self::Lite(client) => client
+                .resolve_dir(account_id, path, create)
+                .await
+                .map_err(|e| e.to_string()),
+            Self::Native(native) => native
+                .resolve_dir(path, create)
+                .await
+                .map_err(|e| e.to_string()),
+        }
+    }
+
+    pub async fn list_dir(&self, account_id: i64, parent_id: &str) -> Result<Value, String> {
+        match self {
+            Self::Lite(client) => client
+                .list_dir(account_id, parent_id, "", None)
+                .await
+                .map_err(|e| e.to_string()),
+            Self::Native(native) => {
+                let items = native
+                    .list_files(parent_id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "parent_id": parent_id, "items": items }))
+            }
+        }
+    }
+
+    pub async fn move_files(
+        &self,
+        account_id: i64,
+        ids: &[String],
+        target_parent_id: &str,
+        source_parent_id: &str,
+    ) -> Result<(), String> {
+        match self {
+            Self::Lite(client) => client
+                .move_files(account_id, ids, target_parent_id, source_parent_id)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            Self::Native(native) => native
+                .move_files(ids, target_parent_id)
+                .await
+                .map_err(|e| e.to_string()),
+        }
+    }
+
+    pub async fn delete_files(
+        &self,
+        account_id: i64,
+        ids: &[String],
+        parent_id: &str,
+    ) -> Result<(), String> {
+        match self {
+            Self::Lite(client) => client
+                .delete_files(account_id, ids, parent_id)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            Self::Native(native) => native
+                .delete_files(ids)
+                .await
+                .map_err(|e| e.to_string()),
+        }
+    }
+
+    pub async fn rename_file(
+        &self,
+        account_id: i64,
+        file_id: &str,
+        new_name: &str,
+        parent_id: &str,
+    ) -> Result<(), String> {
+        match self {
+            Self::Lite(client) => client
+                .rename_file(account_id, file_id, new_name, parent_id)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            Self::Native(native) => native
+                .rename(file_id, new_name)
+                .await
+                .map_err(|e| e.to_string()),
+        }
+    }
+}
+
 async fn walk(
-    client: &LitePanClient,
+    backend: &OrganizeBackend,
     account_id: i64,
     parent_id: &str,
     depth: usize,
@@ -222,7 +325,7 @@ async fn walk(
     if depth > max_depth || out.len() >= 300 {
         return;
     }
-    let Ok(listed) = client.list_dir(account_id, parent_id, "", None).await else {
+    let Ok(listed) = backend.list_dir(account_id, parent_id).await else {
         return;
     };
     let items = listed.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -250,7 +353,7 @@ async fn walk(
         }
     }
     for id in dirs {
-        Box::pin(walk(client, account_id, &id, depth + 1, max_depth, out)).await;
+        Box::pin(walk(backend, account_id, &id, depth + 1, max_depth, out)).await;
     }
 }
 
@@ -263,7 +366,7 @@ pub struct OrganizeReport {
 }
 
 pub async fn organize_dir(
-    client: &LitePanClient,
+    backend: &OrganizeBackend,
     account_id: i64,
     path: &str,
     code: &str,
@@ -274,16 +377,13 @@ pub async fn organize_dir(
     if code.is_empty() {
         return Err("整理需要番号".into());
     }
-    let root = client
-        .resolve_dir(account_id, &path, false)
-        .await
-        .map_err(|e| e.to_string())?;
+    let root = backend.resolve_dir(account_id, &path, false).await?;
     let root_id = root.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
     if root_id.is_empty() {
         return Err(format!("目录不存在:{path}"));
     }
     let mut top = Vec::new();
-    walk(client, account_id, &root_id, 0, 1, &mut top).await;
+    walk(backend, account_id, &root_id, 0, 1, &mut top).await;
     let residue: Vec<Entry> = top
         .iter()
         .filter(|e| e.is_dir && detect_code(&e.name).map(|c| c.to_uppercase()) == Some(code.clone()))
@@ -296,7 +396,7 @@ pub async fn organize_dir(
         entries = top;
     } else {
         for d in &residue {
-            walk(client, account_id, &d.id, 0, 4, &mut entries).await;
+            walk(backend, account_id, &d.id, 0, 4, &mut entries).await;
         }
         // 残留番号文件夹本身也要参与最后的“搬空即删”
         entries.extend(residue.iter().cloned());
@@ -318,10 +418,9 @@ pub async fn organize_dir(
     let mut target_path = path.clone();
     if opts.keep_code_folder {
         let folder = code.clone();
-        let resolved = client
+        let resolved = backend
             .resolve_dir(account_id, &format!("{path}/{folder}"), true)
-            .await
-            .map_err(|e| e.to_string())?;
+            .await?;
         target_id = resolved.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
         target_path = format!("{path}/{folder}");
     }
@@ -367,11 +466,11 @@ pub async fn organize_dir(
         }
     }
     for (src, ids) in by_src {
-        if client.move_files(account_id, &ids, &target_id, &src).await.is_ok() {
+        if backend.move_files(account_id, &ids, &target_id, &src).await.is_ok() {
             moved += ids.len();
         } else {
             for id in ids {
-                if client.move_files(account_id, &[id], &target_id, &src).await.is_ok() {
+                if backend.move_files(account_id, &[id], &target_id, &src).await.is_ok() {
                     moved += 1;
                 }
             }
@@ -385,11 +484,11 @@ pub async fn organize_dir(
             by_parent.entry(j.parent_id.clone()).or_default().push(j.id.clone());
         }
         for (pid, ids) in by_parent {
-            if client.delete_files(account_id, &ids, &pid).await.is_ok() {
+            if backend.delete_files(account_id, &ids, &pid).await.is_ok() {
                 cleaned += ids.len();
             } else {
                 for id in ids {
-                    if client.delete_files(account_id, &[id], &pid).await.is_ok() {
+                    if backend.delete_files(account_id, &[id], &pid).await.is_ok() {
                         cleaned += 1;
                     }
                 }
@@ -425,7 +524,7 @@ pub async fn organize_dir(
                 };
                 want = format!("{stem}.{:02}{ext}", n);
             }
-            if client.rename_file(account_id, &f.id, &want, &target_id).await.is_ok() {
+            if backend.rename_file(account_id, &f.id, &want, &target_id).await.is_ok() {
                 renamed += 1;
             }
         }
@@ -439,10 +538,10 @@ pub async fn organize_dir(
         if d.id == target_id || !residue_ids.contains(&d.id) {
             continue;
         }
-        if let Ok(listed) = client.list_dir(account_id, &d.id, "", None).await {
+        if let Ok(listed) = backend.list_dir(account_id, &d.id).await {
             let empty = listed.get("items").and_then(Value::as_array).map(|a| a.is_empty()).unwrap_or(false);
             if empty
-                && client
+                && backend
                     .delete_files(account_id, &[d.id.clone()], &d.parent_id)
                     .await
                     .is_ok()

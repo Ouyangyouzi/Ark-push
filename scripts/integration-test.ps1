@@ -1,0 +1,388 @@
+﻿$ErrorActionPreference = "Stop"
+$base = "http://127.0.0.1:17702"
+$root = Split-Path -Parent $PSScriptRoot
+$session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+$script:passed = 0
+
+# 清空 STRM 测试目录，保证反代读取的是本次生成的干净文件。
+$strmRoot = [System.IO.Path]::GetFullPath((Join-Path $root "data/native-test/strm"))
+if (Test-Path -LiteralPath $strmRoot) {
+    Get-ChildItem -LiteralPath $strmRoot -Force | ForEach-Object {
+        $target = [System.IO.Path]::GetFullPath($_.FullName)
+        if ($target.StartsWith($strmRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Pass($message) {
+    Write-Host "PASS  $message" -ForegroundColor Green
+    $script:passed++
+}
+
+function Check($condition, $message) {
+    if (-not $condition) {
+        Write-Host "FAIL  $message" -ForegroundColor Red
+        throw "TEST FAILED: $message"
+    }
+    Pass $message
+}
+
+function Invoke-Json($method, $path, $payload) {
+    $params = @{
+        Uri = "$base$path"
+        Method = $method
+        WebSession = $session
+        ContentType = "application/json; charset=utf-8"
+    }
+    if ($null -ne $payload) {
+        $json = $payload | ConvertTo-Json -Depth 20 -Compress
+        $params.Body = [System.Text.Encoding]::UTF8.GetBytes($json)
+    }
+    Invoke-RestMethod @params
+}
+
+function Post-Json($path, $payload) {
+    Invoke-Json "Post" $path $payload
+}
+
+function Get-LocationHeader($headersFile) {
+    $line = @(Get-Content -LiteralPath $headersFile) | Where-Object { $_ -match '(?i)^location:\s*(.+)$' } | Select-Object -First 1
+    if (-not $line) { return "" }
+    ([regex]::Match($line, '(?i)^location:\s*(.+)$')).Groups[1].Value.Trim()
+}
+
+function Get-Json($path) {
+    Invoke-Json "Get" $path $null
+}
+
+function Get-Names($listResponse) {
+    @($listResponse.items | ForEach-Object { [string]$_.name })
+}
+
+Write-Host "== Ark-push native integration test ==" -ForegroundColor Cyan
+
+$login = Post-Json "/api/auth/login" @{ username = "admin"; password = "admin" }
+Check ($login.ok -eq $true) "管理员登录"
+
+$settings = Get-Json "/api/settings"
+Check ($settings.storage_driver -eq "115") "存储驱动为原生 115"
+Check ($settings.pan115.connected -eq $true) "原生 115 已连接"
+$nativeProfile = Get-Json "/api/pan115/profile"
+Check ($nativeProfile.ok -eq $true -and $nativeProfile.nickname -eq "Mock115" -and [long]$nativeProfile.used_bytes -eq 750 -and [long]$nativeProfile.total_bytes -eq 1000) "115 原生账号资料与容量"
+Invoke-Json "Post" "/api/settings" @{ cleanup_accounts = @(-1, 999) } | Out-Null
+$cleanupSettings = Get-Json "/api/settings"
+Check (@($cleanupSettings.cleanup_accounts) -contains -1) "垃圾清理范围支持原生 115 账号"
+Check (@($cleanupSettings.cleanup_accounts) -contains 999) "垃圾清理范围支持多账号"
+Invoke-Json "Post" "/api/settings" @{ cleanup_accounts = @() } | Out-Null
+Invoke-Json "Post" "/api/settings" @{ strm_base_url = $base; playback_mode = "redirect" } | Out-Null
+$combinedAccounts = Post-Json "/api/litepan/accounts" @{}
+$nativeAccount = @($combinedAccounts.accounts | Where-Object { [int]$_.id -eq -1 })
+Check ($nativeAccount.Count -eq 1 -and $nativeAccount[0].native -eq $true) "浏览账号列表包含 115 原生直连"
+$nativeBrowse = Post-Json "/api/litepan/list" @{ account_id = -1; path = "mock" }
+Check ((Get-Names $nativeBrowse) -contains "ABC-001.mp4") "115 原生账号可按账号 ID 浏览"
+
+$lpStatus = Get-Json "/api/litepan/status"
+$lpCredFile = Join-Path $root "data/native-test/state/creds/litepan.json"
+if ($lpStatus.connected -and (Test-Path -LiteralPath $lpCredFile)) {
+    $lpCred = Get-Content -Raw -LiteralPath $lpCredFile | ConvertFrom-Json
+    $lpDeleted = Invoke-Json "Delete" "/api/litepan/creds" $null
+    Check ($lpDeleted.ok -eq $true -and $lpDeleted.cleared -eq $true) "LitePan 连接可从服务端清除"
+    $lpAfterDelete = Get-Json "/api/litepan/creds"
+    Check ($lpAfterDelete.saved -eq $false) "LitePan 清除后无服务端密码"
+    $lpRestored = Post-Json "/api/litepan/creds" @{
+        url = $lpCred.url
+        username = $lpCred.username
+        password = $lpCred.password
+        insecure = [bool]$lpCred.insecure
+    }
+    Check ($lpRestored.ok -eq $true) "LitePan 连接已恢复"
+    $lpBlank = Post-Json "/api/litepan/creds" @{
+        url = $lpCred.url
+        username = $lpCred.username
+        password = ""
+        insecure = [bool]$lpCred.insecure
+    }
+    Check ($lpBlank.ok -eq $true) "LitePan 空密码复用已保存凭据"
+} else {
+    Write-Host "SKIP  LitePan 服务端凭据清理（测试容器未连接 LitePan）" -ForegroundColor Yellow
+}
+
+$storageDrivers = Get-Json "/api/storage/drivers"
+$storageDriverItems = @($storageDrivers.data)
+Check ($storageDriverItems.Count -gt 0) "LitePan 多平台驱动列表"
+Check ((@($storageDriverItems | Where-Object { $_.name -eq "115_open" })).Count -ge 1) "LitePan 驱动包含 115 Open"
+$storageAccounts = Get-Json "/api/storage/accounts"
+Check ($storageAccounts.ok -eq $true) "LitePan 多平台账号列表"
+$storageOverview = Get-Json "/api/storage/overview"
+Check ($storageOverview.ok -eq $true) "LitePan 多平台概览"
+$engineSettings = Get-Json "/api/storage/settings"
+$engineItems = @($engineSettings.data.items)
+Check ($engineItems.Count -gt 0) "LitePan 多平台引擎设置读取"
+$authItem = @($engineItems | Where-Object { $_.key -eq "auth_active_refresh_enabled" })[0]
+$authValue = if ($null -ne $authItem.value) { [string]$authItem.value } else { [string]$authItem.default }
+Invoke-Json "Put" "/api/storage/settings" @{ auth_active_refresh_enabled = $authValue } | Out-Null
+$engineAfter = Get-Json "/api/storage/settings"
+$authAfter = @($engineAfter.data.items | Where-Object { $_.key -eq "auth_active_refresh_enabled" })[0]
+Check ([string]$authAfter.value -eq $authValue) "LitePan 多平台引擎设置保存"
+
+$offlineTasks = Get-Json "/api/litepan/offline/tasks"
+$offlineList = @($offlineTasks.tasks)
+Check ($offlineList.Count -ge 1 -and [string]$offlineList[0].status -eq "success") "云下载记录读取与状态转换"
+$offlineDeleted = Post-Json "/api/litepan/offline/tasks/delete" @{ task_ids = @("mockhash") }
+Check ((@($offlineDeleted.deleted) -contains "mockhash")) "云下载记录可删除"
+$offlineAfter = Get-Json "/api/litepan/offline/tasks"
+Check ((@($offlineAfter.tasks)).Count -eq 0) "云下载记录删除后不再显示"
+
+$recycle = Get-Json "/api/recycle/items?account_id=0"
+Check ($recycle.ok -eq $true -and $recycle.supported -eq $true) "115 原生回收站读取"
+Check ((@($recycle.items)).Count -ge 1) "回收站记录存在"
+$recycleDeleted = Post-Json "/api/recycle/delete" @{ account_id = 0; tids = @("rb1") }
+Check ([int]$recycleDeleted.count -ge 1) "回收站记录可永久删除"
+$recycleAfter = Get-Json "/api/recycle/items?account_id=0"
+Check ((@($recycleAfter.items)).Count -eq 0) "回收站记录删除后不再显示"
+
+$mock = Post-Json "/api/litepan/list" @{ path = "mock"; account_id = 0 }
+Check ((Get-Names $mock) -contains "ABC-001.mp4") "网盘目录列表"
+
+$created = Post-Json "/api/litepan/create-folder" @{ parent_id = "1"; name = "integration-temp"; account_id = 0 }
+$folderId = [string]$created.result.id
+Check (-not [string]::IsNullOrWhiteSpace($folderId)) "新建文件夹"
+
+Post-Json "/api/litepan/copy" @{ file_ids = @("123"); target_parent_id = $folderId; account_id = 0 } | Out-Null
+$tempList = Post-Json "/api/litepan/list" @{ path = "mock/integration-temp"; account_id = 0 }
+Check ((Get-Names $tempList) -contains "ABC-001.mp4") "复制文件到新文件夹"
+$copied = @($tempList.items | Where-Object { $_.name -eq "ABC-001.mp4" })[0]
+$copiedId = [string]$copied.id
+
+Post-Json "/api/litepan/rename" @{ file_id = $copiedId; new_name = "TEST-001.mp4"; account_id = 0 } | Out-Null
+$renamedList = Post-Json "/api/litepan/list" @{ path = "mock/integration-temp"; account_id = 0 }
+Check ((Get-Names $renamedList) -contains "TEST-001.mp4") "文件重命名"
+
+Post-Json "/api/litepan/move" @{ file_ids = @($copiedId); target_parent_id = "1"; account_id = 0 } | Out-Null
+$movedList = Post-Json "/api/litepan/list" @{ path = "mock"; account_id = 0 }
+Check ((Get-Names $movedList) -contains "TEST-001.mp4") "移动文件"
+
+Post-Json "/api/litepan/delete" @{ file_ids = @($copiedId); account_id = 0 } | Out-Null
+Post-Json "/api/litepan/delete" @{ file_ids = @($folderId); account_id = 0 } | Out-Null
+$cleanupList = Post-Json "/api/litepan/list" @{ path = "mock"; account_id = 0 }
+$cleanupNames = Get-Names $cleanupList
+Check (-not ($cleanupNames -contains "TEST-001.mp4")) "删除文件"
+Check (-not ($cleanupNames -contains "integration-temp")) "删除临时文件夹"
+
+$actorDirs = Post-Json "/api/actor/dirs" @{
+    names = @("彩月七緒", "桃園怜奈")
+    root = "Zpool/movies/mov"
+}
+$caiDirs = @($actorDirs.map."彩月七緒")
+$momDirs = @($actorDirs.map."桃園怜奈")
+Check ($caiDirs -contains "Zpool/movies/mov/mov-A1/彩月七緒") "演员目录匹配：彩月七緒"
+Check ($momDirs -contains "Zpool/movies/mov/mov-A2/桃園怜奈") "演员目录匹配：桃園怜奈"
+
+$actorBefore = Post-Json "/api/litepan/list" @{ path = "Zpool/movies/mov/mov-A1/彩月七緒"; account_id = 0 }
+Check ((Get-Names $actorBefore) -contains "ABC-001") "整理前存在残留番号文件夹"
+
+$strmTask = @{
+    name = "integration-mock"
+    path = "mock"
+    output_folder = "integration-mock"
+    scan_mode = "update"
+    interval_min = 360
+    enabled = $false
+    recursive = $true
+}
+$strmSettings = @{
+    strm_default_scan_interval = 360
+    strm_task_concurrency = 3
+    strm_min_file_size_mb = 0
+    strm_conflict_policy = "size_desc"
+    strm_default_extensions = "mp4;mkv;avi;mov;wmv;flv;ts;m2ts;mpg;mpeg;webm;m4v;iso;rmvb;mp3;flac;aac;wav;m4a"
+    strm_signature_enabled = $false
+    strm_iso_filename_enabled = $false
+}
+Invoke-Json "Post" "/api/settings" $strmSettings | Out-Null
+$strmSettingsSaved = Get-Json "/api/settings"
+Check ([int]$strmSettingsSaved.strm_default_scan_interval -eq 360) "播放与调度：默认扫描间隔保存"
+Check ([int]$strmSettingsSaved.strm_task_concurrency -eq 3) "播放与调度：任务并发保存"
+Check ([string]$strmSettingsSaved.strm_conflict_policy -eq "size_desc") "播放与调度：冲突策略保存"
+Check ([string]$strmSettingsSaved.strm_default_extensions -like "*mp4*") "播放与调度：默认文件类型保存"
+$strmRun = Post-Json "/api/strm/generate" $strmTask
+Check ($strmRun.ok -eq $true) "STRM 任务执行"
+Check ([int]$strmRun.report.created -ge 1) "STRM 首次生成播放文件"
+$createdStrmFiles = @(Get-ChildItem -LiteralPath (Join-Path $root "data/native-test/strm/integration-mock") -Filter "*.strm" -ErrorAction SilentlyContinue)
+Check ($createdStrmFiles.Count -ge 1) "STRM 文件落盘"
+$strmFile = @($createdStrmFiles | Where-Object { $_.Name -eq "ABC-001.strm" })[0].FullName
+Check (Test-Path -LiteralPath $strmFile) "STRM 文件落盘"
+Check ((Get-Content -LiteralPath $strmFile -Raw).Contains("/api/strm/play/0/")) "STRM 内容为 Ark 播放地址"
+$strmLine = (Get-Content -LiteralPath $strmFile -Raw).Trim()
+$strmHeadersFile = Join-Path $env:TEMP "ark-strm-play-headers.txt"
+& curl.exe -s -D $strmHeadersFile -o NUL -H "User-Agent: Infuse/7.0" $strmLine
+$strmHeaders = Get-Content -LiteralPath $strmHeadersFile -Raw
+Check ($strmHeaders -match "302") "STRM 播放地址返回 302"
+Check ($strmHeaders -match "video\.mp4") "STRM 302 指向 115 直链"
+$strmQuery = ([uri]$strmLine).Query.TrimStart('?')
+$strmBase = $strmLine.Split('?')[0]
+
+$signedSettings = $strmSettings.Clone()
+$signedSettings.strm_signature_enabled = $true
+Invoke-Json "Post" "/api/settings" $signedSettings | Out-Null
+$strmSignedRun = Post-Json "/api/strm/generate" $strmTask
+Check ($strmSignedRun.ok -eq $true) "STRM 签名模式生成"
+$signedLine = (Get-Content -LiteralPath $strmFile -Raw).Trim()
+Check ($signedLine.Contains("&sig=")) "STRM 播放地址携带路径签名"
+$signedHeadersFile = Join-Path $env:TEMP "ark-strm-signed-headers.txt"
+& curl.exe -s -D $signedHeadersFile -o NUL -H "User-Agent: Infuse/7.0" $signedLine
+Check ((Get-Content -LiteralPath $signedHeadersFile -Raw) -match "302") "带签名 STRM 可播放"
+$signedQuery = ([uri]$signedLine).Query.TrimStart('?')
+$unsignedQuery = ($signedQuery -replace '&sig=[^&]+', '')
+$unsignedLine = "$($signedLine.Split('?')[0])?$unsignedQuery"
+& curl.exe -s -D $signedHeadersFile -o NUL -H "User-Agent: Infuse/7.0" $unsignedLine
+Check ((Get-Content -LiteralPath $signedHeadersFile -Raw) -match "403") "无签名 STRM 被拒绝"
+Invoke-Json "Post" "/api/settings" $strmSettings | Out-Null
+Post-Json "/api/strm/generate" $strmTask | Out-Null
+
+$strmAgain = Post-Json "/api/strm/generate" $strmTask
+Check ($strmAgain.ok -eq $true) "STRM 任务重复执行"
+$strmCount = @(Get-ChildItem -LiteralPath (Split-Path $strmFile -Parent) -Filter "*.strm").Count
+Check ($strmCount -eq 1) "STRM 重复执行不产生重复文件"
+$strmTasks = Get-Json "/api/strm/tasks"
+$strmMatches = @($strmTasks.tasks | Where-Object { $_.name -eq "integration-mock" })
+Check ($strmMatches.Count -eq 1) "STRM 重复执行复用同名任务"
+$toggleTaskId = [int64]$strmMatches[0].id
+$toggleOn = Post-Json "/api/strm/tasks/$toggleTaskId/toggle" @{}
+Check ($toggleOn.ok -eq $true -and $toggleOn.enabled -eq $true) "STRM 任务启用接口"
+$toggleOff = Post-Json "/api/strm/tasks/$toggleTaskId/toggle" @{}
+Check ($toggleOff.ok -eq $true -and $toggleOff.enabled -eq $false) "STRM 任务停止接口"
+$keyReplace = Post-Json "/api/strm/keys/system/replace" @{}
+Check ($keyReplace.ok -eq $true -and $keyReplace.replaced_files -ge 1) "STRM 密钥一键替换并重写文件"
+$replacedLine = (Get-Content -LiteralPath $strmFile -Raw).Trim()
+Check ($replacedLine.Contains($keyReplace.key)) "STRM 文件已使用新密钥"
+
+$pending = Post-Json "/api/pending" @{
+    account_id = 0
+    path = "Zpool/movies/mov/mov-A1/彩月七緒"
+    file_name = "ABC-001.mp4"
+    url = "magnet:?xt=urn:btih:integration-test"
+    organize = $true
+    organize_opts = '{"cleanup":true,"rename":true,"keep_code_folder":false,"min_size":150}'
+}
+$pendingId = [int64]$pending.id
+Check ($pendingId -gt 0) "登记待生成任务"
+Post-Json "/api/pending/generate" @{ ids = @($pendingId) } | Out-Null
+
+$pendingStatus = ""
+for ($i = 0; $i -lt 60; $i++) {
+    Start-Sleep -Milliseconds 500
+    $pendingList = Get-Json "/api/pending"
+    $row = @($pendingList.items | Where-Object { $_.id -eq $pendingId })[0]
+    if ($row -and $row.status -ne "pending") {
+        $pendingStatus = [string]$row.status
+        break
+    }
+}
+Check ($pendingStatus -eq "generated") "原生待生成：整理 + 改名 + 清理 + STRM 完成"
+
+$actorAfter = Post-Json "/api/litepan/list" @{ path = "Zpool/movies/mov/mov-A1/彩月七緒"; account_id = 0 }
+$afterNames = Get-Names $actorAfter
+Check ($afterNames -contains "ABC-001.mp4") "番号文件已规范改名"
+Check ($afterNames -contains "ABC-001-C.mp4") "C 字幕版后缀保留"
+Check (-not ($afterNames -contains "ABC-001")) "残留番号文件夹已删除"
+Check (-not ($afterNames -contains "最新地址.jpg")) "广告图片已清理"
+Check (-not ($afterNames -contains "readme.txt")) "无关文档已清理"
+Check (-not ($afterNames -contains "sample.mp4")) "过小视频已清理"
+
+$nativeCodeSearch = Post-Json "/api/litepan/search" @{
+    keyword = "ABC-001"
+    account_id = 0
+    parent_id = ""
+    path = "Zpool/movies/mov/mov-A1/彩月七緒"
+}
+Check ((@($nativeCodeSearch.items | Where-Object { $_.name -eq "ABC-001.mp4" })).Count -ge 1) "原生 115 当前目录番号搜索"
+
+$nativeActorSearch = Post-Json "/api/litepan/search" @{
+    keyword = "彩月七緒"
+    account_id = 0
+    parent_id = ""
+    path = ""
+}
+Check ((@($nativeActorSearch.items | Where-Object { $_.path -eq "Zpool/movies/mov/mov-A1/彩月七緒" })).Count -ge 1) "原生 115 演员目录搜索"
+
+$actorStrmDir = Join-Path $root "data/native-test/strm/彩月七緒"
+Check (Test-Path -LiteralPath (Join-Path $actorStrmDir "ABC-001.strm")) "整理后生成 ABC-001.strm"
+Check (Test-Path -LiteralPath (Join-Path $actorStrmDir "ABC-001-C.strm")) "整理后生成 ABC-001-C.strm"
+
+$search = Invoke-RestMethod -Uri "$base/api/search?q=ABC-001&limit=50" -WebSession $session
+$searchHits = @($search.result.hits)
+Check (($searchHits | Where-Object { [string]$_.path -like "*彩月七緒*" }).Count -ge 1) "整理后搜索可命中"
+
+$play = Post-Json "/api/litepan/play" @{ account_id = 0; file_id = "21"; name = "ABC-001.mp4" }
+Check ($play.ok -eq $true -and $play.kind -eq "proxy") "原生播放地址生成"
+$streamUrl = "$base$($play.url)"
+$headers = @(curl.exe -s -D - -o NUL $streamUrl)
+$headersText = ($headers -join "`n")
+Check ($headersText -match "302") "播放 302 直连"
+Check ($headersText -match "video\.mp4") "302 指向 115 直链"
+
+Invoke-Json "Post" "/api/settings" @{ playback_mode = "proxy" } | Out-Null
+$proxyBodyFile = Join-Path $env:TEMP "ark-proxy-test.bin"
+$proxyCode = [string](curl.exe -s -o $proxyBodyFile -w "%{http_code}" --range 0-2 $streamUrl)
+$proxyBody = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($proxyBodyFile))
+Remove-Item -LiteralPath $proxyBodyFile -Force -ErrorAction SilentlyContinue
+Check ($proxyCode -eq "200" -or $proxyCode -eq "206") "播放代理模式可用"
+Check ($proxyBody.Contains("abc")) "播放代理返回视频内容"
+Invoke-Json "Post" "/api/settings" @{ playback_mode = "redirect" } | Out-Null
+
+$mediaProxy = Get-Json "/api/media-proxy/status"
+Check ($mediaProxy.emby.enabled -eq $true) "Emby 反代开启"
+Check ($mediaProxy.fnos.enabled -eq $true) "飞牛反代开启"
+
+$embyPi = Invoke-RestMethod -Uri "http://127.0.0.1:18097/Items/123/PlaybackInfo" -Method Post `
+    -ContentType "application/json" -Body "{}"
+Check ([string]$embyPi.MediaSources[0].DirectStreamUrl -like "/Videos/123/stream*") "Emby PlaybackInfo 改写"
+$fnosPi = Invoke-RestMethod -Uri "http://127.0.0.1:18098/emby/Items/123/PlaybackInfo" -Method Post `
+    -ContentType "application/json" -Body "{}"
+Check ([string]$fnosPi.MediaSources[0].DirectStreamUrl -like "/Videos/123/stream*") "飞牛 PlaybackInfo 改写"
+$embyHeadersFile = Join-Path $env:TEMP "ark-emby-302-headers.txt"
+$fnosHeadersFile = Join-Path $env:TEMP "ark-fnos-302-headers.txt"
+$embyBodyFile = Join-Path $env:TEMP "ark-emby-302-body.bin"
+$fnosBodyFile = Join-Path $env:TEMP "ark-fnos-302-body.bin"
+$luckyHeaders = @(
+    "-H", "X-Forwarded-For: 203.0.113.20",
+    "-H", "X-Forwarded-Proto: https",
+    "-H", "X-Forwarded-Host: ark.example.test",
+    "-H", "User-Agent: Infuse/7.0"
+)
+& curl.exe -s -D $embyHeadersFile -o NUL @luckyHeaders "http://127.0.0.1:18097/Videos/123/stream?MediaSourceId=mediasource_123&static=true"
+& curl.exe -s -D $fnosHeadersFile -o NUL @luckyHeaders "http://127.0.0.1:18098/emby/Videos/123/stream?MediaSourceId=mediasource_123&static=true"
+$embyStream = Get-Content -LiteralPath $embyHeadersFile -Raw
+$fnosStream = Get-Content -LiteralPath $fnosHeadersFile -Raw
+Check ($embyStream -match "302") "Emby Stream 返回 302"
+Check ($fnosStream -match "302") "飞牛 Stream 返回 302"
+Check ($embyStream -match "(?im)^location:\s*https?://.+$") "Emby 302 带绝对 Location"
+Check ($fnosStream -match "(?im)^location:\s*https?://.+$") "飞牛 302 带绝对 Location"
+Check ($embyStream -match "video\.mp4") "Emby Location 指向 115 直链"
+Check ($fnosStream -match "video\.mp4") "飞牛 Location 指向 115 直链"
+$embyLocation = Get-LocationHeader $embyHeadersFile
+$fnosLocation = Get-LocationHeader $fnosHeadersFile
+$embyLocalLocation = $embyLocation -replace 'host\.docker\.internal', '127.0.0.1'
+$fnosLocalLocation = $fnosLocation -replace 'host\.docker\.internal', '127.0.0.1'
+$embyCode = [string](& curl.exe -s -o $embyBodyFile -w "%{http_code}" -H "Range: bytes=0-2" @luckyHeaders $embyLocalLocation)
+$fnosCode = [string](& curl.exe -s -o $fnosBodyFile -w "%{http_code}" -H "Range: bytes=0-2" @luckyHeaders $fnosLocalLocation)
+$embyFinal = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($embyBodyFile))
+$fnosFinal = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($fnosBodyFile))
+Check ($embyCode -eq "200" -or $embyCode -eq "206") "Emby 跟随 302 后可播放"
+Check ($fnosCode -eq "200" -or $fnosCode -eq "206") "飞牛跟随 302 后可播放"
+Check ($embyFinal.Contains("abc")) "Emby 302 后视频内容正确"
+Check ($fnosFinal.Contains("abc")) "飞牛 302 后视频内容正确"
+foreach ($file in @($embyHeadersFile, $fnosHeadersFile, $embyBodyFile, $fnosBodyFile)) {
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+}
+
+$dashboard = Get-Json "/api/dashboard"
+Check ($dashboard.ok -eq $true) "仪表盘接口"
+Check (@($dashboard.accounts | Where-Object { $_.driver_type -eq "115_open" }).Count -ge 1) "仪表盘显示原生 115"
+Check ([int]$dashboard.strm.total -ge 2) "仪表盘显示 STRM 任务"
+Check ([int]$dashboard.index.numberOfDocuments -ge 1) "仪表盘显示搜索索引"
+
+Write-Host ""
+Write-Host "ALL TESTS PASSED: $script:passed checks" -ForegroundColor Green

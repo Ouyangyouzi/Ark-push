@@ -1,0 +1,1230 @@
+use crate::config::{now_secs, Config};
+use crate::pan115::{Pan115Error, Pan115Store};
+use crate::state::StateStore;
+use crate::util::{atomic_write, read_json};
+use base64::Engine;
+use chrono::Timelike;
+use hmac::{Hmac, Mac};
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+const DEFAULT_EXTENSIONS: &str = "mp4;mkv;avi;mov;wmv;flv;ts;m2ts;mpg;mpeg;webm;m4v;iso;rmvb;mp3;flac;aac;wav;m4a";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StrmTask {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub output_folder: String,
+    #[serde(default)]
+    pub group_dir: String,
+    #[serde(default = "default_scan_mode")]
+    pub scan_mode: String,
+    #[serde(default = "default_api_interval")]
+    pub api_interval_ms: u64,
+    #[serde(default = "default_schedule_mode")]
+    pub schedule_mode: String,
+    #[serde(default = "default_schedule_start")]
+    pub schedule_start: String,
+    #[serde(default = "default_schedule_end")]
+    pub schedule_end: String,
+    #[serde(default)]
+    pub exclude_dir_keywords: String,
+    #[serde(default)]
+    pub exclude_file_keywords: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_interval")]
+    pub interval_min: u64,
+    #[serde(default = "default_true")]
+    pub recursive: bool,
+    #[serde(default)]
+    pub account_id: i64,
+    #[serde(default)]
+    pub last_run: i64,
+    #[serde(default)]
+    pub last_status: String,
+    #[serde(default)]
+    pub last_error: String,
+    #[serde(default)]
+    pub last_report: Value,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_interval() -> u64 {
+    360
+}
+
+fn default_scan_mode() -> String {
+    "update".into()
+}
+
+fn default_api_interval() -> u64 {
+    200
+}
+
+fn default_schedule_mode() -> String {
+    "always".into()
+}
+
+fn default_schedule_start() -> String {
+    "00:00".into()
+}
+
+fn default_schedule_end() -> String {
+    "23:59".into()
+}
+
+fn task_identity(task: &StrmTask) -> (String, String, String, i64) {
+    (
+        task.name.trim().to_string(),
+        task.path.trim_matches('/').to_string(),
+        task.output_folder.trim_matches('/').to_string(),
+        task.account_id,
+    )
+}
+
+fn same_task_identity(a: &StrmTask, b: &StrmTask) -> bool {
+    task_identity(a) == task_identity(b)
+}
+
+fn dedupe_tasks(tasks: &mut Vec<StrmTask>) -> bool {
+    let mut seen: HashMap<(String, String, String, i64), usize> = HashMap::new();
+    let mut unique: Vec<StrmTask> = Vec::with_capacity(tasks.len());
+    let mut changed = false;
+    for task in tasks.drain(..) {
+        let key = task_identity(&task);
+        if let Some(&index) = seen.get(&key) {
+            let old = &mut unique[index];
+            if task.last_run >= old.last_run {
+                old.last_run = task.last_run;
+                old.last_status = task.last_status;
+                old.last_error = task.last_error;
+                old.last_report = task.last_report;
+            }
+            old.enabled |= task.enabled;
+            changed = true;
+            continue;
+        }
+        seen.insert(key, unique.len());
+        unique.push(task);
+    }
+    *tasks = unique;
+    changed
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StrmKey {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_key_type")]
+    pub key_type: String,
+    #[serde(default)]
+    pub key: String,
+    #[serde(default = "default_active_status")]
+    pub status: String,
+    #[serde(default)]
+    pub expires_at: i64,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+fn default_key_type() -> String {
+    "readonly".into()
+}
+
+fn default_active_status() -> String {
+    "active".into()
+}
+
+pub struct StrmService {
+    cfg: Config,
+    state: Arc<StateStore>,
+    pan115: Arc<Pan115Store>,
+    path: PathBuf,
+    keys_path: PathBuf,
+    tasks: RwLock<Vec<StrmTask>>,
+    keys: RwLock<Vec<StrmKey>>,
+    run_lock: Arc<tokio::sync::Mutex<()>>,
+    active_tasks: Arc<AtomicUsize>,
+}
+
+impl StrmService {
+    pub fn new(cfg: Config, state: Arc<StateStore>, pan115: Arc<Pan115Store>) -> Self {
+        let path = Path::new(&cfg.state_dir).join("strm_tasks.json");
+        let keys_path = Path::new(&cfg.state_dir).join("strm_keys.json");
+        let mut tasks = read_json(&path)
+            .and_then(|v| serde_json::from_value::<Vec<StrmTask>>(v).ok())
+            .unwrap_or_default();
+        let tasks_changed = dedupe_tasks(&mut tasks);
+        let keys = read_json(&keys_path)
+            .and_then(|v| serde_json::from_value::<Vec<StrmKey>>(v).ok())
+            .unwrap_or_default();
+        let service = Self {
+            cfg,
+            state,
+            pan115,
+            path,
+            keys_path,
+            tasks: RwLock::new(tasks),
+            keys: RwLock::new(keys),
+            run_lock: Arc::new(tokio::sync::Mutex::new(())),
+            active_tasks: Arc::new(AtomicUsize::new(0)),
+        };
+        if tasks_changed {
+            service.save();
+        }
+        service
+    }
+
+    fn save(&self) {
+        if let Ok(raw) = serde_json::to_vec(&*self.tasks.read()) {
+            let _ = atomic_write(&self.path, &raw, Some(0o600));
+        }
+    }
+
+    fn save_keys(&self) {
+        if let Ok(raw) = serde_json::to_vec(&*self.keys.read()) {
+            let _ = atomic_write(&self.keys_path, &raw, Some(0o600));
+        }
+    }
+
+    pub fn list(&self) -> Vec<StrmTask> {
+        self.tasks.read().clone()
+    }
+
+    pub fn get(&self, id: i64) -> Option<StrmTask> {
+        self.tasks.read().iter().find(|t| t.id == id).cloned()
+    }
+
+    pub fn upsert(&self, mut input: Value) -> Result<StrmTask, String> {
+        if let Some(obj) = input.as_object_mut() {
+            if !obj.contains_key("account_id") {
+                obj.insert("account_id".into(), json!(0));
+            }
+        }
+        let mut task: StrmTask = serde_json::from_value(input)
+            .map_err(|e| format!("STRM 任务参数无效: {e}"))?;
+        if task.name.trim().is_empty() {
+            task.name = task.path.trim_matches('/').rsplit('/').next().unwrap_or("STRM").to_string();
+        }
+        if task.output_folder.trim().is_empty() {
+            task.output_folder = task.name.clone();
+        }
+        task.path = task.path.trim().trim_matches('/').to_string();
+        if task.path.is_empty() {
+            return Err("缺少 STRM 任务远程路径".into());
+        }
+        task.group_dir = safe_segments(&task.group_dir).join("/");
+        task.scan_mode = match task.scan_mode.as_str() {
+            "full" => "full",
+            "missing" => "missing",
+            _ => "update",
+        }
+        .to_string();
+        task.api_interval_ms = task.api_interval_ms.min(5000);
+        task.schedule_mode = if task.schedule_mode == "custom" {
+            "custom"
+        } else {
+            "always"
+        }
+        .to_string();
+        if !valid_hhmm(&task.schedule_start) {
+            task.schedule_start = default_schedule_start();
+        }
+        if !valid_hhmm(&task.schedule_end) {
+            task.schedule_end = default_schedule_end();
+        }
+        let mut folder = safe_segments(&task.output_folder);
+        if !task.group_dir.is_empty() {
+            let group = safe_segments(&task.group_dir);
+            if !folder.starts_with(&group) {
+                let mut merged = group;
+                merged.extend(folder);
+                folder = merged;
+            }
+            task.output_folder = folder.join("/");
+        } else {
+            task.output_folder = folder.join("/");
+        }
+        if task.output_folder.is_empty() {
+            return Err("STRM 任务输出目录不能为空".into());
+        }
+        task.interval_min = task.interval_min.max(1);
+        {
+            let mut list = self.tasks.write();
+            if task.id <= 0 {
+                if let Some(old) = list.iter_mut().find(|old| same_task_identity(old, &task)) {
+                    task.id = old.id;
+                    task.last_run = old.last_run;
+                    task.last_status = old.last_status.clone();
+                    task.last_error = old.last_error.clone();
+                    task.last_report = old.last_report.clone();
+                    *old = task.clone();
+                } else {
+                    task.id = list.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+                    list.push(task.clone());
+                }
+            } else if let Some(old) = list.iter_mut().find(|t| t.id == task.id) {
+                task.last_run = old.last_run;
+                task.last_status = old.last_status.clone();
+                task.last_error = old.last_error.clone();
+                task.last_report = old.last_report.clone();
+                *old = task.clone();
+            } else {
+                list.push(task.clone());
+            }
+        }
+        self.save();
+        Ok(task)
+    }
+
+    pub fn delete(&self, id: i64) -> bool {
+        let before = self.tasks.read().len();
+        self.tasks.write().retain(|t| t.id != id);
+        let changed = self.tasks.read().len() != before;
+        if changed {
+            self.save();
+        }
+        changed
+    }
+
+    pub fn toggle(&self, id: i64) -> Option<StrmTask> {
+        let mut list = self.tasks.write();
+        let task = list.iter_mut().find(|task| task.id == id)?;
+        task.enabled = !task.enabled;
+        let updated = task.clone();
+        drop(list);
+        self.save();
+        Some(updated)
+    }
+
+    pub fn token(&self) -> String {
+        let existing = self.state.get_str("strm_token", "");
+        if !existing.trim().is_empty() {
+            return existing;
+        }
+        let mut bytes = [0u8; 32];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut bytes);
+        let token = format!("lpk_strm_{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes));
+        self.state.set_setting("strm_token", Value::String(token.clone()));
+        token
+    }
+
+    pub fn validate_key(&self, raw: &str) -> bool {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return false;
+        }
+        if raw == self.token() {
+            return true;
+        }
+        let now = now_secs();
+        self.keys.read().iter().any(|key| {
+            key.key == raw
+                && key.status == "active"
+                && (key.expires_at == 0 || key.expires_at > now)
+        })
+    }
+
+    pub fn keys_snapshot(&self) -> Value {
+        let system = json!({
+            "id": 0,
+            "name": "STRM 媒体访问",
+            "key": self.token(),
+            "key_type": "strm",
+            "status": "active",
+            "expires_at": 0,
+            "created_at": 0,
+            "system": true,
+            "deletable": false,
+            "disableable": false,
+        });
+        let keys: Vec<Value> = self
+            .keys
+            .read()
+            .iter()
+            .map(|key| {
+                json!({
+                    "id": key.id,
+                    "name": key.name,
+                    "key": key.key,
+                    "key_type": key.key_type,
+                    "status": key.status,
+                    "expires_at": key.expires_at,
+                    "created_at": key.created_at,
+                    "system": false,
+                    "deletable": true,
+                    "disableable": true,
+                })
+            })
+            .collect();
+        json!({
+            "ok": true,
+            "max_keys": 10,
+            "strm_key": system,
+            "keys": keys,
+        })
+    }
+
+    pub fn create_key(&self, input: Value) -> Result<Value, String> {
+        let name = input
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            return Err("请填写秘钥名称".into());
+        }
+        let key_type = match input.get("key_type").and_then(Value::as_str) {
+            Some("task") => "task",
+            _ => "readonly",
+        };
+        let status = if input.get("status").and_then(Value::as_str) == Some("disabled") {
+            "disabled"
+        } else {
+            "active"
+        };
+        let days = input
+            .get("expires_days")
+            .and_then(Value::as_i64)
+            .unwrap_or(90);
+        let mut list = self.keys.write();
+        if list.len() >= 10 {
+            return Err("普通秘钥最多 10 个".into());
+        }
+        let id = list.iter().map(|key| key.id).max().unwrap_or(0) + 1;
+        let now = now_secs();
+        let record = StrmKey {
+            id,
+            name,
+            key_type: key_type.to_string(),
+            key: generate_key(),
+            status: status.to_string(),
+            expires_at: if days <= 0 { 0 } else { now + days * 86400 },
+            created_at: now,
+        };
+        list.push(record.clone());
+        drop(list);
+        self.save_keys();
+        Ok(json!({
+            "ok": true,
+            "id": record.id,
+            "name": record.name,
+            "key": record.key,
+            "key_type": record.key_type,
+            "status": record.status,
+            "expires_at": record.expires_at,
+            "created_at": record.created_at,
+        }))
+    }
+
+    pub fn toggle_key(&self, id: i64) -> Result<Value, String> {
+        let mut list = self.keys.write();
+        let Some(record) = list.iter_mut().find(|key| key.id == id) else {
+            return Err("秘钥不存在".into());
+        };
+        record.status = if record.status == "active" {
+            "disabled".into()
+        } else {
+            "active".into()
+        };
+        let status = record.status.clone();
+        drop(list);
+        self.save_keys();
+        Ok(json!({"ok": true, "id": id, "status": status}))
+    }
+
+    pub fn rotate_key(&self, id: i64) -> Result<Value, String> {
+        let mut list = self.keys.write();
+        let Some(record) = list.iter_mut().find(|key| key.id == id) else {
+            return Err("秘钥不存在".into());
+        };
+        record.key = generate_key();
+        record.created_at = now_secs();
+        let key = record.key.clone();
+        drop(list);
+        self.save_keys();
+        Ok(json!({"ok": true, "id": id, "key": key}))
+    }
+
+    pub fn delete_key(&self, id: i64) -> Result<Value, String> {
+        let mut list = self.keys.write();
+        let before = list.len();
+        list.retain(|key| key.id != id);
+        let removed = before != list.len();
+        drop(list);
+        if removed {
+            self.save_keys();
+        }
+        Ok(json!({"ok": true, "deleted": removed, "id": id}))
+    }
+
+    pub fn rotate_system_key(&self) -> Value {
+        let token = generate_key();
+        self.state.set_setting("strm_token", Value::String(token.clone()));
+        json!({"ok": true, "key": token})
+    }
+
+    pub fn base_url(&self) -> String {
+        let saved = self.state.get_str("strm_base_url", "");
+        if !saved.trim().is_empty() {
+            return saved.trim_end_matches('/').to_string();
+        }
+        format!("http://127.0.0.1:{}", self.cfg.http_port)
+    }
+
+    fn setting_bool(&self, key: &str, default: bool) -> bool {
+        self.state.get_bool(key, Some(default)).unwrap_or(default)
+    }
+
+    fn setting_i64(&self, key: &str, default: i64, min: i64, max: i64) -> i64 {
+        let raw = self.state.get_setting(key, json!(default));
+        let value = raw
+            .as_i64()
+            .or_else(|| raw.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            .unwrap_or(default);
+        value.clamp(min, max)
+    }
+
+    fn setting_str(&self, key: &str, default: &str) -> String {
+        let raw = self.state.get_setting(key, json!(default));
+        let value = raw.as_str().unwrap_or(default).trim().to_string();
+        if value.is_empty() { default.to_string() } else { value }
+    }
+
+    pub fn signature_enabled(&self) -> bool {
+        self.setting_bool("strm_signature_enabled", false)
+    }
+
+    pub fn iso_filename_enabled(&self) -> bool {
+        self.setting_bool("strm_iso_filename_enabled", false)
+    }
+
+    pub fn default_scan_interval_minutes(&self) -> i64 {
+        self.setting_i64("strm_default_scan_interval", 360, 1, 1440)
+    }
+
+    pub fn task_concurrency(&self) -> usize {
+        self.setting_i64("strm_task_concurrency", 3, 1, 10) as usize
+    }
+
+    pub fn allowed_extensions(&self) -> HashSet<String> {
+        let raw = self.setting_str("strm_default_extensions", DEFAULT_EXTENSIONS);
+        let mut out: HashSet<String> = raw
+            .split([';', ',', '\n', ' '])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.trim_start_matches('.').to_ascii_lowercase())
+            .collect();
+        if out.is_empty() {
+            for ext in DEFAULT_EXTENSIONS.split(';') {
+                out.insert(ext.to_string());
+            }
+        }
+        out
+    }
+
+    fn min_file_size_bytes(&self) -> i64 {
+        self.setting_i64("strm_min_file_size_mb", 0, 0, 10240) * 1024 * 1024
+    }
+
+    fn conflict_policy(&self) -> String {
+        let raw = self.setting_str("strm_conflict_policy", "size_desc");
+        match raw.as_str() {
+            "size_asc" | "name_asc" => raw,
+            _ => "size_desc".to_string(),
+        }
+    }
+
+    fn signature_for_path(path: &str, secret: &str) -> String {
+        let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes())
+            .expect("hmac key accepts any length");
+        mac.update(path.as_bytes());
+        let mut out = String::new();
+        for byte in mac.finalize().into_bytes() {
+            out.push_str(&format!("{byte:02x}"));
+        }
+        out
+    }
+
+    fn unsigned_play_path(&self, account_id: i64, encoded_key: &str, file_name: &str, token: &str) -> String {
+        let mut qs = url::form_urlencoded::Serializer::new(String::new());
+        qs.append_pair("t", token);
+        qs.append_pair("n", file_name);
+        format!("/api/strm/play/{}/{}?{}", account_id, encoded_key, qs.finish())
+    }
+
+    pub fn validate_play_signature_from_encoded(
+        &self,
+        account_id: i64,
+        encoded_file_key: &str,
+        file_name: &str,
+        token: &str,
+        signature: Option<&str>,
+    ) -> bool {
+        if !self.signature_enabled() {
+            return true;
+        }
+        let Some(signature) = signature else {
+            return false;
+        };
+        let unsigned = self.unsigned_play_path(account_id, encoded_file_key, file_name, token);
+        let expected = Self::signature_for_path(&unsigned, &self.token());
+        expected.as_bytes().ct_eq(signature.as_bytes()).into()
+    }
+
+    pub fn rewrite_play_url(&self, text: &str, new_key: &str, base_url: &str) -> Option<String> {
+        let marker = "/api/strm/play/";
+        let pos = text.find(marker)?;
+        let suffix = text[pos + marker.len()..].trim();
+        let (file_path, query) = suffix.split_once('?').unwrap_or((suffix, ""));
+        let file_path = file_path
+            .split('&')
+            .next()
+            .unwrap_or(file_path)
+            .trim_end_matches(['?', '&']);
+        if file_path.is_empty() {
+            return None;
+        }
+        let mut name = String::new();
+        for pair in query.split('&') {
+            if let Some((key, value)) = pair.split_once('=') {
+                if key == "n" || key == "name" {
+                    name = url::form_urlencoded::parse(format!("{key}={value}").as_bytes())
+                        .next()
+                        .map(|(decoded, _)| decoded.to_string())
+                        .unwrap_or_else(|| value.to_string());
+                }
+            }
+        }
+        let path = format!("/api/strm/play/{file_path}");
+        let mut qs = url::form_urlencoded::Serializer::new(String::new());
+        qs.append_pair("t", new_key);
+        qs.append_pair("n", &name);
+        let unsigned = format!("{path}&{}", qs.finish());
+        let signed = if self.signature_enabled() {
+            format!("{}&sig={}", unsigned, Self::signature_for_path(&unsigned, &self.token()))
+        } else {
+            unsigned
+        };
+        Some(format!("{}{}\n", base_url.trim_end_matches('/'), signed))
+    }
+
+    async fn acquire_slot(&self) {
+        loop {
+            let active = self.active_tasks.load(Ordering::Acquire);
+            if active < self.task_concurrency()
+                && self
+                    .active_tasks
+                    .compare_exchange(active, active + 1, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    fn release_slot(&self) {
+        self.active_tasks.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    pub fn local_root(&self) -> &str {
+        &self.cfg.strm_root
+    }
+
+    pub fn play_url(&self, account_id: i64, file_id: &str, file_name: &str) -> String {
+        let encoded_key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(file_id.as_bytes());
+        self.play_url_with_encoded_key(account_id, &encoded_key, file_name)
+    }
+
+    fn play_url_with_encoded_key(&self, account_id: i64, encoded_key: &str, file_name: &str) -> String {
+        let token = self.token();
+        let unsigned = self.unsigned_play_path(account_id, encoded_key, file_name, &token);
+        let signed = if self.signature_enabled() {
+            format!("{}&sig={}", unsigned, Self::signature_for_path(&unsigned, &self.token()))
+        } else {
+            unsigned
+        };
+        format!("{}{}", self.base_url(), signed)
+    }
+
+    pub async fn run_task(&self, task_id: i64) -> Result<Value, String> {
+        let task = self.get(task_id).ok_or_else(|| "STRM 任务不存在".to_string())?;
+        self.run_task_value(task).await
+    }
+
+    pub async fn run_task_value(&self, task: StrmTask) -> Result<Value, String> {
+        self.acquire_slot().await;
+        let result = self.run_task_inner(task).await;
+        self.release_slot();
+        result
+    }
+
+    async fn run_task_inner(&self, task: StrmTask) -> Result<Value, String> {
+        let _guard = self.run_lock.lock().await;
+        let root = self.pan115.resolve_dir(&task.path, false).await.map_err(err)?;
+        let parent_id = root.get("parent_id").and_then(Value::as_str).unwrap_or("0").to_string();
+        let items = root.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+        let base = Path::new(&self.cfg.strm_root).join(&task.output_folder);
+        let mut expected = HashSet::new();
+        let mut report = json!({
+            "task_id": task.id,
+            "name": task.name,
+            "root": task.path,
+            "output": base.to_string_lossy(),
+            "created": 0,
+            "updated": 0,
+            "skipped": 0,
+            "errors": [],
+        });
+        let mut created = 0i64;
+        let mut updated = 0i64;
+        let mut skipped = 0i64;
+        let mut errors: Vec<String> = Vec::new();
+        let exclude_dirs = split_keywords(&task.exclude_dir_keywords);
+        let exclude_files = split_keywords(&task.exclude_file_keywords);
+        walk_and_write(
+            self,
+            &task,
+            &parent_id,
+            &items,
+            &[],
+            &base,
+            &exclude_dirs,
+            &exclude_files,
+            &mut expected,
+            &mut created,
+            &mut updated,
+            &mut skipped,
+            &mut errors,
+        )
+        .await;
+        let removed = if task.scan_mode == "missing" {
+            0
+        } else {
+            let (removed, cleanup_errors) = cleanup_stale_strm(&base, &expected, &self.token());
+            errors.extend(cleanup_errors);
+            removed
+        };
+        report["created"] = json!(created);
+        report["updated"] = json!(updated);
+        report["skipped"] = json!(skipped);
+        report["removed"] = json!(removed);
+        report["errors"] = json!(errors);
+        report["files"] = json!(expected.len());
+        {
+            let mut list = self.tasks.write();
+            if let Some(t) = list.iter_mut().find(|t| t.id == task.id) {
+                t.last_run = now_secs();
+                t.last_status = if errors.is_empty() { "ok".into() } else { "partial".into() };
+                t.last_error = errors.first().cloned().unwrap_or_default();
+                t.last_report = report.clone();
+            }
+        }
+        self.save();
+        Ok(report)
+    }
+
+    pub fn spawn_scheduler(self: Arc<Self>) {
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                tick.tick().await;
+                let due = {
+                    let now = now_secs();
+                    self.tasks
+                        .read()
+                        .iter()
+                        .filter(|t| {
+                            t.enabled
+                                && !t.path.trim().is_empty()
+                                && schedule_allows(t)
+                                && (t.last_run <= 0
+                                    || now - t.last_run >= t.interval_min.max(1) as i64 * 60)
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>()
+                };
+                for task in due {
+                    let svc = self.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = svc.run_task_value(task).await {
+                            tracing::warn!("STRM 任务执行失败: {e}");
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    pub async fn generate_items(
+        &self,
+        account_id: i64,
+        path: &str,
+        output_folder: &str,
+        items: &[Value],
+        recursive: bool,
+    ) -> Result<Value, String> {
+        let task = StrmTask {
+            id: 0,
+            name: path.trim_matches('/').rsplit('/').next().unwrap_or("STRM").to_string(),
+            path: path.trim_matches('/').to_string(),
+            output_folder: safe_segments(output_folder).join("/"),
+            group_dir: String::new(),
+            scan_mode: default_scan_mode(),
+            api_interval_ms: 0,
+            schedule_mode: default_schedule_mode(),
+            schedule_start: default_schedule_start(),
+            schedule_end: default_schedule_end(),
+            exclude_dir_keywords: String::new(),
+            exclude_file_keywords: String::new(),
+            enabled: false,
+            interval_min: self.default_scan_interval_minutes().max(1) as u64,
+            recursive,
+            account_id,
+            last_run: 0,
+            last_status: String::new(),
+            last_error: String::new(),
+            last_report: Value::Null,
+        };
+        if task.output_folder.is_empty() {
+            return Err("STRM 输出目录不能为空".into());
+        }
+        let base = Path::new(&self.cfg.strm_root).join(&task.output_folder);
+        let mut expected = HashSet::new();
+        let mut created = 0i64;
+        let mut updated = 0i64;
+        let mut skipped = 0i64;
+        let mut errors = Vec::new();
+        let exclude_dirs: Vec<String> = Vec::new();
+        let exclude_files: Vec<String> = Vec::new();
+        walk_and_write(
+            self,
+            &task,
+            "",
+            items,
+            &[],
+            &base,
+            &exclude_dirs,
+            &exclude_files,
+            &mut expected,
+            &mut created,
+            &mut updated,
+            &mut skipped,
+            &mut errors,
+        )
+        .await;
+        Ok(json!({
+            "ok": errors.is_empty(),
+            "path": task.path,
+            "output": base.to_string_lossy(),
+            "created": created,
+            "updated": updated,
+            "skipped": skipped,
+            "files": expected.len(),
+            "errors": errors,
+        }))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn walk_and_write(
+    svc: &StrmService,
+    task: &StrmTask,
+    parent_id: &str,
+    items: &[Value],
+    rel_dirs: &[String],
+    output_root: &Path,
+    exclude_dirs: &[String],
+    exclude_files: &[String],
+    expected: &mut HashSet<String>,
+    created: &mut i64,
+    updated: &mut i64,
+    skipped: &mut i64,
+    errors: &mut Vec<String>,
+) {
+    let allowed = svc.allowed_extensions();
+    let min_size = svc.min_file_size_bytes();
+    let mut candidates: Vec<(String, Value)> = Vec::new();
+    for item in items {
+        let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+        if name.is_empty() || id.is_empty() {
+            continue;
+        }
+        let is_dir = item.get("is_dir").and_then(Value::as_bool).unwrap_or(false);
+        if is_dir {
+            if !task.recursive {
+                continue;
+            }
+            if excluded(name, exclude_dirs) {
+                *skipped += 1;
+                continue;
+            }
+            if task.api_interval_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(task.api_interval_ms)).await;
+            }
+            let children = match svc.pan115.list_files(id).await {
+                Ok(v) => v,
+                Err(e) => {
+                    errors.push(format!("{name}: {}", err(e)));
+                    continue;
+                }
+            };
+            let mut next = rel_dirs.to_vec();
+            next.push(name.to_string());
+            Box::pin(walk_and_write(
+                svc, task, id, &children, &next, output_root, exclude_dirs, exclude_files, expected,
+                created, updated, skipped, errors,
+            ))
+            .await;
+            continue;
+        }
+        if excluded(name, exclude_files) {
+            *skipped += 1;
+            continue;
+        }
+        let extension = Path::new(name)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !allowed.contains(&extension) {
+            continue;
+        }
+        let size = item.get("size").and_then(Value::as_i64).unwrap_or(0);
+        if min_size > 0 && size < min_size {
+            *skipped += 1;
+            continue;
+        }
+        candidates.push((extension, item.clone()));
+    }
+    let policy = svc.conflict_policy();
+    candidates.sort_by(|left, right| {
+        let left_name = left.1.get("name").and_then(Value::as_str).unwrap_or("");
+        let right_name = right.1.get("name").and_then(Value::as_str).unwrap_or("");
+        let left_stem = Path::new(left_name).file_stem().and_then(|s| s.to_str()).unwrap_or(left_name);
+        let right_stem = Path::new(right_name).file_stem().and_then(|s| s.to_str()).unwrap_or(right_name);
+        match policy.as_str() {
+            "size_asc" => left.1.get("size").and_then(Value::as_i64).unwrap_or(0)
+                .cmp(&right.1.get("size").and_then(Value::as_i64).unwrap_or(0))
+                .then_with(|| left_stem.cmp(right_stem)),
+            "name_asc" => left_stem.cmp(right_stem),
+            _ => right.1.get("size").and_then(Value::as_i64).unwrap_or(0)
+                .cmp(&left.1.get("size").and_then(Value::as_i64).unwrap_or(0))
+                .then_with(|| left_stem.cmp(right_stem)),
+        }
+    });
+    let mut kept_stems: HashSet<String> = HashSet::new();
+    for (_, item) in candidates {
+        let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+        let stem_name = Path::new(name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(name)
+            .to_string();
+        if !kept_stems.insert(stem_name.clone()) {
+            *skipped += 1;
+            continue;
+        }
+        let mut dirs = rel_dirs.to_vec();
+        dirs.push(stem_name);
+        let rel = dirs
+            .iter()
+            .map(|s| safe_segment(s))
+            .collect::<Vec<_>>()
+            .join("/");
+        let rel = if svc.iso_filename_enabled() && name.to_ascii_lowercase().ends_with(".iso") {
+            format!("{rel}.iso.strm")
+        } else {
+            format!("{rel}.strm")
+        };
+        let path = output_root.join(&rel);
+        let content = svc.play_url(task.account_id, id, name) + "\n";
+        if let Some(parent) = path.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                errors.push(format!("{rel}: {e}"));
+                continue;
+            }
+        }
+        if task.scan_mode == "missing" && path.exists() {
+            *skipped += 1;
+            expected.insert(rel);
+            continue;
+        }
+        let old = std::fs::read_to_string(&path).ok();
+        match old {
+            Some(old) if task.scan_mode != "full" && old.trim() == content.trim() => {
+                *skipped += 1;
+            }
+            Some(_) => match atomic_write(&path, content.as_bytes(), None) {
+                Ok(_) => *updated += 1,
+                Err(e) => errors.push(format!("{rel}: {e}")),
+            },
+            None => match atomic_write(&path, content.as_bytes(), None) {
+                Ok(_) => *created += 1,
+                Err(e) => errors.push(format!("{rel}: {e}")),
+            },
+        }
+        expected.insert(rel);
+    }
+    let _ = parent_id;
+}
+
+fn generate_key() -> String {
+    let mut bytes = [0u8; 24];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut bytes);
+    format!(
+        "lpk_strm_{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    )
+}
+
+fn valid_hhmm(value: &str) -> bool {
+    let value = value.trim();
+    let Some((hour, minute)) = value.split_once(':') else {
+        return false;
+    };
+    let Ok(hour) = hour.parse::<u32>() else {
+        return false;
+    };
+    let Ok(minute) = minute.parse::<u32>() else {
+        return false;
+    };
+    hour < 24 && minute < 60
+}
+
+fn split_keywords(raw: &str) -> Vec<String> {
+    raw.split([';', ',', '，', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_lowercase())
+        .collect()
+}
+
+fn excluded(name: &str, keywords: &[String]) -> bool {
+    if keywords.is_empty() {
+        return false;
+    }
+    let lower = name.to_lowercase();
+    keywords.iter().any(|keyword| lower.contains(keyword))
+}
+
+fn schedule_allows(task: &StrmTask) -> bool {
+    if task.schedule_mode != "custom" {
+        return true;
+    }
+    let now = chrono::Local::now();
+    let current = format!("{:02}:{:02}", now.hour(), now.minute());
+    let start = task.schedule_start.as_str();
+    let end = task.schedule_end.as_str();
+    let current = current.as_str();
+    if start <= end {
+        current >= start && current <= end
+    } else {
+        current >= start || current <= end
+    }
+}
+
+fn cleanup_stale_strm(
+    base: &Path,
+    expected: &HashSet<String>,
+    token: &str,
+) -> (usize, Vec<String>) {
+    let mut removed = 0usize;
+    let mut errors = Vec::new();
+    if !base.is_dir() {
+        return (removed, errors);
+    }
+    let mut dirs = Vec::new();
+    let mut stack = vec![base.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) => {
+                errors.push(format!("{}: {e}", dir.display()));
+                continue;
+            }
+        };
+        dirs.push(dir.clone());
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if !path
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.eq_ignore_ascii_case("strm"))
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let Ok(rel) = path.strip_prefix(base) else {
+                continue;
+            };
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            if expected.contains(&rel) {
+                continue;
+            }
+            let owned = std::fs::read_to_string(&path)
+                .map(|text| text.contains("/api/strm/play/") && (token.is_empty() || text.contains(token)))
+                .unwrap_or(false);
+            if !owned {
+                continue;
+            }
+            match std::fs::remove_file(&path) {
+                Ok(_) => removed += 1,
+                Err(e) => errors.push(format!("{rel}: {e}")),
+            }
+        }
+    }
+    dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    for dir in dirs {
+        if dir == base {
+            continue;
+        }
+        let empty = std::fs::read_dir(&dir)
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(false);
+        if empty {
+            let _ = std::fs::remove_dir(&dir);
+        }
+    }
+    (removed, errors)
+}
+
+fn safe_segments(raw: &str) -> Vec<String> {
+    raw.replace('\\', "/")
+        .split('/')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+        .map(safe_segment)
+        .collect()
+}
+
+fn safe_segment(raw: &str) -> String {
+    let s = raw
+        .trim()
+        .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+    if s.is_empty() || s == "." || s == ".." {
+        "_".to_string()
+    } else {
+        s
+    }
+}
+
+fn err(e: Pan115Error) -> String {
+    e.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pan115::Pan115Store;
+    use crate::state::StateStore;
+    use serde_json::json;
+
+    fn task(
+        id: i64,
+        name: &str,
+        path: &str,
+        output: &str,
+        last_run: i64,
+        enabled: bool,
+    ) -> StrmTask {
+        let mut task: StrmTask = serde_json::from_value(json!({
+            "id": id,
+            "name": name,
+            "path": path,
+            "output_folder": output,
+        }))
+        .unwrap();
+        task.last_run = last_run;
+        task.last_status = "ok".into();
+        task.enabled = enabled;
+        task
+    }
+
+    #[test]
+    fn dedupe_keeps_all_unique_tasks() {
+        let mut tasks = vec![
+            task(1, "one", "media/one", "one", 10, true),
+            task(2, "two", "media/two", "two", 20, false),
+        ];
+        assert!(!dedupe_tasks(&mut tasks));
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].id, 1);
+        assert_eq!(tasks[1].id, 2);
+    }
+
+    #[test]
+    fn dedupe_merges_same_task_identity() {
+        let mut tasks = vec![
+            task(1, "same", "media/same", "same", 10, false),
+            task(2, "same", "media/same", "same", 20, true),
+        ];
+        assert!(dedupe_tasks(&mut tasks));
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].id, 1);
+        assert_eq!(tasks[0].last_run, 20);
+        assert!(tasks[0].enabled);
+    }
+
+    #[tokio::test]
+    async fn generates_strm_url_for_file_item() {
+        let base = std::env::temp_dir().join(format!(
+            "ark-push-strm-test-{}",
+            std::process::id()
+        ));
+        let state_dir = base.join("state");
+        let strm_root = base.join("strm");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&strm_root).unwrap();
+        std::env::set_var("STATE_DIR", state_dir.to_string_lossy().to_string());
+        std::env::set_var("STRM_ROOT", strm_root.to_string_lossy().to_string());
+        let cfg = Config::from_env().unwrap();
+        let state = Arc::new(StateStore::new(&cfg.state_dir));
+        let pan115 = Arc::new(Pan115Store::new(state.clone()));
+        let svc = StrmService::new(cfg, state, pan115);
+        let report = svc
+            .generate_items(
+                0,
+                "Zpool/movies/mov/mov-A3/彩月七緒",
+                "彩月七緒",
+                &[json!({"id": "123", "name": "ABC-001.mp4", "is_dir": false})],
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(report["created"], 1);
+        let path = strm_root.join("彩月七緒").join("ABC-001.strm");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("/api/strm/play/0/"));
+        assert!(text.contains("t="));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

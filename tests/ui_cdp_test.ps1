@@ -1,0 +1,524 @@
+﻿param(
+    [string]$BaseUrl = "http://127.0.0.1:17702",
+    [string]$Username = "admin",
+    [string]$Password = "admin",
+    [int]$Port = 9223
+)
+
+$ErrorActionPreference = "Stop"
+$chromeModule = Join-Path $PSScriptRoot "chrome_cdp.psm1"
+if (Test-Path -LiteralPath $chromeModule) { Import-Module $chromeModule -Force }
+$chrome = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+if (-not (Test-Path $chrome)) {
+    $chrome = "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"
+}
+$profile = Join-Path $env:TEMP ("ark-cdp-" + [guid]::NewGuid().ToString("N"))
+$args = @(
+    "--headless=new",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--remote-debugging-port=$Port",
+    "--remote-debugging-address=127.0.0.1",
+    "--user-data-dir=$profile",
+    "about:blank"
+)
+Start-Process -FilePath $chrome -ArgumentList $args -WindowStyle Hidden
+
+$version = $null
+for ($i = 0; $i -lt 40; $i++) {
+    try {
+        $version = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/json/version" -TimeoutSec 2
+        break
+    } catch {
+        Start-Sleep -Milliseconds 500
+    }
+}
+if (-not $version) { throw "headless Chrome did not start" }
+$targets = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/json/list" -TimeoutSec 5
+$page = $targets | Where-Object { $_.type -eq "page" } | Select-Object -First 1
+if (-not $page) { throw "headless Chrome has no page target" }
+
+$login = Invoke-RestMethod -Uri "$BaseUrl/api/auth/login" -Method Post -ContentType "application/json" `
+    -Body (@{ username = $Username; password = $Password } | ConvertTo-Json)
+
+$ws = New-Object System.Net.WebSockets.ClientWebSocket
+$ws.ConnectAsync([Uri]$page.webSocketDebuggerUrl, [Threading.CancellationToken]::None).GetAwaiter().GetResult() | Out-Null
+$script:cdpId = 0
+
+function Send-Cdp([string]$Method, $Params) {
+    $script:cdpId++
+    $id = $script:cdpId
+    $payload = @{ id = $id; method = $Method; params = $Params } | ConvertTo-Json -Depth 12 -Compress
+    $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+    [void]$ws.SendAsync(
+        [ArraySegment[byte]]::new($bytes),
+        [Net.WebSockets.WebSocketMessageType]::Text,
+        $true,
+        [Threading.CancellationToken]::None
+    ).GetAwaiter().GetResult()
+    while ($true) {
+        $stream = New-Object IO.MemoryStream
+        do {
+            $buffer = New-Object byte[] 1048576
+            $result = $ws.ReceiveAsync(
+                [ArraySegment[byte]]::new($buffer),
+                [Threading.CancellationToken]::None
+            ).GetAwaiter().GetResult()
+            $stream.Write($buffer, 0, $result.Count)
+        } while (-not $result.EndOfMessage)
+        $obj = ([Text.Encoding]::UTF8.GetString($stream.ToArray())) | ConvertFrom-Json
+        if ($obj.id -eq $id) { return $obj }
+    }
+}
+
+Send-Cdp "Network.enable" @{} | Out-Null
+Send-Cdp "Page.enable" @{} | Out-Null
+Send-Cdp "Emulation.setDeviceMetricsOverride" @{
+    width = 1440
+    height = 1100
+    deviceScaleFactor = 1
+    mobile = $false
+} | Out-Null
+Send-Cdp "Network.setCookie" @{
+    name = "lps_session"
+    value = $login.token
+    url = "$BaseUrl/"
+    path = "/"
+    httpOnly = $true
+} | Out-Null
+Send-Cdp "Page.navigate" @{ url = "$BaseUrl/" } | Out-Null
+Start-Sleep -Seconds 3
+Send-Cdp "Runtime.evaluate" @{ expression = "location.reload(true); 'reloaded'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 3
+$pageState = Send-Cdp "Runtime.evaluate" @{
+    expression = "({ready:document.readyState,title:document.getElementById('pageTitle')?.textContent||'',enh:!!document.getElementById('enh-panel-poster')})"
+    returnByValue = $true
+}
+Write-Output ("pageState=" + ($pageState.result.result.value | ConvertTo-Json -Compress))
+
+$switchExpression = "switchView('enhance'); 'ok'"
+Send-Cdp "Runtime.evaluate" @{ expression = $switchExpression; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 2
+
+$expression = @'
+(() => {
+  const txt = id => (document.getElementById(id)?.innerText || '').slice(0, 600);
+  return {
+    title: document.getElementById('pageTitle')?.textContent || '',
+    enhanceHidden: document.getElementById('view-enhance')?.classList.contains('hidden'),
+    taskRows: txt('strmTaskRows'),
+    keyRows: txt('strmKeyRows'),
+    keyCount: txt('strmKeyCount'),
+    taskModal: !!document.getElementById('strmTaskOv'),
+    keyModal: !!document.getElementById('strmKeyOv')
+  };
+})()
+'@
+$eval = Send-Cdp "Runtime.evaluate" @{
+    expression = $expression
+    returnByValue = $true
+}
+if ($eval.result -and $eval.result.result -and $eval.result.result.value) {
+    $eval.result.result.value | ConvertTo-Json -Depth 8
+} else {
+    Write-Output ($eval | ConvertTo-Json -Depth 12 -Compress)
+}
+
+$shot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
+$png = Join-Path $env:TEMP "ark-enhance.png"
+if ($shot.result -and $shot.result.data) {
+    [IO.File]::WriteAllBytes($png, [Convert]::FromBase64String($shot.result.data))
+    Write-Output "screenshot=$png"
+} else {
+    Write-Output ("screenshot failed: " + ($shot | ConvertTo-Json -Depth 8 -Compress))
+}
+
+Send-Cdp "Runtime.evaluate" @{ expression = "enhShowTab('proxy'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 1
+$proxyEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({url:document.getElementById('proxyEmbyUrl').value,port:document.getElementById('proxyEmbyPort').value,fnos:document.getElementById('proxyFnosUrl').value})"
+    returnByValue = $true
+}
+Write-Output ("proxy=" + ($proxyEval.result.result.value | ConvertTo-Json -Compress))
+$proxyShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
+if ($proxyShot.result -and $proxyShot.result.data) {
+    [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-proxy.png"), [Convert]::FromBase64String($proxyShot.result.data))
+}
+
+Send-Cdp "Runtime.evaluate" @{ expression = "switchView('settings'); showSettingsGroup('native'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 2
+$nativeEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "(() => { const card=document.getElementById('native115Status')?.closest('.storage-account-card'); return {status:document.getElementById('native115Status')?.innerText||'',playback:document.getElementById('nativePlayback')?.value||'',base:document.getElementById('nativeStrmBase')?.value||'',oauthText:!!(card&&card.innerText.includes('OAuth 授权')),cookieLabel:!!(card&&card.innerText.includes('Cookie 登录')),oauthButton:!!(card&&card.querySelector('[data-sa-native-login]')),deleteButton:!!(card&&card.querySelector('[data-sa-native-clear]')),moreMenu:!!(card&&card.querySelector('.sa-more'))}; })()"
+    returnByValue = $true
+}
+$nativeState = $nativeEval.result.result.value
+Write-Output ("native=" + ($nativeState | ConvertTo-Json -Compress))
+$nativeShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
+if ($nativeShot.result -and $nativeShot.result.data) {
+    [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-native.png"), [Convert]::FromBase64String($nativeShot.result.data))
+}
+
+Send-Cdp "Runtime.evaluate" @{ expression = "switchView('enhance'); enhShowTab('strm'); openStrmTask(null); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 1
+Send-Cdp "Runtime.evaluate" @{ expression = "strmShowSub('settings'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Milliseconds 800
+$strmSettingsEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "(() => ({tabs:[...document.querySelectorAll('#strmSubTabs [data-strm-sub]')].map(b=>b.dataset.strmSub),settingsShown:!document.getElementById('strm-sub-settings').classList.contains('hidden'),interval:document.getElementById('strmSettingsInterval').value,concurrency:document.getElementById('strmSettingsConcurrency').value,signature:!!document.getElementById('strmSettingsSignature')}))()"
+    returnByValue = $true
+}
+Write-Output ("strmSettings=" + ($strmSettingsEval.result.result.value | ConvertTo-Json -Compress))
+Send-Cdp "Runtime.evaluate" @{ expression = "strmShowSub('tasks'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Milliseconds 400
+$modalEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({shown:document.getElementById('strmTaskOv').classList.contains('show'),title:document.getElementById('strmTaskTitle').innerText,browse:!!document.getElementById('stBrowse'),scan:document.getElementById('stScanMode').value})"
+    returnByValue = $true
+}
+Write-Output ("taskModal=" + ($modalEval.result.result.value | ConvertTo-Json -Compress))
+$modalShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
+if ($modalShot.result -and $modalShot.result.data) {
+    [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-taskmodal.png"), [Convert]::FromBase64String($modalShot.result.data))
+}
+
+Send-Cdp "Runtime.evaluate" @{ expression = "openNetdiskPicker('strm_source'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 2
+$pickerEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "(() => { const p=document.getElementById('dpickOv'), m=document.getElementById('strmTaskOv'); const pz=Number(getComputedStyle(p).zIndex)||0, mz=Number(getComputedStyle(m).zIndex)||0; return {shown:p.classList.contains('show'),title:document.getElementById('dpickTitle').innerText,pickerZ:pz,modalZ:mz,above:pz>mz}; })()"
+    returnByValue = $true
+}
+Write-Output ("strmPicker=" + ($pickerEval.result.result.value | ConvertTo-Json -Compress))
+$pickerShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
+if ($pickerShot.result -and $pickerShot.result.data) {
+    [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-strm-picker.png"), [Convert]::FromBase64String($pickerShot.result.data))
+}
+
+Send-Cdp "Runtime.evaluate" @{
+    expression = "['dpickOv','strmTaskOv'].forEach(id=>document.getElementById(id)?.classList.remove('show')); switchView('accounts'); 'ok'"
+    returnByValue = $true
+} | Out-Null
+Start-Sleep -Seconds 3
+$layoutEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(() => {
+  const navs = [...document.querySelectorAll('#mainTabs [data-view]')].map(b => b.dataset.view);
+  const snavs = [...document.querySelectorAll('.snav')].map(b => (b.textContent || '').trim());
+  const posterNav = [...document.querySelectorAll('[data-view]')].some(b => b.dataset.view === 'poster');
+  const enhTabs = [...document.querySelectorAll('#enhTabs [data-enh]')].map(b => b.dataset.enh);
+  const accountsNav = document.querySelector('#mainTabs [data-view="accounts"] span');
+  const cleanup = document.getElementById('cleanupScopeActions');
+  const cleanupBoxes = [...document.querySelectorAll('#cleanupScopeList [data-cleanup-acc]')];
+  const engineSettings = document.getElementById('engAuthRefresh');
+  const quickScan = document.getElementById('btnQuickScan');
+  const advancedScan = document.querySelector('.scan-advanced');
+  const scanGuide = document.querySelector('.scan-guide');
+  const quickHint = document.getElementById('quickScanHint');
+  return {
+    navs,
+    snavs,
+    posterNav,
+    enhTabs,
+    accountsNav: accountsNav ? accountsNav.textContent.trim() : '',
+    manualEngineSwitch: !!(document.getElementById('nativeDriver') || document.getElementById('btnStorageDriverSave')),
+    engineCardGone: !document.getElementById('storageEngineCard'),
+    enginePanelGone: !document.querySelector('#view-accounts .sa-engine-panel'),
+    engineSettingsInModal: !!(engineSettings && engineSettings.closest('#engineOv')),
+    engineSettingsInSettings: !!(engineSettings && engineSettings.closest('#view-settings')),
+    quickScan: !!quickScan,
+    advancedScanOpen: !!(advancedScan && advancedScan.open),
+    scanGuide: (scanGuide || {}).textContent || '',
+    quickHint: (quickHint || {}).textContent || '',
+    cloudDownload: !!document.getElementById('btnCloudDownload'),
+    cloudRecords: !!document.getElementById('cloudDlTabRecords'),
+    cloudRecordsPane: !!document.getElementById('cloudDlRecordsPane'),
+    recycleBin: !!document.getElementById('btnRecycleBin'),
+    cleanupHidden: !!(cleanup && getComputedStyle(cleanup).display === 'none'),
+    cleanupIds: cleanupBoxes.map(b => Number(b.dataset.cleanupAcc)),
+    cleanupReloadGone: !document.getElementById('btnCleanupScopeReload'),
+    clearLabel: (document.getElementById('btnClear') || {}).textContent || '',
+    version: (document.getElementById('verFoot') || {}).textContent || ''
+  };
+})()
+'@
+    returnByValue = $true
+}
+$layout = $layoutEval.result.result.value
+Write-Output ("layout=" + ($layout | ConvertTo-Json -Depth 8 -Compress))
+$failures = @()
+if (-not $nativeState.oauthText -or $nativeState.cookieLabel -or -not $nativeState.oauthButton) { $failures += "native-oauth-account-card" }
+if (-not $nativeState.deleteButton -or -not $nativeState.moreMenu) { $failures += "native-account-more-actions" }
+if ($nativeState.status -notlike "*115*") { $failures += "native-status-card" }
+$navs = @($layout.navs)
+$enhIdx = [array]::IndexOf($navs, "enhance")
+$accIdx = [array]::IndexOf($navs, "accounts")
+$setIdx = [array]::IndexOf($navs, "settings")
+if ($enhIdx -lt 0 -or $accIdx -ne ($enhIdx + 1) -or $setIdx -ne ($accIdx + 1)) { $failures += "top-nav-order" }
+if (@($layout.snavs) -notcontains "索引与扫描") { $failures += "settings-index-tab" }
+if (@($layout.snavs) -contains "存储账号") { $failures += "settings-account-duplicate" }
+if ($layout.posterNav) { $failures += "poster-nav-not-moved" }
+if (@($layout.enhTabs) -notcontains "poster") { $failures += "poster-enhance-tab-missing" }
+$strmTabs = @($strmSettingsEval.result.result.value.tabs)
+if (@($strmTabs) -notcontains "settings" -or -not $strmSettingsEval.result.result.value.settingsShown) { $failures += "strm-submenu-settings" }
+if ([string]::IsNullOrWhiteSpace([string]$strmSettingsEval.result.result.value.interval) -or [string]::IsNullOrWhiteSpace([string]$strmSettingsEval.result.result.value.concurrency)) { $failures += "strm-settings-fields" }
+if ($layout.accountsNav -ne "存储账号") { $failures += "accounts-nav-label" }
+if ($layout.manualEngineSwitch) { $failures += "manual-engine-switch-still-visible" }
+if (-not $layout.engineCardGone) { $failures += "duplicate-engine-card-still-visible" }
+if (-not $layout.enginePanelGone) { $failures += "engine-panel-duplicate" }
+if ($layout.engineSettingsInModal) { $failures += "engine-settings-still-in-modal" }
+if (-not $layout.engineSettingsInSettings) { $failures += "engine-settings-not-in-settings" }
+if (-not $layout.quickScan -or $layout.advancedScanOpen) { $failures += "quick-scan-simplified" }
+if ($layout.scanGuide -notlike "*电影/演员*" -or [string]::IsNullOrWhiteSpace($layout.quickHint)) { $failures += "quick-scan-guide" }
+if (-not $layout.cloudDownload -or -not $layout.cloudRecords -or -not $layout.cloudRecordsPane -or -not $layout.recycleBin) { $failures += "storage-cloud-recycle-entries" }
+if ($layout.cleanupHidden) { $failures += "cleanup-actions-hidden-in-native" }
+if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1) { $failures += "cleanup-scope-options-missing" }
+if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
+if ($layout.clearLabel -notlike "*清除已保存连接*") { $failures += "clear-label" }
+if ($layout.version -notlike "*0.1.55-native.1*") { $failures += "version-footer" }
+
+Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 3
+$browseEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "(() => { const opts=[...document.querySelectorAll('#accountSel option')].map(o=>({value:o.value,text:o.textContent})); const native=opts.find(o=>o.value==='-1'); return {native:!!native,optionCount:opts.length,selected:document.getElementById('accountSel').value,rows:(document.getElementById('rows').innerText||'').slice(0,300)}; })()"
+    returnByValue = $true
+}
+$browseState = $browseEval.result.result.value
+Write-Output ("nativeBrowse=" + ($browseState | ConvertTo-Json -Compress))
+if (-not $browseState.native -or $browseState.selected -ne "-1" -or [string]::IsNullOrWhiteSpace($browseState.rows) -or $browseState.rows -like "*加载中*" -or $browseState.rows -like "*加载失败*") {
+    $failures += "native-browse-115"
+}
+Send-Cdp "Runtime.evaluate" @{ expression = "openCloudDownload(); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 1
+Send-Cdp "Runtime.evaluate" @{ expression = "switchCloudDlTab('records'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 1
+$cloudRecordsEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({dialog:document.getElementById('cloudDlOv').classList.contains('show'),records:!document.getElementById('cloudDlRecordsPane').classList.contains('hidden'),newPane:document.getElementById('cloudDlNewPane').classList.contains('hidden'),tab:document.getElementById('cloudDlTabRecords').classList.contains('on')})"
+    returnByValue = $true
+}
+$cloudRecordsState = $cloudRecordsEval.result.result.value
+Write-Output ("cloudRecordsTab=" + ($cloudRecordsState | ConvertTo-Json -Compress))
+if (-not $cloudRecordsState.dialog -or -not $cloudRecordsState.records -or -not $cloudRecordsState.newPane -or -not $cloudRecordsState.tab) {
+    $failures += "cloud-records-submenu"
+}
+Send-Cdp "Runtime.evaluate" @{ expression = "document.getElementById('cloudDlOv').classList.remove('show'); switchView('accounts'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Milliseconds 500
+Send-Cdp "Runtime.evaluate" @{ expression = "switchView('accounts'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 1
+
+$accountsShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
+$accountsPng = Join-Path $env:TEMP "ark-accounts.png"
+if ($accountsShot.result -and $accountsShot.result.data) {
+    [IO.File]::WriteAllBytes($accountsPng, [Convert]::FromBase64String($accountsShot.result.data))
+    Write-Output "accountsScreenshot=$accountsPng"
+}
+$dedupeEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "(() => { const cards=[...document.querySelectorAll('#storageAccountList .storage-account-card')]; const native=cards.find(c=>c.dataset.saNative==='1'); const p115=cards.filter(c=>c.dataset.saDriver==='115_open'); const widths=cards.map(c=>Math.round(c.getBoundingClientRect().width)); return {cards:cards.length,native:!!native,pan115Cards:p115.length,widths:widths,hint:document.getElementById('storageAccountHint').innerText}; })()"
+    returnByValue = $true
+}
+$dedupeState = $dedupeEval.result.result.value
+Write-Output ("storageDedup=" + ($dedupeState | ConvertTo-Json -Compress))
+if (-not $dedupeState.native -or [int]$dedupeState.pan115Cards -lt 1 -or @($dedupeState.widths | Where-Object { $_ -gt 340 }).Count -gt 0) { $failures += "missing-native-or-stretched-115-account-card" }
+$multiAccountEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(() => {
+  const old = storageAccountsCache;
+  storageAccountsCache = [
+    {id: 71, name: "115-A", driver_type: "115_open", is_active: true, auth_status: "active", profile_nickname: "A"},
+    {id: 72, name: "115-B", driver_type: "115_open", is_active: false, auth_status: "active", profile_nickname: "B"},
+    {id: 73, name: "Quark-A", driver_type: "quark", is_active: true, auth_status: "active"},
+    {id: 74, name: "Quark-B", driver_type: "quark", is_active: true, auth_status: "active"}
+  ];
+  renderStorageAccounts();
+  const cards = [...document.querySelectorAll('#storageAccountList .storage-account-card')];
+  const out = {
+    cards: cards.length,
+    names: cards.map(c => c.querySelector('.sa-name')?.textContent.trim() || ''),
+    p115: cards.filter(c => c.dataset.saDriver === '115_open').length,
+    quark: cards.filter(c => c.dataset.saDriver === 'quark').length
+  };
+  storageAccountsCache = old;
+  renderStorageAccounts();
+  return out;
+})()
+'@
+    returnByValue = $true
+}
+$multiAccountState = $multiAccountEval.result.result.value
+Write-Output ("multiAccountCards=" + ($multiAccountState | ConvertTo-Json -Compress))
+if ([int]$multiAccountState.cards -ne 4 -or [int]$multiAccountState.p115 -ne 2 -or [int]$multiAccountState.quark -ne 2) { $failures += "multiple-accounts-same-driver" }
+$waterEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(() => {
+  const old = storageAccountsCache;
+  const sample = (pct) => {
+    storageAccountsCache = [{
+      id: 9001, name: "water-test", driver_type: "115_open", is_active: true,
+      auth_status: "active", profile_used_bytes: pct, profile_total_bytes: 100
+    }];
+    renderStorageAccounts();
+    const cap = document.querySelector('#storageAccountList .sa-capacity');
+    const water = cap && cap.querySelector('.sa-water');
+    return {
+      level: cap ? cap.dataset.saLevel : '',
+      bg: water ? getComputedStyle(water).backgroundImage : '',
+      width: cap ? Math.round(cap.closest('.storage-account-card').getBoundingClientRect().width) : 0
+    };
+  };
+  const out = {safe: sample(22), warn: sample(75), high: sample(90), full: sample(100)};
+  storageAccountsCache = old;
+  renderStorageAccounts();
+  return out;
+})()
+'@
+    returnByValue = $true
+}
+$waterState = $waterEval.result.result.value
+Write-Output ("waterGauge=" + ($waterState | ConvertTo-Json -Depth 6 -Compress))
+if ($waterState.safe.level -ne "safe" -or $waterState.warn.level -ne "warn" -or $waterState.high.level -ne "high" -or $waterState.full.level -ne "full" -or $waterState.full.bg -notlike "*220, 38, 38*" -or [int]$waterState.full.width -gt 340) {
+    $failures += "water-gauge-levels"
+}
+
+Send-Cdp "Runtime.evaluate" @{ expression = "openEngineModal(); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Milliseconds 700
+$engineConnectEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({shown:document.getElementById('engineOv').classList.contains('show'),title:document.getElementById('engineConnectSection').innerText.slice(0,80),urlField:!!document.getElementById('sUrl')})"
+    returnByValue = $true
+}
+$engineConnect = $engineConnectEval.result.result.value
+Write-Output ("engineConnect=" + ($engineConnect | ConvertTo-Json -Compress))
+if (-not $engineConnect.shown -or -not $engineConnect.urlField) { $failures += "engine-connect-modal" }
+$engineConnectShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
+if ($engineConnectShot.result -and $engineConnectShot.result.data) {
+    [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-engine-connect.png"), [Convert]::FromBase64String($engineConnectShot.result.data))
+}
+Send-Cdp "Runtime.evaluate" @{ expression = "document.getElementById('btnSave').click(); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 3
+$engineSaveEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "document.getElementById('credsState').innerText"
+    returnByValue = $true
+}
+$engineSaveText = [string]$engineSaveEval.result.result.value
+Write-Output ("engineConnectSave=" + $engineSaveText)
+if ($engineSaveText -notlike "*服务端已保存*") { $failures += "engine-connect-save" }
+Send-Cdp "Runtime.evaluate" @{ expression = "closeEngineModal(); switchView('settings'); showSettingsGroup('extra'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 1
+$engineSettingsEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({settings:!!document.getElementById('engAuthRefresh')?.closest('#view-settings'),log:!!document.getElementById('engLogLevel'),save:!!document.getElementById('btnEngineSave'),modal:!!document.getElementById('engAuthRefresh')?.closest('#engineOv')})"
+    returnByValue = $true
+}
+$engineSettings = $engineSettingsEval.result.result.value
+Write-Output ("engineSettings=" + ($engineSettings | ConvertTo-Json -Compress))
+if (-not $engineSettings.settings -or -not $engineSettings.log -or -not $engineSettings.save -or $engineSettings.modal) { $failures += "engine-settings-location" }
+$engineSettingsShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
+if ($engineSettingsShot.result -and $engineSettingsShot.result.data) {
+    [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-engine-settings.png"), [Convert]::FromBase64String($engineSettingsShot.result.data))
+}
+Send-Cdp "Runtime.evaluate" @{ expression = "document.getElementById('btnEngineSave').click(); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 3
+$engineSaveSettingsEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "document.getElementById('engineHint').innerText"
+    returnByValue = $true
+}
+$engineSaveSettingsText = [string]$engineSaveSettingsEval.result.result.value
+Write-Output ("engineSettingsSave=" + $engineSaveSettingsText)
+if ($engineSaveSettingsText -like "*失败*") { $failures += "engine-settings-save" }
+Send-Cdp "Runtime.evaluate" @{ expression = "switchView('accounts'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Milliseconds 500
+Send-Cdp "Runtime.evaluate" @{ expression = "document.getElementById('btnStorageAdd').click(); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 1
+$accountAddEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({shown:document.getElementById('storageAcctOv').classList.contains('show'),title:document.getElementById('storageAcctTitle').innerText,drivers:document.querySelectorAll('#storageDriverGrid [data-driver]').length,specials:[...document.querySelectorAll('#storageDriverGrid [data-special]')].map(x=>x.dataset.special),nativeText:(document.querySelector('#storageDriverGrid [data-special=native115]')?.innerText||'')})"
+    returnByValue = $true
+}
+$accountAdd = $accountAddEval.result.result.value
+Write-Output ("accountAdd=" + ($accountAdd | ConvertTo-Json -Compress))
+if (-not $accountAdd.shown -or $accountAdd.title -notlike "*添加存储账号*" -or [int]$accountAdd.drivers -lt 1 -or @($accountAdd.specials).Count -ne 2 -or $accountAdd.nativeText -notlike "*OAuth*" -or $accountAdd.nativeText -like "*Cookie*") { $failures += "storage-account-add-modal" }
+Send-Cdp "Runtime.evaluate" @{ expression = "closeStorageAcct(); 'ok'"; returnByValue = $true } | Out-Null
+Send-Cdp "Runtime.evaluate" @{ expression = "switchView('enhance'); enhShowTab('poster'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Milliseconds 700
+$posterPanelEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({panel:!document.getElementById('enh-panel-poster').classList.contains('hidden'),sec:!!document.getElementById('posterSec'),tasks:!!document.getElementById('posterTasks'),rows:!!document.getElementById('posterRows')})"
+    returnByValue = $true
+}
+$posterPanel = $posterPanelEval.result.result.value
+Write-Output ("posterPanel=" + ($posterPanel | ConvertTo-Json -Compress))
+if (-not $posterPanel.panel -or -not $posterPanel.sec -or -not $posterPanel.tasks -or -not $posterPanel.rows) { $failures += "poster-enhance-panel" }
+Send-Cdp "Runtime.evaluate" @{ expression = "switchView('accounts'); 'ok'"; returnByValue = $true } | Out-Null
+Send-Cdp "Runtime.evaluate" @{ expression = "document.getElementById('btnStorageAdd').click(); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 1
+$specialEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "(() => { const list=[...document.querySelectorAll('#storageDriverGrid [data-special]')].map(x=>x.dataset.special); const cards=[...document.querySelectorAll('#storageDriverGrid .driver-card')]; const last=cards.slice(-2).map(x=>x.dataset.special||'driver'); return {shown:document.getElementById('storageAcctOv').classList.contains('show'),specials:list,last:last}; })()"
+    returnByValue = $true
+}
+$specialState = $specialEval.result.result.value
+Write-Output ("storageSpecials=" + ($specialState | ConvertTo-Json -Compress))
+if (-not $specialState.shown -or @($specialState.specials) -notcontains "litepan" -or @($specialState.specials) -notcontains "native115" -or @($specialState.last) -notcontains "litepan" -or @($specialState.last) -notcontains "native115") { $failures += "storage-special-login-cards" }
+Send-Cdp "Runtime.evaluate" @{ expression = "document.querySelector('#storageDriverGrid [data-special=litepan]').click(); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Milliseconds 700
+$lpStepEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({shown:!document.getElementById('storageLpStep').classList.contains('hidden'),url:!!document.getElementById('storageLpUrl'),user:!!document.getElementById('storageLpUser'),pass:!!document.getElementById('storageLpPass'),title:document.getElementById('storageAcctTitle').innerText})"
+    returnByValue = $true
+}
+$lpStepState = $lpStepEval.result.result.value
+Write-Output ("litePanLoginStep=" + ($lpStepState | ConvertTo-Json -Compress))
+if (-not $lpStepState.shown -or -not $lpStepState.url -or -not $lpStepState.user -or -not $lpStepState.pass -or $lpStepState.title -notlike "*LitePan*") { $failures += "litepan-login-step" }
+Send-Cdp "Runtime.evaluate" @{ expression = "closeStorageAcct(); 'ok'"; returnByValue = $true } | Out-Null
+
+$credEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(() => {
+  const oldSettings = settings, oldServer = serverCredsSaved;
+  const oldDriver = currentStorageDriver, oldNative = native115Online;
+  serverCredsSaved = false;
+  settings = { url:"", user:"", pass:"" };
+  currentStorageDriver = "115";
+  native115Online = true;
+  const nativeOnly = hasCreds();
+  currentStorageDriver = "litepan";
+  native115Online = false;
+  const litepanWithoutCreds = hasCreds();
+  settings = oldSettings;
+  serverCredsSaved = oldServer;
+  currentStorageDriver = oldDriver;
+  native115Online = oldNative;
+  return { nativeOnly, litepanWithoutCreds };
+})()
+'@
+    returnByValue = $true
+}
+$credState = $credEval.result.result.value
+Write-Output ("credential=" + ($credState | ConvertTo-Json -Compress))
+if (-not $credState.nativeOnly -or $credState.litepanWithoutCreds) { $failures += "native-only-credential-gate" }
+
+Send-Cdp "Runtime.evaluate" @{ expression = "switchView('settings'); showSettingsGroup('index'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 1
+$indexEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({viewVisible:!document.getElementById('view-settings').classList.contains('hidden'),active:document.querySelector('.snav[data-g=index]').classList.contains('on'),shown:!document.querySelector('.sgroup[data-g=index]').classList.contains('hidden'),sub:document.getElementById('pageSub').textContent})"
+    returnByValue = $true
+}
+$indexState = $indexEval.result.result.value
+Write-Output ("settingsIndex=" + ($indexState | ConvertTo-Json -Compress))
+if (-not $indexState.viewVisible -or -not $indexState.active -or -not $indexState.shown -or $indexState.sub -notlike "*索引与扫描*") { $failures += "settings-index-panel" }
+$indexShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
+if ($indexShot.result -and $indexShot.result.data) {
+    [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-index-scan.png"), [Convert]::FromBase64String($indexShot.result.data))
+}
+
+Send-Cdp "Runtime.evaluate" @{ expression = "switchView('dashboard'); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 2
+$jumpEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "(() => { const b=[...document.querySelectorAll('#view-dashboard button')].find(x=>(x.textContent||'').includes('存储账号')); if(b) b.click(); return !!b; })()"
+    returnByValue = $true
+}
+Start-Sleep -Seconds 2
+$jumpTitleEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "document.getElementById('pageTitle').textContent"
+    returnByValue = $true
+}
+Write-Output ("dashboardJump=" + $jumpEval.result.result.value + " title=" + $jumpTitleEval.result.result.value)
+if (-not $jumpEval.result.result.value -or $jumpTitleEval.result.result.value -ne "存储账号") { $failures += "dashboard-manage-jump" }
+
+if ($failures.Count -gt 0) {
+    throw ("UI LAYOUT FAILED: " + ($failures -join ", "))
+}
+Write-Output "UI LAYOUT OK"
+
+Send-Cdp "Browser.close" @{} | Out-Null

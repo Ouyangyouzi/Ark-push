@@ -1,0 +1,880 @@
+use crate::playback::PlaybackService;
+use crate::state::StateStore;
+use crate::strm_tasks::StrmService;
+use axum::body::{Body, Bytes};
+use axum::extract::ws::{CloseFrame, Message as WsMessage, WebSocket, WebSocketUpgrade};
+use axum::extract::{FromRequestParts, Request, State};
+use axum::http::header::{self, HeaderMap};
+use axum::http::{Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Router;
+use futures::{SinkExt, StreamExt};
+use parking_lot::RwLock;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyKind {
+    Emby,
+    Fnos,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProxyConfig {
+    pub kind: ProxyKind,
+    pub name: String,
+    pub upstream: String,
+    pub port: u16,
+    pub api_key: String,
+    pub direct_clients: String,
+    pub path_maps: String,
+}
+
+#[derive(Clone)]
+struct ProxyState {
+    cfg: ProxyConfig,
+    strm: Arc<StrmService>,
+    playback: Arc<PlaybackService>,
+    http: reqwest::Client,
+    sources: Arc<RwLock<HashMap<String, SourceEntry>>>,
+}
+
+#[derive(Clone)]
+struct SourceEntry {
+    url: String,
+    at: Instant,
+}
+
+pub struct MediaProxyManager {
+    state: Arc<StateStore>,
+    playback: Arc<PlaybackService>,
+    strm: Arc<StrmService>,
+}
+
+impl MediaProxyManager {
+    pub fn new(
+        state: Arc<StateStore>,
+        playback: Arc<PlaybackService>,
+        strm: Arc<StrmService>,
+    ) -> Self {
+        Self {
+            state,
+            playback,
+            strm,
+        }
+    }
+
+    pub fn spawn_all(self: Arc<Self>) {
+        for cfg in self.configs() {
+            let this = self.clone();
+            tokio::spawn(async move {
+                if let Err(e) = this.serve(cfg).await {
+                    tracing::warn!("媒体反代启动失败: {e}");
+                }
+            });
+        }
+    }
+
+    fn configs(&self) -> Vec<ProxyConfig> {
+        let mut out = Vec::new();
+        let emby_enabled = self
+            .state
+            .get_bool("emby_proxy_enabled", Some(false))
+            .unwrap_or(false);
+        let emby_state_port = self.state.get_str("emby_proxy_port", "");
+        let emby_env_port = env_u16("EMBY_PROXY_PORT");
+        let emby_port = emby_state_port
+            .parse()
+            .ok()
+            .or(emby_env_port)
+            .unwrap_or(0);
+        let emby_has_saved_config = !emby_state_port.trim().is_empty();
+        if emby_enabled || (!emby_has_saved_config && emby_env_port.is_some()) {
+            let upstream = non_empty(self.state.get_str("emby_url", ""))
+                .or_else(|| env_str("EMBY_URL"))
+                .unwrap_or_default();
+            if !upstream.is_empty() && emby_port > 0 {
+                out.push(ProxyConfig {
+                    kind: ProxyKind::Emby,
+                    name: "Emby".into(),
+                    upstream: upstream.trim_end_matches('/').to_string(),
+                    port: emby_port,
+                    api_key: non_empty(self.state.get_str("emby_api_key", ""))
+                        .or_else(|| env_str("EMBY_API_KEY"))
+                        .unwrap_or_default(),
+                    direct_clients: non_empty(self.state.get_str("emby_direct_strm_clients", ""))
+                        .or_else(|| env_str("EMBY_DIRECT_STRM_CLIENTS"))
+                        .unwrap_or_default(),
+                    path_maps: String::new(),
+                });
+            }
+        }
+
+        let fnos_enabled = self
+            .state
+            .get_bool("fnos_proxy_enabled", Some(false))
+            .unwrap_or(false);
+        let fnos_state_port = self.state.get_str("fnos_proxy_port", "");
+        let fnos_env_port = env_u16("FNOS_PROXY_PORT");
+        let fnos_port = fnos_state_port
+            .parse()
+            .ok()
+            .or(fnos_env_port)
+            .unwrap_or(0);
+        let fnos_has_saved_config = !fnos_state_port.trim().is_empty();
+        if fnos_enabled || (!fnos_has_saved_config && fnos_env_port.is_some()) {
+            let upstream = non_empty(self.state.get_str("fnos_url", ""))
+                .or_else(|| env_str("FNOS_URL"))
+                .unwrap_or_default();
+            if !upstream.is_empty() && fnos_port > 0 {
+                out.push(ProxyConfig {
+                    kind: ProxyKind::Fnos,
+                    name: "飞牛影视".into(),
+                    upstream: upstream.trim_end_matches('/').to_string(),
+                    port: fnos_port,
+                    api_key: non_empty(self.state.get_str("fnos_api_key", ""))
+                        .or_else(|| env_str("FNOS_API_KEY"))
+                        .unwrap_or_default(),
+                    direct_clients: non_empty(self.state.get_str("fnos_direct_strm_clients", ""))
+                        .or_else(|| env_str("FNOS_DIRECT_STRM_CLIENTS"))
+                        .unwrap_or_default(),
+                    path_maps: non_empty(self.state.get_str("fnos_strm_path_maps", ""))
+                        .or_else(|| env_str("FNOS_STRM_PATH_MAPS"))
+                        .unwrap_or_default(),
+                });
+            }
+        }
+        out
+    }
+
+    async fn serve(&self, cfg: ProxyConfig) -> anyhow::Result<()> {
+        let state = ProxyState {
+            cfg: cfg.clone(),
+            strm: self.strm.clone(),
+            playback: self.playback.clone(),
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(60))
+                .build()?,
+            sources: Arc::new(RwLock::new(HashMap::new())),
+        };
+        let app = Router::new().fallback(handle).with_state(state);
+        let addr = format!("0.0.0.0:{}", cfg.port);
+        let listener = tokio::net::TcpListener::bind(&addr).await?;
+        tracing::info!(
+            "{:?} {} 反代监听 http://{} -> {}",
+            cfg.kind,
+            cfg.name,
+            addr,
+            cfg.upstream
+        );
+        axum::serve(listener, app).await?;
+        Ok(())
+    }
+}
+
+async fn handle(State(st): State<ProxyState>, req: Request) -> Response {
+    if is_websocket(req.headers()) {
+        let path = req.uri().path().to_string();
+        let query = req.uri().query().unwrap_or("").to_string();
+        let headers = req.headers().clone();
+        let (mut parts, _) = req.into_parts();
+        return match WebSocketUpgrade::from_request_parts(&mut parts, &st).await {
+            Ok(ws) => ws.on_upgrade(move |socket| ws_bridge(st, socket, path, query, headers)),
+            Err(e) => err(StatusCode::BAD_REQUEST, e.to_string()),
+        };
+    }
+    let path = req.uri().path().to_string();
+    let query = req.uri().query().unwrap_or("").to_string();
+    let method = req.method().clone();
+    let headers = req.headers().clone();
+    let body = axum::body::to_bytes(req.into_body(), 1024 * 1024)
+        .await
+        .unwrap_or_default();
+
+    if is_playback_info(&path) {
+        return handle_playback_info(&st, &method, &path, &query, &headers, body).await;
+    }
+    if is_video_stream(&path, &query) || is_item_file(&path) {
+        return handle_stream(&st, &method, &path, &query, &headers).await;
+    }
+    proxy_upstream(&st, &method, &path, &query, &headers, body).await
+}
+
+fn is_websocket(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::UPGRADE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.eq_ignore_ascii_case("websocket"))
+        .unwrap_or(false)
+}
+
+async fn ws_bridge(
+    st: ProxyState,
+    socket: WebSocket,
+    path: String,
+    query: String,
+    headers: HeaderMap,
+) {
+    let base = st.cfg.upstream.trim_end_matches('/');
+    let ws_base = if base.starts_with("https://") {
+        format!("wss://{}", base.trim_start_matches("https://"))
+    } else {
+        format!("ws://{}", base.trim_start_matches("http://"))
+    };
+    let mut url = format!("{ws_base}{path}");
+    if !query.is_empty() {
+        url.push('?');
+        url.push_str(&query);
+    }
+    let mut request = match axum::http::Request::builder().uri(&url).body(()) {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!("WebSocket 上游地址无效: {e}");
+            return;
+        }
+    };
+    for (key, value) in &headers {
+        if matches!(
+            key.as_str(),
+            "host" | "connection" | "upgrade" | "sec-websocket-key" | "sec-websocket-version"
+                | "sec-websocket-extensions" | "sec-websocket-protocol"
+        ) {
+            continue;
+        }
+        request.headers_mut().insert(key.clone(), value.clone());
+    }
+    if !st.cfg.api_key.is_empty() {
+        if let Ok(value) = axum::http::HeaderValue::from_str(&st.cfg.api_key) {
+            request.headers_mut().insert("X-Emby-Token", value);
+        }
+    }
+    let upstream = match tokio_tungstenite::connect_async(request).await {
+        Ok((socket, _)) => socket,
+        Err(e) => {
+            tracing::warn!("WebSocket 上游连接失败: {e}");
+            return;
+        }
+    };
+    let (mut client_tx, mut client_rx) = socket.split();
+    let (mut up_tx, mut up_rx) = upstream.split();
+    let client_to_up = async {
+        while let Some(msg) = client_rx.next().await {
+            let Ok(msg) = msg else { break };
+            let Some(msg) = ws_to_upstream(msg) else { break };
+            if up_tx.send(msg).await.is_err() {
+                break;
+            }
+        }
+        let _ = up_tx.close().await;
+    };
+    let up_to_client = async {
+        while let Some(msg) = up_rx.next().await {
+            let Ok(msg) = msg else { break };
+            let Some(msg) = upstream_to_ws(msg) else { break };
+            if client_tx.send(msg).await.is_err() {
+                break;
+            }
+        }
+        let _ = client_tx.close().await;
+    };
+    tokio::select! {
+        _ = client_to_up => {}
+        _ = up_to_client => {}
+    }
+}
+
+fn ws_to_upstream(msg: WsMessage) -> Option<tokio_tungstenite::tungstenite::Message> {
+    use tokio_tungstenite::tungstenite::Message as T;
+    Some(match msg {
+        WsMessage::Text(v) => T::Text(v.to_string().into()),
+        WsMessage::Binary(v) => T::Binary(v.to_vec().into()),
+        WsMessage::Ping(v) => T::Ping(v.to_vec().into()),
+        WsMessage::Pong(v) => T::Pong(v.to_vec().into()),
+        WsMessage::Close(frame) => T::Close(frame.map(|f| {
+            tokio_tungstenite::tungstenite::protocol::CloseFrame {
+                code: tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::from(f.code),
+                reason: f.reason.to_string().into(),
+            }
+        })),
+    })
+}
+
+fn upstream_to_ws(msg: tokio_tungstenite::tungstenite::Message) -> Option<WsMessage> {
+    use tokio_tungstenite::tungstenite::Message as T;
+    Some(match msg {
+        T::Text(v) => WsMessage::Text(v.to_string().into()),
+        T::Binary(v) => WsMessage::Binary(v.to_vec().into()),
+        T::Ping(v) => WsMessage::Ping(v.to_vec().into()),
+        T::Pong(v) => WsMessage::Pong(v.to_vec().into()),
+        T::Close(frame) => WsMessage::Close(frame.map(|f| CloseFrame {
+            code: f.code.into(),
+            reason: f.reason.to_string().into(),
+        })),
+        T::Frame(_) => return None,
+    })
+}
+
+async fn handle_playback_info(
+    st: &ProxyState,
+    method: &Method,
+    path: &str,
+    query: &str,
+    headers: &HeaderMap,
+    body: Bytes,
+) -> Response {
+    let api_path = emby_api_path(st.cfg.kind, path);
+    let upstream = match upstream_response(st, method, &api_path, query, headers, body).await {
+        Ok(r) => r,
+        Err(e) => return err(StatusCode::BAD_GATEWAY, e),
+    };
+    let status = upstream.status();
+    let content_type = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let bytes = upstream.bytes().await.unwrap_or_default();
+    if !status.is_success() || !content_type.contains("json") {
+        return raw_response(status, &content_type, bytes);
+    }
+    let mut payload: Value = match serde_json::from_slice(&bytes) {
+        Ok(v) => v,
+        Err(_) => return raw_response(status, &content_type, bytes),
+    };
+    let mut changed = false;
+    let mut item_id = item_id_from_path(path).unwrap_or_default();
+    if item_id.is_empty() {
+        item_id = payload
+            .get("ItemId")
+            .or_else(|| payload.get("itemId"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+    }
+    if let Some(sources) = payload.get_mut("MediaSources").and_then(Value::as_array_mut) {
+        for source in sources {
+            if normalize_media_streams(source) {
+                changed = true;
+            }
+            let Some(obj) = source.as_object_mut() else { continue };
+            let raw_path = obj
+                .get("Path")
+                .or_else(|| obj.get("path"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if !is_strm_path(&raw_path) {
+                continue;
+            }
+            let url = read_strm_url(st, &raw_path).unwrap_or_default();
+            let id = obj
+                .get("Id")
+                .or_else(|| obj.get("ID"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if !url.is_empty() {
+                remember_source(st, &id, &item_id, &url);
+            }
+            let direct_id = if item_id.is_empty() {
+                strip_ms(&id).to_string()
+            } else {
+                item_id.clone()
+            };
+            obj.insert(
+                "DirectStreamUrl".into(),
+                Value::String(proxied_video_path(query, &direct_id, &id)),
+            );
+            obj.insert("SupportsDirectStream".into(), Value::Bool(true));
+            obj.insert("SupportsDirectPlay".into(), Value::Bool(true));
+            obj.insert("SupportsTranscoding".into(), Value::Bool(false));
+            obj.insert("Protocol".into(), Value::String("Http".into()));
+            obj.insert("IsRemote".into(), Value::Bool(true));
+            obj.remove("TranscodingUrl");
+            obj.remove("TranscodingSubProtocol");
+            obj.remove("TranscodingContainer");
+            changed = true;
+        }
+    }
+    if changed {
+        let body = serde_json::to_vec(&payload)
+            .map(Bytes::from)
+            .unwrap_or(bytes);
+        return raw_response(status, "application/json; charset=utf-8", body);
+    }
+    raw_response(status, &content_type, bytes)
+}
+
+async fn handle_stream(
+    st: &ProxyState,
+    method: &Method,
+    path: &str,
+    query: &str,
+    headers: &HeaderMap,
+) -> Response {
+    let q = query_map(query);
+    let media_source_id = q.get("mediasourceid").or_else(|| q.get("MediaSourceId")).cloned();
+    let item_id = item_id_from_path(path);
+    let mut url = None;
+    if let Some(id) = media_source_id.as_deref() {
+        url = lookup_source(st, &format!("ms:{id}"))
+            .or_else(|| lookup_source(st, &format!("ms:{}", strip_ms(id))));
+    }
+    if url.is_none() {
+        url = item_id
+            .as_deref()
+            .and_then(|id| lookup_source(st, &format!("ms:{id}")));
+    }
+    if url.is_none() {
+        if let Some(item_id) = item_id.as_deref() {
+            url = fetch_item_strm_url(st, item_id).await;
+        }
+    }
+    let Some(url) = url else {
+        return proxy_upstream(st, method, path, query, headers, Bytes::new()).await;
+    };
+    if let Some(final_url) = resolve_own_strm_url(st, &url, headers).await {
+        return redirect(final_url);
+    }
+    redirect(url)
+}
+
+async fn resolve_own_strm_url(
+    st: &ProxyState,
+    url: &str,
+    headers: &HeaderMap,
+) -> Option<String> {
+    if st.playback.mode() != "redirect" {
+        return None;
+    }
+    let parsed = url::Url::parse(url).ok()?;
+    let rest = parsed.path().strip_prefix("/api/strm/play/")?;
+    let (account, file_key) = rest.split_once('/')?;
+    let account_id = account.parse::<i64>().ok()?;
+    let query = query_map(parsed.query().unwrap_or(""));
+    let token = query
+        .get("t")
+        .or_else(|| query.get("token"))
+        .or_else(|| query.get("key"))?;
+    if !st.strm.validate_key(token) {
+        return None;
+    }
+    let file_name = query
+        .get("n")
+        .or_else(|| query.get("name"))
+        .map(String::as_str)
+        .unwrap_or("");
+    if !st.strm.validate_play_signature_from_encoded(
+        account_id,
+        file_key,
+        file_name,
+        token,
+        query.get("sig").map(String::as_str),
+    ) {
+        return None;
+    }
+    let file_id = crate::playback::decode_file_key(file_key);
+    if file_id.is_empty() {
+        return None;
+    }
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    st.playback
+        .resolve_redirect_url(account_id, &file_id, ua)
+        .await
+        .ok()
+}
+
+async fn fetch_item_strm_url(st: &ProxyState, item_id: &str) -> Option<String> {
+    let path = emby_api_path(st.cfg.kind, &format!("/Items/{item_id}"));
+    let headers = HeaderMap::new();
+    let resp = upstream_response(st, &Method::GET, &path, "", &headers, Bytes::new())
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    let payload: Value = serde_json::from_slice(&bytes).ok()?;
+    for key in ["Path", "path"] {
+        if let Some(raw) = payload.get(key).and_then(Value::as_str) {
+            if let Some(url) = read_strm_url(st, raw) {
+                remember_source(st, "", item_id, &url);
+                return Some(url);
+            }
+        }
+    }
+    None
+}
+
+fn lookup_source(st: &ProxyState, key: &str) -> Option<String> {
+    let map = st.sources.read();
+    let entry = map.get(key)?;
+    if entry.at.elapsed() > Duration::from_secs(3600) {
+        return None;
+    }
+    Some(entry.url.clone())
+}
+
+fn remember_source(st: &ProxyState, media_source_id: &str, item_id: &str, url: &str) {
+    if url.trim().is_empty() {
+        return;
+    }
+    let mut map = st.sources.write();
+    if map.len() > 512 {
+        map.retain(|_, entry| entry.at.elapsed() <= Duration::from_secs(3600));
+    }
+    let entry = SourceEntry {
+        url: url.to_string(),
+        at: Instant::now(),
+    };
+    if !media_source_id.trim().is_empty() {
+        let raw = media_source_id.trim();
+        map.insert(format!("ms:{raw}"), entry.clone());
+        let stripped = strip_ms(raw);
+        if !stripped.is_empty() && stripped != raw {
+            map.insert(format!("ms:{stripped}"), entry.clone());
+        }
+    }
+    if !item_id.trim().is_empty() {
+        map.insert(format!("ms:{}", item_id.trim()), entry);
+    }
+}
+
+fn read_strm_url(st: &ProxyState, raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        return Some(raw.to_string());
+    }
+    if !raw.to_ascii_lowercase().ends_with(".strm") {
+        return None;
+    }
+    for candidate in strm_path_candidates(st, raw) {
+        if !candidate.exists() {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(&candidate) {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.starts_with("http://") || line.starts_with("https://") {
+                    let url = st.strm.rewrite_play_url(line, &st.strm.token(), &st.strm.base_url())
+                        .unwrap_or_else(|| {
+                            line.to_string()
+                        });
+                let url = if url.starts_with("http") && url.contains("/api/strm/play/") && !url.contains("?") {
+                    url.replacen("&t=", "?t=", 1)
+                } else {
+                    url
+                };
+                    if url.starts_with("http://") || url.starts_with("https://") {
+                        return Some(url);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn strm_path_candidates(st: &ProxyState, raw: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    out.push(PathBuf::from(raw));
+    for line in st.cfg.path_maps.lines() {
+        let Some((from, to)) = line.split_once('=') else { continue };
+        let from = from.trim();
+        let to = to.trim();
+        if !from.is_empty() && raw.starts_with(from) {
+            out.push(PathBuf::from(format!("{}{}", to.trim_end_matches('/'), &raw[from.len()..])));
+        }
+    }
+    for line in self_path_maps_fallback(st).lines() {
+        let Some((from, to)) = line.split_once('=') else { continue };
+        let from = from.trim();
+        let to = to.trim();
+        if !from.is_empty() && raw.starts_with(from) {
+            out.push(PathBuf::from(format!("{}{}", to.trim_end_matches('/'), &raw[from.len()..])));
+        }
+    }
+    let root = st.strm.local_root();
+    if let Some(rest) = raw.strip_prefix(root) {
+        out.push(Path::new(root).join(rest.trim_start_matches('/')));
+    }
+    let name = Path::new(raw).file_name().and_then(|s| s.to_str()).unwrap_or("");
+    if !name.is_empty() {
+        out.push(PathBuf::from(name));
+    }
+    for marker in ["/mnt/strm/litepan", "/strm/litepan", "/mnt/strm", "/strm"] {
+        if let Some(rest) = raw.strip_prefix(marker) {
+            let candidate = Path::new(root).join(rest.trim_start_matches('/'));
+            if !out.contains(&candidate) {
+                out.push(candidate);
+            }
+        }
+    }
+    out
+}
+
+fn self_path_maps_fallback(st: &ProxyState) -> String {
+    if st.cfg.path_maps.trim().is_empty() {
+        format!("/mnt/strm/litepan={}", st.strm.local_root())
+    } else {
+        String::new()
+    }
+}
+
+async fn proxy_upstream(
+    st: &ProxyState,
+    method: &Method,
+    path: &str,
+    query: &str,
+    headers: &HeaderMap,
+    body: Bytes,
+) -> Response {
+    match upstream_response(st, method, path, query, headers, body).await {
+        Ok(resp) => {
+            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+            let mut builder = Response::builder().status(status);
+            for (key, value) in resp.headers() {
+                if matches!(
+                    key.as_str(),
+                    "connection" | "content-length" | "transfer-encoding" | "content-encoding"
+                ) {
+                    continue;
+                }
+                let Ok(value) = reqwest::header::HeaderValue::from_bytes(value.as_bytes()) else {
+                    continue;
+                };
+                builder = builder.header(key.as_str(), value);
+            }
+            if method == Method::HEAD {
+                return builder
+                    .body(Body::empty())
+                    .unwrap_or_else(|e| err(StatusCode::BAD_GATEWAY, e.to_string()));
+            }
+            let stream = resp
+                .bytes_stream()
+                .map(|r| r.map_err(|e| std::io::Error::other(e.to_string())));
+            builder
+                .body(Body::from_stream(stream))
+                .unwrap_or_else(|e| err(StatusCode::BAD_GATEWAY, e.to_string()))
+        }
+        Err(e) => err(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+async fn upstream_response(
+    st: &ProxyState,
+    method: &Method,
+    path: &str,
+    query: &str,
+    headers: &HeaderMap,
+    body: Bytes,
+) -> Result<reqwest::Response, String> {
+    let mut api_path = path.to_string();
+    if st.cfg.upstream.to_ascii_lowercase().ends_with("/emby")
+        && api_path.to_ascii_lowercase().starts_with("/emby/")
+    {
+        api_path = api_path["/emby".len()..].to_string();
+    }
+    let mut url = format!("{}{}", st.cfg.upstream, api_path);
+    if !query.is_empty() {
+        url.push('?');
+        url.push_str(query);
+    }
+    let method = reqwest::Method::from_bytes(method.as_str().as_bytes())
+        .map_err(|e| format!("无效请求方法: {e}"))?;
+    let mut req = st.http.request(method, &url);
+    for (key, value) in headers {
+        let Ok(value) = reqwest::header::HeaderValue::from_bytes(value.as_bytes()) else {
+            continue;
+        };
+        if matches!(
+            key.as_str(),
+            "host" | "content-length" | "connection" | "transfer-encoding"
+            | "x-forwarded-for" | "x-forwarded-proto" | "x-forwarded-host" | "forwarded"
+        ) {
+            continue;
+        }
+        req = req.header(key.as_str(), value);
+    }
+    if !st.cfg.api_key.is_empty() {
+        req = req.header("X-Emby-Token", &st.cfg.api_key);
+    }
+    if !body.is_empty() {
+        req = req.body(body);
+    }
+    req.send()
+        .await
+        .map_err(|e| format!("上游请求失败: {e}"))
+}
+
+fn is_playback_info(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    p.contains("/items/") && p.ends_with("/playbackinfo")
+}
+
+fn is_video_stream(path: &str, query: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    for skip in ["/images/", "/additionalparts", "/specialfeatures", "/subtitles"] {
+        if p.contains(skip) {
+            return false;
+        }
+    }
+    if p.contains("/stream.") || p.contains("/original.") || p.contains("/master.m3u8") {
+        return true;
+    }
+    if (p.contains("/stream") || p.ends_with("/original"))
+        && (p.contains("/videos/") || query.to_ascii_lowercase().contains("mediasourceid="))
+    {
+        return true;
+    }
+    false
+}
+
+fn is_item_file(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    p.contains("/items/") && (p.ends_with("/download") || p.ends_with("/file"))
+}
+
+fn item_id_from_path(path: &str) -> Option<String> {
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    for (i, part) in parts.iter().enumerate() {
+        if part.eq_ignore_ascii_case("items") || part.eq_ignore_ascii_case("videos") {
+            if let Some(id) = parts.get(i + 1) {
+                if !id.is_empty() {
+                    return Some((*id).to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn query_map(query: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
+        out.insert(k.to_lowercase(), v.to_string());
+    }
+    out
+}
+
+fn strip_ms(id: &str) -> &str {
+    id.trim()
+        .strip_prefix("mediasource_")
+        .or_else(|| id.trim().strip_prefix("MediaSource_"))
+        .unwrap_or(id.trim())
+}
+
+fn is_strm_path(raw: &str) -> bool {
+    raw.trim().to_ascii_lowercase().ends_with(".strm")
+}
+
+fn emby_api_path(kind: ProxyKind, path: &str) -> String {
+    if matches!(kind, ProxyKind::Fnos) {
+        let trimmed = path.trim_start_matches('/');
+        if !trimmed.to_ascii_lowercase().starts_with("emby/") {
+            return format!("/emby/{trimmed}");
+        }
+    }
+    path.to_string()
+}
+
+fn proxied_video_path(query: &str, item_id: &str, media_source_id: &str) -> String {
+    let mut pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
+        .filter(|(key, _)| {
+            !key.eq_ignore_ascii_case("MediaSourceId") && !key.eq_ignore_ascii_case("Static")
+        })
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    pairs.push(("MediaSourceId".into(), media_source_id.to_string()));
+    pairs.push(("static".into(), "true".into()));
+    let qs = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs.iter().map(|(key, value)| (key.as_str(), value.as_str())))
+        .finish();
+    let id = if item_id.trim().is_empty() {
+        strip_ms(media_source_id)
+    } else {
+        item_id.trim()
+    };
+    format!("/Videos/{id}/stream?{qs}")
+}
+
+fn normalize_media_streams(source: &mut Value) -> bool {
+    let Some(streams) = source.get_mut("MediaStreams").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let mut changed = false;
+    for stream in streams {
+        let Some(obj) = stream.as_object_mut() else {
+            continue;
+        };
+        for field in ["Type", "Language", "DisplayLanguage", "Title", "DisplayTitle"] {
+            if obj.get(field).map(Value::is_null).unwrap_or(true) {
+                obj.insert(field.to_string(), Value::String(String::new()));
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+fn redirect(url: String) -> Response {
+    match header::HeaderValue::from_str(&url) {
+        Ok(location) => Response::builder()
+            .status(StatusCode::FOUND)
+            .header(header::LOCATION, location)
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Body::empty())
+            .unwrap_or_else(|e| err(StatusCode::BAD_GATEWAY, e.to_string())),
+        Err(e) => err(StatusCode::BAD_GATEWAY, e.to_string()),
+    }
+}
+
+fn raw_response(status: reqwest::StatusCode, content_type: &str, body: Bytes) -> Response {
+    let status = StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut builder = Response::builder().status(status);
+    if !content_type.is_empty() {
+        builder = builder.header(header::CONTENT_TYPE, content_type);
+    }
+    builder
+        .body(Body::from(body))
+        .unwrap_or_else(|e| err(StatusCode::BAD_GATEWAY, e.to_string()))
+}
+
+fn err(status: StatusCode, message: impl Into<String>) -> Response {
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+        axum::Json(serde_json::json!({"ok": false, "error": message.into()})),
+    )
+        .into_response()
+}
+
+fn env_str(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn env_u16(key: &str) -> Option<u16> {
+    env_str(key).and_then(|s| s.parse().ok())
+}
+
+fn non_empty(s: String) -> Option<String> {
+    if s.trim().is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}

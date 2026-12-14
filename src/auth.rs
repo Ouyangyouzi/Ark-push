@@ -19,6 +19,7 @@ pub const FAIL_LOCK_SECONDS: i64 = 0;
 const EXACT_ALLOW: &[&str] = &[
     "/",
     "/player",
+    "/native",
     "/health",
     "/api/health",
     "/api/push",
@@ -36,7 +37,13 @@ const EXACT_ALLOW: &[&str] = &[
     "/userscript/latest.user.js",
 ];
 
-const PREFIX_ALLOW: &[&str] = &["/api/auth/", "/api/ark/", "/avatar/", "/plugins/sdk.js"];
+const PREFIX_ALLOW: &[&str] = &[
+    "/api/auth/",
+    "/api/ark/",
+    "/api/strm/play/",
+    "/avatar/",
+    "/plugins/sdk.js",
+];
 
 pub fn allowed_without_auth(path: &str) -> bool {
     EXACT_ALLOW.contains(&path) || PREFIX_ALLOW.iter().any(|p| path.starts_with(p))

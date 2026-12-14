@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Ark-push 原生 115 / STRM / 反代测试</title>
+  <style>
+    :root{color-scheme:light dark;--bg:#f5f7fb;--card:#fff;--text:#142033;--muted:#65758b;--line:#dce3ee;--pri:#2563eb;--ok:#0b8a4b;--err:#b42318}
+    @media (prefers-color-scheme:dark){:root{--bg:#0e1420;--card:#151d2b;--text:#e7edf7;--muted:#93a4ba;--line:#273449;--pri:#5b8cff;--ok:#45c486;--err:#ff8a80}}
+    *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,"Segoe UI","PingFang SC",sans-serif}
+    main{max-width:1080px;margin:0 auto;padding:28px 18px 60px} h1{font-size:24px;margin:0 0 4px} h2{font-size:16px;margin:0 0 12px}
+    p{color:var(--muted);margin:0 0 16px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin:14px 0;box-shadow:0 8px 24px #0000000a}
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.grow{flex:1;min-width:220px}
+    label{display:block;color:var(--muted);font-size:12px;margin:8px 0 4px} input,select,textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--text)}
+    button{border:0;border-radius:9px;padding:9px 14px;background:var(--pri);color:#fff;font-weight:600;cursor:pointer}button.secondary{background:transparent;border:1px solid var(--line);color:var(--text)}button:disabled{opacity:.55;cursor:wait}
+    .pill{display:inline-block;padding:3px 9px;border-radius:999px;background:#2563eb1a;color:var(--pri);font-size:12px}.pill.ok{background:#0b8a4b1a;color:var(--ok)}.pill.err{background:#b423181a;color:var(--err)}
+    pre{white-space:pre-wrap;word-break:break-word;background:#0b1220;color:#dbe7ff;padding:12px;border-radius:10px;max-height:360px;overflow:auto}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px)}.hint{font-size:12px;color:var(--muted)}.task{border-top:1px solid var(--line);padding:10px 0;display:flex;gap:10px;justify-content:space-between;align-items:center}
+  </style>
+</head>
+<body><main>
+  <h1>原生 115 / STRM / 反代测试</h1>
+  <p>这是支线测试页，不会改动主界面。首次 115 授权会打开 LitePan 的 OAuth 代理，授权完成后 Ark 直接刷新 115 令牌。</p>
+  <div id="loginTip" class="card" style="display:none"><b>需要先登录 Ark-push</b><p><a href="/">返回登录页</a></p></div>
+
+  <section class="card">
+    <h2>115 直连</h2>
+    <div id="p115" class="row"><span class="pill">读取中</span></div>
+    <div class="row" style="margin-top:12px">
+      <button id="oauthBtn">登录 115</button>
+      <button id="clearBtn" class="secondary">清除 115 凭据</button>
+      <span id="oauthMsg" class="hint"></span>
+    </div>
+    <div class="grid" style="margin-top:12px">
+      <div><label>存储驱动</label><select id="storageDriver"><option value="115">115 直连</option><option value="litepan">LitePan</option></select></div>
+      <div><label>播放模式</label><select id="playbackMode"><option value="redirect">302 直连（推荐）</option><option value="proxy">Ark 本机代理</option></select></div>
+      <div><label>STRM 外部地址</label><input id="strmBase" placeholder="http://你的Ark地址:7701"></div>
+    </div>
+    <div class="row" style="margin-top:12px"><button id="saveBase">保存基础设置</button></div>
+  </section>
+
+  <section class="card">
+    <h2>STRM 任务</h2>
+    <div class="grid">
+      <div><label>任务名称</label><input id="taskName" placeholder="例如 mov-A3"></div>
+      <div><label>115 远程目录</label><input id="taskPath" placeholder="Zpool/movies/mov/mov-A3/彩月七緒"></div>
+      <div><label>输出子目录</label><input id="taskOut" placeholder="mov-A3/彩月七緒"></div>
+      <div><label>间隔（分钟）</label><input id="taskInterval" type="number" value="360" min="1"></div>
+    </div>
+    <div class="row" style="margin-top:12px"><button id="addTask">添加/保存任务</button><button id="runNow" class="secondary">立即生成</button></div>
+    <div id="tasks" style="margin-top:14px"></div>
+  </section>
+
+  <section class="card">
+    <h2>Emby / 飞牛反代</h2>
+    <div class="grid">
+      <div><label>Emby 上游地址</label><input id="embyUrl" placeholder="http://192.168.1.10:8096"></div>
+      <div><label>Emby 反代端口</label><input id="embyPort" placeholder="8097"></div>
+      <div><label>Emby API Key（可选）</label><input id="embyKey" type="password" placeholder="留空则不修改"></div>
+      <div><label>Emby 直连 STRM 客户端</label><input id="embyDirect" placeholder="XXXPlay;Kodi"></div>
+    </div>
+    <div class="row" style="margin-top:10px"><label style="margin:0"><input id="embyEnabled" type="checkbox" style="width:auto"> 启用 Emby 反代</label></div>
+    <div class="grid" style="margin-top:14px">
+      <div><label>飞牛影视上游地址</label><input id="fnosUrl" placeholder="http://192.168.1.10:5666"></div>
+      <div><label>飞牛反代端口</label><input id="fnosPort" placeholder="8098"></div>
+      <div><label>飞牛 API Key（可选）</label><input id="fnosKey" type="password" placeholder="留空则不修改"></div>
+      <div><label>飞牛直连 STRM 客户端</label><input id="fnosDirect" placeholder="XXXPlay;Kodi"></div>
+      <div style="grid-column:1/-1"><label>飞牛 STRM 路径映射（每行 宿主机路径=容器路径）</label><textarea id="fnosMaps" rows="3" placeholder="/mnt/strm/litepan=/src"></textarea></div>
+    </div>
+    <div class="row" style="margin-top:10px"><label style="margin:0"><input id="fnosEnabled" type="checkbox" style="width:auto"> 启用飞牛反代</label></div>
+    <div class="row" style="margin-top:12px"><button id="saveProxy">保存反代设置</button><span class="hint">反代端口变更后需要重启 Ark 容器。</span></div>
+  </section>
+
+  <section class="card"><h2>接口输出</h2><pre id="out">就绪</pre></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+function dump(v){ $("out").textContent = typeof v === "string" ? v : JSON.stringify(v,null,2); }
+async function api(path, body){
+  const opt = {headers:{}};
+  if(body!==undefined){opt.method="POST";opt.headers["Content-Type"]="application/json";opt.body=JSON.stringify(body||{});}
+  const r=await fetch(path,opt); let data={}; try{data=await r.json()}catch(e){}
+  if(r.status===401){$("loginTip").style.display="block";throw new Error("请先登录 Ark-push")}
+  if(!r.ok||data.ok===false) throw new Error(data.error||("HTTP "+r.status));
+  return data;
+}
+function statusPill(ok,text){return `<span class="pill ${ok?"ok":"err"}">${text}</span>`}
+async function load(){
+  try{
+    const s=await api("/api/settings");
+    $("storageDriver").value=s.storage_driver||"litepan"; $("playbackMode").value=s.playback_mode||"redirect"; $("strmBase").value=s.strm_base_url||"";
+    const p=s.pan115||{}; $("p115").innerHTML = statusPill(!!p.connected, p.connected?`115 已连接（剩余 ${Math.round((p.expires_in||0)/60)} 分钟）`:"115 未连接");
+    $("embyUrl").value=s.emby_url||""; $("embyPort").value=s.emby_proxy_port||""; $("embyDirect").value=s.emby_direct_strm_clients||""; $("embyEnabled").checked=!!s.emby_proxy_enabled;
+    $("fnosUrl").value=s.fnos_url||""; $("fnosPort").value=s.fnos_proxy_port||""; $("fnosDirect").value=s.fnos_direct_strm_clients||""; $("fnosMaps").value=s.fnos_strm_path_maps||""; $("fnosEnabled").checked=!!s.fnos_proxy_enabled;
+    await loadTasks();
+  }catch(e){dump(e.message||e)}
+}
+async function loadTasks(){
+  const r=await api("/api/strm/tasks"); const box=$("tasks");
+  if(!r.tasks||!r.tasks.length){box.innerHTML='<p class="hint">还没有 STRM 任务</p>';return}
+  box.innerHTML=r.tasks.map(t=>`<div class="task"><div><b>${t.name||t.path}</b><div class="hint">${t.path} → ${t.output_folder} · ${t.last_status||"未运行"} · ${t.last_run?new Date(t.last_run*1000).toLocaleString():"从未"}</div></div><button class="secondary" onclick="runTask(${t.id})">运行</button></div>`).join("");
+}
+async function runTask(id){try{dump(await api(`/api/strm/tasks/${id}/run`,{}));setTimeout(loadTasks,1500)}catch(e){dump(e.message)}}
+let oauthTimer=null;
+$("oauthBtn").onclick=async()=>{
+  try{
+    const r=await api("/api/pan115/oauth/start",{}); const d=r.data; $("oauthMsg").textContent="等待浏览器授权...";
+    const popup=window.open(d.oauth_url,"_blank"); if(!popup) $("oauthMsg").textContent="弹窗被拦截，请允许弹窗后重试";
+    clearInterval(oauthTimer); let n=0;
+    oauthTimer=setInterval(async()=>{
+      try{
+        n++; const s=await api(`/api/pan115/oauth/status/${d.session_id}`); const st=s.data?.status||"waiting";
+        $("oauthMsg").textContent=`授权状态：${st} (${n})`;
+        if(st==="success"){clearInterval(oauthTimer);await api(`/api/pan115/oauth/confirm/${d.session_id}`,{});$("oauthMsg").textContent="115 授权成功";await load();}
+        if(st==="error"){clearInterval(oauthTimer);$("oauthMsg").textContent="115 授权失败";}
+      }catch(e){$("oauthMsg").textContent=e.message||"查询失败"}
+    },2500);
+  }catch(e){dump(e.message)}
+};
+$("clearBtn").onclick=async()=>{try{await api("/api/pan115/clear",{});await load()}catch(e){dump(e.message)}};
+$("saveBase").onclick=async()=>{try{dump(await api("/api/settings",{storage_driver:$("storageDriver").value,playback_mode:$("playbackMode").value,strm_base_url:$("strmBase").value}));await load()}catch(e){dump(e.message)}};
+$("addTask").onclick=async()=>{try{dump(await api("/api/strm/tasks",{name:$("taskName").value,path:$("taskPath").value,output_folder:$("taskOut").value,interval_min:Number($("taskInterval").value||360),recursive:true,enabled:true}));await loadTasks()}catch(e){dump(e.message)}};
+$("runNow").onclick=async()=>{try{const r=await api("/api/strm/generate",{name:$("taskName").value,path:$("taskPath").value,output_folder:$("taskOut").value,recursive:true,enabled:false});dump(r);await loadTasks()}catch(e){dump(e.message)}};
+$("saveProxy").onclick=async()=>{
+  try{
+    const body={emby_proxy_enabled:$("embyEnabled").checked,emby_url:$("embyUrl").value,emby_proxy_port:$("embyPort").value,emby_direct_strm_clients:$("embyDirect").value,
+      fnos_proxy_enabled:$("fnosEnabled").checked,fnos_url:$("fnosUrl").value,fnos_proxy_port:$("fnosPort").value,fnos_direct_strm_clients:$("fnosDirect").value,fnos_strm_path_maps:$("fnosMaps").value};
+    if($("embyKey").value) body.emby_api_key=$("embyKey").value; if($("fnosKey").value) body.fnos_api_key=$("fnosKey").value;
+    dump(await api("/api/settings",body));
+  }catch(e){dump(e.message)}
+};
+load();
+</script>
+</body></html>
