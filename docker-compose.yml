@@ -1,72 +1,134 @@
-﻿# Ark-push 生产部署模板
+﻿# Ark-push 生产部署模板（115 原生直连 / LitePan 多平台 / STRM / Emby·飞牛反代）
 #
-# 快速启动（默认拉取 GHCR 预构建镜像）:
-#   docker compose up -d
-#   若报 401/denied，先 docker login ghcr.io，或到网页把 GHCR 包改为 Public
+# 一、默认用法：115 原生直连
+#   1. 直接执行 docker compose up -d
+#   2. 打开 http://<NAS-IP>:7701
+#   3. 在「存储账号 → 添加账号 → 115 原生直连」里完成 OAuth 授权
+#   4. 账号会自动保活；compose 里不需要写任何 115 账号、密码或域名
 #
-# 从源码本地构建:
-#   取消下方 "build: ." 的注释并把 image 改成 ark-push:local，然后 docker compose up -d --build
+# 二、可选用法：LitePan 多平台网盘
+#   取消下面 LITEPAN_URL / LITEPAN_USERNAME / LITEPAN_PASSWORD 的注释，
+#   填成你自己的 LitePan 地址；如果 LitePan 是自签 HTTPS，再开启 LITEPAN_INSECURE。
 #
-# 详细说明见 INSTALL.md。变量模板见 .env.example（Compose 会自动读取同目录的 .env）。
+# 三、本地源码构建：
+#   把 image 改成 ark-push:local，并取消 build: . 的注释，然后：
+#   docker compose up -d --build
+#   本地反复构建时不要执行 docker builder prune，避免重复下载 crates。
+#
+# 详细说明见 INSTALL.md；全部环境变量示例见 .env.example。
 
 services:
   ark-push:
-    # 远程拉取地址：GHCR 上完整镜像名（含仓库路径），Compose 会直接拉取它
-    # 若 GHCR 包为私有，先执行 docker login ghcr.io，或到网页把包改为 Public
-    # 想用自己 fork 的镜像，直接把下面这行改成 ghcr.io/<你的用户名>/<仓库名>:latest
+    # GHCR 预构建镜像；私有包需要先 docker login ghcr.io，或把 GHCR 包设为 Public
     image: ghcr.io/ouyangyouzi/ark-push:latest
-    # 想自己从源码构建时，取消下面这行注释，并把上面 image 改成 ark-push:local
     # build: .
     container_name: ark-push
     restart: unless-stopped
 
     ports:
-      # 格式: "<宿主端口>:7701"；宿主端口冲突时改左侧数字
+      # 7701：Ark-push 网页、API、油猴脚本推送端口
+      # 左边是宿主机端口，右边是容器内端口；宿主机端口冲突时只改左边
+      # 示例："8770:7701" 表示用 http://<NAS-IP>:8770 打开
       - "7701:7701"
-      # 反代端口默认只在 Web「增强功能 → 反代配置」启用后监听；
-      # 如使用上面的 EMBY_PROXY_PORT / FNOS_PROXY_PORT 环境变量，请按实际端口取消映射注释。
+
+      # 18097：Emby 反代端口（仅当你在网页「增强功能 → 反代配置」启用后需要）
+      # 18098：飞牛影视反代端口（同上）
+      # 如使用环境变量启用反代，请按实际端口取消下面两行注释
       # - "18097:18097"
       # - "18098:18098"
 
     environment:
-      - TZ=Asia/Shanghai
-      # 115 原生直连在 Web「存储账号 → 添加账号 → 115 原生直连」OAuth 授权后自动保活。
-      # LINK_115 只控制旧的 LitePan 联动，原生直连不需要开启。
-      - LINK_115=off
-      # LitePan 后端地址：容器通过网络访问远程 LitePan，改成你自己的地址
-      - LITEPAN_URL=https://<你的LitePan域名>:<端口>
-      # 账号密码也可在 Web「设置 → 连接」页填写并保存，此时下面两行可留空
-      - LITEPAN_USERNAME=admin
-      # - LITEPAN_PASSWORD=
-      # 自签证书的 HTTPS 需要开启（对应 Web 设置里的 litepan_insecure）
-      - LITEPAN_INSECURE=on
-      - STATE_DIR=/state
-      - STRM_ROOT=/app/strm
-      - LOG_LEVEL=info
-      # 反代配置推荐在 Web「增强功能 → 反代配置」保存；也可用环境变量启用。
-      # 启用后容器内会监听对应端口，并按需映射到宿主机。
-      # - EMBY_PROXY_PORT=18097
-      # - EMBY_URL=http://<你的Emby地址>:8096
-      # - EMBY_API_KEY=
-      # - EMBY_DIRECT_STRM_CLIENTS=Infuse;SenPlayer;Kodi
-      # - FNOS_PROXY_PORT=18098
-      # - FNOS_URL=http://<你的飞牛地址>:5666
-      # - FNOS_API_KEY=
-      # - FNOS_DIRECT_STRM_CLIENTS=Infuse;SenPlayer;Kodi
-      # - FNOS_STRM_PATH_MAPS=/mnt/strm=/app/strm
+      TZ: Asia/Shanghai
+      LOG_LEVEL: info
+
+      # ------------------------------------------------------------------
+      # 容器内固定目录（一般不要改，改了要同步改下面的 volumes）
+      # /state     = 配置、登录态、115/LitePan 凭据、索引、数据库、任务配置
+      # /app/strm  = STRM 任务生成的 .strm 文件输出目录
+      # ------------------------------------------------------------------
+      STATE_DIR: /state
+      STRM_ROOT: /app/strm
+
+      # LINK_115 是旧 LitePan 联动开关；115 原生直连不需要开启
+      LINK_115: "off"
+
+      # ------------------------------------------------------------------
+      # 可选：LitePan 多平台网盘引擎
+      # 不使用 LitePan 时，下面 4 行保持注释即可。
+      # 使用 LitePan 时，地址必须能从容器内部访问。
+      #
+      # Dockerfile 内置默认值：http://host.docker.internal:5211
+      # 示例（远程 HTTPS）：https://litepan.example.com:5211
+      # 示例（同机宿主）：http://host.docker.internal:5211
+      # ------------------------------------------------------------------
+      # LITEPAN_URL: http://host.docker.internal:5211
+      # LITEPAN_USERNAME: admin
+      # LITEPAN_PASSWORD: ""
+      # LITEPAN_INSECURE: "on"
+
+      # ------------------------------------------------------------------
+      # 可选：Emby 反代
+      # 推荐在网页「增强功能 → 反代配置」里保存；
+      # 也可以用环境变量作为初始值。保存后容器内监听 EMBY_PROXY_PORT。
+      # ------------------------------------------------------------------
+      # EMBY_PROXY_PORT: "18097"
+      # EMBY_URL: http://emby.example.com:8096
+      # EMBY_API_KEY: ""
+      # EMBY_DIRECT_STRM_CLIENTS: "Infuse;SenPlayer;Kodi"
+
+      # ------------------------------------------------------------------
+      # 可选：飞牛影视反代
+      # FNOS_STRM_PATH_MAPS 格式：宿主机看到的路径=容器内 STRM 路径
+      # 示例：/mnt/strm=/app/strm
+      # ------------------------------------------------------------------
+      # FNOS_PROXY_PORT: "18098"
+      # FNOS_URL: http://fnos.example.com:5666
+      # FNOS_API_KEY: ""
+      # FNOS_DIRECT_STRM_CLIENTS: "Infuse;SenPlayer;Kodi"
+      # FNOS_STRM_PATH_MAPS: "/mnt/strm=/app/strm"
 
     volumes:
-      # 唯一需要持久化的数据卷：设置 / 会话 / 待生成 / 全文索引 / 文件索引
+      # ------------------------------------------------------------------
+      # 必挂：持久化目录 /state
+      # 这里保存：
+      #   state.json             设置与运行状态
+      #   creds/                 115 OAuth/refresh token、LitePan 凭据
+      #   pending.db             离线下载/待生成任务
+      #   search_fts.db          SQLite FTS5 搜索索引
+      #   actor_paths.json       演员目录匹配缓存
+      #   bucket_cache.json      演员桶目录缓存
+      #   strm_tasks.json        STRM 任务配置
+      #   strm_keys.json         STRM 密钥
+      # 删除这个目录会丢失登录状态、索引和任务配置。
+      #
+      # 示例（当前目录）：./data/state:/state
+      # 示例（NAS 绝对路径）：/volume1/docker/ark-push/state:/state
+      # 示例（Windows）：D:\docker\ark-push\state:/state
+      # ------------------------------------------------------------------
       - ./data/state:/state
-      # 如需让 Emby / 飞牛读取容器生成的 STRM，请挂载可写目录，并改成你的实际宿主机路径
-      # - ./data/strm:/app/strm
 
-    # 若 LitePan 在同机宿主机上（非容器），才需要下面这项让容器解析 host.docker.internal；
-    # 使用远程 LitePan 地址时无需配置
+      # ------------------------------------------------------------------
+      # 建议挂载：STRM 输出目录 /app/strm
+      # STRM 任务会把生成的 .strm 写到容器内的 /app/strm。
+      # Emby / 飞牛媒体库要读取这里，所以宿主机目录通常也要加入媒体库。
+      #
+      # 当前示例含义：
+      #   宿主机 ./data/strm  <->  容器 /app/strm
+      # 如果你希望 Emby 里看到的路径是 /mnt/strm，请把宿主机目录改成对应目录：
+      #   - /mnt/strm:/app/strm
+      # 同时把飞牛反代里的路径映射填成：
+      #   /mnt/strm=/app/strm
+      #
+      # 注意：这里必须可写，不能加 :ro。
+      # ------------------------------------------------------------------
+      - ./data/strm:/app/strm
+
+    # 如果 LitePan 在同机宿主机上，并且使用 http://host.docker.internal:5211，
+    # Linux 下通常需要下面这项；远程 LitePan 不需要。
     # extra_hosts:
     #   - "host.docker.internal:host-gateway"
 
-    # 3GB 内存环境下建议留出余量；Rust + 内嵌索引通常远低于 500MB
+    # 3GB 内存环境建议留出余量；Rust + 内嵌索引通常远低于 500MB
     # mem_limit: 1g
 
     # 镜像内已配置 HEALTHCHECK（每 30s 请求 /health），状态可用 docker compose ps 查看
