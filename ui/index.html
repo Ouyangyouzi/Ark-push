@@ -1471,7 +1471,6 @@
       <div class="settings-layout">
         <aside class="settings-nav">
           <button class="snav on" data-g="extra"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg><span>其他</span></button>
-          <button class="snav" data-g="push"><svg viewBox="0 0 24 24"><path d="M12 3v10m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>115 离线推送</span></button>
           <button class="snav" data-g="auth"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg><span>账号与安全</span></button>
           <button class="snav" data-g="backup"><svg viewBox="0 0 24 24"><path d="M12 3v10m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>备份与恢复</span></button>
           <button class="snav" data-g="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10.5V16m0-8.5v.2"/></svg><span>说明</span></button>
@@ -1540,20 +1539,6 @@
           </div>
         </div>
 
-        <div class="settings-card">
-          <h3>播放设置</h3>
-          <div class="field">
-            <label>播放模式</label>
-            <select id="nativePlayback">
-              <option value="redirect">302 直连（推荐）</option>
-              <option value="proxy">Ark 本机代理</option>
-            </select>
-            <div class="hint">所有存储引擎共用；302 直连最快，客户端不跟随 302 时再用 Ark 本机代理。</div>
-          </div>
-          <div class="row">
-            <button class="btn primary" id="btnNativeSave">保存播放设置</button>
-          </div>
-        </div>
       </div>
 
       <div class="sgroup hidden" data-g="index">
@@ -1656,16 +1641,6 @@
         </details>
       </div>
 
-      <div class="sgroup hidden" data-g="push">
-        <div class="settings-card">
-          <div class="svc-head">
-            <b>115 磁链推送</b>
-            <span class="desc">115 磁链推送已强制开启，油猴脚本可直接使用；此选项不再需要手动设置。</span>
-          </div>
-          <div class="sub" id="link115State">当前：开启 — 接受油猴脚本磁链推送(/api/push)</div>
-        </div>
-      </div>
-
       <div class="sgroup hidden" data-g="auth">
         <div class="settings-card">
           <h3>登录账号</h3>
@@ -1712,7 +1687,7 @@
       <div class="sgroup hidden" data-g="backup">
         <div class="settings-card">
           <h3>导出 / 导入配置</h3>
-          <div class="desc">把 <b>LitePan 连接、存储引擎、播放模式、匹配服务、STRM 外部地址、Emby/飞牛反代、115 推送开关、索引目录、演员目录、登录账号</b>等配置导出成一个文件。更换容器或换机器后，导入这个文件即可恢复，不用重新填一遍。<br><b>导出时必须设置一个密码</b>，文件以加密形式保存；导入时需要输入同一个密码。</div>
+          <div class="desc">把 <b>LitePan 连接、存储引擎、匹配服务、STRM 外部地址、Emby/飞牛反代、索引目录、演员目录、登录账号</b>等配置导出成一个文件。更换容器或换机器后，导入这个文件即可恢复，不用重新填一遍。<br><b>导出时必须设置一个密码</b>，文件以加密形式保存；导入时需要输入同一个密码。</div>
           <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
             <button class="btn sm primary" id="btnBackupExport">导出备份</button>
             <button class="btn sm" id="btnBackupImport">导入备份…</button>
@@ -2848,13 +2823,12 @@ function renderQuickScanLive(st){
 async function loadRuntimeSettings(){
   try{
     const d = await api("/api/settings");
-    $("link115State").textContent = "当前：开启 — 接受油猴脚本磁链推送(/api/push)";
     ndRoots = (d.netdisk_roots || []).map(r => ({ path: r.path, account_id: r.account_id || 0 }));
     actorRoots = (d.actor_roots || []).map(r => ({ path: r.path, account_id: r.account_id || 0 }));
     renderChips($("ndRootList"), ndRoots, "nd");
     renderChips($("actorRootList"), actorRoots, "actor");
     renderQuickScanRoot();
-  }catch(e){ $("link115State").textContent = "当前：开启 — 接受油猴脚本磁链推送(/api/push)"; }
+  }catch(e){}
 }
 function indexPayload(){
   return {
@@ -3455,9 +3429,8 @@ const NAV_TITLES = {
   settings: ["设置", ""]
 };
 const SETTINGS_TITLES = {
-  extra: "其他设置 · 多平台引擎保活 / 115 直连令牌 / 播放模式",
+  extra: "其他设置 · 多平台引擎保活 / 115 直连令牌 / 播放策略",
   index: "索引与扫描 · 目录与缓存规则",
-  push: "115 离线推送",
   auth: "登录账号 · 密码与会话",
   backup: "配置备份与恢复",
   about: "说明与工作原理"
@@ -5907,7 +5880,7 @@ async function bkRestore(){
     const encrypted = !!(data && data.kind === "arkpan-push-backup-enc");
     if (!encrypted && (!data || data.kind !== "arkpan-push-backup")) throw new Error("不是本容器导出的备份文件");
     if (encrypted && !pw) { toast("请输入备份密码", true); return; }
-    if (!window.confirm("恢复会用备份覆盖当前容器的配置：\n\n· LitePan 连接 / 存储引擎 / 播放模式\n· 匹配服务 (Emby / Jellyfin / 飞牛 / WebDAV)\n· STRM 外部地址与 Emby/飞牛反代\n· 115 推送开关\n· 索引目录、演员目录与缓存规则\n· 登录账号\n· 待生成任务（如果备份里包含）\n\n确定继续吗？")) return;
+  if (!window.confirm("恢复会用备份覆盖当前容器的配置：\n\n· LitePan 连接 / 存储引擎\n· 匹配服务 (Emby / Jellyfin / 飞牛 / WebDAV)\n· STRM 外部地址与 Emby/飞牛反代\n· 索引目录、演员目录与缓存规则\n· 登录账号\n· 待生成任务（如果备份里包含）\n\n确定继续吗？")) return;
     const d = await api("/api/backup/import", { data: data, password: pw });
     $("backupInfo").textContent = "已恢复 " + (d.settings || 0) + " 项设置"
       + (d.tasks ? " · " + d.tasks + " 个任务" : "")
@@ -6865,7 +6838,6 @@ async function loadNativeSettings(){
       native115Online = nativeProfileReady(profile);
     }
     currentStorageDriver = native115Online ? "115" : "litepan";
-    $("nativePlayback").value = s.playback_mode || "redirect";
     $("nativeStrmBase").value = s.strm_base_url || "";
     const statusEl = $("native115Status");
     if (statusEl) statusEl.textContent = native115Online
@@ -7034,7 +7006,7 @@ async function loadDashboard(){
   $("dashRuntime").innerHTML = [
     dashSysRow("运行时长", dashUptime(runtime.started_at)),
     dashSysRow("搜索后端", backend + " · " + docs + " 条"),
-    dashSysRow("播放模式", runtime.playback_mode === "proxy" ? "本机代理" : "302 直连"),
+    dashSysRow("播放策略", "自动：优先 302，无直链驱动走本机代理"),
     dashSysRow("FFmpeg", runtime.ffmpeg ? "可用" : "未安装", runtime.ffmpeg ? "" : "warn", runtime.ffmpeg ? "" : "缺少"),
     dashSysRow("状态目录", runtime.state_dir || "—", runtime.state_writable ? "ok" : "err",
       runtime.state_writable ? "可写" : "不可写")
@@ -8083,15 +8055,6 @@ $("storageAcctSave").addEventListener("click", async () => {
   }
 });
 
-$("btnNativeSave").addEventListener("click", async () => {
-  try{
-    await api("/api/settings", {
-      playback_mode: $("nativePlayback").value
-    });
-    toast("播放设置已保存");
-    loadNativeSettings();
-  }catch(e){ toast("保存失败:" + e.message, true); }
-});
 $("btnStrmBaseSave").addEventListener("click", async () => {
   try{
     await api("/api/settings", { strm_base_url: $("nativeStrmBase").value.trim() });

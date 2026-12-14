@@ -1,7 +1,7 @@
 # 原生 115 / STRM / Emby & 飞牛反代测试支线
 
 分支：`feat/native-litepan-port-test`
-版本：`0.1.55-native.1`
+版本：`0.1.56`
 
 > 目标：把 LitePan 的 115 登录保活、STRM 任务、播放 302、Emby/飞牛反代与离线完成联动
 > 移植进 Ark-push。LitePan 登录仍保留为可选回退，不破坏现有部署。

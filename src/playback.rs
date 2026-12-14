@@ -1,6 +1,5 @@
 use crate::litepan::LitePanPool;
 use crate::pan115::{Pan115Download, Pan115Store};
-use crate::state::StateStore;
 use axum::body::Body;
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::http::{Method, StatusCode};
@@ -20,16 +19,14 @@ struct CachedLink {
 
 #[derive(Clone)]
 pub struct PlaybackService {
-    state: Arc<StateStore>,
     pan115: Arc<Pan115Store>,
     pool: Arc<LitePanPool>,
     cache: Arc<RwLock<HashMap<String, CachedLink>>>,
 }
 
 impl PlaybackService {
-    pub fn new(state: Arc<StateStore>, pan115: Arc<Pan115Store>, pool: Arc<LitePanPool>) -> Self {
+    pub fn new(pan115: Arc<Pan115Store>, pool: Arc<LitePanPool>) -> Self {
         Self {
-            state,
             pan115,
             pool,
             cache: Arc::new(RwLock::new(HashMap::new())),
@@ -37,8 +34,8 @@ impl PlaybackService {
     }
 
     pub fn mode(&self) -> String {
-        let mode = self.state.get_str("playback_mode", "redirect").to_lowercase();
-        if mode == "proxy" { "proxy".into() } else { "redirect".into() }
+        // 播放策略固定：能拿到直链的驱动一律 302；没有直链的驱动走各自的本机代理。
+        "redirect".into()
     }
 
     pub async fn serve(

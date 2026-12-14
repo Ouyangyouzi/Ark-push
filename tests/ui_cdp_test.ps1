@@ -149,7 +149,7 @@ if ($proxyShot.result -and $proxyShot.result.data) {
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('settings'); showSettingsGroup('native'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 2
 $nativeEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "(() => { const card=document.getElementById('native115Status')?.closest('.storage-account-card'); return {status:document.getElementById('native115Status')?.innerText||'',playback:document.getElementById('nativePlayback')?.value||'',base:document.getElementById('nativeStrmBase')?.value||'',oauthText:!!(card&&card.innerText.includes('OAuth 授权')),cookieLabel:!!(card&&card.innerText.includes('Cookie 登录')),oauthButton:!!(card&&card.querySelector('[data-sa-native-login]')),deleteButton:!!(card&&card.querySelector('[data-sa-native-clear]')),moreMenu:!!(card&&card.querySelector('.sa-more'))}; })()"
+    expression = "(() => { const card=document.getElementById('native115Status')?.closest('.storage-account-card'); return {status:document.getElementById('native115Status')?.innerText||'',base:document.getElementById('nativeStrmBase')?.value||'',oauthText:!!(card&&card.innerText.includes('OAuth 授权')),cookieLabel:!!(card&&card.innerText.includes('Cookie 登录')),oauthButton:!!(card&&card.querySelector('[data-sa-native-login]')),deleteButton:!!(card&&card.querySelector('[data-sa-native-clear]')),moreMenu:!!(card&&card.querySelector('.sa-more'))}; })()"
     returnByValue = $true
 }
 $nativeState = $nativeEval.result.result.value
@@ -235,6 +235,9 @@ $layoutEval = Send-Cdp "Runtime.evaluate" @{
     cleanupIds: cleanupBoxes.map(b => Number(b.dataset.cleanupAcc)),
     cleanupReloadGone: !document.getElementById('btnCleanupScopeReload'),
     clearLabel: (document.getElementById('btnClear') || {}).textContent || '',
+    playbackSelect: !!document.getElementById('nativePlayback'),
+    playbackSave: !!document.getElementById('btnNativeSave'),
+    pushNav: snavs.includes('115 离线推送'),
     version: (document.getElementById('verFoot') || {}).textContent || ''
   };
 })()
@@ -254,6 +257,8 @@ $setIdx = [array]::IndexOf($navs, "settings")
 if ($enhIdx -lt 0 -or $accIdx -ne ($enhIdx + 1) -or $setIdx -ne ($accIdx + 1)) { $failures += "top-nav-order" }
 if (@($layout.snavs) -contains "索引与扫描") { $failures += "settings-index-tab-still-present" }
 if (@($layout.snavs) -contains "存储账号") { $failures += "settings-account-duplicate" }
+if ($layout.pushNav) { $failures += "forced-push-nav-still-present" }
+if ($layout.playbackSelect -or $layout.playbackSave) { $failures += "manual-playback-mode-still-present" }
 if ($layout.posterNav) { $failures += "poster-nav-not-moved" }
 if (@($layout.enhTabs) -notcontains "poster") { $failures += "poster-enhance-tab-missing" }
 if (@($layout.enhTabs) -notcontains "index") { $failures += "index-enhance-tab-missing" }
@@ -273,7 +278,9 @@ if ($layout.cleanupHidden) { $failures += "cleanup-actions-hidden-in-native" }
 if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1) { $failures += "cleanup-scope-options-missing" }
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 if ($layout.clearLabel -notlike "*清除已保存连接*") { $failures += "clear-label" }
-if ($layout.version -notlike "*0.1.55-native.1*") { $failures += "version-footer" }
+$versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
+if (-not $versionMatch.Success) { $failures += "standard-version-format" }
+if ($layout.version -notlike "*0.1.56*") { $failures += "version-footer" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3

@@ -1,6 +1,6 @@
 [package]
 name = "ark-push"
-version = "0.1.55-native.1"
+version = "0.1.56"
 edition = "2021"
 description = "Ark-push: a Rust sidecar for LitePan (no Meilisearch required)"
 license = "MIT"

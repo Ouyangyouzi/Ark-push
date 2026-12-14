@@ -81,7 +81,6 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         pan115.clone(),
     ));
     let playback = Arc::new(playback::PlaybackService::new(
-        state.clone(),
         pan115.clone(),
         pool.clone(),
     ));

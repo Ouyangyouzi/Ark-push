@@ -75,7 +75,7 @@ $cleanupSettings = Get-Json "/api/settings"
 Check (@($cleanupSettings.cleanup_accounts) -contains -1) "垃圾清理范围支持原生 115 账号"
 Check (@($cleanupSettings.cleanup_accounts) -contains 999) "垃圾清理范围支持多账号"
 Invoke-Json "Post" "/api/settings" @{ cleanup_accounts = @() } | Out-Null
-Invoke-Json "Post" "/api/settings" @{ strm_base_url = $base; playback_mode = "redirect" } | Out-Null
+Invoke-Json "Post" "/api/settings" @{ strm_base_url = $base } | Out-Null
 $combinedAccounts = Post-Json "/api/litepan/accounts" @{}
 $nativeAccount = @($combinedAccounts.accounts | Where-Object { [int]$_.id -eq -1 })
 Check ($nativeAccount.Count -eq 1 -and $nativeAccount[0].native -eq $true) "浏览账号列表包含 115 原生直连"
@@ -328,13 +328,9 @@ Check ($headersText -match "302") "播放 302 直连"
 Check ($headersText -match "video\.mp4") "302 指向 115 直链"
 
 Invoke-Json "Post" "/api/settings" @{ playback_mode = "proxy" } | Out-Null
-$proxyBodyFile = Join-Path $env:TEMP "ark-proxy-test.bin"
-$proxyCode = [string](curl.exe -s -o $proxyBodyFile -w "%{http_code}" --range 0-2 $streamUrl)
-$proxyBody = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($proxyBodyFile))
-Remove-Item -LiteralPath $proxyBodyFile -Force -ErrorAction SilentlyContinue
-Check ($proxyCode -eq "200" -or $proxyCode -eq "206") "播放代理模式可用"
-Check ($proxyBody.Contains("abc")) "播放代理返回视频内容"
-Invoke-Json "Post" "/api/settings" @{ playback_mode = "redirect" } | Out-Null
+$headersAfterOldMode = @(curl.exe -s -D - -o NUL $streamUrl)
+$headersAfterOldModeText = ($headersAfterOldMode -join "`n")
+Check ($headersAfterOldModeText -match "302") "旧播放模式设置不再影响原生 302"
 
 $mediaProxy = Get-Json "/api/media-proxy/status"
 Check ($mediaProxy.emby.enabled -eq $true) "Emby 反代开启"
@@ -396,6 +392,13 @@ $localList = Post-Json "/api/litepan/list" @{ account_id = -2; path = "integrati
 Check (@($localList.items | ForEach-Object { [string]$_.name }) -contains "ABC-001.strm") "本地存储可独立浏览"
 $fsList = Invoke-Json "Get" "/api/fs/list?path=%2Fapp" $null
 Check ($fsList.ok -eq $true -and (@($fsList.items | ForEach-Object { [string]$_.name }) -contains "strm")) "本地存储容器目录浏览"
+$localFileUrl = "$base/api/local/file?path=" + [Uri]::EscapeDataString("integration-mock/ABC-001.strm")
+$localFileBody = Join-Path $env:TEMP "ark-local-proxy-test.txt"
+$localFileCode = [string](curl.exe -s -o $localFileBody -w "%{http_code}" -H "X-Auth-Token: $($login.token)" $localFileUrl)
+$localFileText = if (Test-Path -LiteralPath $localFileBody) { Get-Content -LiteralPath $localFileBody -Raw } else { "" }
+Remove-Item -LiteralPath $localFileBody -Force -ErrorAction SilentlyContinue
+Check ($localFileCode -eq "200") "无直链驱动自动使用本机代理"
+Check ($localFileText -like "*api/strm/play*") "本机代理返回播放地址"
 
 Write-Host ""
 Write-Host "ALL TESTS PASSED: $script:passed checks" -ForegroundColor Green
