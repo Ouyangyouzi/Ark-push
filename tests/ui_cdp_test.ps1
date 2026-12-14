@@ -278,18 +278,24 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.60*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.61*") { $failures += "version-footer" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3
 $browseEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "(() => { const opts=[...document.querySelectorAll('#accountSel option')].map(o=>({value:o.value,text:o.textContent})); const native=opts.find(o=>o.value==='-1'); return {native:!!native,optionCount:opts.length,selected:document.getElementById('accountSel').value,rows:(document.getElementById('rows').innerText||'').slice(0,300)}; })()"
+    expression = "(() => { const opts=[...document.querySelectorAll('#accountSel option')].map(o=>({value:o.value,text:o.textContent})); const native=opts.find(o=>o.value==='-1'); const favBtn=document.getElementById('btnFavToggle'); const selAll=document.getElementById('selAll'); return {native:!!native,optionCount:opts.length,options:opts,selected:document.getElementById('accountSel').value,favHiddenWhenClosed:!!favBtn && getComputedStyle(favBtn).display==='none',selAllVisible:!!selAll && selAll.getBoundingClientRect().height>8,rows:(document.getElementById('rows').innerText||'').slice(0,300)}; })()"
     returnByValue = $true
 }
 $browseState = $browseEval.result.result.value
 Write-Output ("nativeBrowse=" + ($browseState | ConvertTo-Json -Compress))
 if (-not $browseState.native -or $browseState.selected -ne "-1" -or [string]::IsNullOrWhiteSpace($browseState.rows) -or $browseState.rows -like "*加载中*" -or $browseState.rows -like "*加载失败*") {
     $failures += "native-browse-115"
+}
+if ([int]$browseState.optionCount -lt 2 -or -not (@($browseState.options) | Where-Object { $_.text -like "integration-local*" })) {
+    $failures += "browse-account-driver-options"
+}
+if (-not $browseState.favHiddenWhenClosed -or -not $browseState.selAllVisible) {
+    $failures += "browse-header-controls"
 }
 Send-Cdp "Runtime.evaluate" @{ expression = "openCloudDownload(); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 1

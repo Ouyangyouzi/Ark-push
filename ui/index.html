@@ -183,6 +183,8 @@
   #rows{user-select:none}
   .list .lh,.list .li{grid-template-columns:64px minmax(0,1fr) 110px 150px 208px}
   .fav-head-cell{display:flex;align-items:center;justify-content:center;gap:1px}
+  .list .fav-head-cell .fav-btn{display:none}
+  .list.fav-open .fav-head-cell .fav-btn{display:inline-flex}
   .master-check{width:15px;height:15px;accent-color:var(--accent);cursor:pointer;flex:0 0 auto;margin:0}
   .row-check-cell{display:flex;align-items:center;justify-content:center}
   .row-check{display:none;width:16px;height:16px;accent-color:var(--accent);cursor:pointer;margin:0}
@@ -288,7 +290,7 @@
   /* ========== 列表(存储管理) ========== */
   .list{border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;background:var(--glass);
     backdrop-filter:blur(16px) saturate(1.4);box-shadow:var(--shadow-md),inset 0 1px 0 var(--glass-hi)}
-  .lh{display:grid;grid-template-columns:1fr 110px 150px 208px;gap:10px;padding:10px 18px;font-size:12px;
+  .lh{display:grid;grid-template-columns:1fr 110px 150px 208px;gap:10px;padding:10px 18px;font-size:12px;align-items:center;
     color:var(--muted-2);background:var(--glass-2);border-bottom:1px solid var(--line)}
   .li{display:grid;grid-template-columns:1fr 110px 150px 208px;gap:10px;padding:8px 18px;
     border-bottom:1px solid var(--line-soft);font-size:13.5px;align-items:center;transition:background var(--dur-1)}
@@ -4052,14 +4054,40 @@ async function bootBrowse(){
     toast("先在「存储账号」里添加本地存储，或登录 115 网页 Cookie", true); switchView("accounts"); return;
   }
   try {
-    const d = await api("/api/litepan/accounts", creds());
-    const accounts = (d.accounts || []).slice();
-    if (localStatus && localStatus.configured && !accounts.some(a => String(a.id) === "-2")){
-      accounts.push({id:-2, name:localStatus.name || "本地存储", native_local:true});
+    const [sa, lp] = await Promise.all([
+      api("/api/storage/accounts").catch(() => ({ data: [] })),
+      api("/api/litepan/accounts", creds()).catch(() => ({ accounts: [] }))
+    ]);
+    const accounts = [];
+    const seen = new Set();
+    const addAccount = raw => {
+      if (!raw) return;
+      const id = raw.native_local ? -2
+        : ((raw.native === true || String(raw.id) === "native115") ? -1 : Number(raw.id));
+      if (!Number.isFinite(id) || id === 0 || seen.has(String(id))) return;
+      seen.add(String(id));
+      accounts.push({
+        id,
+        name: String(raw.name || raw.driver_type || raw.driver || ("账号 " + id)),
+        driver: String(raw.driver_type || raw.driver || "")
+      });
+    };
+    for (const a of (lp.accounts || [])) addAccount(a);
+    for (const a of ((sa && sa.data) || [])) {
+      if (a && a.is_active !== false) addAccount(a);
+    }
+    if (localStatus && localStatus.configured){
+      addAccount({ id: -2, name: localStatus.name || (localStatus.account && localStatus.account.name) || "本地存储", native_local: true });
     }
     if (!accounts.length){ toast("还没有可用网盘账号，请先在「存储账号」里登录或添加账号", true); switchView("accounts"); return; }
-    $("accountSel").innerHTML = accounts.map(a =>
-      '<option value="' + a.id + '">' + esc(a.name || a.driver || ("账号 " + a.id)) + (a.native ? "（网页 Cookie）" : "") + (a.native_local ? "（本机）" : "") + '</option>').join("");
+    const nameCount = {};
+    accounts.forEach(a => { nameCount[a.name] = (nameCount[a.name] || 0) + 1; });
+    $("accountSel").innerHTML = accounts.map(a => {
+      const drv = storageDriverOf(a.driver);
+      const driverName = (drv && drv.display_name) || a.driver;
+      const label = nameCount[a.name] > 1 && driverName ? a.name + " · " + driverName : a.name;
+      return '<option value="' + a.id + '">' + esc(label) + '</option>';
+    }).join("");
     const remembered = browse.accountId || settings.accountId || "";
     const preferred = accounts.some(a => String(a.id) === String(remembered))
       ? String(remembered) : String(accounts[0].id);
@@ -4657,6 +4685,8 @@ function setFavOpen(on){
   const bar = $("favBar");
   if (!bar) return;
   bar.classList.toggle("hidden", !on);
+  const list = bar.closest(".browse-layout")?.querySelector(".list");
+  if (list) list.classList.toggle("fav-open", !!on);
   const b = $("btnFavToggle");
   if (b){
     b.title = on ? "收起收藏夹" : "展开收藏夹";
@@ -4664,6 +4694,7 @@ function setFavOpen(on){
   }
   if (on) loadFavorites();
 }
+setFavOpen(!$("favBar").classList.contains("hidden"));
 $("btnFavToggle").addEventListener("click", e => {
   e.stopPropagation();
   const bar = $("favBar");
@@ -5029,7 +5060,13 @@ $("btnBrowseClear").addEventListener("click", () => {
 async function checkPending(){
   $("banner").classList.add("hidden");
   const items = browse.items.map(i => ({ id: i.id, name: i.name, size: i.size, is_dir: i.is_dir }));
-  if (!items.some(i => !i.is_dir)){ $("browseHint").textContent = "此目录没有文件(子目录请进入后再处理)"; return; }
+  if (!items.some(i => !i.is_dir)){
+    const dirs = items.filter(i => i.is_dir).length;
+    $("browseHint").textContent = dirs > 0
+      ? ("当前目录只有 " + dirs + " 个文件夹，点击文件夹进入查看内部文件")
+      : "这个文件夹是空的";
+    return;
+  }
   try {
     const d = await api("/api/litepan/strm-status", Object.assign({}, creds(), {
       account_id: Number(browse.accountId), parent_id: browse.parentId, path: currentPath(),

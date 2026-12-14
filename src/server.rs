@@ -2576,13 +2576,13 @@ async fn lp_accounts(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
     let (_, _, pwd) = st.pool.creds();
     if !pwd.trim().is_empty() {
         if let Ok(Ok(client)) = tokio::time::timeout(
-            Duration::from_secs(5),
+            Duration::from_secs(10),
             st.pool.client_for(&v),
         )
         .await
         {
             if let Ok(Ok(accounts)) =
-                tokio::time::timeout(Duration::from_secs(5), client.accounts()).await
+                tokio::time::timeout(Duration::from_secs(10), client.accounts()).await
             {
                 out.extend(accounts.iter().filter_map(|a| {
                     let id = a.get("id").and_then(Value::as_i64).unwrap_or(0);
@@ -2592,7 +2592,7 @@ async fn lp_accounts(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
                     Some(json!({
                         "id": id,
                         "name": a.get("name").or_else(|| a.get("nickname")).and_then(Value::as_str).unwrap_or(""),
-                        "driver": a.get("driver").or_else(|| a.get("type")).and_then(Value::as_str).unwrap_or(""),
+                        "driver": a.get("driver").or_else(|| a.get("driver_type")).or_else(|| a.get("type")).and_then(Value::as_str).unwrap_or(""),
                         "native": false,
                     }))
                 }));
