@@ -1038,25 +1038,30 @@ impl LitePanPool {
 
     pub async fn client_for(&self, payload: &Value) -> Result<Arc<LitePanClient>, LitePanError> {
         let (srv_url, srv_user, srv_pwd) = self.creds();
-        let url = payload
-            .get("litepan_url")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&srv_url)
-            .trim_end_matches('/')
-            .to_string();
-        let user = payload
-            .get("username")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&srv_user)
-            .to_string();
-        let pwd = payload
-            .get("password")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&srv_pwd)
-            .to_string();
+        let (url, user, pwd) = if self.cfg.embedded_engine {
+            (srv_url, srv_user, srv_pwd)
+        } else {
+            let url = payload
+                .get("litepan_url")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(srv_url.as_str())
+                .trim_end_matches('/')
+                .to_string();
+            let user = payload
+                .get("username")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(srv_user.as_str())
+                .to_string();
+            let pwd = payload
+                .get("password")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(srv_pwd.as_str())
+                .to_string();
+            (url, user, pwd)
+        };
         if pwd.is_empty() {
             return Err(LitePanError::Message(String::from(
                 "?? LitePan ",

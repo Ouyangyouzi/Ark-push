@@ -2497,7 +2497,10 @@ function hlKeyword(text, kw){
 }
 $("q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(doSearch, 260); });
 $("q").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
-function creds(){ return { litepan_url: settings.url, username: settings.user, password: settings.pass }; }
+function creds(){
+  if (serverCredsSaved) return {};
+  return { litepan_url: settings.url, username: settings.user, password: settings.pass };
+}
 function hasCreds(){
   if (String(browse.accountId) === "-2" || String(settings.accountId) === "-2") return true;
   if (serverCredsSaved || (settings.url && settings.user && settings.pass)) return true;

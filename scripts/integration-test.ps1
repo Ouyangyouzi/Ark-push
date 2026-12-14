@@ -83,6 +83,13 @@ $nativeBrowse = Post-Json "/api/litepan/list" @{ account_id = -1; path = "mock" 
 Check ((Get-Names $nativeBrowse) -contains "ABC-001.mp4") "115 原生账号可按账号 ID 浏览"
 
 $lpStatus = Get-Json "/api/litepan/status"
+$staleLitePanCreds = @{
+    litepan_url = "http://127.0.0.1:9"
+    username = "stale-user"
+    password = "stale-password"
+}
+$staleAccounts = Invoke-Json "Post" "/api/litepan/accounts" $staleLitePanCreds
+Check (@($staleAccounts.accounts).Count -gt 0) "内置多平台引擎忽略浏览器旧 LitePan 地址"
 $lpCredFile = Join-Path $root "data/native-test/state/creds/litepan.json"
 if ($lpStatus.connected -and (Test-Path -LiteralPath $lpCredFile)) {
     $lpCred = Get-Content -Raw -LiteralPath $lpCredFile | ConvertFrom-Json
