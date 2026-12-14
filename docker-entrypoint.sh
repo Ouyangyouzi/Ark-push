@@ -14,8 +14,7 @@ PASS_FILE="$DATA_DIR/admin_password"
 
 mkdir -p "$DATA_DIR" "$STRM_DIR"
 if [ ! -s "$PASS_FILE" ]; then
-  umask 077
-  head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32 > "$PASS_FILE"
+  (umask 077; head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32 > "$PASS_FILE")
 fi
 ADMIN_PASSWORD="$(cat "$PASS_FILE")"
 BASE="http://127.0.0.1:$PORT"
