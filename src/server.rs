@@ -1218,6 +1218,8 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         return Err(bad("没有可识别的设置项"));
     }
     st.state.set_settings(patch);
+    let media_proxy = st.media_proxy.clone();
+    tokio::spawn(async move { media_proxy.reload().await });
     Ok(get_settings(State(st)).await)
 }
 

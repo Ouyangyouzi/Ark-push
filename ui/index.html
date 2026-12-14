@@ -6723,7 +6723,7 @@ $("btnProxySave").addEventListener("click", async () => {
     await api("/api/settings", body);
     $("proxyEmbyKey").value = "";
     $("proxyFnosKey").value = "";
-    toast("反代设置已保存；端口变更后请重启容器");
+    toast("反代设置已保存并立即生效；若改了端口，请同步修改 compose 的端口映射");
   }catch(e){ toast("保存失败:" + e.message, true); }
 });
 

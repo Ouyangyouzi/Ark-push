@@ -52,6 +52,7 @@ pub struct MediaProxyManager {
     state: Arc<StateStore>,
     playback: Arc<PlaybackService>,
     strm: Arc<StrmService>,
+    handles: Arc<RwLock<HashMap<String, tokio::task::JoinHandle<()>>>>,
 }
 
 impl MediaProxyManager {
@@ -64,18 +65,41 @@ impl MediaProxyManager {
             state,
             playback,
             strm,
+            handles: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
     pub fn spawn_all(self: Arc<Self>) {
-        for cfg in self.configs() {
+        let this = self.clone();
+        tokio::spawn(async move { this.reload().await });
+    }
+
+    pub async fn reload(self: Arc<Self>) {
+        let configs = self.configs();
+        let mut handles = self.handles.write();
+        for (key, handle) in handles.drain() {
+            if !configs.iter().any(|cfg| Self::config_key(cfg) == key) {
+                handle.abort();
+            }
+        }
+        for cfg in configs {
+            let key = Self::config_key(&cfg);
+            if handles.contains_key(&key) {
+                continue;
+            }
             let this = self.clone();
-            tokio::spawn(async move {
+            let spawned_key = key.clone();
+            let handle = tokio::spawn(async move {
                 if let Err(e) = this.serve(cfg).await {
                     tracing::warn!("媒体反代启动失败: {e}");
                 }
             });
+            handles.insert(spawned_key, handle);
         }
+    }
+
+    fn config_key(cfg: &ProxyConfig) -> String {
+        format!("{:?}:{}:{}:{}:{}", cfg.kind, cfg.port, cfg.upstream, cfg.api_key, cfg.path_maps)
     }
 
     fn configs(&self) -> Vec<ProxyConfig> {

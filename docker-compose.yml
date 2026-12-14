@@ -10,11 +10,10 @@ services:
     # build: .
     container_name: ark-push
     restart: unless-stopped
-
-    ports:
-      - "7701:7701"     # 网页/API/油猴推送
-      # - "18097:18097" # Emby 反代，页面启用后再开
-      # - "18098:18098" # 飞牛反代，页面启用后再开
+    # host 模式：页面里填 7701 / 18097 / 18098 等端口后，直接监听宿主机，
+    # 不需要再写 ports 映射；和 LitePan 的端口设置方式一致。
+    # 注意：Windows / macOS 的 Docker Desktop 不支持 host 模式，Linux/NAS 可用。
+    network_mode: host
 
     environment:
       - TZ=Asia/Shanghai
@@ -23,7 +22,7 @@ services:
       - STRM_ROOT=/app/strm
       - LINK_115=off
       # 如果用 LitePan 多平台账号，取消下面两行注释并填自己的地址
-      # - LITEPAN_URL=http://host.docker.internal:5211
+      # - LITEPAN_URL=http://127.0.0.1:5211
       # - LITEPAN_INSECURE=on
 
     volumes:
