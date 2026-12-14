@@ -7002,9 +7002,10 @@ function storageDriverOf(type){
   return storageDriversCache.find(d => d.name === type) || null;
 }
 function storageAccountOf(id){
+  const key = String(id);
   return storageAccountsCache.find(a =>
-    String(a.id) === String(id)
-    || (Number(id) < 0 && (a.native === true || String(a.id) === "native115"))
+    String(a.id) === key
+    || ((key === "-1" || key === "native115") && a.native === true)
   ) || null;
 }
 function storageIs115Account(a){

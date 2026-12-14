@@ -278,7 +278,7 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.59*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.60*") { $failures += "version-footer" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3
@@ -350,6 +350,26 @@ $multiAccountEval = Send-Cdp "Runtime.evaluate" @{
 $multiAccountState = $multiAccountEval.result.result.value
 Write-Output ("multiAccountCards=" + ($multiAccountState | ConvertTo-Json -Compress))
 if ([int]$multiAccountState.cards -ne 4 -or [int]$multiAccountState.p115 -ne 2 -or [int]$multiAccountState.quark -ne 2) { $failures += "multiple-accounts-same-driver" }
+$negativeIdEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(() => {
+  const old = storageAccountsCache;
+  storageAccountsCache = [
+    { id: "native115", native: true, name: "115 网页 Cookie", driver_type: "115_open" },
+    { id: -2, native_local: true, name: "本地硬盘", driver_type: "localfs", config: '{"root_path":"/mnt"}' }
+  ];
+  const local = storageAccountOf("-2");
+  const native = storageAccountOf("-1");
+  const out = { localId: local ? String(local.id) : "", localName: local ? local.name : "", nativeId: native ? String(native.id) : "" };
+  storageAccountsCache = old;
+  return out;
+})()
+'@
+    returnByValue = $true
+}
+$negativeId = $negativeIdEval.result.result.value
+Write-Output ("negativeIdLookup=" + ($negativeId | ConvertTo-Json -Compress))
+if ($negativeId.localId -ne "-2" -or $negativeId.localName -ne "本地硬盘" -or $negativeId.nativeId -ne "native115") { $failures += "negative-account-id-collision" }
 $waterEval = Send-Cdp "Runtime.evaluate" @{
     expression = @'
 (() => {
