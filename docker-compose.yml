@@ -1,6 +1,6 @@
 # Ark-push 简洁部署模板
 # 启动：docker compose up -d
-# 页面：http://<NAS-IP>:7701
+# 页面：http://<NAS-IP>:5866
 # 账号在页面「存储账号」里添加，不需要写进 compose。
 
 services:
@@ -10,7 +10,7 @@ services:
     # build: .
     container_name: ark-push
     restart: unless-stopped
-    # host 模式：页面里填 7701 / 18097 / 18098 等端口后，直接监听宿主机，
+    # host 模式：页面里填 5866 / 18097 / 18098 等端口后，直接监听宿主机，
     # 不需要再写 ports 映射；和 LitePan 的端口设置方式一致。
     # 注意：Windows / macOS 的 Docker Desktop 不支持 host 模式，Linux/NAS 可用。
     network_mode: host
@@ -20,7 +20,7 @@ services:
       - LOG_LEVEL=info
       - STATE_DIR=/state
       - STRM_ROOT=/app/strm
-      - LINK_115=off
+      - LINK_115=on
       # 如果用 LitePan 多平台账号，取消下面两行注释并填自己的地址
       # - LITEPAN_URL=http://127.0.0.1:5211
       # - LITEPAN_INSECURE=on

@@ -9,12 +9,12 @@ services:
     init: true
     working_dir: /app
     ports:
-      - "17701:7701"
+      - "17701:5866"
     environment:
       TZ: Asia/Shanghai
       STATE_DIR: /state
       UI_DIR: /app/ui
-      HTTP_PORT: "7701"
+      HTTP_PORT: "5866"
       LITEPAN_URL: http://host.docker.internal:5211
       LITEPAN_USERNAME: admin
       LINK_ENABLED: "on"

@@ -32,7 +32,7 @@ docker run -d --name mock115 `
     node:20-alpine node /app/mock.mjs | Out-Null
 
 docker run -d --name ark-push-native-test `
-    -p 17702:7701 `
+    -p 17702:5866 `
     -p 18097:18097 `
     -p 18098:18098 `
     -e STATE_DIR=/state `

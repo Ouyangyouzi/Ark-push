@@ -34,7 +34,7 @@
     <div class="grid" style="margin-top:12px">
       <div><label>存储驱动</label><select id="storageDriver"><option value="115">115 直连</option><option value="litepan">LitePan</option></select></div>
       <div><label>播放模式</label><select id="playbackMode"><option value="redirect">302 直连（推荐）</option><option value="proxy">Ark 本机代理</option></select></div>
-      <div><label>STRM 外部地址</label><input id="strmBase" placeholder="http://你的Ark地址:7701"></div>
+      <div><label>STRM 外部地址</label><input id="strmBase" placeholder="http://你的Ark地址:5866"></div>
     </div>
     <div class="row" style="margin-top:12px"><button id="saveBase">保存基础设置</button></div>
   </section>
@@ -65,7 +65,7 @@
       <div><label>飞牛反代端口</label><input id="fnosPort" placeholder="8098"></div>
       <div><label>飞牛 API Key（可选）</label><input id="fnosKey" type="password" placeholder="留空则不修改"></div>
       <div><label>飞牛直连 STRM 客户端</label><input id="fnosDirect" placeholder="XXXPlay;Kodi"></div>
-      <div style="grid-column:1/-1"><label>飞牛 STRM 路径映射（每行 宿主机路径=容器路径）</label><textarea id="fnosMaps" rows="3" placeholder="/mnt/strm/litepan=/src"></textarea></div>
+      <div style="grid-column:1/-1"><label>飞牛 STRM 路径映射（每行 宿主机路径=容器路径）</label><textarea id="fnosMaps" rows="3" placeholder="/mnt/strm/litepan=/app/strm"></textarea></div>
     </div>
     <div class="row" style="margin-top:10px"><label style="margin:0"><input id="fnosEnabled" type="checkbox" style="width:auto"> 启用飞牛反代</label></div>
     <div class="row" style="margin-top:12px"><button id="saveProxy">保存反代设置</button><span class="hint">反代端口变更后需要重启 Ark 容器。</span></div>

@@ -39,14 +39,14 @@ services:
     container_name: ark-push
     restart: unless-stopped
     ports:
-      - "7701:7701"
+      - "5866:5866"
     environment:
       - TZ=Asia/Shanghai
-      - LINK_115=off
+      - LINK_115=on
       - LITEPAN_URL=https://<你的LitePan域名>:<端口>
       - LITEPAN_INSECURE=on
       - STATE_DIR=/state
-      - STRM_ROOT=/src
+      - STRM_ROOT=/app/strm
       - LOG_LEVEL=info
     volumes:
       - ./data/state:/state
@@ -63,8 +63,8 @@ services:
 - **LitePan 是远程服务**：把 `LITEPAN_URL` 改成你自己的地址；自签证书保持 `LITEPAN_INSECURE=on`。
 - **LitePan 在同机宿主机上**：改成 `http://host.docker.internal:5211`，并取消 `extra_hosts` 的注释。
 - **LitePan 在同一 Docker 网络的另一个容器里**：用容器名或服务名，例如 `http://litepan:5211`。
-- **端口冲突**：把 `"7701:7701"` 改成 `"<宿主端口>:7701"`。
-- **需要本地 STRM / 海报目录**：取消注释 `./data/strm:/src:ro`，并改成实际路径。
+- **端口冲突**：把 `"5866:5866"` 改成 `"<宿主端口>:5866"`。
+- **需要本地 STRM / 海报目录**：取消注释 `./data/strm:/app/strm`，并改成实际路径。
 
 也可以在仓库根目录放一个 `.env` 文件（参考 `.env.example`）来覆盖变量，Compose 会自动读取。
 
@@ -86,14 +86,14 @@ docker compose logs -f ark-push
 ### 4. 验证
 
 ```bash
-curl http://localhost:7701/health
+curl http://localhost:5866/health
 # {"ok":true,"service":"ark-push"}
 
 docker compose ps          # 状态应为 Up，健康检查为 healthy
 docker compose exec ark-push ark-push doctor
 ```
 
-浏览器打开 `http://<NAS-IP>:7701`，使用默认账号 `admin` / `admin` 登录。
+浏览器打开 `http://<NAS-IP>:5866`，使用默认账号 `admin` / `admin` 登录。
 
 ### 5. 首次登录后必做
 
@@ -167,7 +167,7 @@ export UI_DIR=./ui
 export LITEPAN_URL=http://127.0.0.1:5211
 export LITEPAN_USERNAME=admin
 export LITEPAN_PASSWORD=<你的密码>
-export HTTP_PORT=7701
+export HTTP_PORT=5866
 
 mkdir -p "$STATE_DIR"
 ./target/release/ark-push serve
@@ -203,9 +203,9 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `HTTP_PORT` | `7701` | 监听端口 |
+| `HTTP_PORT` | `5866` | 监听端口 |
 | `STATE_DIR` | `/state` | 状态目录（必须可写） |
-| `STRM_ROOT` | `/src` | STRM / 海报根目录 |
+| `STRM_ROOT` | `/app/strm` | STRM / 海报根目录 |
 | `UI_DIR` | `/app/ui` | 静态资源目录 |
 | `LITEPAN_URL` | `https://<你的LitePan域名>:<端口>` | LitePan 后端地址（容器通过网络访问，改成你的实际地址） |
 | `LITEPAN_INSECURE` | `off` | 自签证书 HTTPS 设为 `on` |
@@ -274,7 +274,7 @@ docker compose logs --tail=200 ark-push
 
 ### 健康检查失败
 
-确认容器内可访问 `http://127.0.0.1:7701/health`。若改过 `HTTP_PORT`，Compose 中的健康检查会自动读取该变量。
+确认容器内可访问 `http://127.0.0.1:5866/health`。若改过 `HTTP_PORT`，Compose 中的健康检查会自动读取该变量。
 
 ### LitePan 登录失败
 
@@ -300,7 +300,7 @@ docker compose exec ark-push ark-push doctor
 
 ### 端口冲突
 
-修改 `docker-compose.yml` 中的端口映射，例如 `"7702:7701"`，然后 `docker compose up -d`。
+修改 `docker-compose.yml` 中的端口映射，例如 `"7702:5866"`，然后 `docker compose up -d`。
 
 ---
 

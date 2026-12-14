@@ -57,7 +57,7 @@ fn ark_self_hint(body: &str) -> Option<&'static str> {
         || body.contains("\"index_alias\"")
     {
         Some(
-            "这个地址指向的是 Ark-push 自己,不是 LitePan。请填写 LitePan 地址(默认 http://host.docker.internal:5211 或 http://宿主机IP:5211);如果用反向代理,反代必须指向 LitePan 的 5211 端口,而不是 Ark-push 的 7701。",
+            "这个地址指向的是 Ark-push 自己,不是 LitePan。请填写 LitePan 地址(默认 http://host.docker.internal:5211 或 http://宿主机IP:5211);如果用反向代理,反代必须指向 LitePan 的 5211 端口,而不是 Ark-push 的 5866。",
         )
     } else {
         None

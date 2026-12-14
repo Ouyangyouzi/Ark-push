@@ -1,6 +1,6 @@
-﻿# Ark-push
+# Ark-push
 
-> **LitePan 边车 + 115 原生直连（Rust 重写版）** · 不依赖 Meilisearch · 单二进制 · 单端口 `7701`
+> **LitePan 边车 + 115 原生直连（Rust 重写版）** · 不依赖 Meilisearch · 单二进制 · 单端口 `5866`
 >
 > 版本号见 [`Cargo.toml`](./Cargo.toml) 与 GitHub Releases；镜像标签见下方 GHCR 地址。
 
@@ -8,7 +8,7 @@ Ark-push 是 `Arkpan-push` 的 Rust 重写实现：保留 LitePan 边车的搜�
 
 ## 主要特性
 
-- 单进程 HTTP 服务（工作台、播放器、油猴脚本、插件 SDK 均在 `7701` 端口）
+- 单进程 HTTP 服务（工作台、播放器、油猴脚本、插件 SDK 均在 `5866` 端口）
 - 认证：PBKDF2-SHA256 + HttpOnly Cookie，支持 `X-Auth-Token` / `X-Ark-Key`
 - LitePan 客户端：登录与凭据持久化、账号选择、目录解析、离线任务、STRM 生成、流式播放
 - 115 原生直连：OAuth/refresh token 保活、文件管理、离线、302 直连或本机代理播放
@@ -27,7 +27,7 @@ Ark-push 是 `Arkpan-push` 的 Rust 重写实现：保留 LitePan 边车的搜�
 ```bash
 cd Ark-push
 docker compose up -d          # 默认拉取 GHCR 预构建镜像
-# 打开 http://<NAS-IP>:7701，默认账号 admin / admin，登录后请立即修改密码
+# 打开 http://<NAS-IP>:5866，默认账号 admin / admin，登录后请立即修改密码
 ```
 
 完整安装、配置、备份与排错见 **[INSTALL.md](./INSTALL.md)**。
@@ -46,10 +46,10 @@ services:
     container_name: ark-push
     restart: unless-stopped
     ports:
-      - "7701:7701"
+      - "5866:5866"
     environment:
       - TZ=Asia/Shanghai
-      - LINK_115=off
+      - LINK_115=on
 - STATE_DIR=/state
 - STRM_ROOT=/app/strm
 - LOG_LEVEL=info

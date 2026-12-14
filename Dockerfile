@@ -25,18 +25,18 @@ COPY ui /app/ui
 # 最后才是每次发布都会变化的二进制层，旧层可以安全 prune。
 COPY --from=builder /app/ark-push /usr/local/bin/ark-push
 ENV TZ=Asia/Shanghai \
-    HTTP_PORT=7701 \
+    HTTP_PORT=5866 \
     STATE_DIR=/state \
     STRM_ROOT=/app/strm \
     UI_DIR=/app/ui \
     LITEPAN_URL=http://host.docker.internal:5211 \
     LITEPAN_USERNAME=admin \
     LINK_ENABLED=on \
-    LINK_115=off \
+    LINK_115=on \
     LOG_LEVEL=info
-EXPOSE 7701
+EXPOSE 5866
 VOLUME ["/state"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=5 \
-  CMD wget -qO- "http://127.0.0.1:${HTTP_PORT:-7701}/health" || exit 1
+  CMD wget -qO- "http://127.0.0.1:${HTTP_PORT:-5866}/health" || exit 1
 ENTRYPOINT ["/usr/local/bin/ark-push"]
 CMD ["serve"]

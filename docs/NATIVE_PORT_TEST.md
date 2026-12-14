@@ -1,4 +1,4 @@
-﻿# 原生 115 / STRM / Emby & 飞牛反代测试支线
+# 原生 115 / STRM / Emby & 飞牛反代测试支线
 
 分支：`feat/native-litepan-port-test`
 版本：`0.1.55-native.1`
@@ -257,7 +257,7 @@ docker run -d --name mock115 \
 
 ```bash
 docker run -d --name ark-push-native-test \
-  -p 17702:7701 \
+  -p 17702:5866 \
   -p 18097:18097 \
   -p 18098:18098 \
   -e STATE_DIR=/state \
