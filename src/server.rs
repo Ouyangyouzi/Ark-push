@@ -5309,7 +5309,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let need_discover = names.iter().take(2).any(|n| !has_exact(n));
     if need_discover {
         if let Some(store) = &store {
-            let live = discover_actor_dirs(&st, store.clone(), &names, &root_hint, 24).await;
+            let live = discover_actor_dirs(&st, store.clone(), &names, &root_hint, 40).await;
             for (name, dirs) in live {
                 if !dirs.is_empty() {
                     let mut merged: Vec<String> = map
