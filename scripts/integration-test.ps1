@@ -108,23 +108,27 @@ if ($lpStatus.connected -and (Test-Path -LiteralPath $lpCredFile)) {
     Write-Host "SKIP  LitePan 服务端凭据清理（测试容器未连接 LitePan）" -ForegroundColor Yellow
 }
 
-$storageDrivers = Get-Json "/api/storage/drivers"
-$storageDriverItems = @($storageDrivers.data)
-Check ($storageDriverItems.Count -gt 0) "LitePan 多平台驱动列表"
-Check ((@($storageDriverItems | Where-Object { $_.name -eq "115_open" })).Count -ge 1) "LitePan 驱动包含 115 Open"
-$storageAccounts = Get-Json "/api/storage/accounts"
-Check ($storageAccounts.ok -eq $true) "LitePan 多平台账号列表"
-$storageOverview = Get-Json "/api/storage/overview"
-Check ($storageOverview.ok -eq $true) "LitePan 多平台概览"
-$engineSettings = Get-Json "/api/storage/settings"
-$engineItems = @($engineSettings.data.items)
-Check ($engineItems.Count -gt 0) "LitePan 多平台引擎设置读取"
-$authItem = @($engineItems | Where-Object { $_.key -eq "auth_active_refresh_enabled" })[0]
-$authValue = if ($null -ne $authItem.value) { [string]$authItem.value } else { [string]$authItem.default }
-Invoke-Json "Put" "/api/storage/settings" @{ auth_active_refresh_enabled = $authValue } | Out-Null
-$engineAfter = Get-Json "/api/storage/settings"
-$authAfter = @($engineAfter.data.items | Where-Object { $_.key -eq "auth_active_refresh_enabled" })[0]
-Check ([string]$authAfter.value -eq $authValue) "LitePan 多平台引擎设置保存"
+if ($lpStatus.connected) {
+    $storageDrivers = Get-Json "/api/storage/drivers"
+    $storageDriverItems = @($storageDrivers.data)
+    Check ($storageDriverItems.Count -gt 0) "LitePan 多平台驱动列表"
+    Check ((@($storageDriverItems | Where-Object { $_.name -eq "115_open" })).Count -ge 1) "LitePan 驱动包含 115 Open"
+    $storageAccounts = Get-Json "/api/storage/accounts"
+    Check ($storageAccounts.ok -eq $true) "LitePan 多平台账号列表"
+    $storageOverview = Get-Json "/api/storage/overview"
+    Check ($storageOverview.ok -eq $true) "LitePan 多平台概览"
+    $engineSettings = Get-Json "/api/storage/settings"
+    $engineItems = @($engineSettings.data.items)
+    Check ($engineItems.Count -gt 0) "LitePan 多平台引擎设置读取"
+    $authItem = @($engineItems | Where-Object { $_.key -eq "auth_active_refresh_enabled" })[0]
+    $authValue = if ($null -ne $authItem.value) { [string]$authItem.value } else { [string]$authItem.default }
+    Invoke-Json "Put" "/api/storage/settings" @{ auth_active_refresh_enabled = $authValue } | Out-Null
+    $engineAfter = Get-Json "/api/storage/settings"
+    $authAfter = @($engineAfter.data.items | Where-Object { $_.key -eq "auth_active_refresh_enabled" })[0]
+    Check ([string]$authAfter.value -eq $authValue) "LitePan 多平台引擎设置保存"
+} else {
+    Write-Host "SKIP  LitePan 多平台驱动/账号/引擎设置（测试容器未连接 LitePan）" -ForegroundColor Yellow
+}
 
 $offlineTasks = Get-Json "/api/litepan/offline/tasks"
 $offlineList = @($offlineTasks.tasks)
@@ -383,6 +387,15 @@ Check ($dashboard.ok -eq $true) "仪表盘接口"
 Check (@($dashboard.accounts | Where-Object { $_.driver_type -eq "115_open" }).Count -ge 1) "仪表盘显示原生 115"
 Check ([int]$dashboard.strm.total -ge 2) "仪表盘显示 STRM 任务"
 Check ([int]$dashboard.index.numberOfDocuments -ge 1) "仪表盘显示搜索索引"
+$localSaved = Post-Json "/api/local/config" @{
+    name = "integration-local"
+    root_path = "/app/strm"
+}
+Check ($localSaved.configured -eq $true -and $localSaved.exists -eq $true) "本地存储可独立配置"
+$localList = Post-Json "/api/litepan/list" @{ account_id = -2; path = "integration-mock" }
+Check (@($localList.items | ForEach-Object { [string]$_.name }) -contains "ABC-001.strm") "本地存储可独立浏览"
+$fsList = Invoke-Json "Get" "/api/fs/list?path=%2Fapp" $null
+Check ($fsList.ok -eq $true -and (@($fsList.items | ForEach-Object { [string]$_.name }) -contains "strm")) "本地存储容器目录浏览"
 
 Write-Host ""
 Write-Host "ALL TESTS PASSED: $script:passed checks" -ForegroundColor Green

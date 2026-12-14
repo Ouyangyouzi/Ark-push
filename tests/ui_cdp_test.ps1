@@ -244,7 +244,7 @@ $layoutEval = Send-Cdp "Runtime.evaluate" @{
 $layout = $layoutEval.result.result.value
 Write-Output ("layout=" + ($layout | ConvertTo-Json -Depth 8 -Compress))
 $failures = @()
-if (-not $nativeState.oauthText -or $nativeState.cookieLabel -or -not $nativeState.oauthButton) { $failures += "native-oauth-account-card" }
+if (-not $nativeState.cookieLabel -or -not $nativeState.oauthButton) { $failures += "native-cookie-account-card" }
 if (-not $nativeState.deleteButton -or -not $nativeState.moreMenu) { $failures += "native-account-more-actions" }
 if ($nativeState.status -notlike "*115*") { $failures += "native-status-card" }
 $navs = @($layout.navs)
@@ -252,10 +252,11 @@ $enhIdx = [array]::IndexOf($navs, "enhance")
 $accIdx = [array]::IndexOf($navs, "accounts")
 $setIdx = [array]::IndexOf($navs, "settings")
 if ($enhIdx -lt 0 -or $accIdx -ne ($enhIdx + 1) -or $setIdx -ne ($accIdx + 1)) { $failures += "top-nav-order" }
-if (@($layout.snavs) -notcontains "索引与扫描") { $failures += "settings-index-tab" }
+if (@($layout.snavs) -contains "索引与扫描") { $failures += "settings-index-tab-still-present" }
 if (@($layout.snavs) -contains "存储账号") { $failures += "settings-account-duplicate" }
 if ($layout.posterNav) { $failures += "poster-nav-not-moved" }
 if (@($layout.enhTabs) -notcontains "poster") { $failures += "poster-enhance-tab-missing" }
+if (@($layout.enhTabs) -notcontains "index") { $failures += "index-enhance-tab-missing" }
 $strmTabs = @($strmSettingsEval.result.result.value.tabs)
 if (@($strmTabs) -notcontains "settings" -or -not $strmSettingsEval.result.result.value.settingsShown) { $failures += "strm-submenu-settings" }
 if ([string]::IsNullOrWhiteSpace([string]$strmSettingsEval.result.result.value.interval) -or [string]::IsNullOrWhiteSpace([string]$strmSettingsEval.result.result.value.concurrency)) { $failures += "strm-settings-fields" }
@@ -375,6 +376,34 @@ Write-Output ("waterGauge=" + ($waterState | ConvertTo-Json -Depth 6 -Compress))
 if ($waterState.safe.level -ne "safe" -or $waterState.warn.level -ne "warn" -or $waterState.high.level -ne "high" -or $waterState.full.level -ne "full" -or $waterState.full.bg -notlike "*220, 38, 38*" -or [int]$waterState.full.width -gt 340) {
     $failures += "water-gauge-levels"
 }
+$localCardEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(() => {
+  const old = storageAccountsCache;
+  storageAccountsCache = [{
+    id: 9010, name: "本地存储", driver_type: "localfs", is_active: true,
+    auth_status: "active", config: '{"root_path":"/app/strm"}'
+  }];
+  renderStorageAccounts();
+  const card = document.querySelector('#storageAccountList .storage-account-card');
+  const out = {
+    local: !!card && card.classList.contains('sa-local-card'),
+    path: (card && card.querySelector('.sa-local-path code')?.textContent || ''),
+    emptyGauge: !!(card && card.querySelector('.sa-capacity.empty')),
+    height: card ? Math.round(card.getBoundingClientRect().height) : 0
+  };
+  storageAccountsCache = old;
+  renderStorageAccounts();
+  return out;
+})()
+'@
+    returnByValue = $true
+}
+$localCardState = $localCardEval.result.result.value
+Write-Output ("localCard=" + ($localCardState | ConvertTo-Json -Compress))
+if (-not $localCardState.local -or $localCardState.path -ne "/app/strm" -or $localCardState.emptyGauge) {
+    $failures += "local-storage-card-layout"
+}
 
 Send-Cdp "Runtime.evaluate" @{ expression = "openEngineModal(); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Milliseconds 700
@@ -430,7 +459,64 @@ $accountAddEval = Send-Cdp "Runtime.evaluate" @{
 }
 $accountAdd = $accountAddEval.result.result.value
 Write-Output ("accountAdd=" + ($accountAdd | ConvertTo-Json -Compress))
-if (-not $accountAdd.shown -or $accountAdd.title -notlike "*添加存储账号*" -or [int]$accountAdd.drivers -lt 1 -or @($accountAdd.specials).Count -ne 2 -or $accountAdd.nativeText -notlike "*OAuth*" -or $accountAdd.nativeText -like "*Cookie*") { $failures += "storage-account-add-modal" }
+if (-not $accountAdd.shown -or $accountAdd.title -notlike "*添加存储账号*" -or [int]$accountAdd.drivers -lt 1 -or @($accountAdd.specials).Count -ne 2 -or $accountAdd.nativeText -notlike "*Cookie*") { $failures += "storage-account-add-modal" }
+$localPickerStartEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(() => {
+  window.__cdirOld = {
+    drivers: storageDriversCache,
+    driver: storageCurrentDriver,
+    base: storageBaseConfig,
+    editing: storageEditingAccount
+  };
+  storageDriversCache = [{
+    name: "localfs", display_name: "本地存储",
+    fields: [
+      {name: "root_path", label: "本地根目录", type: "local_dir", required: true},
+      {name: "cache_ttl", label: "缓存时间（分钟）", type: "number", default: "0"}
+    ]
+  }];
+  storageCurrentDriver = storageDriversCache[0];
+  storageBaseConfig = {};
+  storageEditingAccount = null;
+  storageShowForm();
+  document.getElementById('storageAcctOv').classList.add('show');
+  const btn = document.querySelector('#storageFields [data-local-dir-browse]');
+  if (btn) btn.click();
+  return { button: !!btn, modal: document.getElementById('storageAcctOv').classList.contains('show') };
+})()
+'@
+    returnByValue = $true
+}
+$localPickerStart = $localPickerStartEval.result.result.value
+Start-Sleep -Seconds 1
+$localPickerEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(() => {
+  const shown = document.getElementById('cdirOv').classList.contains('show');
+  const path = document.getElementById('cdirCur').textContent || '';
+  const rows = document.querySelectorAll('#cdirList .dpick-item').length;
+  document.getElementById('cdirOk').click();
+  const input = document.querySelector('#storageFields [data-stf="root_path"]');
+  const picked = input ? input.value : '';
+  const hiddenAfter = !document.getElementById('cdirOv').classList.contains('show');
+  const old = window.__cdirOld || {};
+  if (old.drivers) storageDriversCache = old.drivers;
+  storageCurrentDriver = old.driver || null;
+  storageBaseConfig = old.base || {};
+  storageEditingAccount = old.editing || null;
+  closeStorageAcct();
+  delete window.__cdirOld;
+  return {shown, path, rows, picked, hiddenAfter};
+})()
+'@
+    returnByValue = $true
+}
+$localPicker = $localPickerEval.result.result.value
+Write-Output ("localPicker=" + ($localPicker | ConvertTo-Json -Compress))
+if (-not $localPickerStart.button -or -not $localPicker.shown -or $localPicker.path -notlike "*app/strm*" -or [int]$localPicker.rows -lt 1 -or $localPicker.picked -notlike "/app/strm*" -or -not $localPicker.hiddenAfter) {
+    $failures += "local-storage-directory-picker"
+}
 Send-Cdp "Runtime.evaluate" @{ expression = "closeStorageAcct(); 'ok'"; returnByValue = $true } | Out-Null
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('enhance'); enhShowTab('poster'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Milliseconds 700
@@ -488,15 +574,15 @@ $credState = $credEval.result.result.value
 Write-Output ("credential=" + ($credState | ConvertTo-Json -Compress))
 if (-not $credState.nativeOnly -or $credState.litepanWithoutCreds) { $failures += "native-only-credential-gate" }
 
-Send-Cdp "Runtime.evaluate" @{ expression = "switchView('settings'); showSettingsGroup('index'); 'ok'"; returnByValue = $true } | Out-Null
+Send-Cdp "Runtime.evaluate" @{ expression = "switchView('enhance'); enhShowTab('index'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 1
 $indexEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "({viewVisible:!document.getElementById('view-settings').classList.contains('hidden'),active:document.querySelector('.snav[data-g=index]').classList.contains('on'),shown:!document.querySelector('.sgroup[data-g=index]').classList.contains('hidden'),sub:document.getElementById('pageSub').textContent})"
+    expression = "({viewVisible:!document.getElementById('view-enhance').classList.contains('hidden'),active:document.querySelector('#enhTabs [data-enh=index]').classList.contains('on'),shown:!document.getElementById('enh-panel-index').classList.contains('hidden'),title:document.getElementById('pageTitle').textContent,sub:document.getElementById('pageSub').textContent})"
     returnByValue = $true
 }
 $indexState = $indexEval.result.result.value
-Write-Output ("settingsIndex=" + ($indexState | ConvertTo-Json -Compress))
-if (-not $indexState.viewVisible -or -not $indexState.active -or -not $indexState.shown -or $indexState.sub -notlike "*索引与扫描*") { $failures += "settings-index-panel" }
+Write-Output ("enhanceIndex=" + ($indexState | ConvertTo-Json -Compress))
+if (-not $indexState.viewVisible -or -not $indexState.active -or -not $indexState.shown -or $indexState.title -notlike "*增强功能*") { $failures += "enhance-index-panel" }
 $indexShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
 if ($indexShot.result -and $indexShot.result.data) {
     [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-index-scan.png"), [Convert]::FromBase64String($indexShot.result.data))

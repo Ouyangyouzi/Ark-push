@@ -27,9 +27,12 @@ use axum::{Json, Router};
 use futures::StreamExt;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
+use std::io::SeekFrom;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio_util::io::ReaderStream;
 use tower_http::cors::{Any, CorsLayer};
 
 /// 目录列表内存缓存：搜索校验/补搜时同一目录只请求 LitePan 一次。
@@ -337,12 +340,13 @@ fn native_active(st: &AppState) -> bool {
 
 const NATIVE_ACCOUNT_ID: i64 = -1;
 const NATIVE_CACHE_ACCOUNT: i64 = NATIVE_ACCOUNT_ID;
+const LOCAL_ACCOUNT_ID: i64 = -2;
 
 fn native_active_for(st: &AppState, account_id: i64) -> bool {
     if !st.pan115.is_connected() {
         return false;
     }
-    if account_id < 0 {
+    if account_id == NATIVE_ACCOUNT_ID {
         return true;
     }
     account_id == 0 && native_active(st)
@@ -515,6 +519,9 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/litepan/status", get(litepan_status))
         .route("/api/match/config", get(match_config_get).post(match_config_post))
         .route("/api/fs/list", get(fs_list))
+        .route("/api/local/status", get(local_status))
+        .route("/api/local/config", post(local_config_save).delete(local_config_delete))
+        .route("/api/local/file", get(local_file))
         .route("/api/favorites", get(favorites_get).post(favorites_post))
         .route("/api/backup/export", post(backup_export))
         .route("/api/backup/import", post(backup_import))
@@ -941,7 +948,7 @@ async fn dashboard(State(st): State<Arc<AppState>>) -> Response {
     let mut accounts = if driver == "115" {
         vec![json!({
             "id": "native115",
-            "name": "115 原生直连",
+            "name": "115 网页 Cookie",
             "driver_type": "115_open",
             "is_active": true,
             "is_default": true,
@@ -2543,7 +2550,7 @@ async fn lp_accounts(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
     if st.pan115.is_connected() {
         out.push(json!({
             "id": NATIVE_ACCOUNT_ID,
-            "name": "115 原生直连",
+            "name": "115 网页 Cookie",
             "driver": "115_open",
             "native": true,
         }));
@@ -2957,6 +2964,14 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
         return Ok(ok_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true, "error": "请先登录 Ark-push 或提供正确的 X-Ark-Key"})));
     }
     let requested_account = json_i64(&v, "account_id", 0);
+    if requested_account == LOCAL_ACCOUNT_ID {
+        let path = v
+            .get("path")
+            .and_then(Value::as_str)
+            .or_else(|| v.get("parent_id").and_then(Value::as_str))
+            .unwrap_or("");
+        return local_list_directory(&st, path).map(ok).map_err(|e| bad(e));
+    }
     if native_active_for(&st, requested_account) {
         let parent_id = v.get("parent_id").and_then(Value::as_str).unwrap_or("");
         let path = v.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/');
@@ -3830,6 +3845,11 @@ async fn lp_strm_generate(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
 async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let ids = string_array(&v, "file_ids");
+    if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
+        let deleted = local_delete_paths(&st, &ids).map_err(bad)?;
+        st.dir_cache.clear();
+        return Ok(ok(json!({"ok": true, "deleted": deleted, "native_local": true})));
+    }
     if ids.is_empty() {
         return Err(bad("缺少 file_ids"));
     }
@@ -3897,6 +3917,10 @@ async fn lp_rename(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let file_id = json_str(&v, "file_id");
     let new_name = json_str(&v, "new_name");
+    if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
+        let path = local_rename_path(&st, &file_id, &new_name).map_err(bad)?;
+        return Ok(ok(json!({"ok": true, "new_name": new_name, "path": path, "native_local": true})));
+    }
     if file_id.is_empty() || new_name.is_empty() {
         return Err(bad("缺少 file_id 或 new_name"));
     }
@@ -3920,6 +3944,15 @@ async fn lp_rename(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
 async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let name = json_str(&v, "name");
+    if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
+        let result = local_create_folder(
+            &st,
+            v.get("parent_id").and_then(Value::as_str).unwrap_or(""),
+            &name,
+        )
+        .map_err(bad)?;
+        return Ok(ok(json!({"ok": true, "result": result, "name": name, "native_local": true})));
+    }
     if name.is_empty() {
         return Err(bad("缺少 name"));
     }
@@ -3970,6 +4003,21 @@ async fn lp_play(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     if file_id.is_empty() {
         return Err(bad("缺少 file_id"));
     }
+    if account_id == LOCAL_ACCOUNT_ID {
+        if name.to_lowercase().ends_with(".strm") {
+            let path = local_relative_path(&st, &file_id).map_err(bad)?;
+            let text = tokio::fs::read_to_string(&path).await.map_err(|e| bad(e.to_string()))?;
+            let url = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
+            if !url.starts_with("http://") && !url.starts_with("https://") {
+                return Ok(ok(json!({"ok": false, "error": "strm 内容不是可播放的直链"})));
+            }
+            return Ok(ok(json!({"ok": true, "kind": "redirect", "url": url, "name": name})));
+        }
+        let qs = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("path", file_id.trim_matches('/'))
+            .finish();
+        return Ok(ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/local/file?{qs}"), "name": name})));
+    }
     if native_active_for(&st, account_id) {
         if indexer::is_video(&name) {
             let qs = url::form_urlencoded::Serializer::new(String::new())
@@ -4016,6 +4064,12 @@ async fn lp_open(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let name = json_str(&v, "name");
     if file_id.is_empty() {
         return Err(bad("缺少 file_id"));
+    }
+    if account_id == LOCAL_ACCOUNT_ID {
+        let qs = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("path", file_id.trim_matches('/'))
+            .finish();
+        return Ok(ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/local/file?{qs}"), "name": name})));
     }
     if native_active_for(&st, account_id) {
         let qs = url::form_urlencoded::Serializer::new(String::new())
@@ -4287,7 +4341,7 @@ async fn recycle_items(
             "ok": true,
             "supported": false,
             "items": [],
-            "error": "当前网盘驱动尚未提供回收站接口；115 原生直连支持回收站。"
+        "error": "当前网盘驱动尚未提供回收站接口；115 网页 Cookie 支持回收站。"
         })));
     }
     let limit = q
@@ -4307,7 +4361,7 @@ async fn recycle_items(
         "ok": true,
         "supported": true,
         "account_id": NATIVE_ACCOUNT_ID,
-        "account": "115 原生直连",
+        "account": "115 网页 Cookie",
         "items": data.get("items").cloned().unwrap_or(json!([])),
         "count": data.get("count").cloned().unwrap_or(json!(0)),
         "offset": data.get("offset").cloned().unwrap_or(json!(0)),
@@ -5978,12 +6032,320 @@ async fn backup_import(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         "has_auth": data.get("creds").and_then(|c| c.get("auth")).is_some()})))
 }
 
+fn container_roots() -> &'static [&'static str] {
+    &[
+        "/state",
+        "/cache",
+        "/avatars",
+        "/app",
+        "/mnt",
+        "/media",
+        "/mounts",
+        "/data",
+        "/tmp",
+        "/volume1",
+        "/volume2",
+    ]
+}
+
+fn container_path_allowed(real: &FsPath) -> bool {
+    real == FsPath::new("/")
+        || container_roots()
+            .iter()
+            .any(|root| real == FsPath::new(root) || real.starts_with(FsPath::new(root)))
+}
+
+fn local_account_config(st: &AppState) -> Option<Value> {
+    let cfg = st.state.get_setting("local_account", Value::Null);
+    let root = cfg.get("root_path").and_then(Value::as_str).unwrap_or("").trim();
+    if root.is_empty() {
+        return None;
+    }
+    Some(cfg)
+}
+
+fn local_root_path(st: &AppState) -> Result<PathBuf, String> {
+    let cfg = local_account_config(st).ok_or_else(|| "本地存储尚未配置".to_string())?;
+    let root = cfg.get("root_path").and_then(Value::as_str).unwrap_or("").trim();
+    let real = std::fs::canonicalize(root).map_err(|e| format!("本地根目录不可访问: {e}"))?;
+    if !real.is_dir() {
+        return Err("本地根目录不是文件夹".into());
+    }
+    if !container_path_allowed(&real) {
+        return Err("本地根目录不在允许的容器目录范围内".into());
+    }
+    Ok(real)
+}
+
+fn local_status_json(st: &AppState) -> Value {
+    let cfg = local_account_config(st);
+    let mut out = json!({"ok": true, "configured": false, "id": LOCAL_ACCOUNT_ID});
+    let Some(cfg) = cfg else { return out; };
+    let root = cfg.get("root_path").and_then(Value::as_str).unwrap_or("");
+    let exists = local_root_path(st).is_ok();
+    out["configured"] = json!(true);
+    out["name"] = cfg.get("name").cloned().unwrap_or_else(|| json!("本地存储"));
+    out["root_path"] = json!(root);
+    out["exists"] = json!(exists);
+    out["account"] = json!({
+        "id": LOCAL_ACCOUNT_ID,
+        "name": cfg.get("name").and_then(Value::as_str).unwrap_or("本地存储"),
+        "driver_type": "localfs",
+        "native_local": true,
+        "is_active": true,
+        "is_default": false,
+        "auth_status": if exists { "active" } else { "failed" },
+        "config": cfg,
+    });
+    out
+}
+
+async fn local_status(State(st): State<Arc<AppState>>) -> Response {
+    ok(local_status_json(&st))
+}
+
+async fn local_config_save(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let name = v.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    let raw = v.get("root_path").and_then(Value::as_str).unwrap_or("").trim();
+    if raw.is_empty() {
+        return Err(bad("请选择本地根目录"));
+    }
+    let real = std::fs::canonicalize(raw).map_err(|e| bad(format!("本地根目录不可访问: {e}")))?;
+    if !real.is_dir() {
+        return Err(bad("本地根目录不是文件夹"));
+    }
+    if !container_path_allowed(&real) {
+        return Err(bad("本地根目录不在允许的容器目录范围内"));
+    }
+    let cfg = json!({
+        "name": if name.is_empty() { "本地存储" } else { name },
+        "root_path": real.to_string_lossy(),
+        "root_display": raw,
+        "updated_at": now_secs(),
+    });
+    st.state.set_setting("local_account", cfg);
+    Ok(ok(local_status_json(&st)))
+}
+
+async fn local_config_delete(State(st): State<Arc<AppState>>) -> Response {
+    st.state.set_setting("local_account", Value::Null);
+    ok(json!({"ok": true, "deleted": true}))
+}
+
+fn local_list_directory(st: &AppState, rel: &str) -> Result<Value, String> {
+    let root = local_root_path(st)?;
+    let rel_clean = rel.trim_matches('/');
+    let target = if rel_clean.is_empty() {
+        root.clone()
+    } else {
+        safe_join(&root, rel_clean).ok_or_else(|| "非法的本地目录".to_string())?
+    };
+    let real = std::fs::canonicalize(&target).map_err(|e| format!("目录不可访问: {e}"))?;
+    if !real.starts_with(&root) || !real.is_dir() {
+        return Err("目录不在本地存储根目录内".into());
+    }
+    let mut items = Vec::new();
+    for entry in std::fs::read_dir(&real).map_err(|e| e.to_string())?.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let is_dir = meta.is_dir();
+        let rel_path = if rel_clean.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel_clean}/{name}")
+        };
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| chrono::DateTime::from_timestamp(d.as_secs() as i64, 0))
+            .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_default();
+        items.push(json!({
+            "id": rel_path,
+            "name": name,
+            "path": rel_path,
+            "is_dir": is_dir,
+            "size": if is_dir { 0 } else { meta.len() },
+            "modified": modified,
+            "account_id": LOCAL_ACCOUNT_ID,
+        }));
+    }
+    items.sort_by(|a, b| {
+        let ad = a.get("is_dir").and_then(Value::as_bool).unwrap_or(false);
+        let bd = b.get("is_dir").and_then(Value::as_bool).unwrap_or(false);
+        bd.cmp(&ad).then_with(|| {
+            a.get("name").and_then(Value::as_str).unwrap_or("").to_lowercase()
+                .cmp(&b.get("name").and_then(Value::as_str).unwrap_or("").to_lowercase())
+        })
+    });
+    Ok(json!({
+        "ok": true,
+        "account_id": LOCAL_ACCOUNT_ID,
+        "parent_id": rel_clean,
+        "path": rel_clean,
+        "native_local": true,
+        "items": items,
+    }))
+}
+
+fn local_relative_path(st: &AppState, rel: &str) -> Result<PathBuf, String> {
+    let root = local_root_path(st)?;
+    let rel = rel.trim().trim_matches('/');
+    if rel.is_empty() {
+        return Ok(root);
+    }
+    let target = safe_join(&root, rel).ok_or_else(|| "非法的本地路径".to_string())?;
+    let real = std::fs::canonicalize(&target).map_err(|e| format!("本地路径不可访问: {e}"))?;
+    if !real.starts_with(&root) {
+        return Err("本地路径不在存储根目录内".into());
+    }
+    Ok(real)
+}
+
+fn local_safe_name(name: &str) -> Result<&str, String> {
+    let value = name.trim();
+    if value.is_empty()
+        || value == "."
+        || value == ".."
+        || value.contains('/')
+        || value.contains('\\')
+    {
+        return Err("名称不能包含路径分隔符".into());
+    }
+    Ok(value)
+}
+
+fn local_delete_paths(st: &AppState, ids: &[String]) -> Result<usize, String> {
+    let root = local_root_path(st)?;
+    let mut count = 0;
+    for rel in ids {
+        let path = local_relative_path(st, rel)?;
+        if path == root {
+            return Err("不能删除本地存储根目录".into());
+        }
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).map_err(|e| e.to_string())?;
+        } else {
+            std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn local_rename_path(st: &AppState, rel: &str, new_name: &str) -> Result<String, String> {
+    let source = local_relative_path(st, rel)?;
+    let name = local_safe_name(new_name)?;
+    let parent = source.parent().ok_or_else(|| "无法定位父目录".to_string())?;
+    let target = parent.join(name);
+    if target.exists() {
+        return Err("目标名称已存在".into());
+    }
+    std::fs::rename(&source, &target).map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+fn local_create_folder(st: &AppState, parent_rel: &str, name: &str) -> Result<Value, String> {
+    let parent = local_relative_path(st, if parent_rel.is_empty() { "" } else { parent_rel })?;
+    let name = local_safe_name(name)?;
+    let target = parent.join(name);
+    std::fs::create_dir(&target).map_err(|e| e.to_string())?;
+    Ok(json!({"id": target.to_string_lossy(), "name": name, "is_dir": true}))
+}
+
+fn local_file_media_type(name: &str) -> &'static str {
+    match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "mkv" => "video/x-matroska",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "avi" => "video/x-msvideo",
+        "ts" | "m2ts" => "video/mp2t",
+        "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "txt" => "text/plain; charset=utf-8",
+        "srt" => "text/plain; charset=utf-8",
+        "ass" | "ssa" => "text/plain; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn local_file(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let rel = q.get("path").cloned().unwrap_or_default();
+    let path = match local_relative_path(&st, &rel) {
+        Ok(p) => p,
+        Err(e) => return ApiError::new(StatusCode::NOT_FOUND, e).into_response(),
+    };
+    let meta = match tokio::fs::metadata(&path).await {
+        Ok(m) if m.is_file() => m,
+        Ok(_) => return ApiError::new(StatusCode::BAD_REQUEST, "不是文件").into_response(),
+        Err(e) => return ApiError::new(StatusCode::NOT_FOUND, e.to_string()).into_response(),
+    };
+    let total = meta.len();
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.strip_prefix("bytes="))
+        .and_then(|raw| raw.split(',').next())
+        .and_then(|raw| {
+            let (a, b) = raw.split_once('-')?;
+            let start = a.parse::<u64>().ok()?;
+            let end = if b.is_empty() { total.saturating_sub(1) } else { b.parse::<u64>().ok()? };
+            (start <= end && start < total).then_some((start, end.min(total.saturating_sub(1))))
+        });
+    let (start, end, status) = match range {
+        Some((start, end)) => (start, end, StatusCode::PARTIAL_CONTENT),
+        None => (0, total.saturating_sub(1), StatusCode::OK),
+    };
+    let len = if total == 0 { 0 } else { end.saturating_sub(start) + 1 };
+    let mut file = match tokio::fs::File::open(&path).await {
+        Ok(f) => f,
+        Err(e) => return ApiError::new(StatusCode::NOT_FOUND, e.to_string()).into_response(),
+    };
+    if start > 0 && file.seek(SeekFrom::Start(start)).await.is_err() {
+        return ApiError::new(StatusCode::RANGE_NOT_SATISFIABLE, "Range 无效").into_response();
+    }
+    let body = Body::from_stream(ReaderStream::new(file.take(len)));
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, local_file_media_type(name))
+        .header(header::CONTENT_LENGTH, len.to_string())
+        .header(header::ACCEPT_RANGES, "bytes");
+    if status == StatusCode::PARTIAL_CONTENT {
+        builder = builder.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{total}"),
+        );
+    }
+    builder.body(body).unwrap_or_else(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())
+}
+
 async fn fs_list(State(_st): State<Arc<AppState>>, Query(q): Query<HashMap<String, String>>) -> Response {
     let raw = q.get("path").cloned().unwrap_or_else(|| "/".into());
     let real = std::fs::canonicalize(&raw).unwrap_or_else(|_| PathBuf::from(&raw));
-    let roots = ["/state", "/cache", "/avatars", "/mnt", "/data", "/tmp"];
-    let allowed = real == FsPath::new("/") || roots.iter().any(|r| real == FsPath::new(r) || real.starts_with(FsPath::new(r)));
-    if !allowed || !real.is_dir() {
+    if !container_path_allowed(&real) || !real.is_dir() {
         return ok_status(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "只能浏览容器内的白名单目录(/state、/cache、/avatars、/mnt、/data、/tmp)"}));
     }
     let mut items = Vec::new();
