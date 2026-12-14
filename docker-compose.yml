@@ -20,7 +20,6 @@ services:
       - LOG_LEVEL=info
       - STATE_DIR=/state
       - STRM_ROOT=/app/strm
-      - LINK_115=on
       # 如果用 LitePan 多平台账号，取消下面两行注释并填自己的地址
       # - LITEPAN_URL=http://127.0.0.1:5211
       # - LITEPAN_INSECURE=on
@@ -28,5 +27,10 @@ services:
     volumes:
       # 必挂：登录状态、凭据、索引、数据库、任务配置
       - ./data/state:/state
-      # STRM 输出目录：给 Emby/飞牛媒体库读取，必须可写
+      # STRM 输出目录示例：容器内固定 /app/strm，必须可写
+      # 示例 1：默认相对目录（推荐先这样用）
       - ./data/strm:/app/strm
+      # 示例 2：如果你把 STRM 放在 NAS 的 /volume1/media/strm
+      # - /volume1/media/strm:/app/strm
+      # 示例 3：如果 Emby/飞牛看到的目录是 /mnt/strm
+      # - /mnt/strm:/app/strm

@@ -922,7 +922,7 @@ async fn stats(State(st): State<Arc<AppState>>) -> Response {
     ok(json!({
         "ok": true,
         "state": st.state.summary(),
-        "link_115": st.state.get_bool("link_115", Some(st.cfg.link_115)).unwrap_or(st.cfg.link_115),
+        "link_115": true,
         "link_enabled": st.cfg.link_enabled,
         "sync_interval_min": st.cfg.sync_interval_min,
         "index_alias": "embedded",
@@ -1053,7 +1053,7 @@ async fn config(State(st): State<Arc<AppState>>) -> Response {
         "started_at": st.started_at,
         "litepan_url": url,
         "litepan_username": user,
-        "link_115": st.state.get_bool("link_115", Some(st.cfg.link_115)).unwrap_or(st.cfg.link_115),
+        "link_115": true,
         "index_alias": "embedded",
         "http_port": st.cfg.http_port,
     }))
@@ -1064,8 +1064,8 @@ async fn get_settings(State(st): State<Arc<AppState>>) -> Response {
     let first = actor_roots.first().cloned().unwrap_or_else(|| json!({"path":"","account_id":0}));
     ok(json!({
         "ok": true,
-        "link_115": st.state.get_bool("link_115", Some(st.cfg.link_115)).unwrap_or(st.cfg.link_115),
-        "link_115_env": st.cfg.link_115,
+        "link_115": true,
+        "link_115_env": true,
         "index_source": st.state.get_str("index_source", "netdisk"),
         "netdisk_roots": st.state.get_setting("netdisk_roots", json!([])),
         "actor_roots": actor_roots,
@@ -1105,7 +1105,7 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
     let body = parse_body(&body)?;
     let mut patch = Map::new();
     if body.get("link_115").is_some() {
-        patch.insert("link_115".into(), body["link_115"].clone());
+        patch.insert("link_115".into(), json!(true));
     }
     if let Some(src) = body.get("index_source").and_then(Value::as_str) {
         if src != "netdisk" {
@@ -1276,12 +1276,7 @@ async fn lp_offline(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
 }
 
 async fn submit_push(st: Arc<AppState>, body: Bytes, gate: bool) -> ApiResult {
-    if gate && !st.state.get_bool("link_115", Some(st.cfg.link_115)).unwrap_or(st.cfg.link_115) {
-        return Ok(ok_status(
-            StatusCode::FORBIDDEN,
-            json!({"ok": false, "error": "115 磁链推送开关已关闭,请在搜索页「设置」里开启"}),
-        ));
-    }
+    let _ = gate;
     let mut payload = parse_body(&body)?;
     for (field, key) in [
         ("litepan_url", "litepan_url"),
@@ -1296,10 +1291,15 @@ async fn submit_push(st: Arc<AppState>, body: Bytes, gate: bool) -> ApiResult {
         }
     }
     let has_pwd = payload.get("password").and_then(Value::as_str).map(|s| !s.is_empty()).unwrap_or(false);
-    if !native_active_payload(&st, &payload) && !has_pwd && !st.cfg.push_allow_anon {
+    let storage_account_id = payload.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+    if !native_active_payload(&st, &payload)
+        && storage_account_id <= 0
+        && !has_pwd
+        && !st.cfg.push_allow_anon
+    {
         return Ok(ok_status(
             StatusCode::UNAUTHORIZED,
-            json!({"ok": false, "error": "请先在容器「设置 → 连接」保存 LitePan 账号密码,或在请求里带上 username/password"}),
+            json!({"ok": false, "error": "请先选择存储账号，或在容器「存储账号」保存 LitePan 连接，或在请求里带上 username/password"}),
         ));
     }
     if payload.get("urls").is_none() && payload.get("url").is_none() && payload.get("magnet").is_none() {

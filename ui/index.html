@@ -1657,10 +1657,9 @@
         <div class="settings-card">
           <div class="svc-head">
             <b>115 磁链推送</b>
-            <span class="desc">油猴脚本推送磁力链接的总开关;关闭后 /api/push 返回 403,Ark 不再接收磁链推送,浏览、索引和 STRM 不受影响</span>
-            <label class="switch" id="link115Switch" title="切换 115 推送开关"></label>
+            <span class="desc">115 磁链推送已强制开启，油猴脚本可直接使用；此选项不再需要手动设置。</span>
           </div>
-          <div class="sub" id="link115State">读取中…</div>
+          <div class="sub" id="link115State">当前：开启 — 接受油猴脚本磁链推送(/api/push)</div>
         </div>
       </div>
 
@@ -2754,8 +2753,7 @@ $("btnCleanupScopeSave").addEventListener("click", async () => {
   } catch(e){ toast("保存失败:" + e.message, true); }
 });
 
-/* 运行时设置(服务端持久化,重启不丢):115 推送开关 + 索引目录 + 演员匹配目录 */
-function link115Text(on){ return on ? "当前:开启 — 接受油猴脚本磁链推送(/api/push)" : "当前:关闭 — 不再接收磁链推送,浏览、索引和 STRM 不受影响"; }
+/* 运行时设置(服务端持久化,重启不丢):索引目录 + 演员匹配目录 */
 let ndRoots = [];      // [{path, account_id}] 网盘索引目录
 let actorRoots = [];   // [{path, account_id}] 演员匹配目录
 let cacheRoots = [];   // [{path, account_id}] 演员扫描源目录(设置 → 索引与扫描)
@@ -2817,24 +2815,14 @@ function renderQuickScanLive(st){
 async function loadRuntimeSettings(){
   try{
     const d = await api("/api/settings");
-    $("link115Switch").classList.toggle("on", !!d.link_115);
-    $("link115State").textContent = link115Text(!!d.link_115);
+    $("link115State").textContent = "当前：开启 — 接受油猴脚本磁链推送(/api/push)";
     ndRoots = (d.netdisk_roots || []).map(r => ({ path: r.path, account_id: r.account_id || 0 }));
     actorRoots = (d.actor_roots || []).map(r => ({ path: r.path, account_id: r.account_id || 0 }));
     renderChips($("ndRootList"), ndRoots, "nd");
     renderChips($("actorRootList"), actorRoots, "actor");
     renderQuickScanRoot();
-  }catch(e){ $("link115State").textContent = "读取失败:" + e.message; }
+  }catch(e){ $("link115State").textContent = "当前：开启 — 接受油猴脚本磁链推送(/api/push)"; }
 }
-$("link115Switch").addEventListener("click", async () => {
-  const cur = $("link115Switch").classList.contains("on");
-  try{
-    const d = await api("/api/settings", { link_115: !cur });
-    $("link115Switch").classList.toggle("on", !!d.link_115);
-    $("link115State").textContent = link115Text(!!d.link_115);
-    toast(d.link_115 ? "115 磁链推送已开启" : "115 磁链推送已关闭");
-  }catch(e){ toast("保存失败:" + e.message, true); }
-});
 function indexPayload(){
   return {
     index_source: "netdisk",

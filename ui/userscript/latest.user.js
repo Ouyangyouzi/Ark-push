@@ -5666,3 +5666,139 @@ jl.init();})();
   try { window.__LAOSIJI_ARK_PLAY__ = { direct: arkPlayDirect, chooser: arkChooserFlow, search: searchCands, inject: inject, clearCache: clearArkSearchCache }; } catch (e) {}
 })();
 
+/* Ark 云下载账号路由：让油猴推送与容器“存储账号”里配置的 115/123 等网盘账号一致。 */
+(() => {
+  "use strict";
+  const KEY = "ark_push_account_id";
+  const readId = () => {
+    try {
+      const value = Number(GM_getValue(KEY, 0));
+      return Number.isFinite(value) ? Math.trunc(value) : 0;
+    } catch (e) {
+      return 0;
+    }
+  };
+  const writeId = (value) => {
+    const id = Number(value);
+    try { GM_setValue(KEY, Number.isFinite(id) ? Math.trunc(id) : 0); } catch (e) {}
+  };
+  const isOffline = (url) => /\/api\/(?:litepan\/offline|push)(?:[/?]|$)/i.test(String(url || ""));
+  const withAccount = (body) => {
+    if (typeof body !== "string" || !body.trim()) return body;
+    try {
+      const data = JSON.parse(body);
+      if (data && typeof data === "object" && !Array.isArray(data) && data.account_id === undefined) {
+        data.account_id = readId();
+        return JSON.stringify(data);
+      }
+    } catch (e) {}
+    return body;
+  };
+
+  try {
+    if (typeof GM_xmlhttpRequest === "function") {
+      const original = GM_xmlhttpRequest;
+      globalThis.GM_xmlhttpRequest = function(details) {
+        try {
+          if (details && /^POST$/i.test(String(details.method || "GET")) && isOffline(details.url)) {
+            details = Object.assign({}, details, { data: withAccount(details.data) });
+          }
+        } catch (e) {}
+        return original(details);
+      };
+    }
+  } catch (e) {}
+
+  try {
+    if (typeof window.fetch === "function") {
+      const original = window.fetch;
+      window.fetch = function(input, init) {
+        try {
+          const url = typeof input === "string" ? input : String(input && input.url || "");
+          const method = String(init && init.method || "GET").toUpperCase();
+          if (method === "POST" && isOffline(url)) {
+            init = Object.assign({}, init || {}, { body: withAccount(init && init.body) });
+          }
+        } catch (e) {}
+        return original.call(this, input, init);
+      };
+    }
+  } catch (e) {}
+
+  const mount = () => {
+    const grid = document.querySelector('[data-sp-panel="litepan"] .sp-settings-grid');
+    if (!grid || grid.querySelector("#ark-push-account-route")) return;
+    const row = document.createElement("label");
+    row.className = "sp-setting-row";
+    row.id = "ark-push-account-route";
+    row.innerHTML = '<span class="sp-setting-copy"><strong>云下载目标网盘</strong><small>油猴推送与手动云下载使用的存储账号；支持 115 原生直连及 LitePan 里的 115/123 等多平台账号</small></span><span class="sp-inline"><select class="sp-select" id="ark-push-account-id"></select><button class="sp-btn" type="button" id="ark-account-refresh">刷新</button></span>';
+    const status = grid.querySelector("#sp-ark-account-status");
+    const anchor = status && status.closest(".sp-setting-row");
+    if (anchor && anchor.parentNode === grid) grid.insertBefore(row, anchor);
+    else grid.appendChild(row);
+    const select = row.querySelector("#ark-push-account-id");
+    const refresh = row.querySelector("#ark-account-refresh");
+    const fill = (accounts) => {
+      const current = String(readId());
+      select.textContent = "";
+      const add = (value, label) => {
+        const option = document.createElement("option");
+        option.value = String(value);
+        option.textContent = label;
+        select.appendChild(option);
+      };
+      add(0, "自动选择（优先 115 原生）");
+      add(-1, "115 原生直连");
+      (Array.isArray(accounts) ? accounts : []).forEach((account) => {
+        const id = Number(account && account.id);
+        if (!Number.isFinite(id) || id <= 0) return;
+        const name = String(account.name || account.label || account.provider_kind || ("账号 " + id));
+        if (!Array.from(select.options).some((option) => Number(option.value) === id)) add(id, name + " (#" + id + ")");
+      });
+      let exists = Array.from(select.options).some((option) => option.value === current);
+      if (!exists && current !== "0" && current !== "-1") {
+        add(current, "当前账号 #" + current);
+        exists = true;
+      }
+      select.value = exists ? current : "0";
+    };
+    fill([]);
+    select.addEventListener("change", () => writeId(select.value));
+    const load = () => {
+      refresh.disabled = true;
+      let url = "";
+      let pass = "";
+      try {
+        url = String(GM_getValue("cfg_litepan_sidecar_url", "") || "").trim().replace(/\/+$/, "");
+        pass = String(GM_getValue("cfg_litepan_sidecar_pass", "") || "");
+      } catch (e) {}
+      if (!url || typeof GM_xmlhttpRequest !== "function") {
+        refresh.disabled = false;
+        return;
+      }
+      GM_xmlhttpRequest({
+        method: "GET",
+        url: url + "/api/storage/accounts",
+        headers: { "X-Ark-Key": pass },
+        timeout: 15000,
+        onload: (response) => {
+          refresh.disabled = false;
+          try {
+            const data = JSON.parse(response.responseText || "{}");
+            fill(data && data.data);
+          } catch (e) {}
+        },
+        onerror: () => { refresh.disabled = false; },
+        ontimeout: () => { refresh.disabled = false; }
+      });
+    };
+    refresh.addEventListener("click", load);
+    load();
+  };
+  try {
+    const observer = new MutationObserver(mount);
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
+  setInterval(mount, 1500);
+})();
+

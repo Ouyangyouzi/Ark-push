@@ -45,21 +45,31 @@ services:
     # build: .   # 想本地编译时才取消注释，并把 image 改成 ark-push:local
     container_name: ark-push
     restart: unless-stopped
-    ports:
-      - "5866:5866"
+    # 和 LitePan 一样使用 host 模式；Web 里改反代端口后立即生效
+    network_mode: host
     environment:
       - TZ=Asia/Shanghai
-      - LINK_115=on
-- STATE_DIR=/state
-- STRM_ROOT=/app/strm
-- LOG_LEVEL=info
+      - STATE_DIR=/state
+      - STRM_ROOT=/app/strm
+      - LOG_LEVEL=info
+      # 使用 LitePan 多平台账号时再启用
+      # - LITEPAN_URL=http://127.0.0.1:5211
+      # - LITEPAN_INSECURE=on
     volumes:
+      # 必挂：登录状态、凭据、索引、数据库、任务配置
       - ./data/state:/state
+      # STRM 输出目录示例（容器内固定 /app/strm）
+      # 示例 1：默认放在项目目录
+      - ./data/strm:/app/strm
+      # 示例 2：NAS /volume1/media/strm
+      # - /volume1/media/strm:/app/strm
+      # 示例 3：Emby/飞牛看到的 /mnt/strm
+      # - /mnt/strm:/app/strm
 ```
 
 - LitePan 账号改为在 Web「存储账号」中添加；若仍需要 LitePan 多平台引擎，可在设置里保存 LitePan 地址和凭据。
 - 115 原生直连在 Web「存储账号 → 115 原生直连」授权后自动保活，不需要在 compose 中写账号或地址。
-- STRM 输出目录固定为容器内 `/app/strm`，请按 compose 模板挂载可写目录供 Emby/飞牛读取。
+- `network_mode: host` 下 Web 里设置的反代端口直接监听宿主机；STRM 输出目录固定为容器内 `/app/strm`，请按上面示例挂载可写目录供 Emby/飞牛读取。
 - 若报 `401 Unauthorized` / `denied`：先 `docker login ghcr.io`，或到仓库 **Packages → ark-push → Package settings → Change visibility → Public**。
 - 想换成自己 fork 的镜像，把 `image` 改成 `ghcr.io/<你的用户名>/<仓库名>:latest`。
 
@@ -82,7 +92,7 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 全部环境变量见 **[.env.example](./.env.example)**，LitePan 地址 / 账号 / 密码也可在 Web「设置 → 连接」页保存（写入 `/state/state.json`）。
 
-常用项：`HTTP_PORT`、`STATE_DIR`、`STRM_ROOT`、`LITEPAN_URL`、`LITEPAN_USERNAME`、`LITEPAN_PASSWORD`、`LITEPAN_INSECURE`、`LINK_115`、`LINK_ENABLED`、`SYNC_INTERVAL_MIN`、`LINK_INTERVAL_MIN`、`OFFLINE_TIMEOUT_MIN`、`NETDISK_MAX_DIRS`、`LOG_LEVEL`、`TZ`。布尔值支持 `1`/`true`/`on`/`yes`/`y`。
+常用项：`HTTP_PORT`、`STATE_DIR`、`STRM_ROOT`、`LITEPAN_URL`、`LITEPAN_USERNAME`、`LITEPAN_PASSWORD`、`LITEPAN_INSECURE`、`LINK_ENABLED`、`SYNC_INTERVAL_MIN`、`LINK_INTERVAL_MIN`、`OFFLINE_TIMEOUT_MIN`、`NETDISK_MAX_DIRS`、`LOG_LEVEL`、`TZ`。布尔值支持 `1`/`true`/`on`/`yes`/`y`。
 
 数据全部在 `/state`（`state.json`、`pending.db`、`search_fts.db`、`fileindex/`、`creds/`）。索引为派生数据可删除重建；`state.json` 与 `pending.db` 建议备份。
 

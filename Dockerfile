@@ -32,7 +32,6 @@ ENV TZ=Asia/Shanghai \
     LITEPAN_URL=http://host.docker.internal:5211 \
     LITEPAN_USERNAME=admin \
     LINK_ENABLED=on \
-    LINK_115=on \
     LOG_LEVEL=info
 EXPOSE 5866
 VOLUME ["/state"]

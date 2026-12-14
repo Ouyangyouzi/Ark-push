@@ -12,7 +12,7 @@
 | GHCR 镜像 | 同上，且能访问 `ghcr.io` |
 | 源码运行 | Rust 1.90+（`rustup`）、`git`；若需要静态资源，保留仓库中的 `ui/` 目录 |
 
-同时需要有一个**可访问的 LitePan 服务**及其登录账号密码。Ark-push 容器通过网络（HTTP API）连接 LitePan 后端，所以 `LITEPAN_URL` 必须是**从容器内部能访问到的地址**——例如远程 `https://<域名>:<端口>`，或同机容器网络里的服务名。
+Ark-push 支持两种存储方式：**115 原生直连**（在 Web「存储账号」里 OAuth/Cookie 登录，自带保活）和 **LitePan 多平台引擎**（可选，支持 115/123 等平台）。如果使用 LitePan，容器需要能访问 `LITEPAN_URL`，例如同机 `http://127.0.0.1:5211`、同一 Docker 网络里的服务名，或你自己的远程地址。
 
 > Ark-push 通过 HTTP API 访问 LitePan，不会修改 LitePan 的镜像、数据库或配置。两者可以跑在同一台 NAS 上，也可以分机部署。若 LitePan 使用自签证书，需设置 `LITEPAN_INSECURE=on`。
 
@@ -38,18 +38,23 @@ services:
     # build: .   # 想本地编译时才取消注释，并把 image 改成 ark-push:local
     container_name: ark-push
     restart: unless-stopped
-    ports:
-      - "5866:5866"
+    # 和 LitePan 一样使用 host 模式；Web 里改反代端口后立即生效
+    network_mode: host
     environment:
       - TZ=Asia/Shanghai
-      - LINK_115=on
-      - LITEPAN_URL=https://<你的LitePan域名>:<端口>
-      - LITEPAN_INSECURE=on
       - STATE_DIR=/state
       - STRM_ROOT=/app/strm
       - LOG_LEVEL=info
+      # 使用 LitePan 多平台账号时再启用
+      # - LITEPAN_URL=http://127.0.0.1:5211
+      # - LITEPAN_INSECURE=on
     volumes:
+      # 必挂：登录状态、凭据、索引、数据库、任务配置
       - ./data/state:/state
+      # STRM 输出目录示例（容器内固定 /app/strm）
+      - ./data/strm:/app/strm
+      # - /volume1/media/strm:/app/strm
+      # - /mnt/strm:/app/strm
 ```
 
 关于 `image` 这一行：
@@ -61,9 +66,9 @@ services:
 按实际情况调整：
 
 - **LitePan 是远程服务**：把 `LITEPAN_URL` 改成你自己的地址；自签证书保持 `LITEPAN_INSECURE=on`。
-- **LitePan 在同机宿主机上**：改成 `http://host.docker.internal:5211`，并取消 `extra_hosts` 的注释。
+- **LitePan 在同机宿主机上**：在 host 模式下改成 `http://127.0.0.1:5211`。
 - **LitePan 在同一 Docker 网络的另一个容器里**：用容器名或服务名，例如 `http://litepan:5211`。
-- **端口冲突**：把 `"5866:5866"` 改成 `"<宿主端口>:5866"`。
+- **端口**：host 模式下直接在 Web 设置里改监听端口，不需要写 `ports` 映射。
 - **需要本地 STRM / 海报目录**：取消注释 `./data/strm:/app/strm`，并改成实际路径。
 
 也可以在仓库根目录放一个 `.env` 文件（参考 `.env.example`）来覆盖变量，Compose 会自动读取。
@@ -212,7 +217,6 @@ docker compose -f docker-compose.dev.yml up -d --build
 | `LITEPAN_USERNAME` | `admin` | LitePan 账号 |
 | `LITEPAN_PASSWORD` | 空 | LitePan 密码 |
 | `LITEPAN_INSECURE` | `off` | 忽略自签证书校验 |
-| `LINK_115` | `off` | 115 直链开关 |
 | `LINK_ENABLED` | `on` | STRM 定时调度 |
 | `PUSH_ALLOW_ANON` | `off` | 允许匿名推送 |
 | `SYNC_INTERVAL_MIN` | `10` | 索引同步间隔（分钟） |

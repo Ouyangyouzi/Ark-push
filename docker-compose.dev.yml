@@ -18,7 +18,6 @@ services:
       LITEPAN_URL: http://host.docker.internal:5211
       LITEPAN_USERNAME: admin
       LINK_ENABLED: "on"
-      LINK_115: "off"
       LOG_LEVEL: info
       CARGO_TARGET_DIR: /app/.target-dev
     volumes:
