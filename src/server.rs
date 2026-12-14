@@ -5165,7 +5165,7 @@ async fn discover_actor_dirs(
                 return (base, rows);
             }
             match tokio::time::timeout(
-                Duration::from_secs(6),
+                Duration::from_secs(9),
                 dir_listing(&cache, &store, cache_id, &base, id.as_deref()),
             )
             .await
