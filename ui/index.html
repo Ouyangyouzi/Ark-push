@@ -4096,7 +4096,7 @@ async function bootBrowse(){
     loadDir("", "", []);
   } catch(err){ toast("读取账号失败:" + err.message, true); }
 }
-async function loadDir(parentId, path, stack){
+async function loadDir(parentId, path, stack, authRetry){
   browse.editing = null;
   if (!browse.accountId) return;
   $("rows").innerHTML = '<div class="empty">加载中…</div>';
@@ -4116,7 +4116,29 @@ async function loadDir(parentId, path, stack){
     await checkPending();
     renderFavorites();
   } catch(err){
-    $("rows").innerHTML = '<div class="empty">加载失败:' + esc(err.message) + '</div>';
+    const msg = String(err.message || err);
+    const accountId = Number(browse.accountId);
+    const authIssue = accountId > 0 && /(401|403|鉴权|认证|AUTH_EXPIRED|令牌|token)/i.test(msg);
+    if (authIssue && !authRetry){
+      $("rows").innerHTML = '<div class="empty">账号鉴权已失效，正在尝试自动保活刷新…</div>';
+      try {
+        await api("/api/storage/accounts/" + encodeURIComponent(accountId) + "/refresh-auth", {});
+        await loadStorageAccounts().catch(() => {});
+        toast("账号令牌已刷新，正在重新加载目录");
+        return loadDir(parentId, path, stack, true);
+      } catch(refreshErr){
+        const acc = storageAccountOf(accountId);
+        if (acc){
+          acc.auth_status = "failed";
+          acc.auth_last_error = String(refreshErr.message || refreshErr);
+          renderStorageAccounts();
+        }
+        toast("账号鉴权失效，请到「存储账号」重新登录或更新 Token", true);
+        $("rows").innerHTML = '<div class="empty">加载失败：账号鉴权失效。请到「存储账号」重新登录，或编辑账号更新 Token / 刷新令牌。</div>';
+        return;
+      }
+    }
+    $("rows").innerHTML = '<div class="empty">加载失败:' + esc(msg) + '</div>';
   }
 }
 function currentPath(){ return browse.stack.map(s => s.name).join("/"); }
@@ -7140,9 +7162,10 @@ function storageAuthBadge(a){
   if (a.native === true && a.native_connected === false) return '<span class="sa-badge err">未登录</span>';
   if (!a.is_active) return '<span class="sa-badge">已禁用</span>';
   if (!st || st === "active") return '<span class="sa-badge ok">已连接</span>';
-  if (st === "cooldown") return '<span class="sa-badge warn">冷却中</span>';
-  if (st === "token_expired") return '<span class="sa-badge err">令牌过期</span>';
-  if (st === "failed") return '<span class="sa-badge err">认证失败</span>';
+  const why = a.auth_last_error ? ' title="' + esc(a.auth_last_error) + '"' : "";
+  if (st === "cooldown") return '<span class="sa-badge warn"' + why + '>冷却中</span>';
+  if (st === "token_expired") return '<span class="sa-badge err"' + why + '>令牌过期</span>';
+  if (st === "failed") return '<span class="sa-badge err"' + why + '>鉴权失败</span>';
   return '<span class="sa-badge">' + esc(st) + '</span>';
 }
 async function loadStorageAccounts(){

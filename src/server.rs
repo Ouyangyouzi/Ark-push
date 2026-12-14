@@ -532,6 +532,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/storage/accounts/{id}/toggle", post(storage_account_toggle))
         .route("/api/storage/accounts/{id}/set-default", post(storage_account_default))
         .route("/api/storage/accounts/{id}/refresh-profile", post(storage_account_refresh_profile))
+        .route("/api/storage/accounts/{id}/refresh-auth", post(storage_account_refresh_auth))
         .route("/api/storage/settings", get(storage_settings).put(storage_settings_update))
         .route("/api/storage/overview", get(storage_overview))
         .route("/api/storage/cache/clear", post(storage_cache_clear))
@@ -2719,6 +2720,23 @@ async fn storage_account_refresh_profile(
         .request(
             Method::POST,
             &format!("/api/admin/accounts/{id}/refresh-profile"),
+            None,
+            None,
+        )
+        .await
+        .map_err(|e| bad(e.to_string()))?;
+    Ok(ok(json!({"ok": true, "data": data})))
+}
+
+async fn storage_account_refresh_auth(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> ApiResult {
+    let client = storage_client(&st).await?;
+    let data = client
+        .request(
+            Method::POST,
+            &format!("/api/admin/accounts/{id}/refresh-auth"),
             None,
             None,
         )
