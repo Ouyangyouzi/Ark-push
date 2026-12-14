@@ -1,0 +1,32 @@
+diff --git a/internal/auth/refresh_runner.go b/internal/auth/refresh_runner.go
+--- a/internal/auth/refresh_runner.go
++++ b/internal/auth/refresh_runner.go
+@@ -29,6 +29,16 @@ func (s *Service) Refresh(ctx context.Context, accountID int64, caller driver.Re
+ 	return s.refreshUnlocked(ctx, accountID, caller)
+ }
+ 
++// ForceRefresh skips the recent-refresh reuse window for explicit admin refreshes.
++func (s *Service) ForceRefresh(ctx context.Context, accountID int64, caller driver.RefreshCaller) (driver.RefreshOutcome, error) {
++	ctx, unlock, err := s.lockAccount(ctx, accountID)
++	if err != nil {
++		return driver.RefreshRetryable, err
++	}
++	defer unlock()
++	return s.refreshUnlocked(ctx, accountID, caller)
++}
++
+ func (s *Service) refreshUnlocked(ctx context.Context, accountID int64, caller driver.RefreshCaller) (driver.RefreshOutcome, error) {
+ 	st, err := s.loadState(ctx, accountID)
+ 	if err != nil {
+diff --git a/internal/api/auth_refresh.go b/internal/api/auth_refresh.go
+--- a/internal/api/auth_refresh.go
++++ b/internal/api/auth_refresh.go
+@@ -17,7 +17,7 @@ func (h *Handler) refreshAccountAuth(w http.ResponseWriter, r *http.Request) {
+ 		writeErr(w, err)
+ 		return
+ 	}
+-	outcome, err := h.auth.Refresh(r.Context(), id, driver.CallerPassive)
++	outcome, err := h.auth.ForceRefresh(r.Context(), id, driver.CallerPassive)
+ 	if outcome == driver.RefreshSuccess {
+ 		writeOK(w, map[string]any{"account_id": id, "success": true})
+ 		return

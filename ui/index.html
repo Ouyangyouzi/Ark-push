@@ -4116,7 +4116,7 @@ async function loadDir(parentId, path, stack, authRetry){
     await checkPending();
     renderFavorites();
   } catch(err){
-    const msg = String(err.message || err);
+    let msg = String(err.message || err);
     const accountId = Number(browse.accountId);
     const authIssue = accountId > 0 && /(401|403|鉴权|认证|AUTH_EXPIRED|令牌|token)/i.test(msg);
     if (authIssue && !authRetry){
@@ -4127,16 +4127,19 @@ async function loadDir(parentId, path, stack, authRetry){
         toast("账号令牌已刷新，正在重新加载目录");
         return loadDir(parentId, path, stack, true);
       } catch(refreshErr){
-        const acc = storageAccountOf(accountId);
-        if (acc){
-          acc.auth_status = "failed";
-          acc.auth_last_error = String(refreshErr.message || refreshErr);
-          renderStorageAccounts();
-        }
-        toast("账号鉴权失效，请到「存储账号」重新登录或更新 Token", true);
-        $("rows").innerHTML = '<div class="empty">加载失败：账号鉴权失效。请到「存储账号」重新登录，或编辑账号更新 Token / 刷新令牌。</div>';
-        return;
+        msg = String(refreshErr.message || refreshErr);
       }
+    }
+    if (authIssue){
+      const acc = storageAccountOf(accountId);
+      if (acc){
+        acc.auth_status = "failed";
+        acc.auth_last_error = msg;
+        renderStorageAccounts();
+      }
+      toast("账号鉴权失效，请到「存储账号」重新登录或更新 Token", true);
+      $("rows").innerHTML = '<div class="empty">加载失败：账号鉴权失效。请到「存储账号」重新登录，或编辑账号更新 Token / 刷新令牌。</div>';
+      return;
     }
     $("rows").innerHTML = '<div class="empty">加载失败:' + esc(msg) + '</div>';
   }

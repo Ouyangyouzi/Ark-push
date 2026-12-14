@@ -8,6 +8,8 @@ ENV GOTOOLCHAIN=local \
     GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
 WORKDIR /src
 RUN git clone --depth 1 --branch "$LITEPAN_REF" "$LITEPAN_REPO" .
+COPY docker/litepan-force-refresh.patch /tmp/litepan-force-refresh.patch
+RUN git apply /tmp/litepan-force-refresh.patch
 RUN go mod download
 RUN go build -trimpath -ldflags="-s -w" -o /out/litepan ./cmd/litepan
 
