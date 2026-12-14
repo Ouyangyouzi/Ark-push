@@ -6,12 +6,16 @@ mod fileindex;
 mod indexer;
 mod jobs;
 mod litepan;
+mod media_proxy;
 mod organize;
+mod pan115;
 mod pending;
+mod playback;
 mod search;
 mod search_fts;
 mod server;
 mod state;
+mod strm_tasks;
 mod util;
 
 use clap::{Parser, Subcommand};
@@ -70,6 +74,22 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
     let state = Arc::new(state::StateStore::new(&cfg.state_dir));
     let auth = Arc::new(auth::AuthStore::new(state.clone()));
     let pool = Arc::new(litepan::LitePanPool::new(cfg.clone(), state.clone()));
+    let pan115 = Arc::new(pan115::Pan115Store::new(state.clone()));
+    let strm = Arc::new(strm_tasks::StrmService::new(
+        cfg.clone(),
+        state.clone(),
+        pan115.clone(),
+    ));
+    let playback = Arc::new(playback::PlaybackService::new(
+        state.clone(),
+        pan115.clone(),
+        pool.clone(),
+    ));
+    let media_proxy = Arc::new(media_proxy::MediaProxyManager::new(
+        state.clone(),
+        playback.clone(),
+        strm.clone(),
+    ));
     let search = Arc::new(search_fts::SearchStore::new(&cfg.state_dir));
     let fileindex = Arc::new(fileindex::FileIndex::new(&cfg.state_dir, pool.clone()));
     let pending = Arc::new(pending::PendingStore::new(&cfg.state_dir)?);
@@ -86,6 +106,10 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         state,
         auth,
         pool,
+        pan115,
+        strm,
+        playback,
+        media_proxy,
         search,
         fileindex,
         dir_cache: Arc::new(server::DirCache::default()),
@@ -100,6 +124,8 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
 
 async fn cmd_serve(cfg: Config) -> anyhow::Result<()> {
     let st = build_state(cfg.clone()).await?;
+    st.strm.clone().spawn_scheduler();
+    st.media_proxy.clone().spawn_all();
     server::resume_auto_pending(&st);
     let app = server::build_router(st.clone());
     let addr = format!("0.0.0.0:{}", cfg.http_port);

@@ -1,4 +1,4 @@
-# Ark-push 生产部署模板
+﻿# Ark-push 生产部署模板
 #
 # 快速启动（默认拉取 GHCR 预构建镜像）:
 #   docker compose up -d
@@ -23,10 +23,15 @@ services:
     ports:
       # 格式: "<宿主端口>:7701"；宿主端口冲突时改左侧数字
       - "7701:7701"
+      # 反代端口默认只在 Web「增强功能 → 反代配置」启用后监听；
+      # 如使用上面的 EMBY_PROXY_PORT / FNOS_PROXY_PORT 环境变量，请按实际端口取消映射注释。
+      # - "18097:18097"
+      # - "18098:18098"
 
     environment:
       - TZ=Asia/Shanghai
-      # 115 直链开关；按需开启
+      # 115 原生直连在 Web「存储账号 → 添加账号 → 115 原生直连」OAuth 授权后自动保活。
+      # LINK_115 只控制旧的 LitePan 联动，原生直连不需要开启。
       - LINK_115=off
       # LitePan 后端地址：容器通过网络访问远程 LitePan，改成你自己的地址
       - LITEPAN_URL=https://<你的LitePan域名>:<端口>
@@ -36,14 +41,25 @@ services:
       # 自签证书的 HTTPS 需要开启（对应 Web 设置里的 litepan_insecure）
       - LITEPAN_INSECURE=on
       - STATE_DIR=/state
-      - STRM_ROOT=/src
+      - STRM_ROOT=/app/strm
       - LOG_LEVEL=info
+      # 反代配置推荐在 Web「增强功能 → 反代配置」保存；也可用环境变量启用。
+      # 启用后容器内会监听对应端口，并按需映射到宿主机。
+      # - EMBY_PROXY_PORT=18097
+      # - EMBY_URL=http://<你的Emby地址>:8096
+      # - EMBY_API_KEY=
+      # - EMBY_DIRECT_STRM_CLIENTS=Infuse;SenPlayer;Kodi
+      # - FNOS_PROXY_PORT=18098
+      # - FNOS_URL=http://<你的飞牛地址>:5666
+      # - FNOS_API_KEY=
+      # - FNOS_DIRECT_STRM_CLIENTS=Infuse;SenPlayer;Kodi
+      # - FNOS_STRM_PATH_MAPS=/mnt/strm=/app/strm
 
     volumes:
       # 唯一需要持久化的数据卷：设置 / 会话 / 待生成 / 全文索引 / 文件索引
       - ./data/state:/state
-      # 如需挂载本地 STRM / 海报目录，取消注释并改成实际路径
-      # - ./data/strm:/src:ro
+      # 如需让 Emby / 飞牛读取容器生成的 STRM，请挂载可写目录，并改成你的实际宿主机路径
+      # - ./data/strm:/app/strm
 
     # 若 LitePan 在同机宿主机上（非容器），才需要下面这项让容器解析 host.docker.internal；
     # 使用远程 LitePan 地址时无需配置

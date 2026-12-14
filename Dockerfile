@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+﻿# syntax=docker/dockerfile:1
 FROM rust:1.90-bookworm AS builder
 WORKDIR /app
 # 网络抖动时自动重试，避免一次超时整层重来
@@ -27,7 +27,7 @@ COPY --from=builder /app/ark-push /usr/local/bin/ark-push
 ENV TZ=Asia/Shanghai \
     HTTP_PORT=7701 \
     STATE_DIR=/state \
-    STRM_ROOT=/src \
+    STRM_ROOT=/app/strm \
     UI_DIR=/app/ui \
     LITEPAN_URL=http://host.docker.internal:5211 \
     LITEPAN_USERNAME=admin \

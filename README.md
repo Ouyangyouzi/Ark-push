@@ -1,16 +1,19 @@
-# Ark-push
+﻿# Ark-push
 
-> **LitePan 的边车服务（Rust 重写版）** · 不依赖 Meilisearch · 单二进制 · 单端口 `7701`
+> **LitePan 边车 + 115 原生直连（Rust 重写版）** · 不依赖 Meilisearch · 单二进制 · 单端口 `7701`
 >
 > 版本号见 [`Cargo.toml`](./Cargo.toml) 与 GitHub Releases；镜像标签见下方 GHCR 地址。
 
-Ark-push 是 `Arkpan-push` 的 Rust 重写实现：保留 LitePan 边车的搜索、离线推送、STRM、演员资料、备份等工作流，但**移除了 Meilisearch 进程和 `/meili_data` 卷**，全文检索改为进程内嵌的 SQLite FTS5 索引。它只通过 HTTP API 与 LitePan 交互，不修改 LitePan 的镜像、数据库或配置。
+Ark-push 是 `Arkpan-push` 的 Rust 重写实现：保留 LitePan 边车的搜索、离线推送、STRM、演员资料、备份等工作流，并新增 115 原生直连、按账号自动路由、STRM 任务、Emby/飞牛反代。它**移除了 Meilisearch 进程和 `/meili_data` 卷**，全文检索改为进程内嵌的 SQLite FTS5 索引。LitePan 仍作为可选后端保留；使用原生 115 时不需要启动 LitePan。
 
 ## 主要特性
 
 - 单进程 HTTP 服务（工作台、播放器、油猴脚本、插件 SDK 均在 `7701` 端口）
 - 认证：PBKDF2-SHA256 + HttpOnly Cookie，支持 `X-Auth-Token` / `X-Ark-Key`
 - LitePan 客户端：登录与凭据持久化、账号选择、目录解析、离线任务、STRM 生成、流式播放
+- 115 原生直连：OAuth/refresh token 保活、文件管理、离线、302 直连或本机代理播放
+- 存储账号：统一管理 LitePan 多平台引擎、多平台账号与 115 原生直连；添加账号弹窗内提供 LitePan 账号登录、115 原生直连和多平台驱动
+- STRM 任务与密钥、Emby / 飞牛 PlaybackInfo 改写与 Stream 302 反代、运行仪表盘
 - 推送作业与待生成管理（SQLite `pending.db`）
 - 内嵌搜索：SQLite FTS5 trigram + 拼音别名，支持 `filter`/`sort`/`highlight`/`facets`
 - 文件与目录 BFS 索引、演员资料与目录匹配、兼容旧版加密备份
@@ -47,16 +50,16 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - LINK_115=off
-      - LITEPAN_URL=https://<你的LitePan域名>:<端口>
-      - LITEPAN_INSECURE=on
-      - STATE_DIR=/state
-      - STRM_ROOT=/src
-      - LOG_LEVEL=info
+- STATE_DIR=/state
+- STRM_ROOT=/app/strm
+- LOG_LEVEL=info
     volumes:
       - ./data/state:/state
 ```
 
-- 容器通过网络访问 LitePan，把 `LITEPAN_URL` 改成你自己的地址；自签证书需 `LITEPAN_INSECURE=on`。
+- LitePan 账号改为在 Web「存储账号」中添加；若仍需要 LitePan 多平台引擎，可在设置里保存 LitePan 地址和凭据。
+- 115 原生直连在 Web「存储账号 → 115 原生直连」授权后自动保活，不需要在 compose 中写账号或地址。
+- STRM 输出目录固定为容器内 `/app/strm`，请按 compose 模板挂载可写目录供 Emby/飞牛读取。
 - 若报 `401 Unauthorized` / `denied`：先 `docker login ghcr.io`，或到仓库 **Packages → ark-push → Package settings → Change visibility → Public**。
 - 想换成自己 fork 的镜像，把 `image` 改成 `ghcr.io/<你的用户名>/<仓库名>:latest`。
 
