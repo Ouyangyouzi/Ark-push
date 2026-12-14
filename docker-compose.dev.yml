@@ -15,6 +15,8 @@ services:
       STATE_DIR: /state
       UI_DIR: /app/ui
       HTTP_PORT: "5866"
+      # 开发容器没有打包内置引擎，需要外部 LitePan 时保持 off
+      ARK_EMBEDDED_ENGINE: "off"
       LITEPAN_URL: http://host.docker.internal:5211
       LITEPAN_USERNAME: admin
       LINK_ENABLED: "on"

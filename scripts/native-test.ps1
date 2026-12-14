@@ -37,8 +37,7 @@ docker run -d --name ark-push-native-test `
     -p 18098:18098 `
     -e STATE_DIR=/state `
     -e STRM_ROOT=/app/strm `
-    -e LITEPAN_URL=http://host.docker.internal:5212 `
-    -e LITEPAN_USERNAME=admin `
+    -e ARK_EMBEDDED_ENGINE=on `
     -e LINK_ENABLED=off `
     -e PAN115_API_BASE=http://host.docker.internal:19090 `
     -e PAN115_REFRESH_URL=http://host.docker.internal:19090/open/refreshToken `

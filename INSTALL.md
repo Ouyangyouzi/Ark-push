@@ -12,9 +12,7 @@
 | GHCR 镜像 | 同上，且能访问 `ghcr.io` |
 | 源码运行 | Rust 1.90+（`rustup`）、`git`；若需要静态资源，保留仓库中的 `ui/` 目录 |
 
-Ark-push 支持两种存储方式：**115 原生直连**（在 Web「存储账号」里 OAuth/Cookie 登录，自带保活）和 **LitePan 多平台引擎**（可选，支持 115/123 等平台）。如果使用 LitePan，容器需要能访问 `LITEPAN_URL`，例如同机 `http://127.0.0.1:5211`、同一 Docker 网络里的服务名，或你自己的远程地址。
-
-> Ark-push 通过 HTTP API 访问 LitePan，不会修改 LitePan 的镜像、数据库或配置。两者可以跑在同一台 NAS 上，也可以分机部署。若 LitePan 使用自签证书，需设置 `LITEPAN_INSECURE=on`。
+Ark-push **内置多平台存储引擎**：115 / 123 / 百度 / 夸克 / OneDrive / OpenList / WebDAV / 本地存储等驱动都在容器内运行，用户直接在 Web「存储账号 → 添加账号」中登录，不需要另外部署 LitePan，也不需要填写 LitePan 地址或账号。115 网页 Cookie 与本地存储可以脱离多平台驱动独立使用。
 
 ---
 
@@ -45,9 +43,6 @@ services:
       - STATE_DIR=/state
       - STRM_ROOT=/app/strm
       - LOG_LEVEL=info
-      # 使用 LitePan 多平台账号时再启用
-      # - LITEPAN_URL=http://127.0.0.1:5211
-      # - LITEPAN_INSECURE=on
     volumes:
       # 必挂：登录状态、凭据、索引、数据库、任务配置
       - ./data/state:/state
@@ -65,9 +60,6 @@ services:
 
 按实际情况调整：
 
-- **LitePan 是远程服务**：把 `LITEPAN_URL` 改成你自己的地址；自签证书保持 `LITEPAN_INSECURE=on`。
-- **LitePan 在同机宿主机上**：在 host 模式下改成 `http://127.0.0.1:5211`。
-- **LitePan 在同一 Docker 网络的另一个容器里**：用容器名或服务名，例如 `http://litepan:5211`。
 - **端口**：host 模式下直接在 Web 设置里改监听端口，不需要写 `ports` 映射。
 - **需要本地 STRM / 海报目录**：取消注释 `./data/strm:/app/strm`，并改成实际路径。
 
@@ -103,7 +95,7 @@ docker compose exec ark-push ark-push doctor
 ### 5. 首次登录后必做
 
 1. **修改密码**：「设置 → 账号与安全」。默认密码仅用于首次登录。
-2. **填写 LitePan 连接**：「设置 → 连接」填入 LitePan URL、账号、密码并保存；也可通过环境变量配置。
+2. **添加存储账号**：「存储账号 → 添加账号」直接选择 115 / 123 / 百度 / 夸克 / OneDrive / OpenList / WebDAV / 本地存储；115 网页 Cookie 也可单独登录。
 3. **配置索引根目录**：在设置页填写需要索引的网盘根目录（`roots`）。
 4. **触发首次索引**：「设置 → 同步」或 `docker compose exec ark-push ark-push sync --full`。
 
@@ -169,9 +161,6 @@ cargo build --release
 ```bash
 export STATE_DIR=./data/state
 export UI_DIR=./ui
-export LITEPAN_URL=http://127.0.0.1:5211
-export LITEPAN_USERNAME=admin
-export LITEPAN_PASSWORD=<你的密码>
 export HTTP_PORT=5866
 
 mkdir -p "$STATE_DIR"
@@ -180,7 +169,7 @@ mkdir -p "$STATE_DIR"
 
 Windows PowerShell 中用 `$env:STATE_DIR = "./data/state"` 设置环境变量。
 
-> 本地运行时 `LITEPAN_URL` 指向本机地址，不需要 `host.docker.internal`。
+> 源码运行同样使用内置多平台引擎，但需要自行准备 `litepan` 可执行文件并通过 entrypoint 启动；日常部署建议直接用 Docker 镜像。
 
 ---
 
@@ -212,11 +201,8 @@ docker compose -f docker-compose.dev.yml up -d --build
 | `STATE_DIR` | `/state` | 状态目录（必须可写） |
 | `STRM_ROOT` | `/app/strm` | STRM / 海报根目录 |
 | `UI_DIR` | `/app/ui` | 静态资源目录 |
-| `LITEPAN_URL` | `https://<你的LitePan域名>:<端口>` | LitePan 后端地址（容器通过网络访问，改成你的实际地址） |
-| `LITEPAN_INSECURE` | `off` | 自签证书 HTTPS 设为 `on` |
-| `LITEPAN_USERNAME` | `admin` | LitePan 账号 |
-| `LITEPAN_PASSWORD` | 空 | LitePan 密码 |
-| `LITEPAN_INSECURE` | `off` | 忽略自签证书校验 |
+| `ARK_EMBEDDED_ENGINE` | `on` | 内置多平台存储引擎；`off` 时改接外部 LitePan（高级用法） |
+| `ARK_LITEPAN_PORT` | `15211` | 内置引擎在容器内监听的端口（仅 127.0.0.1） |
 | `LINK_ENABLED` | `on` | STRM 定时调度 |
 | `PUSH_ALLOW_ANON` | `off` | 允许匿名推送 |
 | `SYNC_INTERVAL_MIN` | `10` | 索引同步间隔（分钟） |
@@ -238,7 +224,7 @@ docker compose -f docker-compose.dev.yml up -d --build
 | `pending.db` | 待生成任务 | 否 |
 | `search_fts.db` | FTS5 全文索引 | 可删除，之后重建 |
 | `fileindex/*.json` | 文件与目录索引 | 可删除，之后重建 |
-| `creds/` | LitePan Cookie 凭据 | 可删除，需重新登录 |
+| `creds/` | 网盘 / 外部服务连接凭据 | 可删除，需重新登录 |
 | `cache/`、`avatars/` | 缓存与头像 | 可删除 |
 
 推荐备份方式：
@@ -274,22 +260,23 @@ docker compose pull && docker compose up -d   # GHCR 镜像方式
 docker compose logs --tail=200 ark-push
 ```
 
-常见原因：`LITEPAN_URL` 不是以 `http://` 或 `https://` 开头（配置会直接校验失败）、`STATE_DIR` 无写权限、端口被占用。
+常见原因：`STATE_DIR` 无写权限、`5866` 端口被占用、内置引擎无法启动（查看 `docker compose logs ark-push` 与 `/state/litepan.log`）。
 
 ### 健康检查失败
 
 确认容器内可访问 `http://127.0.0.1:5866/health`。若改过 `HTTP_PORT`，Compose 中的健康检查会自动读取该变量。
 
-### LitePan 登录失败
+### 内置存储引擎启动失败
 
 ```bash
 docker compose exec ark-push ark-push doctor
+docker compose logs --tail=100 ark-push
 ```
 
-- 检查 `LITEPAN_URL` 是否从容器可达：`docker compose exec ark-push wget -qO- <LITEPAN_URL>/...`
-- Docker Desktop 默认提供 `host.docker.internal`；Linux 需要模板中的 `extra_hosts: host.docker.internal:host-gateway`
-- 若 LitePan 使用自签 HTTPS 证书，设置 `LITEPAN_INSECURE=on`
-- 也可在「设置 → 连接」页直接填写并保存凭据
+- 内置引擎日志：`/state/litepan.log`
+- 确认 `ARK_EMBEDDED_ENGINE` 没有被误设为 `off`
+- 内置引擎只监听容器内 `127.0.0.1:15211`，不会暴露到局域网
+- 如果端口被占用，可设置 `ARK_LITEPAN_PORT=其他端口`
 
 ### 搜索无结果
 

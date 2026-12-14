@@ -1,18 +1,18 @@
 # Ark-push
 
-> **LitePan 边车 + 115 原生直连（Rust 重写版）** · 不依赖 Meilisearch · 单二进制 · 单端口 `5866`
+> **内置多平台存储引擎 + 115 原生直连（Rust 重写版）** · 不依赖 Meilisearch · 单端口 `5866`
 >
 > 版本号见 [`Cargo.toml`](./Cargo.toml) 与 GitHub Releases；镜像标签见下方 GHCR 地址。
 
-Ark-push 是 `Arkpan-push` 的 Rust 重写实现：保留 LitePan 边车的搜索、离线推送、STRM、演员资料、备份等工作流，并新增 115 原生直连、按账号自动路由、STRM 任务、Emby/飞牛反代。它**移除了 Meilisearch 进程和 `/meili_data` 卷**，全文检索改为进程内嵌的 SQLite FTS5 索引。LitePan 仍作为可选后端保留；使用原生 115 时不需要启动 LitePan。
+Ark-push 是 `Arkpan-push` 的 Rust 重写实现：搜索、离线推送、STRM、演员资料、备份等工作流全部在容器内完成，并内置多平台存储引擎（115 / 123 / 百度 / 夸克 / OneDrive / OpenList / WebDAV / 本地存储等）。**不需要另外部署或登录 LitePan**；添加网盘账号时直接选择驱动并授权即可。它**移除了 Meilisearch 进程和 `/meili_data` 卷**，全文检索改为进程内嵌的 SQLite FTS5 索引。
 
 ## 主要特性
 
 - 单进程 HTTP 服务（工作台、播放器、油猴脚本、插件 SDK 均在 `5866` 端口）
 - 认证：PBKDF2-SHA256 + HttpOnly Cookie，支持 `X-Auth-Token` / `X-Ark-Key`
-- LitePan 客户端：登录与凭据持久化、账号选择、目录解析、离线任务、STRM 生成、流式播放
+- 内置多平台存储引擎：容器内自动启动并保活，无需用户登录 LitePan，不占用宿主机端口
 - 115 原生直连：OAuth/refresh token 保活、文件管理、离线、302 直连或本机代理播放
-- 存储账号：统一管理 LitePan 多平台引擎、多平台账号与 115 原生直连；添加账号弹窗内提供 LitePan 账号登录、115 原生直连和多平台驱动
+- 存储账号：115 / 123 / 百度 / 夸克 / OneDrive / OpenList / WebDAV / 本地存储等驱动直接登录；115 网页 Cookie 与本地存储可独立使用
 - STRM 任务与密钥、Emby / 飞牛 PlaybackInfo 改写与 Stream 302 反代、运行仪表盘
 - 推送作业与待生成管理（SQLite `pending.db`）
 - 内嵌搜索：SQLite FTS5 trigram + 拼音别名，支持 `filter`/`sort`/`highlight`/`facets`
@@ -52,9 +52,6 @@ services:
       - STATE_DIR=/state
       - STRM_ROOT=/app/strm
       - LOG_LEVEL=info
-      # 使用 LitePan 多平台账号时再启用
-      # - LITEPAN_URL=http://127.0.0.1:5211
-      # - LITEPAN_INSECURE=on
     volumes:
       # 必挂：登录状态、凭据、索引、数据库、任务配置
       - ./data/state:/state
@@ -67,8 +64,8 @@ services:
       # - /mnt/strm:/app/strm
 ```
 
-- LitePan 账号改为在 Web「存储账号」中添加；若仍需要 LitePan 多平台引擎，可在设置里保存 LitePan 地址和凭据。
-- 115 原生直连在 Web「存储账号 → 115 原生直连」授权后自动保活，不需要在 compose 中写账号或地址。
+- 所有网盘账号都在 Web「存储账号 → 添加账号」中登录，不需要在 compose 中写账号、密码或域名。
+- 内置多平台引擎默认开启；`ARK_EMBEDDED_ENGINE=off` 仅用于高级用户改接外部 LitePan。
 - `network_mode: host` 下 Web 里设置的反代端口直接监听宿主机；STRM 输出目录固定为容器内 `/app/strm`，请按上面示例挂载可写目录供 Emby/飞牛读取。
 - 若报 `401 Unauthorized` / `denied`：先 `docker login ghcr.io`，或到仓库 **Packages → ark-push → Package settings → Change visibility → Public**。
 - 想换成自己 fork 的镜像，把 `image` 改成 `ghcr.io/<你的用户名>/<仓库名>:latest`。
@@ -90,9 +87,9 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 ## 配置
 
-全部环境变量见 **[.env.example](./.env.example)**，LitePan 地址 / 账号 / 密码也可在 Web「设置 → 连接」页保存（写入 `/state/state.json`）。
+全部环境变量见 **[.env.example](./.env.example)**。网盘账号凭据保存在容器 `/state`，由内置引擎自动加载和刷新。
 
-常用项：`HTTP_PORT`、`STATE_DIR`、`STRM_ROOT`、`LITEPAN_URL`、`LITEPAN_USERNAME`、`LITEPAN_PASSWORD`、`LITEPAN_INSECURE`、`LINK_ENABLED`、`SYNC_INTERVAL_MIN`、`LINK_INTERVAL_MIN`、`OFFLINE_TIMEOUT_MIN`、`NETDISK_MAX_DIRS`、`LOG_LEVEL`、`TZ`。布尔值支持 `1`/`true`/`on`/`yes`/`y`。
+常用项：`HTTP_PORT`、`STATE_DIR`、`STRM_ROOT`、`ARK_EMBEDDED_ENGINE`、`LINK_ENABLED`、`SYNC_INTERVAL_MIN`、`LINK_INTERVAL_MIN`、`OFFLINE_TIMEOUT_MIN`、`NETDISK_MAX_DIRS`、`LOG_LEVEL`、`TZ`。布尔值支持 `1`/`true`/`on`/`yes`/`y`。
 
 数据全部在 `/state`（`state.json`、`pending.db`、`search_fts.db`、`fileindex/`、`creds/`）。索引为派生数据可删除重建；`state.json` 与 `pending.db` 建议备份。
 
@@ -101,9 +98,9 @@ docker compose -f docker-compose.dev.yml up -d --build
 ```bash
 ark-push serve                 # 启动 HTTP 服务（默认）
 ark-push sync [--full]         # 一次性索引同步
-ark-push link [--dry-run]      # 触发 LitePan STRM 任务
+ark-push link [--dry-run]      # 触发 STRM 任务
 ark-push doctor                # 健康检查
-ark-push probe                 # LitePan 能力探测
+ark-push probe                 # 存储引擎能力探测
 ark-push push --magnet <URL> [--target <路径>] [--file-name <名称>]
 ```
 

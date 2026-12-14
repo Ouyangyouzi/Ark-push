@@ -1060,6 +1060,7 @@ async fn config(State(st): State<Arc<AppState>>) -> Response {
         "started_at": st.started_at,
         "litepan_url": url,
         "litepan_username": user,
+        "embedded_engine": st.cfg.embedded_engine,
         "link_115": true,
         "index_alias": "embedded",
         "http_port": st.cfg.http_port,
@@ -2450,7 +2451,7 @@ async fn litepan_creds_get(State(st): State<Arc<AppState>>) -> Response {
     let (url, user, pwd) = st.pool.creds();
     ok(json!({
         "ok": true, "url": url, "username": user, "has_password": !pwd.is_empty(),
-        "saved": !st.state.get_str("litepan_password", "").is_empty(),
+        "saved": !pwd.is_empty(),
         "insecure": st.pool.insecure(), "env_url": st.cfg.litepan_base(),
     }))
 }

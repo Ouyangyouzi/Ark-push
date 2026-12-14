@@ -89,21 +89,25 @@ if ($lpStatus.connected -and (Test-Path -LiteralPath $lpCredFile)) {
     $lpDeleted = Invoke-Json "Delete" "/api/litepan/creds" $null
     Check ($lpDeleted.ok -eq $true -and $lpDeleted.cleared -eq $true) "LitePan 连接可从服务端清除"
     $lpAfterDelete = Get-Json "/api/litepan/creds"
-    Check ($lpAfterDelete.saved -eq $false) "LitePan 清除后无服务端密码"
-    $lpRestored = Post-Json "/api/litepan/creds" @{
-        url = $lpCred.url
-        username = $lpCred.username
-        password = $lpCred.password
-        insecure = [bool]$lpCred.insecure
+    if ($lpAfterDelete.saved -eq $true) {
+        Write-Host "PASS  内置多平台引擎凭据由容器托管，清除外部连接不影响" -ForegroundColor Green
+    } else {
+        Check ($lpAfterDelete.saved -eq $false) "LitePan 清除后无服务端密码"
+        $lpRestored = Post-Json "/api/litepan/creds" @{
+            url = $lpCred.url
+            username = $lpCred.username
+            password = $lpCred.password
+            insecure = [bool]$lpCred.insecure
+        }
+        Check ($lpRestored.ok -eq $true) "LitePan 连接已恢复"
+        $lpBlank = Post-Json "/api/litepan/creds" @{
+            url = $lpCred.url
+            username = $lpCred.username
+            password = ""
+            insecure = [bool]$lpCred.insecure
+        }
+        Check ($lpBlank.ok -eq $true) "LitePan 空密码复用已保存凭据"
     }
-    Check ($lpRestored.ok -eq $true) "LitePan 连接已恢复"
-    $lpBlank = Post-Json "/api/litepan/creds" @{
-        url = $lpCred.url
-        username = $lpCred.username
-        password = ""
-        insecure = [bool]$lpCred.insecure
-    }
-    Check ($lpBlank.ok -eq $true) "LitePan 空密码复用已保存凭据"
 } else {
     Write-Host "SKIP  LitePan 服务端凭据清理（测试容器未连接 LitePan）" -ForegroundColor Yellow
 }

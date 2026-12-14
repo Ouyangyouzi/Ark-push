@@ -234,7 +234,6 @@ $layoutEval = Send-Cdp "Runtime.evaluate" @{
     cleanupHidden: !!(cleanup && getComputedStyle(cleanup).display === 'none'),
     cleanupIds: cleanupBoxes.map(b => Number(b.dataset.cleanupAcc)),
     cleanupReloadGone: !document.getElementById('btnCleanupScopeReload'),
-    clearLabel: (document.getElementById('btnClear') || {}).textContent || '',
     playbackSelect: !!document.getElementById('nativePlayback'),
     playbackSave: !!document.getElementById('btnNativeSave'),
     pushNav: snavs.includes('115 离线推送'),
@@ -277,10 +276,9 @@ if (-not $layout.cloudDownload -or -not $layout.cloudRecords -or -not $layout.cl
 if ($layout.cleanupHidden) { $failures += "cleanup-actions-hidden-in-native" }
 if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1) { $failures += "cleanup-scope-options-missing" }
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
-if ($layout.clearLabel -notlike "*清除已保存连接*") { $failures += "clear-label" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.57*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.58*") { $failures += "version-footer" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3
@@ -412,29 +410,14 @@ if (-not $localCardState.local -or $localCardState.path -ne "/app/strm" -or $loc
     $failures += "local-storage-card-layout"
 }
 
-Send-Cdp "Runtime.evaluate" @{ expression = "openEngineModal(); 'ok'"; returnByValue = $true } | Out-Null
-Start-Sleep -Milliseconds 700
 $engineConnectEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "({shown:document.getElementById('engineOv').classList.contains('show'),title:document.getElementById('engineConnectSection').innerText.slice(0,80),urlField:!!document.getElementById('sUrl')})"
+    expression = "({modal:!!document.getElementById('engineOv'), connectText:document.documentElement.innerText.indexOf('连接 LitePan')})"
     returnByValue = $true
 }
 $engineConnect = $engineConnectEval.result.result.value
 Write-Output ("engineConnect=" + ($engineConnect | ConvertTo-Json -Compress))
-if (-not $engineConnect.shown -or -not $engineConnect.urlField) { $failures += "engine-connect-modal" }
-$engineConnectShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
-if ($engineConnectShot.result -and $engineConnectShot.result.data) {
-    [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-engine-connect.png"), [Convert]::FromBase64String($engineConnectShot.result.data))
-}
-Send-Cdp "Runtime.evaluate" @{ expression = "document.getElementById('btnSave').click(); 'ok'"; returnByValue = $true } | Out-Null
-Start-Sleep -Seconds 3
-$engineSaveEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "document.getElementById('credsState').innerText"
-    returnByValue = $true
-}
-$engineSaveText = [string]$engineSaveEval.result.result.value
-Write-Output ("engineConnectSave=" + $engineSaveText)
-if ($engineSaveText -notlike "*服务端已保存*") { $failures += "engine-connect-save" }
-Send-Cdp "Runtime.evaluate" @{ expression = "closeEngineModal(); switchView('settings'); showSettingsGroup('extra'); 'ok'"; returnByValue = $true } | Out-Null
+if ($engineConnect.modal -or [int]$engineConnect.connectText -ge 0) { $failures += "engine-connect-modal" }
+Send-Cdp "Runtime.evaluate" @{ expression = "switchView('settings'); showSettingsGroup('extra'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 1
 $engineSettingsEval = Send-Cdp "Runtime.evaluate" @{
     expression = "({settings:!!document.getElementById('engAuthRefresh')?.closest('#view-settings'),log:!!document.getElementById('engLogLevel'),save:!!document.getElementById('btnEngineSave'),modal:!!document.getElementById('engAuthRefresh')?.closest('#engineOv'),authOn:document.getElementById('engAuthRefresh')?.classList.contains('on'),profileOn:document.getElementById('engShowProfile')?.classList.contains('on'),memberOn:document.getElementById('engShowMembership')?.classList.contains('on')})"
@@ -467,7 +450,7 @@ $accountAddEval = Send-Cdp "Runtime.evaluate" @{
 }
 $accountAdd = $accountAddEval.result.result.value
 Write-Output ("accountAdd=" + ($accountAdd | ConvertTo-Json -Compress))
-if (-not $accountAdd.shown -or $accountAdd.title -notlike "*添加存储账号*" -or [int]$accountAdd.drivers -lt 2 -or @($accountAdd.driverNames) -notcontains "115_open" -or @($accountAdd.driverNames) -notcontains "123_open" -or @($accountAdd.specials).Count -ne 2 -or $accountAdd.nativeText -notlike "*Cookie*") { $failures += "storage-account-add-modal" }
+if (-not $accountAdd.shown -or $accountAdd.title -notlike "*添加存储账号*" -or [int]$accountAdd.drivers -lt 2 -or @($accountAdd.driverNames) -notcontains "115_open" -or @($accountAdd.driverNames) -notcontains "123_open" -or @($accountAdd.specials) -contains "litepan" -or @($accountAdd.specials) -notcontains "native115" -or $accountAdd.nativeText -notlike "*Cookie*") { $failures += "storage-account-add-modal" }
 $profileGuardEval = Send-Cdp "Runtime.evaluate" @{
     expression = "({bad:nativeProfileReady({ok:false}),empty:nativeProfileReady({ok:true,nickname:''}),good:nativeProfileReady({ok:true,nickname:'Mock115'})})"
     returnByValue = $true
@@ -483,7 +466,7 @@ $cloudDriverClickEval = Send-Cdp "Runtime.evaluate" @{
   card.click();
   return {
     card: true,
-    lpStep: !document.getElementById('storageLpStep').classList.contains('hidden'),
+    lpStep: !!document.getElementById('storageLpStep'),
     form: !document.getElementById('storageFormStep').classList.contains('hidden'),
     pending: storagePendingDriver,
     selected: storageCurrentDriver ? storageCurrentDriver.name : ''
@@ -494,11 +477,8 @@ $cloudDriverClickEval = Send-Cdp "Runtime.evaluate" @{
 }
 $cloudDriverClick = $cloudDriverClickEval.result.result.value
 Write-Output ("cloudDriverClick=" + ($cloudDriverClick | ConvertTo-Json -Compress))
-$cloudGateOk = $cloudDriverClick.card -and (
-    ($cloudDriverClick.lpStep -and $cloudDriverClick.pending -eq "115_open") -or
-    ($cloudDriverClick.form -and $cloudDriverClick.selected -eq "115_open")
-)
-if (-not $cloudGateOk) { $failures += "cloud-driver-login-gate" }
+$cloudGateOk = $cloudDriverClick.card -and $cloudDriverClick.form -and $cloudDriverClick.selected -eq "115_open" -and -not $cloudDriverClick.lpStep
+if (-not $cloudGateOk) { $failures += "cloud-driver-direct-login" }
 Send-Cdp "Runtime.evaluate" @{ expression = "closeStorageAcct(); 'ok'"; returnByValue = $true } | Out-Null
 $localPickerStartEval = Send-Cdp "Runtime.evaluate" @{
     expression = @'
@@ -576,16 +556,14 @@ $specialEval = Send-Cdp "Runtime.evaluate" @{
 }
 $specialState = $specialEval.result.result.value
 Write-Output ("storageSpecials=" + ($specialState | ConvertTo-Json -Compress))
-if (-not $specialState.shown -or @($specialState.specials) -notcontains "litepan" -or @($specialState.specials) -notcontains "native115" -or @($specialState.last) -notcontains "litepan" -or @($specialState.last) -notcontains "native115") { $failures += "storage-special-login-cards" }
-Send-Cdp "Runtime.evaluate" @{ expression = "document.querySelector('#storageDriverGrid [data-special=litepan]').click(); 'ok'"; returnByValue = $true } | Out-Null
-Start-Sleep -Milliseconds 700
-$lpStepEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "({shown:!document.getElementById('storageLpStep').classList.contains('hidden'),url:!!document.getElementById('storageLpUrl'),user:!!document.getElementById('storageLpUser'),pass:!!document.getElementById('storageLpPass'),title:document.getElementById('storageAcctTitle').innerText})"
+if (-not $specialState.shown -or @($specialState.specials) -contains "litepan" -or @($specialState.specials) -notcontains "native115" -or @($specialState.last) -notcontains "native115") { $failures += "storage-special-login-cards" }
+$lpRemovedEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({step:document.getElementById('storageLpStep'), card:!!document.querySelector('[data-special=litepan]'), text:document.getElementById('storageDriverGrid').innerText.indexOf('LitePan 账号登录')})"
     returnByValue = $true
 }
-$lpStepState = $lpStepEval.result.result.value
-Write-Output ("litePanLoginStep=" + ($lpStepState | ConvertTo-Json -Compress))
-if (-not $lpStepState.shown -or -not $lpStepState.url -or -not $lpStepState.user -or -not $lpStepState.pass -or $lpStepState.title -notlike "*LitePan*") { $failures += "litepan-login-step" }
+$lpRemoved = $lpRemovedEval.result.result.value
+Write-Output ("litePanRemoved=" + ($lpRemoved | ConvertTo-Json -Compress))
+if ($lpRemoved.step -or $lpRemoved.card -or [int]$lpRemoved.text -ge 0) { $failures += "litepan-login-entry-removed" }
 Send-Cdp "Runtime.evaluate" @{ expression = "closeStorageAcct(); 'ok'"; returnByValue = $true } | Out-Null
 
 $credEval = Send-Cdp "Runtime.evaluate" @{

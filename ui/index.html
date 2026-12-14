@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -1085,6 +1085,16 @@
 </head>
 <body>
 
+<div id="embeddedEngineLegacy" hidden aria-hidden="true">
+  <input id="sUrl" type="text">
+  <input id="sUser" type="text">
+  <input id="sPass" type="password">
+  <input id="sInsecure" type="checkbox">
+  <span id="credsState"></span>
+  <button id="btnSave" type="button"></button>
+  <button id="btnClear" type="button"></button>
+</div>
+
 <div class="aurora"></div>
 
 <!-- 统一图标体系:SVG sprite(24 网格 / stroke 1.8) + 文件夹专用渐变 -->
@@ -1443,9 +1453,9 @@
         <div class="svc-head">
           <div style="flex:1;min-width:0">
             <h3>存储账号</h3>
-            <div class="desc" style="margin-left:39px">统一管理 LitePan 多平台引擎、网盘账号与 115 网页 Cookie；凭据保存到服务端 <code>/state</code>，页面、演员扫描、定时任务共用。</div>
+            <div class="desc" style="margin-left:39px">统一管理多平台网盘账号、115 网页 Cookie 与本地存储；凭据保存到服务端 <code>/state</code>，页面、演员扫描、定时任务共用。</div>
           </div>
-          <span class="conn-state busy" id="lpConnState" title="正在检测 LitePan 连接"><i></i><span class="txt">检测中</span></span>
+          <span class="conn-state busy" id="lpConnState" title="正在检测存储引擎"><i></i><span class="txt">检测中</span></span>
         </div>
 
         <div class="row" style="justify-content:flex-end;margin-bottom:12px">
@@ -1482,7 +1492,7 @@
           <div class="svc-head">
             <div style="flex:1;min-width:0">
               <h3>多平台引擎保活设置</h3>
-              <div class="desc" style="margin-left:39px">控制 LitePan 多平台驱动的授权保活、日志和账号卡片显示。修改后立即写入 LitePan；连接地址与账号在「存储账号 → 添加账号 → LitePan 账号登录」中管理。</div>
+              <div class="desc" style="margin-left:39px">控制内置多平台存储引擎的授权保活、日志和账号卡片显示。网盘账号直接在「存储账号 → 添加账号」中登录，无需单独配置引擎地址。</div>
             </div>
             <button class="btn sm" id="btnEngineRefresh" type="button">刷新</button>
           </div>
@@ -1632,7 +1642,7 @@
             <button class="btn" id="btnActorScanFull">全量重建</button>
             <button class="btn" id="btnTreeRefresh">刷新目录缓存</button>
           </div>
-        <div class="hint" style="margin-top:8px">匹配优先用缓存,未命中会自动走网盘搜索（LitePan 或 115 网页 Cookie）。首次使用请点「增量扫描」建立一次缓存;之后新增目录直接在搜索中命中,日常不再扫盘。</div>
+        <div class="hint" style="margin-top:8px">匹配优先用缓存,未命中会自动走网盘搜索（内置多平台引擎或 115 网页 Cookie）。首次使用请点「增量扫描」建立一次缓存;之后新增目录直接在搜索中命中,日常不再扫盘。</div>
           <div class="sub" id="actorScanHint" style="margin-top:10px">—</div>
           <div class="banner hidden" id="actorScanErr" style="border-color:rgba(248,113,113,.4);margin-top:8px">
             <span class="sub grow" id="actorScanErrText" style="color:var(--err)"></span>
@@ -1687,7 +1697,7 @@
       <div class="sgroup hidden" data-g="backup">
         <div class="settings-card">
           <h3>导出 / 导入配置</h3>
-          <div class="desc">把 <b>LitePan 连接、存储引擎、匹配服务、STRM 外部地址、Emby/飞牛反代、索引目录、演员目录、登录账号</b>等配置导出成一个文件。更换容器或换机器后，导入这个文件即可恢复，不用重新填一遍。<br><b>导出时必须设置一个密码</b>，文件以加密形式保存；导入时需要输入同一个密码。</div>
+          <div class="desc">把 <b>存储引擎、匹配服务、STRM 外部地址、Emby/飞牛反代、索引目录、演员目录、登录账号</b>等配置导出成一个文件。更换容器或换机器后，导入这个文件即可恢复，不用重新填一遍。<br><b>导出时必须设置一个密码</b>，文件以加密形式保存；导入时需要输入同一个密码。</div>
           <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
             <button class="btn sm primary" id="btnBackupExport">导出备份</button>
             <button class="btn sm" id="btnBackupImport">导入备份…</button>
@@ -1704,7 +1714,7 @@
           <h3>说明</h3>
           <div class="sub">
             Ark 按当前存储引擎生成 STRM：115 网页 Cookie 由 Ark 自己扫描并写入；
-            LitePan 模式调用 <code>generate-current-directory</code>，生成后自动增量刷新索引。
+            内置引擎调用 <code>generate-current-directory</code>，生成后自动增量刷新索引。
           </div>
           <div class="hint" id="aboutVer" style="margin-top:10px">版本:—</div>
         </div>
@@ -1761,7 +1771,7 @@
           <div class="svc-head">
             <div style="flex:1;min-width:0">
               <h3>STRM 任务</h3>
-              <div class="desc" style="margin-left:39px">按 LitePan 的任务模型执行：扫描网盘目录、生成播放地址、定时更新，并清理自己生成的旧 STRM。</div>
+              <div class="desc" style="margin-left:39px">扫描网盘目录、生成播放地址、定时更新，并清理自己生成的旧 STRM。</div>
             </div>
             <button class="btn primary sm" id="btnStrmAdd">添加 STRM 任务</button>
             <button class="btn sm" id="btnStrmRefresh">刷新</button>
@@ -1796,7 +1806,7 @@
         <div class="strm-subpanel hidden" id="strm-sub-settings">
           <div class="settings-card">
             <h3>播放与调度</h3>
-            <div class="desc">按 LitePan 的设置模型控制 STRM 播放地址、默认扫描和生成规则；保存后立即生效。</div>
+            <div class="desc">控制 STRM 播放地址、默认扫描和生成规则；保存后立即生效。</div>
             <div class="inline-2">
               <div class="field">
                 <label>STRM 外部地址</label>
@@ -2088,87 +2098,11 @@
             <div class="storage-form-fields" id="storageFields"></div>
             <div class="hint" id="storageFormHint" style="margin-top:12px"></div>
           </div>
-          <div id="storageLpStep" class="hidden">
-            <div class="field">
-              <label>LitePan 地址（可留空自动检测）</label>
-              <input id="storageLpUrl" type="text" placeholder="例如 http://host.docker.internal:5211 或 https://你的域名">
-            </div>
-            <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--muted);margin:-2px 0 12px">
-              <input type="checkbox" id="storageLpInsecure" style="width:16px;height:16px;accent-color:var(--accent)">
-              忽略 HTTPS 证书校验
-            </label>
-            <div class="inline-2">
-              <div class="field">
-                <label>账号</label>
-                <input id="storageLpUser" type="text" placeholder="admin" autocomplete="username">
-              </div>
-              <div class="field">
-                <label>密码</label>
-                <input id="storageLpPass" type="password" placeholder="留空使用已保存的密码" autocomplete="current-password">
-              </div>
-            </div>
-            <div class="row">
-              <button class="btn primary" id="btnStorageLpConnect" type="button">连接 LitePan</button>
-              <span class="sub" id="storageLpHint"></span>
-            </div>
-            <div class="hint" style="margin-top:10px">连接成功后，115、123、百度、夸克、OneDrive、OpenList、WebDAV 等多平台账号都会出现在「存储账号」里。</div>
-          </div>
         </div>
         <div class="modal-foot">
           <button class="btn" id="storageAcctBack" type="button">上一步</button>
           <button class="btn" id="storageAcctCancel" type="button">取消</button>
           <button class="btn primary" id="storageAcctSave" type="button">保存账号</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- LitePan 多平台引擎：作为网盘账号列表中的统一引擎卡片管理 -->
-    <div class="modal-ov" id="engineOv">
-      <div class="modal-card" style="width:min(860px,96vw)">
-        <div class="modal-head">
-          <div>
-            <b>LitePan 多平台引擎</b>
-            <div class="sub" style="margin-top:4px">连接与多平台账号添加入口在「存储账号 → 网盘账号」中；保活/日志等引擎设置已移到「设置 → 其他」。</div>
-          </div>
-          <button class="modal-x" id="engineClose" type="button" title="关闭">✕</button>
-        </div>
-        <div class="modal-body">
-          <div class="engine-section" id="engineConnectSection">
-            <div class="svc-head">
-              <div style="flex:1;min-width:0">
-                <h3>连接 LitePan</h3>
-                <div class="desc" style="margin-left:39px">多平台网盘账号依赖这个连接；115 网页 Cookie 与本地存储可脱离此连接使用。地址通常留空自动检测，反代或 HTTPS 时再手动填写。</div>
-              </div>
-            </div>
-            <div class="field">
-              <label>LitePan 地址（可留空）</label>
-              <input id="sUrl" type="text" placeholder="留空自动检测；也可填 http://IP:5211 或 https://你的域名">
-              <div class="hint">留空会自动尝试 host.docker.internal / 127.0.0.1 / 宿主机网关 的 5211 端口。</div>
-            </div>
-            <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--muted);margin:-2px 0 12px">
-              <input type="checkbox" id="sInsecure" style="width:16px;height:16px;accent-color:var(--accent)">
-              忽略 HTTPS 证书校验（自签证书 / 自建反代时勾选）
-            </label>
-            <div class="inline-2">
-              <div class="field">
-                <label>账号</label>
-                <input id="sUser" type="text" placeholder="admin">
-              </div>
-              <div class="field">
-                <label>密码</label>
-                <input id="sPass" type="password" placeholder="留空使用已保存的密码">
-              </div>
-            </div>
-            <div class="row">
-              <button class="btn primary" id="btnSave">测试并保存</button>
-              <button class="btn ghost" id="btnClear">清除已保存连接</button>
-              <span class="sub" id="credsState" style="margin-left:4px"></span>
-            </div>
-          </div>
-
-        </div>
-        <div class="modal-foot">
-          <button class="btn" id="engineCloseFoot" type="button">关闭</button>
         </div>
       </div>
     </div>
@@ -2685,28 +2619,28 @@ async function checkLpStatus(){
   const configured = serverCredsSaved || !!(settings.url && settings.user && settings.pass);
   if (!configured){
     if (await pan115AccountReady()){
-      setLpConnState("ok", "115 已连接", "LitePan 未配置；当前使用 115 网页 Cookie");
+      setLpConnState("ok", "115 已连接", "当前使用 115 网页 Cookie");
       return;
     }
-    setLpConnState("", "未登录", "尚未登录 LitePan 或 115 网页 Cookie");
+    setLpConnState("", "未登录", "尚未添加网盘账号或登录 115 网页 Cookie");
     return;
   }
-  setLpConnState("busy", "检测中", "正在检测 LitePan 连接…");
+  setLpConnState("busy", "检测中", "正在检测存储引擎…");
   try {
     const d = await api("/api/litepan/status");
     if (d.connected){
-      setLpConnState("ok", "已连接", "LitePan 已连接:" + (d.url || "") +
+      setLpConnState("ok", "已连接", "存储引擎已就绪" +
         (d.accounts != null ? " · " + d.accounts + " 个网盘账号" : ""));
     } else {
       if (await pan115AccountReady()){
-        setLpConnState("ok", "115 已连接", "LitePan 连接失败，但 115 网页 Cookie 可用");
+        setLpConnState("ok", "115 已连接", "存储引擎暂不可用，但 115 网页 Cookie 可用");
         return;
       }
-      setLpConnState("err", "未连接", "LitePan 连接失败:" + (d.error || "请检查地址/账号密码"));
+      setLpConnState("err", "未连接", "存储引擎连接失败:" + (d.error || "请查看容器日志"));
     }
   } catch(e){
     if (await pan115AccountReady()){
-      setLpConnState("ok", "115 已连接", "LitePan 连接失败，但 115 网页 Cookie 可用");
+      setLpConnState("ok", "115 已连接", "存储引擎暂不可用，但 115 网页 Cookie 可用");
       return;
     }
     setLpConnState("err", "未连接", "检测失败:" + (e.message || e));
@@ -2732,7 +2666,7 @@ async function loadCleanupScope(){
     })).filter(a => Number.isFinite(a.id) && a.id !== 0);
     renderCleanupScope();
   } catch(e){
-    box.innerHTML = '<span class="sub">读取账号失败:' + esc(e.message || e) + '（先保存 LitePan 账号密码）</span>';
+    box.innerHTML = '<span class="sub">读取账号失败:' + esc(e.message || e) + '（请确认已添加存储账号）</span>';
   }
 }
 function renderCleanupScope(){
@@ -2840,7 +2774,7 @@ function indexPayload(){
 $("btnStrmRootSave").addEventListener("click", async () => {
   try{
     const d = await api("/api/settings", indexPayload());
-    toast("设置已保存(索引来源:" + (d.index_source === "netdisk" ? "网盘（LitePan / 115 网页 Cookie）" : "strm 目录") + ")");
+    toast("设置已保存(索引来源:" + (d.index_source === "netdisk" ? "网盘（多平台引擎 / 115 网页 Cookie）" : "strm 目录") + ")");
     loadRuntimeSettings();
   }catch(e){ toast("保存失败:" + e.message, true); }
 });
@@ -2848,14 +2782,14 @@ $("btnStrmRootSync").addEventListener("click", async () => {
   try{
     await api("/api/settings", indexPayload());
     const d = await api("/api/sync", { full: true });
-    toast("已开始全量重建索引(来源:" + (d.source === "netdisk" ? "网盘（LitePan / 115 网页 Cookie）,逐目录扫描,稍等" : "strm 目录") + ");边扫边搜不中断");
+    toast("已开始全量重建索引(来源:" + (d.source === "netdisk" ? "网盘（多平台引擎 / 115 网页 Cookie）,逐目录扫描,稍等" : "strm 目录") + ");边扫边搜不中断");
   }catch(e){ toast("失败:" + e.message, true); }
 });
 function addQuickRoot(list, hit){
   if (!list.some(r => r.path === hit.path && String(r.account_id) === String(hit.account_id))) list.push(hit);
 }
 async function runQuickScan(){
-  if (!hasCreds()){ toast("先在「存储账号」里连接 LitePan 或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
   if (!quickScanRoot || !quickScanRoot.path){
     toast("先选择媒体总目录", true);
     openNetdiskPicker("quick");
@@ -2988,7 +2922,7 @@ async function openNetdiskPicker(kind){
     const d = await api("/api/litepan/accounts", creds());
     const accounts = d.accounts || [];
     dpick.accounts = accounts;   // 记住设备清单,选中后回显设备名
-    if (!accounts.length) throw new Error("LitePan 里没有可用网盘账号");
+    if (!accounts.length) throw new Error("存储账号里没有可用网盘账号");
     $("dpickAcc").innerHTML = accounts.map(a =>
       '<option value="' + a.id + '">' + esc(a.name || a.driver || ("账号 " + a.id)) + '</option>').join("");
     const keep = accounts.some(a => String(a.id) === String(dpick.accountId));
@@ -3035,7 +2969,7 @@ $("dpickNewFolder").addEventListener("click", async () => {
     dpickNav(dpick.parentId, dpick.path, dpick.stack);
   } catch (err) { toast("新建失败:" + err.message, true); }
 });
-/* ---------- 云下载记录(LitePan offline_download_tasks) ---------- */
+/* ---------- 云下载记录 ---------- */
 const OTASK_DONE = ["success","completed","failed","error","canceled","cancelled","removed"];
 function cloudDlAccountId(){
   const raw = $("cloudDlAcc") ? $("cloudDlAcc").value : (browse.accountId || "");
@@ -3425,7 +3359,7 @@ const NAV_TITLES = {
   plugins: ["插件中心", "安装 · 启用 · 配置插件"],
   pluginhost: ["插件", "沙箱 iframe · 能力调用经宿主鉴权"],
   enhance: ["增强功能", "STRM · 索引与扫描 · 匹配服务 · Emby / 飞牛反代"],
-  accounts: ["存储账号", "LitePan 多平台引擎 / 多平台账号 / 115 网页 Cookie / 本地存储"],
+  accounts: ["存储账号", "多平台网盘账号 / 115 网页 Cookie / 本地存储"],
   settings: ["设置", ""]
 };
 const SETTINGS_TITLES = {
@@ -3814,7 +3748,7 @@ function pollScanSettingsStatus(){
   }).catch(e => { $("actorScanHint").textContent = staleServerMsg(e, "状态获取失败:" + e.message); });
 }
 async function actorScanStart(full){
-  if (!hasCreds()){ toast("先在「存储账号」里填写 LitePan 连接，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
   if (!(cacheRoots.length || (await api("/api/actor-cache/config")).cache_roots?.length)){
     toast("先在上方添加扫描目录", true); return;
   }
@@ -3970,7 +3904,7 @@ $("btnAcSave").addEventListener("click", async () => {
   }catch(e){ toast("保存失败:" + e.message, true); }
 });
 async function acScan(full){
-  if (!hasCreds()){ toast("先在「存储账号」里填写 LitePan 连接，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
   try{
     const d = await api("/api/actor-cache/scan", { full });
     toast((full ? "全量重建" : "增量扫描") + "已启动:" + d.roots + " 个目录,完成后可在下方看统计");
@@ -4012,7 +3946,7 @@ document.addEventListener("mousedown", e => {
 });
 /* 进入该演员的目录:逐级定位后跳到「存储管理」 */
 async function openActorDir(name, a){
-  if (!hasCreds()){ toast("先在「存储账号」里填写 LitePan 连接，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
   const path = a.path || "";
   if (!path){ toast("没有该演员的目录记录", true); switchView("browse"); return; }
   toast("正在打开 " + path + " …");
@@ -4310,7 +4244,7 @@ function selItems(){
 }
 /* ---------- 播放 ---------- */
 async function playItem(it, accountId){
-  if (!hasCreds()){ toast("先在「存储账号」里填写 LitePan 连接，或登录 115 网页 Cookie", true); return; }
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); return; }
   toast("正在解析播放地址…");
   try {
     const d = await api("/api/litepan/play", Object.assign({}, creds(), {
@@ -4323,7 +4257,7 @@ async function playItem(it, accountId){
 /* 打开任意文件:视频/strm 走播放器;图片/文本/其他走 /api/litepan/open,新标签按真实类型内联打开 */
 async function openFile(it, accountId){
   if (!it) return;
-  if (!hasCreds()){ toast("先在「存储账号」里填写 LitePan 连接，或登录 115 网页 Cookie", true); return; }
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); return; }
   if (isPlayable(it.name)){ return playItem(it, accountId); }
   try {
     toast("正在打开文件…");
@@ -4394,7 +4328,7 @@ async function commitRename(){
 }
 async function deleteItems(ids, label){
   if (!ids.length) return;
-  if (!confirm("确定删除「" + (label || ids.length + " 项") + "」吗?(进 LitePan 回收站,可恢复)")) return;
+  if (!confirm("确定删除「" + (label || ids.length + " 项") + "」吗?(进网盘回收站,可恢复)")) return;
   try {
     await api("/api/litepan/delete", Object.assign({}, creds(), {
       account_id: Number(browse.accountId), file_ids: ids, parent_id: browse.parentId
@@ -4564,7 +4498,7 @@ document.addEventListener("click", e => {
 });
 /* ---------- 批量生成海报:文件夹 → 扫描其 strm;strm 文件 → 直接生成 ---------- */
 async function posterForSelection(){
-  if (!hasCreds()){ toast("先在「存储账号」里填写 LitePan 连接，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
   const items = selItems();
   if (!items.length){ toast("先勾选要生成海报的文件夹或 strm"); return; }
   const cur = currentPath();
@@ -5112,7 +5046,7 @@ async function checkPending(){
     } else {
       $("browseHint").textContent = st.matched_task_id
         ? "此目录已完整,没有缺少 STRM(任务 #" + st.matched_task_id + ")"
-        : "此目录不在任何 STRM 任务范围内(生成会返回 LitePan 的说明)";
+        : "此目录不在任何 STRM 任务范围内";
     }
   } catch(err){ $("browseHint").textContent = "待处理检测失败:" + err.message; }
 }
@@ -5127,7 +5061,7 @@ async function doGenerate(){
       dirs: browse.stack.map(s => s.name), items
     }));
     const r = d.result || {};
-    toast("已交给 LitePan 生成:新建 " + (r.created || 0) + " · 更新 " + (r.updated || 0)
+    toast("已开始生成 STRM:新建 " + (r.created || 0) + " · 更新 " + (r.updated || 0)
       + " · 跳过 " + ((r.skipped_existing || 0) + (r.skipped_conflict || 0)) + " · 索引稍后刷新");
     $("banner").classList.add("hidden");
     setTimeout(() => { checkPending(); refreshStats(); }, 1500);
@@ -5169,7 +5103,7 @@ async function loadPending(){
       + '<div class="tile"><b style="color:#4fc48a">' + (c.generated || 0) + '</b><span>已生成</span></div>'
       + '<div class="tile"><b>' + (pendingItems.length || 0) + '</b><span>登记总数</span></div>';
     renderPending();
-    // 有未完成的登记时,后台静默核对 LitePan 实际落盘,状态自动纠正
+    // 有未完成的登记时,后台静默核对实际落盘,状态自动纠正
     if (pendingItems.some(i => i.status !== "generated")) verifyPending(true);
   } catch(err){ toast("待生成加载失败:" + err.message, true); }
 }
@@ -5196,7 +5130,7 @@ function renderPending(){
       + '<div class="actor-name">' + esc(actor)
       + '<span class="actor-facts" data-info="' + esc(actor) + '"></span>'
       + '</div>'
-      + '<div class="dim"><span class="open-dir" data-open="' + items[0].id + '" title="在 LitePan 中打开此目录">📂 ' + esc(rootPath) + '</span>'
+      + '<div class="dim"><span class="open-dir" data-open="' + items[0].id + '" title="在网盘中打开此目录">📂 ' + esc(rootPath) + '</span>'
       + (items.length > 1 ? ' <span style="color:var(--muted-2)">(' + (items.length-1) + ' 项同目录合并)</span>' : '') + '</div>'
       + '</div>'
       + '<span class="actor-count">' + items.length + ' 项</span>'
@@ -5297,7 +5231,7 @@ async function dismissPendingMany(ids){
 }
 /* 从登记路径逐级定位到网盘目录，然后跳到 Ark「浏览」页（每级一次列目录，不扫盘） */
 async function openPendingDir(item){
-  if (!hasCreds()){ toast("先在「存储账号」里填写 LitePan 连接，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
   const parts = String(item.path||"").split("/").map(s=>s.trim()).filter(Boolean);
   if (!parts.length){ toast("这项没有登记路径", true); return; }
   toast("正在打开 " + item.path + " …");
@@ -5327,8 +5261,8 @@ async function openPendingDir(item){
   }catch(err){ toast("打开失败:" + err.message, true); }
 }
 async function doGeneratePending(ids){
-  if (!hasCreds()){ toast("先在「存储账号」里填写 LitePan 连接，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
-  toast("已下发生成指令,LitePan 正在处理…");
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+  toast("已下发生成指令,正在处理…");
   try {
     await api("/api/pending/generate", Object.assign({}, creds(), { ids }));
     setTimeout(loadPending, 5000);
@@ -5342,12 +5276,12 @@ $("btnPendingRefresh").addEventListener("click", loadPending);
 async function verifyPending(silent){
   try {
     const d = await api("/api/pending/verify", {});
-    if (!silent && d.ok) toast(d.verified ? "核对完成:" + d.verified + " 项已在 LitePan 落盘" : "核对完成:没有新落盘的 STRM");
+    if (!silent && d.ok) toast(d.verified ? "核对完成:" + d.verified + " 项已落盘" : "核对完成:没有新落盘的 STRM");
     if (d.ok) { pendingItems = (d.summary && d.summary.items) || pendingItems; renderPending(); refreshStats(); }
     else if (!silent) toast("核对失败:" + (d.error || "未知"), true);
   } catch(err){ if (!silent) toast("核对失败:" + err.message, true); }
 }
-$("btnPendingVerify").addEventListener("click", () => { toast("正在核对 LitePan 落盘…"); verifyPending(false); });
+$("btnPendingVerify").addEventListener("click", () => { toast("正在核对落盘…"); verifyPending(false); });
 $("btnPendingGenerateAll").addEventListener("click", () => {
   const ids = pendingItems.filter(i => i.status === "pending").map(i => i.id);
   if (!ids.length){ toast("没有待生成的登记项"); return; }
@@ -5492,7 +5426,7 @@ $("pfOk").addEventListener("click", () => {
 });
 /* ---- 扫描:不传参扫全部,传任务下标只扫那一条 ---- */
 async function scanPoster(onlyIdx){
-  if (!hasCreds()){ toast("先在「存储账号」里填写 LitePan 连接，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
   renderTasks();
   if (!posterTasks.length){
     posterItems = []; $("posterRows").innerHTML = "";
@@ -5519,7 +5453,7 @@ async function scanPoster(onlyIdx){
   $("posterMeta").textContent = posterTasks.length + " 个任务 · 共 " + posterItems.length + " 个 strm"
     + " · 缺海报 " + posterItems.filter(i => !i.has_poster).length
     + (ffmpeg ? "" : " · ⚠ 缺 ffmpeg")
-    + (writable ? "" : " · 库目录只读,海报将经 LitePan 写回");
+    + (writable ? "" : " · 库目录只读,海报将经存储引擎写回");
   renderPoster();
 }
 function renderPoster(){
@@ -5801,7 +5735,7 @@ function openBackupModal(mode, file){
   $("bkFileName").textContent = bkFile ? (bkFile.name || "备份文件") : "—";
   $("bkPass").placeholder = importing ? "输入导出时设置的密码" : "至少 8 位；忘记后无法恢复";
   $("bkTip").textContent = importing
-    ? "恢复会覆盖当前容器的同名配置（LitePan 连接、匹配服务、登录账号、索引/演员目录、推送开关等）。加密备份必须输入导出时设置的密码。"
+    ? "恢复会覆盖当前容器的同名配置（存储引擎、匹配服务、登录账号、索引/演员目录、推送开关等）。加密备份必须输入导出时设置的密码。"
     : "备份包含管理员登录信息、API 密钥、网盘账号等敏感数据，因此必须用密码加密保存。密码只用于本地加解密，不会上传，忘记后只能重新导出。";
   $("bkNote").value = "";
   $("bkPass").value = "";
@@ -5880,11 +5814,11 @@ async function bkRestore(){
     const encrypted = !!(data && data.kind === "arkpan-push-backup-enc");
     if (!encrypted && (!data || data.kind !== "arkpan-push-backup")) throw new Error("不是本容器导出的备份文件");
     if (encrypted && !pw) { toast("请输入备份密码", true); return; }
-  if (!window.confirm("恢复会用备份覆盖当前容器的配置：\n\n· LitePan 连接 / 存储引擎\n· 匹配服务 (Emby / Jellyfin / 飞牛 / WebDAV)\n· STRM 外部地址与 Emby/飞牛反代\n· 索引目录、演员目录与缓存规则\n· 登录账号\n· 待生成任务（如果备份里包含）\n\n确定继续吗？")) return;
+  if (!window.confirm("恢复会用备份覆盖当前容器的配置：\n\n· 存储引擎与网盘账号\n· 匹配服务 (Emby / Jellyfin / 飞牛 / WebDAV)\n· STRM 外部地址与 Emby/飞牛反代\n· 索引目录、演员目录与缓存规则\n· 登录账号\n· 待生成任务（如果备份里包含）\n\n确定继续吗？")) return;
     const d = await api("/api/backup/import", { data: data, password: pw });
     $("backupInfo").textContent = "已恢复 " + (d.settings || 0) + " 项设置"
       + (d.tasks ? " · " + d.tasks + " 个任务" : "")
-      + (d.has_litepan ? " · LitePan 凭据" : "")
+      + (d.has_litepan ? " · 内置引擎凭据" : "")
       + (d.has_match ? " · 匹配服务" : "")
       + (d.has_auth ? " · 登录账号" : "");
     toast("配置已恢复，正在刷新…");
@@ -7193,7 +7127,7 @@ async function loadStorageAccounts(){
     storageDriversCache = remoteDrivers.length ? remoteDrivers : STORAGE_FALLBACK_DRIVERS;
     storageDriversError = remoteDrivers.length
       ? ""
-      : "当前显示内置驱动入口；115/123/百度/夸克等网盘需先登录 LitePan 多平台引擎，本地存储和 115 网页 Cookie 可直接使用。";
+      : "内置驱动列表正在初始化；可直接选择下方驱动登录，本地存储和 115 网页 Cookie 始终可用。";
     const nativeMerged = storageMergeNative115(Array.isArray(ac && ac.data) ? ac.data : [], pan115, nativeProfile);
     const mergedAccounts = storageMergeLocal(nativeMerged.accounts, localStatus);
     const nativeReady = nativeProfileReady(nativeProfile);
@@ -7201,7 +7135,7 @@ async function loadStorageAccounts(){
     storageSettingsCache = s || {};
     storageEngineStatus = lp || {};
     const engineCard = $("engineSettingsCard");
-    if (engineCard) engineCard.classList.toggle("hidden", !storageEngineStatus.connected);
+    if (engineCard) engineCard.classList.remove("hidden");
     renderStorageAccounts();
     const visibleDrivers = storageDriversCache.filter(d => !d.internal_experimental).length;
     if (hint) hint.textContent = (storageEngineStatus.connected ? "可用驱动 " : "驱动入口 ") + visibleDrivers + " 个 · 已配置账号 "
@@ -7234,17 +7168,17 @@ async function loadEngineSettings(){
     $("engLogLevel").value = valueOf("log_level") || "info";
     $("engLogRetention").value = valueOf("log_retention_days") || "30";
     $("engOauthUrl").value = valueOf("oauth_server_url") || "";
-    $("engineHint").textContent = "已读取 LitePan 引擎设置";
+    $("engineHint").textContent = "已读取存储引擎设置";
   }catch(e){
     $("engAuthRefresh").classList.add("on");
     $("engShowProfile").classList.add("on");
     $("engShowMembership").classList.add("on");
-    $("engineHint").textContent = "多平台引擎未连接；智能主动认证刷新与账号信息显示保持默认开启";
+    $("engineHint").textContent = "正在使用内置多平台存储引擎；智能主动认证刷新与账号信息显示保持默认开启";
   }
 }
 async function saveEngineSettings(){
   if (!storageEngineStatus.connected){
-    $("engineHint").textContent = "LitePan 未连接；播放设置与 115 网页 Cookie / 本地存储不受影响。";
+    $("engineHint").textContent = "存储引擎暂不可用；115 网页 Cookie / 本地存储不受影响。";
     return;
   }
   const days = Number($("engLogRetention").value || 30);
@@ -7363,23 +7297,6 @@ function renderStorageAccounts(){
       + '<div class="sa-actions">' + actions + '</div></div>';
   }).join("") : empty;
 }
-function openEngineModal(){
-  const ov = $("engineOv");
-  if (!ov) return;
-  ov.classList.add("show");
-  checkLpStatus();
-  setTimeout(() => {
-    try { $("engineConnectSection").scrollIntoView({ block: "start" }); } catch(e){}
-  }, 60);
-}
-function closeEngineModal(){
-  $("engineOv").classList.remove("show");
-}
-$("engineClose").addEventListener("click", closeEngineModal);
-$("engineCloseFoot").addEventListener("click", closeEngineModal);
-$("engineOv").addEventListener("click", e => {
-  if (e.target === $("engineOv")) closeEngineModal();
-});
 $("storageAccountList").addEventListener("click", async e => {
   const open = e.target.closest("[data-sa-open]");
   if (open){
@@ -7393,25 +7310,11 @@ $("storageAccountList").addEventListener("click", async e => {
     switchView("browse");
     return;
   }
-  if (e.target.closest("[data-engine-add-account]")){
-    await loadStorageAccounts();
-    if (!storageEngineStatus.connected){
-      toast("请先保存并连接 LitePan 多平台引擎", true);
-      openEngineModal();
-      return;
-    }
-    openStorageAcct(null, true);
-    return;
-  }
-  if (e.target.closest("[data-engine-connect]")){
-    openEngineModal();
-    return;
-  }
   if (e.target.closest("[data-engine-refresh]")){
     await loadStorageAccounts();
     await loadEngineSettings();
     checkLpStatus();
-    toast("LitePan 多平台引擎状态已刷新");
+    toast("多平台存储引擎状态已刷新");
     return;
   }
   if (e.target.closest("[data-sa-native-login]")){
@@ -7497,24 +7400,19 @@ function closeStorageAcct(){
   $("storageAcctOv").classList.remove("show");
   $("storageQrBox").classList.add("hidden");
   $("storageAuthBox").classList.add("hidden");
-  $("storageLpStep").classList.add("hidden");
 }
 function storageShowDriverStep(){
   $("storageDriverStep").classList.remove("hidden");
   $("storageFormStep").classList.add("hidden");
-  $("storageLpStep").classList.add("hidden");
   $("storageAcctBack").style.display = "none";
   $("storageAcctSave").style.display = "none";
-  $("storageAcctTitle").textContent = storageAddViaEngine ? "添加 LitePan 账号" : "添加存储账号";
+  $("storageAcctTitle").textContent = "添加存储账号";
 }
 function storageRenderDriverGrid(){
   const grid = $("storageDriverGrid");
   const drivers = storageDriversCache.filter(d => !d.internal_experimental);
-  const special = storageAddViaEngine ? "" :
-    '<button class="driver-card" type="button" data-special="litepan">'
-      + '<span class="drv-logo">🔗</span><span style="min-width:0"><span class="drv-name">LitePan 账号登录</span>'
-      + '<span class="drv-sub">连接 LitePan 多平台账号引擎</span></span></button>'
-    + '<button class="driver-card" type="button" data-special="native115">'
+  const special =
+    '<button class="driver-card" type="button" data-special="native115">'
       + '<span class="drv-logo">☁️</span><span style="min-width:0"><span class="drv-name">115 网页 Cookie</span>'
       + '<span class="drv-sub">Cookie 登录</span></span></button>';
   const driverCards = drivers.map(d => {
@@ -7527,27 +7425,10 @@ function storageRenderDriverGrid(){
   const detail = storageDriversError ? ('<div class="hint" style="grid-column:1/-1;margin-top:8px">' + esc(storageDriversError) + '</div>') : "";
   const empty = drivers.length ? "" :
     '<div class="sa-empty" style="grid-column:1/-1">'
-      + (storageEngineStatus.connected ? "驱动列表读取失败或为空。" : "驱动列表读取失败或为空；本地存储与 115 网页 Cookie 仍可直接使用。")
+      + "驱动列表读取失败或为空；本地存储与 115 网页 Cookie 仍可直接使用。"
       + (storageEngineStatus.connected ? '<div class="row" style="margin-top:10px"><button class="btn sm primary" type="button" data-storage-retry-drivers="1">重新读取驱动</button></div>' : "")
       + '</div>';
   grid.innerHTML = driverCards + special + empty + detail;
-}
-async function storageShowLitePanStep(){
-  $("storageDriverStep").classList.add("hidden");
-  $("storageFormStep").classList.add("hidden");
-  $("storageLpStep").classList.remove("hidden");
-  $("storageAcctTitle").textContent = "登录 LitePan 账号引擎";
-  $("storageAcctBack").style.display = "";
-  $("storageAcctSave").style.display = "none";
-  $("storageLpHint").textContent = "";
-  try{
-    const d = await api("/api/litepan/creds");
-    $("storageLpUrl").value = d.url || "";
-    $("storageLpUser").value = d.username || "admin";
-    $("storageLpPass").value = "";
-    $("storageLpInsecure").checked = !!d.insecure;
-    $("storageLpHint").textContent = d.saved ? "已保存连接，密码留空即可复用" : "";
-  }catch(e){}
 }
 function storageFieldValue(field, config){
   if (Object.prototype.hasOwnProperty.call(config, field.name)){
@@ -7602,7 +7483,7 @@ function storageRenderFields(){
       + (f.required ? ' <span style="color:var(--err)">*</span>' : '') + '</label>' + control
       + (f.type === "password" && storageEditingAccount && STORAGE_CRED_FIELDS.includes(f.name)
         ? '<div class="hint">不修改时保持原值</div>' : '')
-      + (f.type === "local_dir" ? '<div class="hint">选择容器内已挂载的目录；路径必须能在 LitePan 容器里访问。</div>' : '')
+      + (f.type === "local_dir" ? '<div class="hint">选择容器内已挂载的目录；路径必须能在 Ark 容器里访问。</div>' : '')
       + '</div>';
   }).join("");
 }
@@ -7610,13 +7491,12 @@ function storageShowForm(){
   const driver = storageCurrentDriver;
   if (!driver) return;
   $("storageQrBox").classList.add("hidden");
-  $("storageLpStep").classList.add("hidden");
   storageRenderFields();
   $("storageDriverStep").classList.add("hidden");
   $("storageFormStep").classList.remove("hidden");
   $("storageAcctTitle").textContent = (storageEditingAccount
     ? "编辑存储账号"
-    : (storageAddViaEngine ? "添加 LitePan 账号" : "添加存储账号"))
+    : "添加存储账号")
     + " · " + (driver.display_name || driver.name);
   $("storageAcctBack").style.display = storageEditingAccount ? "none" : "";
   $("storageAcctSave").style.display = "";
@@ -7660,7 +7540,7 @@ async function openStorageAcct(account, viaEngine){
     $("storageAcctBack").style.display = "none";
     $("storageAcctSave").style.display = "none";
     $("storageDriverGrid").innerHTML = '<div class="sa-empty">找不到驱动 '
-      + esc(account.driver_type) + '，请确认 LitePan 已升级。</div>';
+      + esc(account.driver_type) + '，请刷新驱动列表后重试。</div>';
     return;
   }
   if (storageCurrentDriver){
@@ -7684,11 +7564,6 @@ $("storageAcctOv").addEventListener("click", e => {
   if (e.target === $("storageAcctOv")) closeStorageAcct();
 });
 $("storageDriverGrid").addEventListener("click", async e => {
-  if (e.target.closest("[data-storage-engine-connect]")){
-    closeStorageAcct();
-    openEngineModal();
-    return;
-  }
   if (e.target.closest("[data-storage-retry-drivers]")){
     await loadStorageAccounts();
     storageRenderDriverGrid();
@@ -7696,9 +7571,7 @@ $("storageDriverGrid").addEventListener("click", async e => {
   }
   const special = e.target.closest("[data-special]");
   if (special){
-    if (special.dataset.special === "litepan"){
-      await storageShowLitePanStep();
-    } else if (special.dataset.special === "native115"){
+    if (special.dataset.special === "native115"){
       closeStorageAcct();
       await start115Login();
     }
@@ -7708,62 +7581,10 @@ $("storageDriverGrid").addEventListener("click", async e => {
   if (!card) return;
   const driver = storageDriverOf(card.dataset.driver);
   if (!driver) return;
-  if (!storageEngineStatus.connected && driver.name !== "localfs"){
-    storagePendingDriver = driver.name;
-    await storageShowLitePanStep();
-    $("storageLpHint").textContent = "「" + (driver.display_name || driver.name)
-      + "」需要先连接 LitePan 多平台引擎；登录成功后会自动进入该网盘配置。";
-    return;
-  }
   storagePendingDriver = null;
   storageCurrentDriver = driver;
   storageBaseConfig = {};
   storageShowForm();
-});
-$("btnStorageLpConnect").addEventListener("click", async () => {
-  const btn = $("btnStorageLpConnect");
-  const url = $("storageLpUrl").value.trim().replace(/\/+$/, "");
-  const user = $("storageLpUser").value.trim() || "admin";
-  const pass = $("storageLpPass").value;
-  const insecure = $("storageLpInsecure").checked;
-  btn.disabled = true; btn.textContent = "连接中…";
-  $("storageLpHint").textContent = "正在测试并保存连接…";
-  try{
-    const s = await api("/api/litepan/creds", { url, username: user, password: pass, insecure });
-    settings.url = s.url || url;
-    settings.user = s.username || user;
-    settings.pass = pass;
-    settings.accountId = "";
-    serverCredsSaved = true;
-    saveSettings();
-    $("sUrl").value = settings.url;
-    $("sUser").value = settings.user;
-    $("sInsecure").checked = insecure;
-    $("accountSel").innerHTML = "";
-    await loadStorageAccounts();
-    await loadEngineSettings();
-    checkLpStatus();
-    loadCleanupScope();
-    loadNativeSettings();
-    toast("LitePan 连接成功，发现 " + (s.accounts || 0) + " 个网盘账号");
-    const pending = storagePendingDriver;
-    storagePendingDriver = null;
-    storageShowDriverStep();
-    storageRenderDriverGrid();
-    if (s.connected && pending){
-      const driver = storageDriverOf(pending);
-      if (driver){
-        storageCurrentDriver = driver;
-        storageBaseConfig = {};
-        storageShowForm();
-      }
-    }
-  }catch(err){
-    $("storageLpHint").textContent = "连接失败：" + err.message;
-    toast("LitePan 连接失败:" + err.message, true);
-  }finally{
-    btn.disabled = false; btn.textContent = "连接 LitePan";
-  }
 });
 $("storageFields").addEventListener("change", e => {
   const el = e.target.closest("[data-stf]");

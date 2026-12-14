@@ -1,4 +1,16 @@
 ﻿# syntax=docker/dockerfile:1
+FROM golang:1.27-bookworm AS engine-builder
+# 内置多平台存储引擎：LitePan 以本地子进程运行，用户不需要单独部署或登录。
+ARG LITEPAN_REPO=https://github.com/Ponphil/LitePan.git
+ARG LITEPAN_REF=v1.0.0
+ENV GOTOOLCHAIN=local \
+    CGO_ENABLED=0 \
+    GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
+WORKDIR /src
+RUN git clone --depth 1 --branch "$LITEPAN_REF" "$LITEPAN_REPO" .
+RUN go mod download
+RUN go build -trimpath -ldflags="-s -w" -o /out/litepan ./cmd/litepan
+
 FROM rust:1.90-bookworm AS builder
 WORKDIR /app
 # 网络抖动时自动重试，避免一次超时整层重来
@@ -17,25 +29,27 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM debian:bookworm-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates tzdata wget \
+ && apt-get install -y --no-install-recommends ca-certificates curl fuse3 tzdata wget \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 # UI 先复制：以后只改 Rust 代码时，这一层内容不变，可被 Docker/GHCR 直接复用。
 COPY ui /app/ui
 # 最后才是每次发布都会变化的二进制层，旧层可以安全 prune。
 COPY --from=builder /app/ark-push /usr/local/bin/ark-push
+COPY --from=engine-builder /out/litepan /usr/local/bin/litepan
+COPY docker-entrypoint.sh /docker-entrypoint.sh
+RUN chmod +x /docker-entrypoint.sh
 ENV TZ=Asia/Shanghai \
     HTTP_PORT=5866 \
     STATE_DIR=/state \
     STRM_ROOT=/app/strm \
     UI_DIR=/app/ui \
-    LITEPAN_URL=http://host.docker.internal:5211 \
-    LITEPAN_USERNAME=admin \
+    ARK_EMBEDDED_ENGINE=on \
     LINK_ENABLED=on \
     LOG_LEVEL=info
 EXPOSE 5866
 VOLUME ["/state"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=5 \
   CMD wget -qO- "http://127.0.0.1:${HTTP_PORT:-5866}/health" || exit 1
-ENTRYPOINT ["/usr/local/bin/ark-push"]
+ENTRYPOINT ["/docker-entrypoint.sh"]
 CMD ["serve"]

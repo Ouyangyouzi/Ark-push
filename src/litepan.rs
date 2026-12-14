@@ -1002,6 +1002,16 @@ impl LitePanPool {
     }
 
     pub fn creds(&self) -> (String, String, String) {
+        // 内置引擎模式下始终使用容器 entrypoint 注入的本地凭据。
+        // 这样旧的 /state/creds/litepan.json（例如以前连接外部 LitePan 的地址）
+        // 不会覆盖内置引擎，也不会让页面重新要求用户登录 LitePan。
+        if self.cfg.embedded_engine {
+            return (
+                self.cfg.litepan_base(),
+                self.cfg.litepan_username.clone(),
+                self.cfg.litepan_password.clone(),
+            );
+        }
         let url = {
             let s = self.state.get_str("litepan_url", "");
             if s.is_empty() { self.cfg.litepan_base() } else { s.trim_end_matches('/').to_string() }
@@ -1018,6 +1028,9 @@ impl LitePanPool {
     }
 
     pub fn insecure(&self) -> bool {
+        if self.cfg.embedded_engine {
+            return false;
+        }
         self.state
             .get_bool("litepan_insecure", None)
             .unwrap_or_else(|| self.cfg.insecure_tls())
