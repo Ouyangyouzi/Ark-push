@@ -1492,7 +1492,7 @@
               <span class="help-tip" tabindex="0" data-tip="程序根据各网盘过期时间提前刷新 token，减少访问时遇到认证过期的概率。NAS / Docker / 服务器 24 小时常驻建议开启；同一账号还在其他挂载工具或脚本里使用时建议关闭，避免多个程序争抢 refresh_token，尤其是 115 网盘。">?</span>
               <div class="hint">后台按 token 有效期预刷新；24 小时常驻建议开启，多程序共用同一账号时建议关闭。</div>
             </div>
-            <label class="switch" id="engAuthRefresh" title="智能主动认证刷新"></label>
+            <label class="switch on" id="engAuthRefresh" title="智能主动认证刷新"></label>
           </div>
           <div class="inline-2">
             <div class="field">
@@ -1523,7 +1523,7 @@
               <span class="help-tip" tabindex="0" data-tip="在网盘账号卡片第二行显示昵称、手机号或邮箱；关闭后显示创建时间。">?</span>
               <div class="hint">账号卡片第二行显示昵称、手机号或邮箱；关闭后只显示驱动信息。</div>
             </div>
-            <label class="switch" id="engShowProfile" title="显示账号信息"></label>
+              <label class="switch on" id="engShowProfile" title="显示账号信息"></label>
           </div>
           <div class="row" style="margin-top:12px;align-items:center;gap:14px">
             <div style="min-width:0;flex:1">
@@ -1531,7 +1531,7 @@
               <span class="help-tip" tabindex="0" data-tip="在网盘账号名称后显示该网盘返回的 VIP 或 SVIP 标签。">?</span>
               <div class="hint">在账号名称后显示网盘返回的 VIP / SVIP 标签。</div>
             </div>
-            <label class="switch" id="engShowMembership" title="显示会员标签"></label>
+              <label class="switch on" id="engShowMembership" title="显示会员标签"></label>
           </div>
           <div class="row" style="margin-top:16px">
             <button class="btn primary" id="btnEngineSave">保存引擎设置</button>
@@ -7227,15 +7227,19 @@ async function loadEngineSettings(){
       const item = map[key];
       return item ? String(item.value == null ? (item.default == null ? "" : item.default) : item.value) : "";
     };
-    $("engAuthRefresh").classList.toggle("on", valueOf("auth_active_refresh_enabled") === "true");
-    $("engShowProfile").classList.toggle("on", valueOf("account_show_profile") === "true");
-    $("engShowMembership").classList.toggle("on", valueOf("account_show_membership") === "true");
+    const defaultOn = value => value === "" || value === "true";
+    $("engAuthRefresh").classList.toggle("on", defaultOn(valueOf("auth_active_refresh_enabled")));
+    $("engShowProfile").classList.toggle("on", defaultOn(valueOf("account_show_profile")));
+    $("engShowMembership").classList.toggle("on", defaultOn(valueOf("account_show_membership")));
     $("engLogLevel").value = valueOf("log_level") || "info";
     $("engLogRetention").value = valueOf("log_retention_days") || "30";
     $("engOauthUrl").value = valueOf("oauth_server_url") || "";
     $("engineHint").textContent = "已读取 LitePan 引擎设置";
   }catch(e){
-    $("engineHint").textContent = "读取失败：请先在「存储账号 → 添加账号 → LitePan 账号登录」保存连接（" + e.message + "）";
+    $("engAuthRefresh").classList.add("on");
+    $("engShowProfile").classList.add("on");
+    $("engShowMembership").classList.add("on");
+    $("engineHint").textContent = "多平台引擎未连接；智能主动认证刷新与账号信息显示保持默认开启";
   }
 }
 async function saveEngineSettings(){

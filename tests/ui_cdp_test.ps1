@@ -280,7 +280,7 @@ if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 if ($layout.clearLabel -notlike "*清除已保存连接*") { $failures += "clear-label" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.56*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.57*") { $failures += "version-footer" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3
@@ -437,12 +437,13 @@ if ($engineSaveText -notlike "*服务端已保存*") { $failures += "engine-conn
 Send-Cdp "Runtime.evaluate" @{ expression = "closeEngineModal(); switchView('settings'); showSettingsGroup('extra'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 1
 $engineSettingsEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "({settings:!!document.getElementById('engAuthRefresh')?.closest('#view-settings'),log:!!document.getElementById('engLogLevel'),save:!!document.getElementById('btnEngineSave'),modal:!!document.getElementById('engAuthRefresh')?.closest('#engineOv')})"
+    expression = "({settings:!!document.getElementById('engAuthRefresh')?.closest('#view-settings'),log:!!document.getElementById('engLogLevel'),save:!!document.getElementById('btnEngineSave'),modal:!!document.getElementById('engAuthRefresh')?.closest('#engineOv'),authOn:document.getElementById('engAuthRefresh')?.classList.contains('on'),profileOn:document.getElementById('engShowProfile')?.classList.contains('on'),memberOn:document.getElementById('engShowMembership')?.classList.contains('on')})"
     returnByValue = $true
 }
 $engineSettings = $engineSettingsEval.result.result.value
 Write-Output ("engineSettings=" + ($engineSettings | ConvertTo-Json -Compress))
 if (-not $engineSettings.settings -or -not $engineSettings.log -or -not $engineSettings.save -or $engineSettings.modal) { $failures += "engine-settings-location" }
+if (-not $engineSettings.authOn -or -not $engineSettings.profileOn -or -not $engineSettings.memberOn) { $failures += "engine-default-toggles" }
 $engineSettingsShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
 if ($engineSettingsShot.result -and $engineSettingsShot.result.data) {
     [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-engine-settings.png"), [Convert]::FromBase64String($engineSettingsShot.result.data))
