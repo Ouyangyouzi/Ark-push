@@ -278,7 +278,7 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.63*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.64*") { $failures += "version-footer" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3
@@ -328,6 +328,40 @@ $dedupeEval = Send-Cdp "Runtime.evaluate" @{
 $dedupeState = $dedupeEval.result.result.value
 Write-Output ("storageDedup=" + ($dedupeState | ConvertTo-Json -Compress))
 if (-not $dedupeState.native -or [int]$dedupeState.pan115Cards -lt 1 -or @($dedupeState.widths | Where-Object { $_ -gt 340 }).Count -gt 0) { $failures += "missing-native-or-stretched-115-account-card" }
+Send-Cdp "Runtime.evaluate" @{
+    expression = "(() => { const d=document.querySelector('#storageAccountList details.sa-more'); if(!d) return false; d.open=true; return true; })()"
+    returnByValue = $true
+} | Out-Null
+Start-Sleep -Milliseconds 200
+$menuLayerEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(() => {
+  const details = document.querySelector('#storageAccountList details.sa-more');
+  if (!details) return {open:false};
+  const card = details.closest('.settings-card');
+  const buttons = [...details.querySelectorAll('.sa-menu button')];
+  const last = buttons[buttons.length - 1];
+  const rect = last ? last.getBoundingClientRect() : {left:0, top:0, width:0, height:0};
+  const hit = last ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null;
+  return {
+    open: details.open,
+    menuOpenClass: !!card && card.classList.contains('menu-open'),
+    zIndex: card ? getComputedStyle(card).zIndex : '',
+    buttons: buttons.length,
+    lastText: last ? last.textContent.trim() : '',
+    lastVisible: !!hit && (hit === last || last.contains(hit))
+  };
+})()
+'@
+    returnByValue = $true
+}
+$menuLayer = $menuLayerEval.result.result.value
+Write-Output ("accountMenuLayer=" + ($menuLayer | ConvertTo-Json -Compress))
+if (-not $menuLayer.open -or -not $menuLayer.menuOpenClass -or [int]$menuLayer.buttons -lt 2 -or $menuLayer.lastText -notlike "*删除*" -or -not $menuLayer.lastVisible) { $failures += "account-menu-layer" }
+Send-Cdp "Runtime.evaluate" @{
+    expression = "document.querySelectorAll('#storageAccountList details.sa-more[open]').forEach(d=>d.open=false); 'ok'"
+    returnByValue = $true
+} | Out-Null
 $multiAccountEval = Send-Cdp "Runtime.evaluate" @{
     expression = @'
 (() => {

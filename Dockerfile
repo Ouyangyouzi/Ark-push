@@ -10,8 +10,14 @@ WORKDIR /src
 RUN git clone --depth 1 --branch "$LITEPAN_REF" "$LITEPAN_REPO" .
 COPY docker/litepan-force-refresh.patch /tmp/litepan-force-refresh.patch
 RUN git apply /tmp/litepan-force-refresh.patch
-RUN go mod download
-RUN go build -trimpath -ldflags="-s -w" -o /out/litepan ./cmd/litepan
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go test ./internal/auth -run '^TestManualRefreshRecentlyDone$'
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -ldflags="-s -w" -o /out/litepan ./cmd/litepan
 
 FROM rust:1.90-bookworm AS builder
 WORKDIR /app

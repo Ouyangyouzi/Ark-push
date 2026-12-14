@@ -408,6 +408,7 @@
     background:var(--glass-2);color:var(--muted);font-size:15px;font-weight:800}
   .sa-more>summary::-webkit-details-marker{display:none}
   .sa-more[open]>summary{border-color:var(--accent);color:var(--text)}
+  .settings-card.menu-open{position:relative;z-index:50}
   .sa-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;min-width:150px;padding:6px;
     border:1px solid var(--line);border-radius:10px;background:var(--top-bg);box-shadow:var(--shadow-lg)}
   .sa-menu button{display:block;width:100%;padding:8px 10px;border:0;border-radius:7px;background:transparent;
@@ -2433,6 +2434,7 @@ let currentStorageDriver = "litepan";
 let activeType = "";
 let searchTimer = null;
 let browse = { accountId:"", parentId:"", stack:[], items:[], sortKey:"name", sortDir:1, sel:new Set() };
+const authRefreshInFlight = new Map();
 let actors = [];
 let actorFilter = "";
 
@@ -4096,6 +4098,15 @@ async function bootBrowse(){
     loadDir("", "", []);
   } catch(err){ toast("读取账号失败:" + err.message, true); }
 }
+function refreshStorageAuthOnce(accountId){
+  const key = String(accountId);
+  const existing = authRefreshInFlight.get(key);
+  if (existing) return existing;
+  const request = api("/api/storage/accounts/" + encodeURIComponent(accountId) + "/refresh-auth", {})
+    .finally(() => authRefreshInFlight.delete(key));
+  authRefreshInFlight.set(key, request);
+  return request;
+}
 async function loadDir(parentId, path, stack, authRetry){
   browse.editing = null;
   if (!browse.accountId) return;
@@ -4122,7 +4133,7 @@ async function loadDir(parentId, path, stack, authRetry){
     if (authIssue && !authRetry){
       $("rows").innerHTML = '<div class="empty">账号鉴权已失效，正在尝试自动保活刷新…</div>';
       try {
-        await api("/api/storage/accounts/" + encodeURIComponent(accountId) + "/refresh-auth", {});
+        await refreshStorageAuthOnce(accountId);
         await loadStorageAccounts().catch(() => {});
         toast("账号令牌已刷新，正在重新加载目录");
         return loadDir(parentId, path, stack, true);
@@ -7025,6 +7036,18 @@ document.addEventListener("click", e => {
 
 $("btnDashRefresh").addEventListener("click", loadDashboard);
 $("btnDashManage").addEventListener("click", () => { switchView("accounts"); });
+
+document.addEventListener("toggle", e => {
+  const menu = e.target;
+  if (!menu || !menu.matches || !menu.matches("details.sa-more")) return;
+  if (menu.open) {
+    document.querySelectorAll("details.sa-more[open]").forEach(other => {
+      if (other !== menu) other.open = false;
+    });
+  }
+  const card = menu.closest(".settings-card");
+  if (card) card.classList.toggle("menu-open", !!card.querySelector("details.sa-more[open]"));
+}, true);
 
 /* ---------- 存储账号：复用 LitePan 多驱动登录引擎 ---------- */
 let storageDriversCache = [];

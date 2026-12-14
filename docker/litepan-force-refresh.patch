@@ -1,23 +1,96 @@
 diff --git a/internal/auth/refresh_runner.go b/internal/auth/refresh_runner.go
 --- a/internal/auth/refresh_runner.go
 +++ b/internal/auth/refresh_runner.go
-@@ -29,6 +29,16 @@ func (s *Service) Refresh(ctx context.Context, accountID int64, caller driver.Re
- 	return s.refreshUnlocked(ctx, accountID, caller)
- }
- 
-+// ForceRefresh skips the recent-refresh reuse window for explicit admin refreshes.
+@@ -32,3 +32,44 @@
++const manualRefreshReuseWindow = 60 * time.Second
++
++func manualRefreshRecentlyDone(st *domain.AuthState, now time.Time) bool {
++	if st == nil || st.Status != domain.AuthActive || st.LastRefreshAt.IsZero() {
++		return false
++	}
++	age := now.Sub(st.LastRefreshAt)
++	if age < 0 || age >= manualRefreshReuseWindow {
++		return false
++	}
++	if !st.TokenExpires.IsZero() && !now.Before(st.TokenExpires) {
++		return false
++	}
++	if !st.CookieExpires.IsZero() && !now.Before(st.CookieExpires) {
++		return false
++	}
++	return true
++}
++
++// ForceRefresh refreshes only when a real refresh is needed. It never bypasses
++// an active cooldown and reuses a successful refresh for 60 seconds so
++// concurrent 401 retries cannot hammer providers that rate-limit token refresh.
 +func (s *Service) ForceRefresh(ctx context.Context, accountID int64, caller driver.RefreshCaller) (driver.RefreshOutcome, error) {
 +	ctx, unlock, err := s.lockAccount(ctx, accountID)
 +	if err != nil {
 +		return driver.RefreshRetryable, err
 +	}
 +	defer unlock()
++	st, err := s.loadState(ctx, accountID)
++	if err != nil {
++		return driver.RefreshRetryable, err
++	}
++	if err := authBlocked(st, s.now()); err != nil {
++		return driver.RefreshRetryable, err
++	}
++	if manualRefreshRecentlyDone(st, s.now()) {
++		return driver.RefreshSuccess, nil
++	}
 +	return s.refreshUnlocked(ctx, accountID, caller)
 +}
 +
  func (s *Service) refreshUnlocked(ctx context.Context, accountID int64, caller driver.RefreshCaller) (driver.RefreshOutcome, error) {
  	st, err := s.loadState(ctx, accountID)
  	if err != nil {
+diff --git a/internal/auth/manual_refresh_test.go b/internal/auth/manual_refresh_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/auth/manual_refresh_test.go
+@@ -0,0 +1,40 @@
++package auth
++
++import (
++	"testing"
++	"time"
++
++	"litepan/internal/domain"
++)
++
++func TestManualRefreshRecentlyDone(t *testing.T) {
++	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
++	active := &domain.AuthState{
++		Status:        domain.AuthActive,
++		LastRefreshAt: now.Add(-30 * time.Second),
++		TokenExpires:  now.Add(time.Hour),
++	}
++	if !manualRefreshRecentlyDone(active, now) {
++		t.Fatal("recent successful refresh should be reused")
++	}
++	active.LastRefreshAt = now.Add(-61 * time.Second)
++	if manualRefreshRecentlyDone(active, now) {
++		t.Fatal("refresh older than the reuse window must not be reused")
++	}
++	expired := &domain.AuthState{
++		Status:        domain.AuthActive,
++		LastRefreshAt: now.Add(-10 * time.Second),
++		TokenExpires:  now.Add(-time.Second),
++	}
++	if manualRefreshRecentlyDone(expired, now) {
++		t.Fatal("an expired token must not be masked by the reuse window")
++	}
++	cooldown := &domain.AuthState{
++		Status:        domain.AuthCooldown,
++		LastRefreshAt: now.Add(-10 * time.Second),
++		TokenExpires:  now.Add(time.Hour),
++	}
++	if manualRefreshRecentlyDone(cooldown, now) {
++		t.Fatal("cooldown state must go through authBlocked")
++	}
++}
 diff --git a/internal/api/auth_refresh.go b/internal/api/auth_refresh.go
 --- a/internal/api/auth_refresh.go
 +++ b/internal/api/auth_refresh.go
