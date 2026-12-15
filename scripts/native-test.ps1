@@ -18,7 +18,26 @@ try {
 $stateDir = Join-Path $root "data\native-test\state"
 $strmDir = Join-Path $root "data\native-test\strm"
 $credDir = Join-Path $stateDir "creds"
-New-Item -ItemType Directory -Force -Path $credDir, $strmDir | Out-Null
+$cacheDir = Join-Path $stateDir "cache"
+New-Item -ItemType Directory -Force -Path $credDir, $strmDir, $cacheDir | Out-Null
+
+$movieIndexFixture = @{
+    actors = @{
+        "彩月七緒" = @{
+            codes = @("ABC-001", "ABC-002")
+            folders = @("Zpool/movies/mov/mov-A1/彩月七緒")
+        }
+        "桃園怜奈" = @{
+            codes = @("XYZ-001")
+            folders = @("Zpool/movies/mov/mov-A2/桃園怜奈")
+        }
+    }
+} | ConvertTo-Json -Depth 10 -Compress
+[IO.File]::WriteAllText(
+    (Join-Path $cacheDir "movie_index.json"),
+    $movieIndexFixture,
+    (New-Object System.Text.UTF8Encoding($false))
+)
 
 # 集成测试只使用原生 115 与内置引擎；清掉上一次手工添加的多平台账号，
 # 避免 localfs 测试账号触发 LitePan 的认证冷却，影响后续 STRM 测试。

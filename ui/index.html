@@ -488,7 +488,7 @@
   .actor-tile:hover{transform:translateY(-4px);border-color:var(--chip-on-line);
     box-shadow:0 18px 44px rgba(2,5,14,.5),inset 0 1px 0 var(--glass-hi)}
   .actor-tile .picwrap{position:relative;width:100%;aspect-ratio:2/3;border-radius:12px;overflow:hidden;
-    border:1px solid var(--line-soft);background:var(--glass-3);display:block}
+    border:1px solid var(--line-soft);background:var(--glass-3);display:block;cursor:pointer}
   .actor-tile .pic{width:100%;height:100%;object-fit:cover;object-position:center top;display:block;
     transition:transform .45s var(--ease)}
   .actor-tile:hover .pic{transform:scale(1.05)}
@@ -1308,6 +1308,7 @@
       </div>
       <div class="sub" id="actorsMeta" style="margin-bottom:14px">加载中…</div>
       <div class="actor-grid" id="actorGrid"></div>
+      <div id="actorMore" style="text-align:center;margin:18px 0"></div>
     </section>
 
     <section id="view-actrank" class="hidden">
@@ -2425,6 +2426,16 @@ let pendingBrowseTarget = null;
 const authRefreshInFlight = new Map();
 let actors = [];
 let actorFilter = "";
+const ACTOR_PAGE_SIZE = 36;
+let actorTotal = 0;
+let actorScannedTotal = 0;
+let actorFilteredTotal = 0;
+let actorHasMore = false;
+let actorLoadedQuery = "";
+let actorLoadSeq = 0;
+let actorHydrateSeq = 0;
+let actorHydrateAbort = null;
+let actorFilterTimer = null;
 
 // ---------------- 主题:右上角单按钮,点击循环 自动 → 亮色 → 暗色 ----------------
 const themeMql = window.matchMedia("(prefers-color-scheme: light)");
@@ -2456,8 +2467,9 @@ function toast(msg, isErr){
   clearTimeout(t._timer);
   t._timer = setTimeout(() => { t.className = "toast"; }, 4600);
 }
-async function api(path, body){
+async function api(path, body, signal){
   const opt = { method: body ? "POST" : "GET", headers: {} };
+  if (signal) opt.signal = signal;
   if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   const r = await fetch(path, opt);
   let data = {};
@@ -3412,6 +3424,10 @@ function closeDrawer(){
   $("sideOv").classList.remove("show");
 }
 function switchView(v){
+  actorHydrateSeq++;
+  actorLoadSeq++;
+  cancelActorHydrate();
+  if (actorFilterTimer){ clearTimeout(actorFilterTimer); actorFilterTimer = null; }
   if (v !== "pluginhost"){
     try { localStorage.setItem("lps.view", v); } catch(e){}
   }
@@ -3474,102 +3490,179 @@ function actorPosterHTML(a, opts){
 }
 /* 缺头像的演员:异步逐个补(限并发 2);总览与排行榜共用
    javxy 一旦返回 IP 封禁就立刻停止,避免继续把封禁时间往后推 */
-async function fillAvatars(container, names){
-  let idx = 0, banned = false;
-  const worker = async () => {
-    while (idx < names.length && !banned){
-      const name = names[idx++];
-      try {
-        const r = await api("/api/actor?name=" + encodeURIComponent(name));
-        if (r && r.javxy && r.javxy.banned){ banned = true; return; }
-        if (!r.found || !r.avatar_url) continue;
-        const ph = container.querySelector('[data-ph="' + CSS.escape(name) + '"]');
-        if (!ph) continue;
-        const img = document.createElement("img");
-        img.className = "pic"; img.src = r.avatar_url; img.alt = "";
-        ph.replaceWith(img);
-      } catch(e){}
-    }
-  };
-  for (let i = 0; i < 2; i++) worker();
+function cancelActorHydrate(){
+  if (actorHydrateAbort){
+    try { actorHydrateAbort.abort(); } catch(e){}
+    actorHydrateAbort = null;
+  }
 }
-/* 资料补全(批量):facts 直接落进 data-facts 槽位 */
-function fillProfiles(container, names){
+function newActorHydrateSignal(){
+  cancelActorHydrate();
+  if (typeof AbortController === "undefined") return undefined;
+  actorHydrateAbort = new AbortController();
+  return actorHydrateAbort.signal;
+}
+function activeMatchLabel(){
+  const svc = activeMatchSvc();
+  return (svc && SERVICES[svc] && SERVICES[svc].label) || "匹配服务";
+}
+function matchMediaReady(){
+  if (!settings.match || settings.match.enabled === false) return false;
+  const svc = activeMatchSvc();
+  const cfg = activeMatchCfg();
+  return !!(svc && svc !== "webdav" && cfg && String(cfg.url || "").trim());
+}
+function actorByName(name){
+  return actors.find(v => v.name === name) || rankItems.find(v => v.name === name) || { name };
+}
+function openActorMedia(actor){
+  const a = typeof actor === "string" ? actorByName(actor) : actor;
+  const link = a && a.media && a.media.link;
+  if (link){
+    window.open(link, "_blank");
+    return;
+  }
+  openActorEmby(a.name);
+}
+async function hydrateActorsFromMedia(container, list, seq, signal){
+  const stale = () => (seq !== undefined && seq !== actorHydrateSeq)
+    || (container.closest("section") && container.closest("section").classList.contains("hidden"));
+  if (stale()) return;
+  const meta = document.getElementById("actorsMeta");
+  if (!matchMediaReady()){
+    container.querySelectorAll("[data-emby]").forEach(el => { el.textContent = "—"; });
+    if (meta && container.id === "actorGrid"){
+      meta.dataset.mediaNote = "配置 Emby / Jellyfin / 飞牛匹配服务后显示实时头像与资料";
+      meta.textContent = (meta.dataset.baseText || "") + " · " + meta.dataset.mediaNote;
+    }
+    return;
+  }
+  const svc = activeMatchSvc();
+  const names = [...new Set((list || []).map(a => a && a.name).filter(Boolean))];
   if (!names.length) return;
-  api("/api/actor/profiles", { names }).then(d => {
-    if (d && d.javxy && d.javxy.banned){
-      const meta = document.getElementById("actorsMeta");
-      if (meta && meta.dataset.banNote !== "1"){
-        meta.dataset.banNote = "1";
-        meta.textContent += " · " + (d.javxy.note || "演员资料接口限流中") + "，预计 " + d.javxy.until + " 恢复";
+  try{
+    const d = await api("/api/match/actors", {
+      match: settings.match,
+      service: svc,
+      names: names
+    }, signal);
+    if (stale()) return;
+    if (meta && container.id === "actorGrid"){
+      meta.dataset.mediaNote = d && d.connected === false
+        ? (d.error || "匹配服务连接失败")
+        : ("头像与演员资料实时来自 " + (d.label || activeMatchLabel()));
+      meta.textContent = (meta.dataset.baseText || "") + " · " + meta.dataset.mediaNote;
+    }
+    const items = (d && d.items) || {};
+    for (const a of (list || [])){
+      const m = items[a.name];
+      if (!m || !m.found) continue;
+      a.media = { id: m.id, name: m.name, link: m.link, service: svc, count: m.count, facts: m.facts, overview: m.overview };
+      a.avatar_url = m.image_url || "";
+      a.facts = m.facts || "";
+      const tile = container.querySelector('.actor-tile[data-actor="' + CSS.escape(a.name) + '"]');
+      if (!tile) continue;
+      const wrap = tile.querySelector(".picwrap");
+      if (wrap && m.image_url){
+        const old = wrap.querySelector(".ph, img.pic");
+        if (old){
+          const img = document.createElement("img");
+          img.className = "pic"; img.alt = ""; img.loading = "lazy"; img.src = m.image_url;
+          img.onerror = () => {
+            const ph = document.createElement("div");
+            ph.className = "ph"; ph.dataset.ph = a.name; ph.textContent = a.name.slice(0, 1);
+            img.replaceWith(ph);
+          };
+          old.replaceWith(img);
+        }
+        wrap.title = "在 " + (d.label || activeMatchLabel()) + " 中打开 " + (m.name || a.name);
       }
+      const factsEl = tile.querySelector("[data-facts]");
+      if (factsEl && m.facts){
+        factsEl.textContent = m.facts;
+        factsEl.title = m.overview || m.facts;
+      }
+      const countEl = tile.querySelector("[data-emby]");
+      if (countEl) countEl.textContent = String(m.count ?? 0);
     }
-    const profs = (d && d.profiles) || {};
-    for (const name of names){
-      const facts = (profs[name] && profs[name].facts) || "";
-      const el = container.querySelector('[data-facts="' + CSS.escape(name) + '"]');
-      if (el && facts) el.textContent = facts;
+  }catch(e){
+    if (e && e.name === "AbortError") return;
+    if (stale()) return;
+    if (meta && container.id === "actorGrid"){
+      meta.dataset.mediaNote = "演员资料获取失败:" + (e.message || "");
+      meta.textContent = (meta.dataset.baseText || "") + " · " + meta.dataset.mediaNote;
     }
-  }).catch(() => {});
+    container.querySelectorAll("[data-emby]").forEach(el => { el.textContent = "—"; });
+  }
 }
 
 // ---------------- 演员总览 ----------------
-async function loadActors(){
+function actorQueryKey(){ return actorFilter.trim().toLowerCase(); }
+function renderActorMeta(){
+  const meta = $("actorsMeta");
+  if (!actorTotal){
+    meta.textContent = "还没有演员数据;添加扫描源目录点「扫描源目录」,或先在「存储管理」里生成 STRM";
+    return;
+  }
+  const matched = actorQueryKey() ? ("匹配 " + actorFilteredTotal + " 位") : ("共 " + actorTotal + " 位演员");
+  const shown = actorHasMore ? (" · 当前显示 " + actors.length + " 位") : "";
+  const base = matched + " · 其中 " + actorScannedTotal + " 位来自缓存扫描" + shown;
+  meta.dataset.baseText = base;
+  const note = matchMediaReady()
+    ? ("头像与演员资料实时来自 " + activeMatchLabel())
+    : "配置 Emby / Jellyfin / 飞牛匹配服务后显示实时头像与资料";
+  meta.dataset.mediaNote = note;
+  meta.textContent = base + " · " + note;
+}
+async function fetchActorsPage(offset, replace, force){
+  const seq = ++actorLoadSeq;
+  const params = new URLSearchParams();
+  params.set("limit", String(ACTOR_PAGE_SIZE));
+  params.set("offset", String(offset));
+  const q = actorQueryKey();
+  if (q) params.set("q", q);
+  if (force) params.set("refresh", "1");
   try {
-    const d = await api("/api/actors");
-    actors = d.items || [];
-    $("actorsMeta").textContent = actors.length
-      ? ("共 " + actors.length + " 位演员 · 其中 " + actors.filter(a => a.scanned).length + " 位来自缓存扫描 · 头像与资料自动补全")
-      : "还没有演员数据;添加扫描源目录点「扫描源目录」,或先在「存储管理」里生成 STRM";
+    const d = await api("/api/actors?" + params.toString());
+    if (seq !== actorLoadSeq) return;
+    if ($("view-actors").classList.contains("hidden")) return;
+    const items = d.items || [];
+    actors = replace ? items : actors.concat(items);
+    actorTotal = Number(d.total || actorTotal || actors.length);
+    actorScannedTotal = Number(d.scanned || 0);
+    actorFilteredTotal = Number(d.filtered ?? actorTotal);
+    actorHasMore = actors.length < actorFilteredTotal;
+    actorLoadedQuery = q;
+    renderActors(replace ? null : items);
+  } catch(err){
+    if (seq !== actorLoadSeq) return;
+    $("actorsMeta").textContent = "加载失败:" + err.message;
+  }
+}
+function loadActors(force){
+  if (!force && actors.length && actorLoadedQuery === actorQueryKey()){
     renderActors();
-  } catch(err){ $("actorsMeta").textContent = "加载失败:" + err.message; }
+    return;
+  }
+  fetchActorsPage(0, true, !!force);
 }
 function visibleActors(){
   const f = actorFilter.trim().toLowerCase();
   if (!f) return actors;
   return actors.filter(a => a.name.toLowerCase().includes(f) || (a.facts || "").toLowerCase().includes(f));
 }
-const embyCountCache = {};
-function applyEmbyCount(name, value){
-  document.querySelectorAll("[data-emby]").forEach(el => {
-    if (el.dataset.emby === name) el.textContent = value;
-  });
-}
-function loadEmbyCounts(list){
-  const targets = (list || []).filter(a => a && a.name);
-  let idx = 0;
-  const worker = async () => {
-    while (idx < targets.length){
-      const a = targets[idx++];
-      if (embyCountCache[a.name] !== undefined){
-        applyEmbyCount(a.name, embyCountCache[a.name]);
-        continue;
-      }
-      try {
-        const embyCfg = (settings.match && settings.match.svcs && settings.match.svcs.emby) || null;
-        const d = await api("/api/actor/emby-count", {
-          name: a.name,
-          emby: embyCfg,
-          enabled: settings.match ? settings.match.enabled !== false : true,
-        });
-        const v = d.ok ? String(d.count ?? 0) : "—";
-        embyCountCache[a.name] = v;
-        applyEmbyCount(a.name, v);
-      } catch(e){
-        embyCountCache[a.name] = "—";
-        applyEmbyCount(a.name, "—");
-      }
-    }
-  };
-  Promise.all([worker(), worker(), worker(), worker()]);
-}
-function renderActors(){
+function renderActors(hydrateList){
+  const seq = ++actorHydrateSeq;
+  const signal = newActorHydrateSignal();
+  renderActorMeta();
   const list = visibleActors();
+  const grid = $("actorGrid");
   if (!list.length){
-    $("actorGrid").innerHTML = '<div class="empty">没有匹配的演员</div>';
+    grid.innerHTML = '<div class="empty">没有匹配的演员</div>';
+    $("actorMore").innerHTML = "";
     return;
   }
-  $("actorGrid").innerHTML = list.map(a =>
+  grid.innerHTML = list.map(a =>
     '<button class="actor-tile" data-actor="' + esc(a.name) + '">'
     + '<div class="more">⋯</div>'
     + actorPosterHTML(a, { count: a.count || 0 })
@@ -3578,24 +3671,46 @@ function renderActors(){
     + '<div class="actor-stats">'
     + '<span title="已下载完成">下载 <b>' + (a.downloads || 0) + '</b></span>'
     + '<span title="推送次数">推送 <b>' + (a.pushes || 0) + '</b></span>'
-    + '<span title="Emby 作品数">Emby <b data-emby="' + esc(a.name) + '">…</b> 部</span>'
+    + '<span title="' + esc(activeMatchLabel()) + ' 作品数">' + esc(activeMatchLabel()) + ' <b data-emby="' + esc(a.name) + '">…</b> 部</span>'
     + '</div>'
     + '<div class="meta">'
     + (a.scanned ? '<span class="badge">已扫描</span>' : '')
     + (a.path ? '<span title="' + esc(a.path) + '"><svg viewBox="0 0 24 24" style="width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>目录</span>' : '') + '</div>'
     + '</button>').join("");
-  fillAvatars($("actorGrid"), list.filter(a => !a.avatar_url).map(a => a.name));
-  fillProfiles($("actorGrid"), list.map(a => a.name));
-  loadEmbyCounts(list);
-  $("actorGrid").querySelectorAll(".actor-tile").forEach(tile => {
+  if (!$("view-actors").classList.contains("hidden") && seq === actorHydrateSeq){
+    const targets = Array.isArray(hydrateList) && hydrateList.length ? hydrateList : list;
+    hydrateActorsFromMedia(grid, targets, seq, signal);
+  }
+  grid.querySelectorAll(".actor-tile").forEach(tile => {
+    const name = tile.dataset.actor;
+    const pic = tile.querySelector(".picwrap");
+    if (pic){
+      pic.title = "在 " + activeMatchLabel() + " 中打开 " + name;
+      pic.addEventListener("click", e => {
+        e.stopPropagation();
+        openActorMedia(name);
+      });
+    }
     tile.addEventListener("click", e => {
       const r = tile.getBoundingClientRect();
-      openActorPop(tile.dataset.actor, r.left + r.width - 224, r.bottom + 8);
+      openActorPop(name, r.left + r.width - 224, r.bottom + 8);
     });
   });
+  $("actorMore").innerHTML = actorHasMore
+    ? '<button class="btn sm" id="btnActorsMore">加载更多（' + actors.length + ' / ' + actorFilteredTotal + '）</button>'
+    : "";
+  const more = $("btnActorsMore");
+  if (more) more.addEventListener("click", () => fetchActorsPage(actors.length, false, false));
 }
-$("actorFilter").addEventListener("input", e => { actorFilter = e.target.value; renderActors(); });
-$("btnActorsRefresh").addEventListener("click", loadActors);
+$("actorFilter").addEventListener("input", e => {
+  actorFilter = e.target.value;
+  clearTimeout(actorFilterTimer);
+  renderActorMeta();
+  actorFilterTimer = setTimeout(() => loadActors(false), 180);
+});
+$("btnActorsRefresh").addEventListener("click", () => {
+  loadActors(true);
+});
 $("btnActorsScanCfg").addEventListener("click", () => { switchView("enhance"); enhShowTab("index"); });
 
 // ---------------- 演员排行榜 ----------------
@@ -3603,6 +3718,7 @@ let rankItems = [];
 async function loadActorRanking(){
   try {
     const d = await api("/api/actor/ranking?limit=48");
+    if ($("view-actrank").classList.contains("hidden")) return;
     rankItems = d.items || [];
     $("rankMeta").textContent = "共 " + (d.total || 0) + " 位 · 热度 = 下载×5 + 匹配×2 + 作品数";
     renderRanking();
@@ -3616,6 +3732,8 @@ function rankSorted(){
   return rankItems.slice().sort((a, b) => (b[w] || 0) - (a[w] || 0));
 }
 function renderRanking(){
+  const seq = ++actorHydrateSeq;
+  const signal = newActorHydrateSignal();
   const list = rankSorted();
   if (!list.length){
     $("rankPodium").innerHTML = "";
@@ -3640,15 +3758,23 @@ function renderRanking(){
   const podium = list.slice(0, 3);
   $("rankPodium").innerHTML = podium.map((a, i) => card(a, i + 1)).join("");
   $("rankGrid").innerHTML = list.slice(3).map((a, i) => card(a, i + 4)).join("");
-  const names = list.map(a => a.name);
   const box = document.getElementById("view-actrank");
-  // 前三名有 profile facts;其余直接展示详情(年龄/身高在 facts 补全后由服务端字段给出)
-  fillAvatars(box, list.filter(a => !a.avatar_url).map(a => a.name));
-  fillProfiles(box, names.map(n => n));
+  if (!$("view-actrank").classList.contains("hidden") && seq === actorHydrateSeq){
+    hydrateActorsFromMedia(box, list, seq, signal);
+  }
   box.querySelectorAll(".actor-tile").forEach(tile => {
+    const name = tile.dataset.actor;
+    const pic = tile.querySelector(".picwrap");
+    if (pic){
+      pic.title = "在 " + activeMatchLabel() + " 中打开 " + name;
+      pic.addEventListener("click", e => {
+        e.stopPropagation();
+        openActorMedia(name);
+      });
+    }
     tile.addEventListener("click", e => {
       const r = tile.getBoundingClientRect();
-      openActorPop(tile.dataset.actor, r.left + r.width - 224, r.bottom + 8);
+      openActorPop(name, r.left + r.width - 224, r.bottom + 8);
     });
   });
 }
@@ -3914,9 +4040,7 @@ $("btnAcRefresh").addEventListener("click", () => { loadActorCache(); loadAcActo
 
 // ---------------- 演员二级悬浮菜单 ----------------
 let popActor = "";
-function openActorPop(name, x, y){
-  popActor = name;
-  const a = actors.find(v => v.name === name) || { name };
+function renderActorPop(a, name, x, y){
   const pop = $("actorPop");
   const svc = activeMatchSvc();
   const svcName = svc ? SERVICES[svc].label : "Emby";
@@ -3938,9 +4062,25 @@ function openActorPop(name, x, y){
     const act = b.dataset.act;
     closeActorPop();
     if (act === "dir") openActorDir(name, { ...a, path: b.dataset.path || a.path });
-    if (act === "emby") openActorEmby(name);
+    if (act === "emby") openActorMedia(a);
     if (act === "search") openSearch(name);
   }));
+}
+function openActorPop(name, x, y){
+  popActor = name;
+  const found = actors.find(v => v.name === name);
+  if (found){
+    renderActorPop(found, name, x, y);
+    return;
+  }
+  api("/api/actors?name=" + encodeURIComponent(name) + "&limit=1").then(d => {
+    if (popActor !== name) return;
+    const hit = (d && d.items && d.items[0]) || { name };
+    renderActorPop(hit, name, x, y);
+  }).catch(() => {
+    if (popActor !== name) return;
+    renderActorPop({ name }, name, x, y);
+  });
 }
 function closeActorPop(){ $("actorPop").classList.remove("show"); popActor = ""; }
 document.addEventListener("mousedown", e => {
@@ -5513,7 +5653,7 @@ function pollPoster(){
 const SERVICES = {
   emby:     { label:"Emby",     kind:"media", addrHint:"含协议和端口,例如 http://192.168.1.10:8096" },
   jellyfin: { label:"Jellyfin", kind:"media", addrHint:"含协议和端口,例如 http://192.168.1.10:8096" },
-  fn:       { label:"飞牛影视", kind:"file",  addrHint:"飞牛影视的 Web 服务地址,例如 http://192.168.1.10:5666" },
+  fn:       { label:"飞牛影视", kind:"media", addrHint:"飞牛影视访问地址,例如 http://192.168.1.10:5666" },
   webdav:   { label:"WebDAV",   kind:"file",  addrHint:"WebDAV 地址,例如 https://dav.example.com" }
 };
 let matchSvc = "emby";
@@ -8072,7 +8212,6 @@ async function start115Login(){
   }
   window.addEventListener("hashchange", () => { handleArkHash(); });
   await refreshStats();
-  await loadActors();
   loadFavorites();
   loadPlugins();
   setInterval(refreshStats, 30000);

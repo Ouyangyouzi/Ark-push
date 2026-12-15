@@ -382,6 +382,35 @@ $search = Invoke-RestMethod -Uri "$base/api/search?q=ABC-001&limit=50" -WebSessi
 $searchHits = @($search.result.hits)
 Check (($searchHits | Where-Object { [string]$_.path -like "*彩月七緒*" }).Count -ge 1) "整理后搜索可命中"
 
+$actorsPage = Get-Json "/api/actors?limit=1&offset=0"
+Check ($actorsPage.ok -eq $true -and @($actorsPage.items).Count -eq 1 -and [int]$actorsPage.limit -eq 1 -and [int]$actorsPage.offset -eq 0 -and [int]$actorsPage.total -ge 1 -and [int]$actorsPage.filtered -ge 1) "演员列表分页返回正确的元数据"
+$actorsFiltered = Get-Json "/api/actors?q=%E5%BD%A9%E6%9C%88%E4%B8%83%E7%B7%92&limit=36&offset=0"
+Check ($actorsFiltered.ok -eq $true -and [int]$actorsFiltered.filtered -ge 1 -and @($actorsFiltered.items | Where-Object { [string]$_.name -eq "彩月七緒" }).Count -ge 1) "演员列表支持关键词过滤"
+$actorsExact = Get-Json "/api/actors?name=%E5%BD%A9%E6%9C%88%E4%B8%83%E7%B7%92&limit=1"
+Check ($actorsExact.ok -eq $true -and @($actorsExact.items).Count -eq 1 -and [string]$actorsExact.items[0].name -eq "彩月七緒") "演员列表支持精确名称查询"
+$actorsRefreshed = Get-Json "/api/actors?refresh=1&limit=1"
+Check ($actorsRefreshed.ok -eq $true -and @($actorsRefreshed.items).Count -eq 1 -and [int]$actorsRefreshed.total -ge 1) "演员列表支持强制刷新缓存"
+
+$matchConfig = @{
+    match = @{
+        service = "emby"
+        enabled = $true
+        svcs = @{
+            emby = @{ url = "http://host.docker.internal:19090"; mode = "key"; key = "mock-key"; user = ""; pass = "" }
+        }
+    }
+}
+Post-Json "/api/match/config" $matchConfig | Out-Null
+$mediaActors = Post-Json "/api/match/actors" @{ service = "emby"; names = @("彩月七緒", "不存在演员") }
+Check ($mediaActors.ok -eq $true -and $mediaActors.connected -eq $true) "匹配服务演员资料批量查询连接成功"
+$mediaCai = $mediaActors.items.'彩月七緒'
+Check ($mediaCai.found -eq $true -and [int]$mediaCai.count -eq 4) "匹配服务返回演员作品数"
+Check ([string]$mediaCai.facts -like "*Mock biography*") "匹配服务返回演员资料"
+Check ([string]$mediaCai.image_url -like "data:image/png;base64,*") "匹配服务头像直接返回图片数据"
+Check ([string]$mediaCai.link -like "*web/index.html#!/person?id=p-cai*") "匹配服务返回演员详情链接"
+$mediaMissing = $mediaActors.items.'不存在演员'
+Check ($mediaMissing.found -eq $false) "匹配服务对不存在的演员返回空结果"
+
 $play = Post-Json "/api/litepan/play" @{ account_id = 0; file_id = "21"; name = "ABC-001.mp4" }
 Check ($play.ok -eq $true -and $play.kind -eq "proxy") "原生播放地址生成"
 $streamUrl = "$base$($play.url)"
@@ -441,16 +470,18 @@ foreach ($file in @($embyHeadersFile, $fnosHeadersFile, $embyBodyFile, $fnosBody
     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
 }
 
-$dashboard = Get-Json "/api/dashboard"
-Check ($dashboard.ok -eq $true) "仪表盘接口"
-Check (@($dashboard.accounts | Where-Object { $_.driver_type -eq "115_open" }).Count -ge 1) "仪表盘显示原生 115"
-Check ([int]$dashboard.strm.total -ge 2) "仪表盘显示 STRM 任务"
-Check ([int]$dashboard.index.numberOfDocuments -ge 1) "仪表盘显示搜索索引"
 $localSaved = Post-Json "/api/local/config" @{
     name = "integration-local"
     root_path = "/app/strm"
 }
 Check ($localSaved.configured -eq $true -and $localSaved.exists -eq $true) "本地存储可独立配置"
+$dashboard = Get-Json "/api/dashboard"
+Check ($dashboard.ok -eq $true) "仪表盘接口"
+Check (@($dashboard.accounts | Where-Object { $_.driver_type -eq "115_open" }).Count -ge 1) "仪表盘显示原生 115"
+Check (@($dashboard.accounts | Where-Object { $_.driver_type -eq "localfs" }).Count -ge 1) "仪表盘显示本地存储账号"
+Check (@($dashboard.accounts).Count -ge 2) "仪表盘显示全部已登录账号"
+Check ([int]$dashboard.strm.total -ge 2) "仪表盘显示 STRM 任务"
+Check ([int]$dashboard.index.numberOfDocuments -ge 1) "仪表盘显示搜索索引"
 $localList = Post-Json "/api/litepan/list" @{ account_id = -2; path = "integration-mock" }
 Check (@($localList.items | ForEach-Object { [string]$_.name }) -contains "ABC-001.strm") "本地存储可独立浏览"
 $fsList = Invoke-Json "Get" "/api/fs/list?path=%2Fapp" $null

@@ -24,7 +24,8 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use futures::StreamExt;
+use base64::Engine as _;
+use futures::{stream, StreamExt};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::SeekFrom;
@@ -620,6 +621,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/emby/test", post(emby_test))
         .route("/api/emby/person", post(emby_person))
         .route("/api/actor/emby-count", post(emby_count))
+        .route("/api/match/actors", post(match_actors_batch))
         .route("/avatar/{file}", get(avatar_file))
         .route("/api/poster/dirs", post(poster_dirs))
         .route("/api/poster/scan", post(poster_scan))
@@ -994,24 +996,26 @@ async fn dashboard(State(st): State<Arc<AppState>>) -> Response {
         Vec::new()
     };
 
-    // 多平台账号来自 LitePan 登录引擎。仪表盘只做只读聚合，
-    // 3 秒拿不到就显示本地原生账号，避免仪表盘被远端慢接口拖住。
-    let (_, _, lp_password) = st.pool.creds();
-    if driver == "litepan" && !lp_password.is_empty() {
-        let st2 = st.clone();
-        let fetched = tokio::time::timeout(Duration::from_secs(3), async move {
-            let client = storage_client(&st2).await.ok()?;
-            client
-                .request(Method::GET, "/api/admin/accounts", None, None)
-                .await
-                .ok()
-        })
-        .await;
-        if let Ok(Some(data)) = fetched {
-            if let Some(list) = data.get("data").and_then(Value::as_array) {
-                accounts.extend(list.iter().cloned());
+    // 多平台账号来自内置/外置存储引擎。仪表盘只做只读聚合，
+    // 3 秒拿不到就保留本地账号，避免仪表盘被远端慢接口拖住。
+    let st2 = st.clone();
+    let fetched = tokio::time::timeout(Duration::from_secs(3), async move {
+        let client = storage_client(&st2).await.ok()?;
+        client
+            .request(Method::GET, "/api/admin/accounts", None, None)
+            .await
+            .ok()
+    })
+    .await;
+    if let Ok(Some(data)) = fetched {
+        if let Some(list) = data.get("data").and_then(Value::as_array) {
+            for account in list {
+                accounts.push(account.clone());
             }
         }
+    }
+    if let Some(local) = local_status_json(&st).get("account").cloned() {
+        accounts.push(local);
     }
 
     let tasks = st.strm.list();
@@ -5520,9 +5524,62 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     Ok(ok(json!({"ok": true, "map": map, "source": "fileindex+live", "tree": {"ready": true, "building": false, "age": 0, "scanned": 0}})))
 }
 
-async fn actors_list(State(st): State<Arc<AppState>>) -> Response {
-    let items = st.actors.actors_list();
-    ok(json!({"ok": true, "items": items, "total": items.len()}))
+async fn actors_list(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let force = q
+        .get("refresh")
+        .map(|value| matches!(value.as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    let actors = st.actors.clone();
+    let all = match tokio::task::spawn_blocking(move || actors.actors_list_cached(force)).await {
+        Ok(list) => list,
+        Err(_) => return internal("演员列表缓存读取失败").into_response(),
+    };
+    let total = all.len();
+    let scanned = all
+        .iter()
+        .filter(|item| item.get("scanned").and_then(Value::as_bool).unwrap_or(false))
+        .count();
+    let keyword = q.get("q").map(|value| value.trim().to_lowercase()).unwrap_or_default();
+    let exact_name = q.get("name").map(|value| value.trim().to_string()).unwrap_or_default();
+    let filtered: Vec<&Value> = if !exact_name.is_empty() {
+        all.iter()
+            .filter(|item| item.get("name").and_then(Value::as_str).unwrap_or("") == exact_name)
+            .collect()
+    } else if keyword.is_empty() {
+        all.iter().collect()
+    } else {
+        all.iter()
+            .filter(|item| {
+                let name = item.get("name").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                let facts = item.get("facts").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                name.contains(&keyword) || facts.contains(&keyword)
+            })
+            .collect()
+    };
+    let filtered_total = filtered.len();
+    let offset = q.get("offset").and_then(|value| value.parse::<usize>().ok()).unwrap_or(0);
+    let limit = q.get("limit").and_then(|value| value.parse::<usize>().ok());
+    let items: Vec<Value> = match limit {
+        Some(limit) => filtered
+            .into_iter()
+            .skip(offset)
+            .take(limit.min(500))
+            .cloned()
+            .collect(),
+        None => filtered.into_iter().cloned().collect(),
+    };
+    ok(json!({
+        "ok": true,
+        "items": items,
+        "total": total,
+        "scanned": scanned,
+        "filtered": filtered_total,
+        "offset": offset,
+        "limit": limit.unwrap_or(filtered_total),
+    }))
 }
 
 async fn actor_ranking(State(st): State<Arc<AppState>>, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -5554,6 +5611,7 @@ async fn actor_cache_config_post(State(st): State<Arc<AppState>>, body: Bytes) -
         return Err(bad("没有可识别的配置项"));
     }
     st.state.set_settings(patch);
+    st.actors.invalidate_actors_cache();
     Ok(actor_cache_config_get(State(st)).await)
 }
 
@@ -5603,13 +5661,20 @@ async fn actor_cache_tree_refresh(State(_st): State<Arc<AppState>>) -> Response 
     ok(json!({"ok": true, "started": true}))
 }
 
-async fn actor_cache_clear(State(_st): State<Arc<AppState>>) -> Response {
+async fn actor_cache_clear(State(st): State<Arc<AppState>>) -> Response {
+    st.actors.invalidate_actors_cache();
     ok(json!({"ok": true, "cleared": true}))
 }
 
 async fn actor_cache_actors(State(st): State<Arc<AppState>>, Query(q): Query<HashMap<String, String>>) -> Response {
     let limit = q.get("limit").and_then(|s| s.parse::<usize>().ok()).unwrap_or(100);
-    let mut items: Vec<Value> = st.actors.actors_list().into_iter().filter(|a| a.get("scanned").and_then(Value::as_bool).unwrap_or(false)).collect();
+    let mut items: Vec<Value> = st
+        .actors
+        .actors_list_cached(false)
+        .iter()
+        .filter(|a| a.get("scanned").and_then(Value::as_bool).unwrap_or(false))
+        .cloned()
+        .collect();
     let total = items.len();
     items.truncate(limit);
     ok(json!({"ok": true, "items": items, "total": total, "limit": limit}))
@@ -5746,12 +5811,28 @@ async fn emby_auth(v: &Value) -> Result<EmbyAuth, String> {
     Err(format!("登录失败:{last_err}"))
 }
 
-/// 在 Emby/Jellyfin 里找演员(Person)的 Id。
-async fn emby_find_person(auth: &EmbyAuth, name: &str) -> Result<(String, String), String> {
+fn emby_person_page_url(auth: &EmbyAuth, id: &str) -> String {
+    if auth.prefix.is_empty() {
+        format!("{}/web/index.html#!/details?id={}", auth.base, id)
+    } else {
+        format!("{}{}/web/index.html#!/person?id={}", auth.base, auth.prefix, id)
+    }
+}
+
+fn media_person_page_url(auth: &EmbyAuth, id: &str, service: &str) -> String {
+    if service == "jellyfin" {
+        format!("{}{}/web/index.html#!/details?id={}", auth.base, auth.prefix, id)
+    } else {
+        format!("{}{}/web/index.html#!/person?id={}", auth.base, auth.prefix, id)
+    }
+}
+
+/// 在 Emby/Jellyfin 里找演员(Person)的 Id 和资料。
+async fn emby_find_person_item(auth: &EmbyAuth, name: &str) -> Result<(Value, String), String> {
     let client = emby_client();
     let q = urlencoding::encode(name);
     let url = format!(
-        "{}{}/Persons?SearchTerm={}&Limit=20&Fields=Name&api_key={}",
+        "{}{}/Persons?SearchTerm={}&Limit=20&Fields=Name,Overview,PremiereDate,ProductionYear&api_key={}",
         auth.base,
         auth.prefix,
         q,
@@ -5771,24 +5852,52 @@ async fn emby_find_person(auth: &EmbyAuth, name: &str) -> Result<(String, String
     let val: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
     let want = norm_actor_name(name).to_lowercase();
     let items = val.get("Items").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut fallback = String::new();
+    let mut fallback: Option<(Value, String)> = None;
     for it in items {
         let id = emby_pick(&it, &["Id", "id"]);
-        let n = emby_pick(&it, &["Name", "name"]);
         if id.is_empty() {
             continue;
         }
-        if fallback.is_empty() {
-            fallback = id.clone();
-        }
+        let n = emby_pick(&it, &["Name", "name"]);
         if norm_actor_name(&n).to_lowercase() == want {
-            return Ok((id, n));
+            return Ok((it, n));
+        }
+        if fallback.is_none() {
+            let matched = if n.is_empty() { name.to_string() } else { n };
+            fallback = Some((it, matched));
         }
     }
-    if !fallback.is_empty() {
-        return Ok((fallback, name.to_string()));
+    if let Some(hit) = fallback {
+        return Ok(hit);
     }
     Err("服务里没有找到这个演员".into())
+}
+
+async fn emby_find_person(auth: &EmbyAuth, name: &str) -> Result<(String, String), String> {
+    let (item, matched_name) = emby_find_person_item(auth, name).await?;
+    let id = emby_pick(&item, &["Id", "id"]);
+    if id.is_empty() {
+        return Err("服务里没有找到这个演员".into());
+    }
+    Ok((id, matched_name))
+}
+
+async fn emby_person_library_count(auth: &EmbyAuth, id: &str) -> i64 {
+    let client = emby_client();
+    let url = format!(
+        "{}{}/Items?Recursive=true&PersonIds={}&IncludeItemTypes=Movie,Episode&Limit=1&api_key={}",
+        auth.base,
+        auth.prefix,
+        urlencoding::encode(id),
+        urlencoding::encode(&auth.token)
+    );
+    match client.get(&url).header("X-Emby-Token", &auth.token).send().await {
+        Ok(resp) if resp.status().is_success() => {
+            let val: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+            val.get("TotalRecordCount").and_then(Value::as_i64).unwrap_or(0)
+        }
+        _ => 0,
+    }
 }
 
 async fn emby_test(State(_st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
@@ -5816,11 +5925,7 @@ async fn emby_person(State(_st): State<Arc<AppState>>, body: Bytes) -> ApiResult
     let list = format!("{}{}/web/index.html#!/search.html?query={}", auth.base, auth.prefix, q);
     match emby_find_person(&auth, &name).await {
         Ok((id, matched_name)) => {
-            let details = if auth.prefix.is_empty() {
-                format!("{}/web/index.html#!/details?id={}", auth.base, id)
-            } else {
-                format!("{}{}/web/index.html#!/person?id={}", auth.base, auth.prefix, id)
-            };
+            let details = emby_person_page_url(&auth, &id);
             Ok(ok(json!({
                 "ok": true, "id": id, "name": matched_name,
                 "details": details, "list": list,
@@ -5842,22 +5947,190 @@ async fn emby_count(State(_st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
     let Ok((id, _)) = emby_find_person(&auth, &name).await else {
         return Ok(ok(json!({"ok": true, "name": name, "count": 0})));
     };
-    let client = emby_client();
-    let url = format!(
-        "{}{}/Items?Recursive=true&PersonIds={}&IncludeItemTypes=Movie,Episode&Limit=1&api_key={}",
-        auth.base,
-        auth.prefix,
-        urlencoding::encode(&id),
-        urlencoding::encode(&auth.token)
-    );
-    let count = match client.get(&url).header("X-Emby-Token", &auth.token).send().await {
-        Ok(resp) if resp.status().is_success() => {
-            let val: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-            val.get("TotalRecordCount").and_then(Value::as_i64).unwrap_or(0)
-        }
-        _ => 0,
-    };
+    let count = emby_person_library_count(&auth, &id).await;
     Ok(ok(json!({"ok": true, "name": name, "count": count})))
+}
+
+fn media_actor_facts(overview: &str, premiere: &str, year: i64) -> String {
+    let text = overview.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !text.is_empty() {
+        let short: String = text.chars().take(140).collect();
+        return if short.len() < text.len() { format!("{short}…") } else { short };
+    }
+    let mut parts = Vec::new();
+    if !premiere.trim().is_empty() {
+        let date: String = premiere.trim().chars().take(10).collect();
+        parts.push(format!("出生 {date}"));
+    }
+    if year > 0 {
+        parts.push(format!("{year} 年"));
+    }
+    parts.join(" · ")
+}
+
+async fn media_actor_item(auth: &EmbyAuth, name: &str, service: &str) -> (String, Value) {
+    let (item, matched_name) = match emby_find_person_item(auth, name).await {
+        Ok(hit) => hit,
+        Err(_) => return (name.to_string(), json!({"found": false})),
+    };
+    let id = emby_pick(&item, &["Id", "id"]);
+    if id.is_empty() {
+        return (name.to_string(), json!({"found": false}));
+    }
+    let overview = emby_pick(&item, &["Overview", "overview"]);
+    let premiere = emby_pick(&item, &["PremiereDate", "premiereDate"]);
+    let year = item.get("ProductionYear").and_then(Value::as_i64).unwrap_or(0);
+    let facts = media_actor_facts(&overview, &premiere, year);
+    let image_tag = item
+        .pointer("/ImageTags/Primary")
+        .and_then(Value::as_str)
+        .or_else(|| item.get("PrimaryImageTag").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    let mut image_url = String::new();
+    if !image_tag.is_empty() {
+        let url = format!(
+            "{}{}/Items/{}/Images/Primary?maxWidth=240&quality=65&api_key={}",
+            auth.base,
+            auth.prefix,
+            urlencoding::encode(&id),
+            urlencoding::encode(&auth.token)
+        );
+        if let Ok(resp) = emby_client()
+            .get(&url)
+            .header("X-Emby-Token", &auth.token)
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                let mime = resp
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .filter(|v| v.starts_with("image/"))
+                    .unwrap_or("image/jpeg")
+                    .to_string();
+                if let Ok(bytes) = resp.bytes().await {
+                    if !bytes.is_empty() && bytes.len() <= 4 * 1024 * 1024 {
+                        image_url = format!(
+                            "data:{mime};base64,{}",
+                            base64::engine::general_purpose::STANDARD.encode(&bytes)
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let count = emby_person_library_count(auth, &id).await;
+    let link = media_person_page_url(auth, &id, service);
+    (
+        name.to_string(),
+        json!({
+            "found": true,
+            "id": id,
+            "name": matched_name,
+            "overview": overview,
+            "facts": facts,
+            "count": count,
+            "has_image": !image_url.is_empty(),
+            "image_url": image_url,
+            "link": link,
+            "service": service,
+        }),
+    )
+}
+
+async fn match_actors_batch(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let match_cfg = v
+        .get("match")
+        .filter(|value| value.is_object())
+        .cloned()
+        .unwrap_or_else(|| st.state.match_config());
+    let requested_service = json_str(&v, "service");
+    let service = if requested_service.is_empty() {
+        match_cfg
+            .get("service")
+            .and_then(Value::as_str)
+            .unwrap_or("emby")
+            .to_string()
+    } else {
+        requested_service
+    };
+    let label = match service.as_str() {
+        "jellyfin" => "Jellyfin",
+        "fn" => "飞牛影视",
+        "webdav" => "WebDAV",
+        _ => "Emby",
+    };
+    if match_cfg.get("enabled").and_then(Value::as_bool) == Some(false) {
+        return Ok(ok(json!({
+            "ok": true, "connected": false, "service": service, "label": label,
+            "error": "匹配服务未启用", "items": {}
+        })));
+    }
+    if service == "webdav" {
+        return Ok(ok(json!({
+            "ok": true, "connected": false, "service": service, "label": label,
+            "error": "WebDAV 不支持演员资料查询", "items": {}
+        })));
+    }
+    let cfg = match_cfg
+        .get("svcs")
+        .and_then(|svcs| svcs.get(&service))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if json_str(&cfg, "url").trim().is_empty() {
+        return Ok(ok(json!({
+            "ok": true, "connected": false, "service": service, "label": label,
+            "error": "请先在增强功能 → 匹配服务里配置访问地址", "items": {}
+        })));
+    }
+    let auth = match emby_auth(&cfg).await {
+        Ok(auth) => auth,
+        Err(e) => {
+            return Ok(ok(json!({
+                "ok": true, "connected": false, "service": service, "label": label,
+                "error": e, "items": {}
+            })))
+        }
+    };
+    let mut names: Vec<String> = v
+        .get("names")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names.dedup();
+    names.truncate(80);
+    let results: Vec<(String, Value)> = stream::iter(names)
+        .map(|name| {
+            let auth = &auth;
+            let service = service.clone();
+            async move { media_actor_item(auth, &name, &service).await }
+        })
+        .buffer_unordered(8)
+        .collect()
+        .await;
+    let mut items = Map::new();
+    for (name, info) in results {
+        items.insert(name, info);
+    }
+    Ok(ok(json!({
+        "ok": true,
+        "connected": true,
+        "service": service,
+        "label": label,
+        "items": items,
+    })))
 }
 
 // ---------------------------------------------------------------- Ark

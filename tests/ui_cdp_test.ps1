@@ -328,7 +328,7 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.77*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.78*") { $failures += "version-footer" }
 
 $actorPopEval = Send-Cdp "Runtime.evaluate" @{
     expression = "(() => { actors = [{name:'测试演员',path:'错误/目录',folders:['正确/测试演员','错误/别人','正确/测试演员']}]; openActorPop('测试演员', 200, 200); const buttons=[...document.querySelectorAll('#actorPop button[data-act=dir]')]; const result={count:buttons.length,paths:buttons.map(b=>b.dataset.path||''),text:document.getElementById('actorPop').innerText}; closeActorPop(); actors=[]; return result; })()"
@@ -755,6 +755,113 @@ $jumpTitleEval = Send-Cdp "Runtime.evaluate" @{
 }
 Write-Output ("dashboardJump=" + $jumpEval.result.result.value + " title=" + $jumpTitleEval.result.result.value)
 if (-not $jumpEval.result.result.value -or $jumpTitleEval.result.result.value -ne "存储账号") { $failures += "dashboard-manage-jump" }
+
+$actorUiEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(async () => {
+  const oldApi = api, oldActors = actors, oldFilter = actorFilter;
+  const oldMatch = settings.match ? JSON.parse(JSON.stringify(settings.match)) : null;
+  const oldOpen = window.open;
+  const calls = [];
+  const signals = [];
+  let opened = "";
+  let mediaCalls = 0;
+  window.open = (url) => { opened = String(url || ""); return null; };
+  const makeItems = (start, count) => Array.from({length: count}, (_, i) => ({
+    name: "演员" + (start + i), count: 2, works: 2, downloads: 0, pushes: 0, scanned: true,
+    folders: ["Zpool/movies/mov/mov-A1/演员" + (start + i)],
+    path: "Zpool/movies/mov/mov-A1/演员" + (start + i), facts: "", avatar_url: ""
+  }));
+  const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=";
+  api = async (path, body, signal) => {
+    calls.push({path, body: body || null});
+    if (path.startsWith("/api/actors?")) {
+      const params = new URL(path, location.origin).searchParams;
+      const limit = Number(params.get("limit") || 36), offset = Number(params.get("offset") || 0);
+      await new Promise(r => setTimeout(r, 25));
+      const n = Math.max(0, Math.min(limit, 80 - offset));
+      return {ok:true, total:80, scanned:80, filtered:80, offset, limit, items: makeItems(offset, n)};
+    }
+    if (path === "/api/match/actors") {
+      const items = {};
+      for (const name of (body.names || [])) {
+        items[name] = {found:true, id:"id-"+name, name, facts:"资料-"+name, overview:"资料-"+name, count:7,
+          image_url: pixel, link:"http://emby.test/web/index.html#!/person?id=id-"+encodeURIComponent(name)};
+      }
+      return {ok:true, connected:true, service:"emby", label:"Emby", items};
+    }
+    return {ok:true};
+  };
+  settings.match = { service:"emby", enabled:true, svcs:{ emby:{ url:"http://emby.test", mode:"key", key:"k", user:"", pass:"" } } };
+  actors = []; actorLoadedQuery = ""; actorTotal = 0; actorHasMore = false; actorFilter = "";
+  document.getElementById("actorFilter").value = "";
+  switchView("actors");
+  await new Promise(r => setTimeout(r, 140));
+  const firstCards = document.querySelectorAll("#actorGrid .actor-tile").length;
+  const more1 = document.getElementById("btnActorsMore");
+  const moreText1 = more1 ? more1.textContent : "";
+  const listCall = calls.find(c => c.path.startsWith("/api/actors?"));
+  const firstImg = !!document.querySelector("#actorGrid .picwrap img.pic");
+  const firstFacts = (document.querySelector("#actorGrid [data-facts]") || {}).textContent || "";
+  const firstCount = (document.querySelector("#actorGrid [data-emby]") || {}).textContent || "";
+  const firstTile = document.querySelector("#actorGrid .actor-tile");
+  const pic = firstTile ? firstTile.querySelector(".picwrap") : null;
+  if (pic) pic.click();
+  const openedFromPic = opened;
+  if (more1) more1.click();
+  await new Promise(r => setTimeout(r, 140));
+  const secondCards = document.querySelectorAll("#actorGrid .actor-tile").length;
+  const more2 = document.getElementById("btnActorsMore");
+  if (more2) more2.click();
+  await new Promise(r => setTimeout(r, 140));
+  const thirdCards = document.querySelectorAll("#actorGrid .actor-tile").length;
+  const more3 = document.getElementById("btnActorsMore");
+  api = async (path, body, signal) => {
+    if (path === "/api/match/actors") {
+      mediaCalls++;
+      signals.push(signal);
+      return await new Promise((resolve, reject) => {
+        if (signal) signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        setTimeout(() => resolve({ok:true, connected:true, items:{}}), 800);
+      });
+    }
+    return oldApi(path, body, signal);
+  };
+  actors.forEach(a => { a.avatar_url = ""; });
+  const beforeMedia = mediaCalls;
+  renderActors();
+  await new Promise(r => setTimeout(r, 25));
+  const pendingSignals = signals.slice();
+  const t0 = performance.now();
+  switchView("dashboard");
+  const switchMs = performance.now() - t0;
+  await new Promise(r => setTimeout(r, 30));
+  const aborted = pendingSignals.length > 0 && pendingSignals.every(s => s.aborted);
+  const mediaCallsAfterSwitch = mediaCalls;
+  await new Promise(r => setTimeout(r, 900));
+  const extraMediaCalls = mediaCalls - mediaCallsAfterSwitch;
+  const dashboardVisible = !document.getElementById("view-dashboard").classList.contains("hidden");
+  const dashRows = document.querySelectorAll("#dashAccountsList .dash-account-row").length;
+  api = oldApi; actors = oldActors; actorFilter = oldFilter;
+  settings.match = oldMatch || { service:"emby", enabled:true, svcs:{} };
+  window.open = oldOpen;
+  switchView("dashboard");
+  return { firstCards, secondCards, thirdCards, moreText1, moreGone: !more3, listQuery: listCall ? listCall.path : "",
+    firstImg, firstFacts, firstCount, openedFromPic, pendingCount: pendingSignals.length, aborted, switchMs,
+    extraMediaCalls, dashboardVisible, dashRows };
+})()
+'@
+    awaitPromise = $true
+    returnByValue = $true
+}
+$actorUiState = $actorUiEval.result.result.value
+Write-Output ("actorUi=" + ($actorUiState | ConvertTo-Json -Compress))
+if ([int]$actorUiState.firstCards -ne 36 -or [int]$actorUiState.secondCards -ne 72 -or [int]$actorUiState.thirdCards -ne 80 -or -not $actorUiState.moreGone) { $failures += "actor-list-pagination" }
+if ([string]$actorUiState.listQuery -notmatch "limit=36" -or [string]$actorUiState.listQuery -notmatch "offset=0") { $failures += "actor-list-page-request" }
+if (-not $actorUiState.firstImg -or [string]$actorUiState.firstFacts -notlike "资料-*" -or [string]$actorUiState.firstCount -notmatch "7") { $failures += "actor-media-hydration" }
+if ([string]$actorUiState.openedFromPic -notlike "*person?id=*") { $failures += "actor-avatar-link" }
+if (-not $actorUiState.aborted -or [int]$actorUiState.extraMediaCalls -ne 0 -or [double]$actorUiState.switchMs -gt 250 -or -not $actorUiState.dashboardVisible) { $failures += "actor-switch-nonblocking" }
+if ([int]$actorUiState.dashRows -lt 1) { $failures += "dashboard-accounts-render" }
 
 if ($failures.Count -gt 0) {
     throw ("UI LAYOUT FAILED: " + ($failures -join ", "))

@@ -22,6 +22,7 @@ const PROFILE_API: &str = "https://javxy.cc.cd/api/actors";
 const PROFILE_FALLBACK: &str = "https://worker.javxy.cc.cd/api/actors";
 const TTL: i64 = 7 * 86400;
 const NEG_TTL: i64 = 30 * 60;
+const ACTORS_LIST_CACHE_SECS: u64 = 30;
 
 fn javxy_token() -> String {
     TOKEN_NUMS.iter().map(|n| (n ^ 37) as char).collect()
@@ -88,6 +89,7 @@ pub struct ActorService {
     javxy_last: Mutex<Instant>,
     ban_until: RwLock<Option<i64>>,
     ban_note: RwLock<String>,
+    list_cache: RwLock<Option<(Instant, Arc<Vec<Value>>)>>,
 }
 
 impl ActorService {
@@ -110,6 +112,7 @@ impl ActorService {
             javxy_last: Mutex::new(Instant::now() - Duration::from_secs(5)),
             ban_until: RwLock::new(None),
             ban_note: RwLock::new(String::new()),
+            list_cache: RwLock::new(None),
         }
     }
 
@@ -527,6 +530,24 @@ impl ActorService {
         out
     }
 
+    pub fn invalidate_actors_cache(&self) {
+        *self.list_cache.write() = None;
+    }
+
+    pub fn actors_list_cached(&self, force: bool) -> Arc<Vec<Value>> {
+        if !force {
+            let cache = self.list_cache.read();
+            if let Some((at, list)) = cache.as_ref() {
+                if at.elapsed() < Duration::from_secs(ACTORS_LIST_CACHE_SECS) {
+                    return Arc::clone(list);
+                }
+            }
+        }
+        let list = Arc::new(self.actors_list());
+        *self.list_cache.write() = Some((Instant::now(), Arc::clone(&list)));
+        list
+    }
+
     pub fn actors_list(&self) -> Vec<Value> {
         let movies = self.load_movie_actors();
         let usage = self.load_usage_actors();
@@ -640,9 +661,9 @@ impl ActorService {
     }
 
     pub fn ranking(&self, limit: usize) -> Value {
-        let actors = self.actors_list();
+        let actors = self.actors_list_cached(false);
         let mut items: Vec<Value> = actors
-            .into_iter()
+            .iter()
             .map(|a| {
                 let downloads = a.get("downloads").and_then(Value::as_i64).unwrap_or(0);
                 let matches = a.get("matches").and_then(Value::as_i64).unwrap_or(0);

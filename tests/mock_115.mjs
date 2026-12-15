@@ -11,6 +11,10 @@ const recycle = new Map([
 ]);
 const deletedOffline = new Set();
 let nextId = 1000;
+const pngPixel = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=",
+  "base64"
+);
 
 function folder(id, name) {
   return {
@@ -139,6 +143,29 @@ const server = http.createServer((req, res) => {
   };
   const path = u.pathname.replace(/^\/emby(?=\/)/i, "");
 
+  if (path === "/System/Info") {
+    return send({ ServerName: "Mock Emby", Version: "4.8.0" });
+  }
+  if (path === "/Users/AuthenticateByName") {
+    return send({ AccessToken: "mock-token", User: { Name: "mock" } });
+  }
+  if (path === "/Persons") {
+    const term = String(u.searchParams.get("SearchTerm") || "").trim();
+    const people = [
+      { Id: "p-cai", Name: "彩月七緒", Overview: "Mock biography", PremiereDate: "1998-07-07T00:00:00Z", ProductionYear: 1998, ImageTags: { Primary: "tag-cai" } },
+      { Id: "p-mom", Name: "桃園怜奈", Overview: "Mock profile", PremiereDate: "1995-03-03T00:00:00Z", ProductionYear: 1995, ImageTags: { Primary: "tag-mom" } },
+    ];
+    const items = people.filter((p) => !term || p.Name.includes(term));
+    return send({ Items: items, TotalRecordCount: items.length });
+  }
+  if (path === "/Items") {
+    return send({ Items: [], TotalRecordCount: 4 });
+  }
+  const personImage = path.match(/^\/Items\/([^/]+)\/Images\/Primary$/i);
+  if (personImage) {
+    res.writeHead(200, { "content-type": "image/png", "content-length": String(pngPixel.length) });
+    return res.end(pngPixel);
+  }
   if (path === "/open/user/info") {
     return send({
       state: true,
