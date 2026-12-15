@@ -511,6 +511,14 @@ impl ActorService {
             }
             let codes = entry.get("codes").and_then(Value::as_array).cloned().unwrap_or_default();
             let folders = entry.get("folders").and_then(Value::as_array).cloned().unwrap_or_default();
+            let mut folders: Vec<Value> = folders;
+            if let Some(paths) = actor_dirs.get(&norm_actor_name(name).to_lowercase()) {
+                for path in paths {
+                    if !folders.iter().any(|v| v.as_str() == Some(path.as_str())) {
+                        folders.push(Value::String(path.clone()));
+                    }
+                }
+            }
             out.insert(name.clone(), json!({
                 "name": name,
                 "count": codes.len(),
@@ -543,6 +551,12 @@ impl ActorService {
                 if ent["path"].as_str().unwrap_or("").is_empty() {
                     ent["path"] = json!(doc.dir);
                 }
+                if !doc.dir.trim().is_empty() {
+                    let folders = ent["folders"].as_array_mut().unwrap_or_else(|| unreachable!());
+                    if !folders.iter().any(|v| v.as_str() == Some(doc.dir.as_str())) {
+                        folders.push(Value::String(doc.dir.clone()));
+                    }
+                }
             }
         }
         for (name, u) in &usage {
@@ -568,8 +582,24 @@ impl ActorService {
                     ent["count"] = json!(codes.len());
                 }
             }
+            for path in &paths {
+                let folders = ent["folders"].as_array_mut().unwrap_or_else(|| unreachable!());
+                if !folders.iter().any(|v| v.as_str() == Some(path.as_str())) {
+                    folders.push(Value::String(path.clone()));
+                }
+            }
+            if ent["path"].as_str().unwrap_or("").is_empty() {
+                if let Some(path) = paths.first() {
+                    ent["path"] = json!(path);
+                }
+            }
         }
         let mut items: Vec<Value> = out.into_values().collect();
+        for item in &mut items {
+            if let Some(first) = item.get("folders").and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_str) {
+                item["path"] = json!(first);
+            }
+        }
         items.sort_by(|a, b| {
             b.get("works").and_then(Value::as_i64).unwrap_or(0)
                 .cmp(&a.get("works").and_then(Value::as_i64).unwrap_or(0))
