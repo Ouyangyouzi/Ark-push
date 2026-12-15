@@ -755,9 +755,17 @@ impl LitePanClient {
             }
             walked.push(seg);
         }
+        let items = self
+            .list_dir(account_id, &parent_id, "", None)
+            .await?
+            .get("items")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         Ok(json!({
             "parent_id": parent_id,
             "path": if walked.is_empty() { String::new() } else { format!("/{}", walked.join("/")) },
+            "items": items,
         }))
     }
 
@@ -1094,6 +1102,10 @@ impl LitePanPool {
         };
         client.login(false).await?;
         Ok(client)
+    }
+
+    pub async fn client_for_account(&self, account_id: i64) -> Result<Arc<LitePanClient>, LitePanError> {
+        self.client_for(&json!({"account_id": account_id})).await
     }
 
     pub fn clear(&self) {

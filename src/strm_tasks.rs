@@ -1,4 +1,5 @@
 use crate::config::{now_secs, Config};
+use crate::litepan::{LitePanError, LitePanPool};
 use crate::pan115::{Pan115Error, Pan115Store};
 use crate::state::StateStore;
 use crate::util::{atomic_write, read_json};
@@ -157,6 +158,7 @@ fn default_active_status() -> String {
 pub struct StrmService {
     cfg: Config,
     state: Arc<StateStore>,
+    pool: Arc<LitePanPool>,
     pan115: Arc<Pan115Store>,
     path: PathBuf,
     keys_path: PathBuf,
@@ -167,7 +169,12 @@ pub struct StrmService {
 }
 
 impl StrmService {
-    pub fn new(cfg: Config, state: Arc<StateStore>, pan115: Arc<Pan115Store>) -> Self {
+    pub fn new(
+        cfg: Config,
+        state: Arc<StateStore>,
+        pool: Arc<LitePanPool>,
+        pan115: Arc<Pan115Store>,
+    ) -> Self {
         let path = Path::new(&cfg.state_dir).join("strm_tasks.json");
         let keys_path = Path::new(&cfg.state_dir).join("strm_keys.json");
         let mut tasks = read_json(&path)
@@ -180,6 +187,7 @@ impl StrmService {
         let service = Self {
             cfg,
             state,
+            pool,
             pan115,
             path,
             keys_path,
@@ -675,16 +683,28 @@ impl StrmService {
 
     pub async fn run_task_value(&self, task: StrmTask) -> Result<Value, String> {
         self.acquire_slot().await;
-        let result = self.run_task_inner(task).await;
+        let result = self.run_task_inner(&task).await;
         self.release_slot();
+        if let Err(e) = &result {
+            self.record_task_failure(task.id, e);
+        }
         result
     }
 
-    async fn run_task_inner(&self, task: StrmTask) -> Result<Value, String> {
+    fn record_task_failure(&self, task_id: i64, error: &str) {
+        let mut list = self.tasks.write();
+        if let Some(task) = list.iter_mut().find(|task| task.id == task_id) {
+            task.last_run = now_secs();
+            task.last_status = "error".into();
+            task.last_error = error.chars().take(600).collect();
+        }
+        drop(list);
+        self.save();
+    }
+
+    async fn run_task_inner(&self, task: &StrmTask) -> Result<Value, String> {
         let _guard = self.run_lock.lock().await;
-        let root = self.pan115.resolve_dir(&task.path, false).await.map_err(err)?;
-        let parent_id = root.get("parent_id").and_then(Value::as_str).unwrap_or("0").to_string();
-        let items = root.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+        let (parent_id, items) = self.resolve_task_root(task).await?;
         let base = Path::new(&self.cfg.strm_root).join(&task.output_folder);
         let mut expected = HashSet::new();
         let mut report = json!({
@@ -743,6 +763,47 @@ impl StrmService {
         }
         self.save();
         Ok(report)
+    }
+
+    async fn resolve_task_root(&self, task: &StrmTask) -> Result<(String, Vec<Value>), String> {
+        if task.account_id > 0 {
+            let client = self
+                .pool
+                .client_for_account(task.account_id)
+                .await
+                .map_err(lp_err)?;
+            let root = client
+                .resolve_dir(task.account_id, &task.path, false)
+                .await
+                .map_err(lp_err)?;
+            let parent_id = root
+                .get("parent_id")
+                .and_then(Value::as_str)
+                .unwrap_or("0")
+                .to_string();
+            let items = root
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            return Ok((parent_id, items));
+        }
+        let root = self
+            .pan115
+            .resolve_dir(&task.path, false)
+            .await
+            .map_err(err)?;
+        let parent_id = root
+            .get("parent_id")
+            .and_then(Value::as_str)
+            .unwrap_or("0")
+            .to_string();
+        let items = root
+            .get("items")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        Ok((parent_id, items))
     }
 
     pub fn spawn_scheduler(self: Arc<Self>) {
@@ -810,6 +871,27 @@ impl StrmService {
         if task.output_folder.is_empty() {
             return Err("STRM 输出目录不能为空".into());
         }
+        let (parent_id, items) = if task.account_id > 0 {
+            let client = self
+                .pool
+                .client_for_account(task.account_id)
+                .await
+                .map_err(lp_err)?;
+            let resolved = client
+                .resolve_dir(task.account_id, &task.path, false)
+                .await
+                .map_err(lp_err)?;
+            (
+                resolved
+                    .get("parent_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                items.to_vec(),
+            )
+        } else {
+            ("".to_string(), items.to_vec())
+        };
         let base = Path::new(&self.cfg.strm_root).join(&task.output_folder);
         let mut expected = HashSet::new();
         let mut created = 0i64;
@@ -821,8 +903,8 @@ impl StrmService {
         walk_and_write(
             self,
             &task,
-            "",
-            items,
+            &parent_id,
+            &items,
             &[],
             &base,
             &exclude_dirs,
@@ -884,10 +966,10 @@ async fn walk_and_write(
             if task.api_interval_ms > 0 {
                 tokio::time::sleep(Duration::from_millis(task.api_interval_ms)).await;
             }
-            let children = match svc.pan115.list_files(id).await {
+            let children = match svc.list_children(task.account_id, id, name).await {
                 Ok(v) => v,
                 Err(e) => {
-                    errors.push(format!("{name}: {}", err(e)));
+                    errors.push(e);
                     continue;
                 }
             };
@@ -990,6 +1072,32 @@ async fn walk_and_write(
         expected.insert(rel);
     }
     let _ = parent_id;
+}
+
+impl StrmService {
+    async fn list_children(
+        &self,
+        account_id: i64,
+        parent_id: &str,
+        name: &str,
+    ) -> Result<Vec<Value>, String> {
+        if account_id > 0 {
+            let client = self.pool.client_for_account(account_id).await.map_err(lp_err)?;
+            let data = client
+                .list_dir(account_id, parent_id, "", None)
+                .await
+                .map_err(lp_err)?;
+            return Ok(data
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default());
+        }
+        self.pan115
+            .list_files(parent_id)
+            .await
+            .map_err(|e| format!("{name}: {}", err(e)))
+    }
 }
 
 fn generate_key() -> String {
@@ -1140,6 +1248,10 @@ fn err(e: Pan115Error) -> String {
     e.to_string()
 }
 
+fn lp_err(e: LitePanError) -> String {
+    e.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1209,7 +1321,8 @@ mod tests {
         let cfg = Config::from_env().unwrap();
         let state = Arc::new(StateStore::new(&cfg.state_dir));
         let pan115 = Arc::new(Pan115Store::new(state.clone()));
-        let svc = StrmService::new(cfg, state, pan115);
+        let pool = Arc::new(LitePanPool::new(cfg.clone(), state.clone()));
+        let svc = StrmService::new(cfg, state, pool, pan115);
         let report = svc
             .generate_items(
                 0,

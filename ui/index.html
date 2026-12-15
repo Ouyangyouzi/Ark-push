@@ -3251,6 +3251,7 @@ $("dpickOk").addEventListener("click", async () => {
     toast("已选择保存目录:" + dpickAccName() + " / " + dpick.path);
   } else if (dpick.target === "strm_source"){
     $("stPath").value = dpick.path;
+    strmTaskAccount = Number(dpick.accountId) || 0;
     toast("已选择 STRM 源目录:" + dpick.path);
   }
   $("dpickOv").classList.remove("show");
@@ -6401,6 +6402,7 @@ function decorateSettings(){
 
 /* ================= 增强功能:STRM 任务 / 密钥 / 反代 ================= */
 let strmTasksCache = [];
+let strmTaskAccount = 0;
 let strmKeysCache = null;
 let enhTab = "strm";
 let strmSubTab = "tasks";
@@ -6533,20 +6535,27 @@ function renderStrmTasks(){
     return;
   }
   rows.innerHTML = strmTasksCache.map(t => {
-    const status = t.last_status === "ok"
+      const status = t.last_status === "running"
+        ? '<span class="badge play">运行中</span>'
+        : t.last_status === "ok"
       ? '<span class="badge ok">正常</span>'
       : t.last_status === "partial"
         ? '<span class="badge warn">部分失败</span>'
         : t.last_status === "error"
-          ? '<span class="badge" style="color:var(--err);border-color:rgba(255,122,122,.45)">失败</span>'
+          ? '<span class="badge" style="color:var(--err);border-color:rgba(255,122,122,.45)" title="' + esc(t.last_error || "") + '">失败</span>'
           : '<span class="badge off">未运行</span>';
+    const statusDetail = t.last_status === "running"
+      ? '<div class="task-sub">正在生成 STRM 文件…</div>'
+      : t.last_error
+      ? '<div class="task-sub" style="color:var(--err)" title="' + esc(t.last_error) + '">' + esc(t.last_error.length > 42 ? t.last_error.slice(0, 42) + "…" : t.last_error) + '</div>'
+      : '<div class="task-sub">' + esc(fmtRunTime(t.last_run)) + '</div>';
     return '<tr>'
       + '<td><div class="task-title">' + esc(t.name || t.path) + '</div><div class="task-sub">' + (t.enabled ? "定时开启" : "定时关闭") + '</div></td>'
       + '<td><span class="key-mono" title="' + esc(t.path) + '">' + esc(t.path) + '</span></td>'
       + '<td><span class="key-mono">' + esc(t.output_folder) + '</span></td>'
       + '<td><span class="badge ' + (t.scan_mode === "full" ? "warn" : "play") + '">' + scanModeLabel(t.scan_mode) + '</span></td>'
       + '<td><span class="badge">' + scheduleLabel(t) + '</span></td>'
-      + '<td>' + status + '<div class="task-sub">' + esc(fmtRunTime(t.last_run)) + '</div></td>'
+      + '<td>' + status + statusDetail + '</td>'
       + '<td><div class="task-actions">'
       + '<button class="icon-act" data-task-run="' + t.id + '" title="立即运行">' + ICO_PLAY + '</button>'
       + '<button class="icon-act" data-task-toggle="' + t.id + '" title="' + (t.enabled ? "停止定时执行" : "启用定时执行") + '">' + ICO_POWER + '</button>'
@@ -6559,9 +6568,16 @@ $("strmTaskRows").addEventListener("click", async e => {
   const run = e.target.closest("[data-task-run]");
   if (run){
     try{
+      const id = String(run.dataset.taskRun);
+      const task = strmTasksCache.find(t => String(t.id) === id);
+      if (task){
+        task.last_status = "running";
+        task.last_error = "";
+        renderStrmTasks();
+      }
       await api("/api/strm/tasks/" + run.dataset.taskRun + "/run", {});
       toast("已开始执行任务");
-      setTimeout(loadStrmTasks, 1500);
+      setTimeout(loadStrmTasks, 1200);
     }catch(err){ toast("运行失败:" + err.message, true); }
     return;
   }
@@ -6592,6 +6608,7 @@ $("strmTaskRows").addEventListener("click", async e => {
 });
 function openStrmTask(task){
   task = task || {};
+  strmTaskAccount = Number(task.account_id || dpick.accountId || 0) || 0;
   $("strmTaskOv").classList.add("show");
   $("strmTaskTitle").textContent = task.id ? "编辑 STRM 任务" : "添加 STRM 任务";
   $("stTaskId").value = task.id || "";
@@ -6639,6 +6656,7 @@ $("stSave").addEventListener("click", async () => {
   const body = {
     name,
     path,
+    account_id: Number(strmTaskAccount) || Number(task && task.account_id) || 0,
     output_folder: name,
     group_dir: $("stGroup").value.trim(),
     scan_mode: $("stScanMode").value,

@@ -270,6 +270,25 @@ $toggleOn = Post-Json "/api/strm/tasks/$toggleTaskId/toggle" @{}
 Check ($toggleOn.ok -eq $true -and $toggleOn.enabled -eq $true) "STRM 任务启用接口"
 $toggleOff = Post-Json "/api/strm/tasks/$toggleTaskId/toggle" @{}
 Check ($toggleOff.ok -eq $true -and $toggleOff.enabled -eq $false) "STRM 任务停止接口"
+$asyncRun = Post-Json "/api/strm/tasks/$toggleTaskId/run" @{}
+Check ($asyncRun.ok -eq $true -and $asyncRun.started -eq $true) "STRM 任务立即运行接口"
+Start-Sleep -Seconds 2
+$taskStatus = @(Get-Json "/api/strm/tasks").tasks | Where-Object { [int]$_.id -eq [int]$toggleTaskId } | Select-Object -First 1
+Check ($taskStatus.last_status -eq "ok" -or $taskStatus.last_status -eq "partial") "STRM 异步运行状态回写"
+$badTask = Post-Json "/api/strm/tasks" @{
+    name = "integration-missing-path"
+    path = "definitely/not/exists/ark-push-test"
+    output_folder = "integration-missing-path"
+    account_id = -1
+    recursive = $false
+    enabled = $false
+}
+$badRunStarted = Post-Json "/api/strm/tasks/$($badTask.tasks[0].id)/run" @{}
+Check ($badRunStarted.started -eq $true) "STRM 失败任务立即运行接口"
+Start-Sleep -Seconds 2
+$badStatus = @(Get-Json "/api/strm/tasks").tasks | Where-Object { [int]$_.id -eq [int]$badTask.tasks[0].id } | Select-Object -First 1
+Check ($badStatus.last_status -eq "error" -and -not [string]::IsNullOrWhiteSpace([string]$badStatus.last_error)) "STRM 失败原因回写任务列表"
+Invoke-Json "Delete" "/api/strm/tasks/$($badTask.tasks[0].id)" $null | Out-Null
 $keyReplace = Post-Json "/api/strm/keys/system/replace" @{}
 Check ($keyReplace.ok -eq $true -and $keyReplace.replaced_files -ge 1) "STRM 密钥一键替换并重写文件"
 $replacedLine = (Get-Content -LiteralPath $strmFile -Raw).Trim()
