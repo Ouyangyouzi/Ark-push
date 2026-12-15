@@ -496,6 +496,37 @@ impl ActorService {
         !name.contains('\u{fffd}') && name.matches('?').count() < 2 && !norm_actor_name(name).is_empty()
     }
 
+    fn is_actor_folder(name: &str, path: &str) -> bool {
+        let wanted = norm_actor_name(name).to_lowercase();
+        if wanted.is_empty() {
+            return false;
+        }
+        let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or("").trim();
+        if last.starts_with("GG-") || last.contains("NSPS-") {
+            return false;
+        }
+        let cleaned = last.replace('学', "学").replace('艺', "芸");
+        let actual = norm_actor_name(&cleaned).to_lowercase();
+        actual == wanted || actual.contains(&wanted) || wanted.contains(&actual)
+    }
+
+    fn actor_folders(name: &str, values: &[Value]) -> Vec<Value> {
+        let mut out: Vec<Value> = Vec::new();
+        for value in values {
+            let path = match value.as_str() {
+                Some(path) => path.trim(),
+                None => continue,
+            };
+            if path.is_empty() || !Self::is_actor_folder(name, path) {
+                continue;
+            }
+            if !out.iter().any(|existing| existing.as_str() == Some(path)) {
+                out.push(Value::String(path.to_string()));
+            }
+        }
+        out
+    }
+
     pub fn actors_list(&self) -> Vec<Value> {
         let movies = self.load_movie_actors();
         let usage = self.load_usage_actors();
@@ -511,7 +542,7 @@ impl ActorService {
             }
             let codes = entry.get("codes").and_then(Value::as_array).cloned().unwrap_or_default();
             let folders = entry.get("folders").and_then(Value::as_array).cloned().unwrap_or_default();
-            let mut folders: Vec<Value> = folders;
+            let mut folders = Self::actor_folders(name, &folders);
             if let Some(paths) = actor_dirs.get(&norm_actor_name(name).to_lowercase()) {
                 for path in paths {
                     if !folders.iter().any(|v| v.as_str() == Some(path.as_str())) {
@@ -551,7 +582,7 @@ impl ActorService {
                 if ent["path"].as_str().unwrap_or("").is_empty() {
                     ent["path"] = json!(doc.dir);
                 }
-                if !doc.dir.trim().is_empty() {
+                if Self::is_actor_folder(name, &doc.dir) {
                     let folders = ent["folders"].as_array_mut().unwrap_or_else(|| unreachable!());
                     if !folders.iter().any(|v| v.as_str() == Some(doc.dir.as_str())) {
                         folders.push(Value::String(doc.dir.clone()));
@@ -582,10 +613,10 @@ impl ActorService {
                     ent["count"] = json!(codes.len());
                 }
             }
-            for path in &paths {
+            for path in Self::actor_folders(name, &paths.iter().map(|p| Value::String(p.clone())).collect::<Vec<_>>()) {
                 let folders = ent["folders"].as_array_mut().unwrap_or_else(|| unreachable!());
-                if !folders.iter().any(|v| v.as_str() == Some(path.as_str())) {
-                    folders.push(Value::String(path.clone()));
+                if !folders.iter().any(|v| v == &path) {
+                    folders.push(path);
                 }
             }
             if ent["path"].as_str().unwrap_or("").is_empty() {
@@ -664,4 +695,23 @@ pub fn is_actor_name(name: &str) -> bool {
 pub fn actor_from_path_safe(path: &str) -> String {
     let a = actor_from_path(path);
     if is_actor_name(&a) { a } else { String::new() }
+}
+
+#[cfg(test)]
+mod actor_folder_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_only_matching_actor_folders() {
+        let values = vec![
+            json!("movies/mov/mov-S1/小早川怜子"),
+            json!("movies/mov/mov-S1/高橋美緒"),
+            json!("movies/mov/mov-S1/小早川怜子/GG-169"),
+            json!("movies/mov/mov-A/川上優, 川上ゆう"),
+        ];
+        let folders = ActorService::actor_folders("小早川怜子", &values);
+        assert_eq!(folders, vec![json!("movies/mov/mov-S1/小早川怜子")]);
+        let folders = ActorService::actor_folders("川上优", &values);
+        assert_eq!(folders, vec![json!("movies/mov/mov-A/川上優, 川上ゆう")]);
+    }
 }

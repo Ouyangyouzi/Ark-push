@@ -296,15 +296,15 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.73*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.74*") { $failures += "version-footer" }
 
 $actorPopEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "(() => { actors = [{name:'测试演员',path:'错误/目录',folders:['正确/演员A','正确/演员B']}]; openActorPop('测试演员', 200, 200); const buttons=[...document.querySelectorAll('#actorPop button[data-act=dir]')]; const result={count:buttons.length,paths:buttons.map(b=>b.dataset.path||''),text:document.getElementById('actorPop').innerText}; closeActorPop(); actors=[]; return result; })()"
+    expression = "(() => { actors = [{name:'测试演员',path:'错误/目录',folders:['正确/测试演员','错误/别人','正确/测试演员']}]; openActorPop('测试演员', 200, 200); const buttons=[...document.querySelectorAll('#actorPop button[data-act=dir]')]; const result={count:buttons.length,paths:buttons.map(b=>b.dataset.path||''),text:document.getElementById('actorPop').innerText}; closeActorPop(); actors=[]; return result; })()"
     returnByValue = $true
 }
 $actorPopState = $actorPopEval.result.result.value
 Write-Output ("actorPopDirs=" + ($actorPopState | ConvertTo-Json -Compress))
-if ([int]$actorPopState.count -ne 2 -or (@($actorPopState.paths) -notcontains '正确/演员A') -or (@($actorPopState.paths) -notcontains '正确/演员B')) { $failures += "actor-multiple-dirs-menu" }
+if ([int]$actorPopState.count -ne 1 -or (@($actorPopState.paths) -notcontains '正确/测试演员')) { $failures += "actor-multiple-dirs-menu" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3
