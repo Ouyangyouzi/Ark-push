@@ -407,7 +407,7 @@ $mediaCai = $mediaActors.items.'彩月七緒'
 Check ($mediaCai.found -eq $true -and [int]$mediaCai.count -eq 4) "匹配服务返回演员作品数"
 Check ([string]$mediaCai.facts -like "*Mock biography*") "匹配服务返回演员资料"
 Check ([string]$mediaCai.image_url -like "data:image/png;base64,*") "匹配服务头像直接返回图片数据"
-Check ([string]$mediaCai.link -like "*web/index.html#!/person?id=p-cai*") "匹配服务返回演员详情链接"
+Check ([string]$mediaCai.link -like "*web/index.html#!/item?id=p-cai*") "匹配服务返回演员详情链接"
 $mediaMissing = $mediaActors.items.'不存在演员'
 Check ($mediaMissing.found -eq $false) "匹配服务对不存在的演员返回空结果"
 

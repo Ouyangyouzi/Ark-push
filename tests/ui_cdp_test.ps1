@@ -328,7 +328,7 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.79*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.80*") { $failures += "version-footer" }
 
 $actorPopEval = Send-Cdp "Runtime.evaluate" @{
     expression = "(() => { actors = [{name:'测试演员',path:'错误/目录',folders:['正确/测试演员','错误/别人','正确/测试演员']}]; openActorPop('测试演员', 200, 200); const buttons=[...document.querySelectorAll('#actorPop button[data-act=dir]')]; const result={count:buttons.length,paths:buttons.map(b=>b.dataset.path||''),text:document.getElementById('actorPop').innerText}; closeActorPop(); actors=[]; return result; })()"
@@ -756,6 +756,32 @@ $jumpTitleEval = Send-Cdp "Runtime.evaluate" @{
 Write-Output ("dashboardJump=" + $jumpEval.result.result.value + " title=" + $jumpTitleEval.result.result.value)
 if (-not $jumpEval.result.result.value -or $jumpTitleEval.result.result.value -ne "存储账号") { $failures += "dashboard-manage-jump" }
 
+$svcDotEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(() => {
+  const old = settings.match;
+  settings.match = { service:"emby", enabled:true, svcs:{
+    emby:{ ok:true, status:"已连接" }, jellyfin:{ ok:false, status:"失败" }, fn:{ ok:true, status:"已连接" }
+  } };
+  syncSvcDots();
+  const embyDot = document.querySelector('#svcPills .svc-pill[data-svc="emby"] .dot');
+  const jellyDot = document.querySelector('#svcPills .svc-pill[data-svc="jellyfin"] .dot');
+  const result = {
+    ok: !!embyDot && embyDot.classList.contains("ok"),
+    err: !!jellyDot && jellyDot.classList.contains("err"),
+    color: embyDot ? getComputedStyle(embyDot).backgroundColor : ""
+  };
+  settings.match = old;
+  syncSvcDots();
+  return result;
+})()
+'@
+    returnByValue = $true
+}
+$svcDotState = $svcDotEval.result.result.value
+Write-Output ("svcDots=" + ($svcDotState | ConvertTo-Json -Compress))
+if (-not $svcDotState.ok -or -not $svcDotState.err -or [string]$svcDotState.color -ne "rgb(61, 220, 151)") { $failures += "match-service-status-dots" }
+
 $actorUiEval = Send-Cdp "Runtime.evaluate" @{
     expression = @'
 (async () => {
@@ -786,7 +812,7 @@ $actorUiEval = Send-Cdp "Runtime.evaluate" @{
       const items = {};
       for (const name of (body.names || [])) {
         items[name] = {found:true, id:"id-"+name, name, facts:"资料-"+name, overview:"资料-"+name, count:7,
-          image_url: pixel, link:"http://emby.test/web/index.html#!/person?id=id-"+encodeURIComponent(name)};
+          image_url: pixel, link:"http://emby.test/web/index.html#!/item?id=id-"+encodeURIComponent(name)};
       }
       return {ok:true, connected:true, service:"emby", label:"Emby", items};
     }
@@ -859,7 +885,7 @@ Write-Output ("actorUi=" + ($actorUiState | ConvertTo-Json -Compress))
 if ([int]$actorUiState.firstCards -ne 36 -or [int]$actorUiState.secondCards -ne 72 -or [int]$actorUiState.thirdCards -ne 80 -or -not $actorUiState.moreGone) { $failures += "actor-list-pagination" }
 if ([string]$actorUiState.listQuery -notmatch "limit=36" -or [string]$actorUiState.listQuery -notmatch "offset=0") { $failures += "actor-list-page-request" }
 if (-not $actorUiState.firstImg -or [string]$actorUiState.firstFacts -notlike "资料-*" -or [string]$actorUiState.firstCount -notmatch "7") { $failures += "actor-media-hydration" }
-if ([string]$actorUiState.openedFromPic -notlike "*person?id=*") { $failures += "actor-avatar-link" }
+if ([string]$actorUiState.openedFromPic -notlike "*item?id=*") { $failures += "actor-avatar-link" }
 if (-not $actorUiState.aborted -or [int]$actorUiState.extraMediaCalls -ne 0 -or [double]$actorUiState.switchMs -gt 250 -or -not $actorUiState.dashboardVisible) { $failures += "actor-switch-nonblocking" }
 if ([int]$actorUiState.dashRows -lt 1) { $failures += "dashboard-accounts-render" }
 

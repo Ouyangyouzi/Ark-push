@@ -776,6 +776,9 @@
   .svc-pill.on{background:var(--accent-grad);border-color:transparent;color:#fff;
     box-shadow:0 4px 14px rgba(124,140,255,.4)}
   .svc-pill.on .dot{background:#fff;box-shadow:0 0 6px rgba(255,255,255,.8)}
+  .svc-pill .dot.ok{background:var(--ok);box-shadow:0 0 6px rgba(61,220,151,.85)}
+  .svc-pill.on .dot.ok{background:var(--ok);box-shadow:0 0 7px rgba(61,220,151,.95)}
+  .svc-pill .dot.err{background:var(--err);box-shadow:0 0 6px rgba(255,122,122,.75)}
   .svc-head{display:flex;align-items:center;gap:12px;margin-bottom:16px}
   .svc-head b{font-size:15px;font-weight:700}
   .svc-head .desc{margin:0;flex:1}
@@ -2562,6 +2565,8 @@ function loadSettings(){
       matchSvc = settings.match.service || "emby";
       document.querySelectorAll(".svc-pill").forEach(p => p.classList.toggle("on", p.dataset.svc === matchSvc));
       renderSvcCard();
+      if (!$("view-actors").classList.contains("hidden") && typeof loadActors === "function") loadActors();
+      if (!$("view-actrank").classList.contains("hidden") && typeof loadActorRanking === "function") loadActorRanking();
     }
     // 本浏览器已有真实配置、服务端还没有:顺手迁移到 /state/creds/match.json
     if (!hadServer && hasLocal) saveSettings();
@@ -2609,6 +2614,9 @@ function mergeServerMatch(srv){
       if ((lv === undefined || lv === null || lv === "") && sc[f] !== undefined && sc[f] !== null && sc[f] !== ""){
         local.svcs[k][f] = sc[f]; changed = true;
       }
+    }
+    if ((local.svcs[k].ok === undefined || local.svcs[k].ok === null) && typeof sc.ok === "boolean"){
+      local.svcs[k].ok = sc.ok; changed = true;
     }
   }
   return changed;
@@ -4116,7 +4124,7 @@ async function openActorEmby(name){
   toast("正在查找 " + name + " 在 " + SERVICES[svc].label + " 中的页面…");
   try {
     const d = await api("/api/emby/person", {
-      url: c.url, mode: c.mode, key: c.mode === "key" ? c.key : "", user: c.user, pass: c.pass, name
+      url: c.url, mode: c.mode, key: c.mode === "key" ? c.key : "", user: c.user, pass: c.pass, name, service: svc
     });
     if (!d.ok) throw new Error(d.error || "查找失败");
     const url = d.id ? d.details : d.list;
@@ -5663,6 +5671,15 @@ function matchCfg(svc){
   if (!settings.match.svcs[svc]) settings.match.svcs[svc] = { url:"", mode:"key", key:"", user:"", pass:"", path:"", status:"未测试", ok:null };
   return settings.match.svcs[svc];
 }
+function syncSvcDots(){
+  document.querySelectorAll("#svcPills .svc-pill").forEach(pill => {
+    const c = (settings.match && settings.match.svcs && settings.match.svcs[pill.dataset.svc]) || {};
+    const dot = pill.querySelector(".dot");
+    if (!dot) return;
+    dot.classList.toggle("ok", c.ok === true);
+    dot.classList.toggle("err", c.ok === false);
+  });
+}
 function renderSvcCard(){
   const svc = matchSvc, meta = SERVICES[svc], c = matchCfg(svc);
   const isMedia = meta.kind === "media";
@@ -5737,19 +5754,24 @@ function renderSvcCard(){
         saveSettings();
         $("cfgStatus").className = "svc-status ok"; $("cfgStatus").textContent = c2.status;
         toast(meta.label + " 连接成功");
+        syncSvcDots();
       } else {
         // 文件类服务:先只校验地址格式,稍后再接具体协议
         c2.ok = true; c2.status = "地址已保存(该服务暂未接入跳转)";
         saveSettings();
         $("cfgStatus").className = "svc-status ok"; $("cfgStatus").textContent = c2.status;
+        syncSvcDots();
       }
     } catch(err){
       c2.ok = false; c2.status = "失败:" + err.message; saveSettings();
       $("cfgStatus").className = "svc-status err"; $("cfgStatus").textContent = c2.status;
+      syncSvcDots();
       toast("连接失败:" + err.message, true);
     } finally { btn.disabled = false; btn.textContent = "测试"; }
   });
+  syncSvcDots();
 }
+syncSvcDots();
 $("svcPills").addEventListener("click", e => {
   const pill = e.target.closest(".svc-pill"); if (!pill) return;
   matchSvc = pill.dataset.svc;

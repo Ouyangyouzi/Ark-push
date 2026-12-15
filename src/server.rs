@@ -5814,19 +5814,11 @@ async fn emby_auth(v: &Value) -> Result<EmbyAuth, String> {
     Err(format!("登录失败:{last_err}"))
 }
 
-fn emby_person_page_url(auth: &EmbyAuth, id: &str) -> String {
-    if auth.prefix.is_empty() {
-        format!("{}/web/index.html#!/details?id={}", auth.base, id)
-    } else {
-        format!("{}{}/web/index.html#!/person?id={}", auth.base, auth.prefix, id)
-    }
-}
-
 fn media_person_page_url(auth: &EmbyAuth, id: &str, service: &str) -> String {
     if service == "jellyfin" {
         format!("{}{}/web/index.html#!/details?id={}", auth.base, auth.prefix, id)
     } else {
-        format!("{}{}/web/index.html#!/person?id={}", auth.base, auth.prefix, id)
+        format!("{}{}/web/index.html#!/item?id={}", auth.base, auth.prefix, id)
     }
 }
 
@@ -5924,11 +5916,13 @@ async fn emby_person(State(_st): State<Arc<AppState>>, body: Bytes) -> ApiResult
     let Ok(auth) = emby_auth(&v).await else {
         return Ok(ok(json!({"ok": false, "error": "匹配服务连接失败,请先在设置里测试连接", "name": name})));
     };
+    let requested_service = json_str(&v, "service");
+    let service = if requested_service.is_empty() { "emby" } else { requested_service.as_str() };
     let q = urlencoding::encode(&name);
     let list = format!("{}{}/web/index.html#!/search.html?query={}", auth.base, auth.prefix, q);
     match emby_find_person(&auth, &name).await {
         Ok((id, matched_name)) => {
-            let details = emby_person_page_url(&auth, &id);
+            let details = media_person_page_url(&auth, &id, service);
             Ok(ok(json!({
                 "ok": true, "id": id, "name": matched_name,
                 "details": details, "list": list,
