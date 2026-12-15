@@ -20,17 +20,31 @@ $strmDir = Join-Path $root "data\native-test\strm"
 $credDir = Join-Path $stateDir "creds"
 New-Item -ItemType Directory -Force -Path $credDir, $strmDir | Out-Null
 
+# 集成测试只使用原生 115 与内置引擎；清掉上一次手工添加的多平台账号，
+# 避免 localfs 测试账号触发 LitePan 的认证冷却，影响后续 STRM 测试。
+$litepanDataDir = Join-Path $stateDir "litepan"
+if (Test-Path -LiteralPath $litepanDataDir) {
+    Get-ChildItem -LiteralPath $litepanDataDir -Force | ForEach-Object {
+        $target = [System.IO.Path]::GetFullPath($_.FullName)
+        if ($target.StartsWith([System.IO.Path]::GetFullPath($litepanDataDir), [System.StringComparison]::OrdinalIgnoreCase)) {
+            Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+$litepanSessionFile = Join-Path $stateDir "litepan_session.json"
+Remove-Item -LiteralPath $litepanSessionFile -Force -ErrorAction SilentlyContinue
+$arkStateFile = Join-Path $stateDir "state.json"
+if (Test-Path -LiteralPath $arkStateFile) {
+    $arkState = Get-Content -LiteralPath $arkStateFile -Raw | ConvertFrom-Json
+    @("emby_proxy_enabled", "emby_proxy_port", "emby_url", "fnos_proxy_enabled", "fnos_proxy_port", "fnos_url") | ForEach-Object {
+        $arkState.settings.PSObject.Properties.Remove($_)
+    }
+    $arkState | ConvertTo-Json -Depth 30 -Compress | Set-Content -Encoding utf8 $arkStateFile
+}
+
 $enginePasswordFile = Join-Path $stateDir "litepan\admin_password"
 if (Test-Path -LiteralPath $enginePasswordFile) {
     $enginePassword = (Get-Content -LiteralPath $enginePasswordFile -Raw).Trim()
-    $engineSessionFile = Join-Path $stateDir "litepan_session.json"
-    if ($enginePassword -and (Test-Path -LiteralPath $engineSessionFile)) {
-        $engineSession = Get-Content -LiteralPath $engineSessionFile -Raw | ConvertFrom-Json
-        if ($engineSession.base -eq "http://127.0.0.1:15211") {
-            $engineSession.base = "http://host.docker.internal:15211"
-            $engineSession | ConvertTo-Json -Depth 10 -Compress | Set-Content -Encoding utf8 $engineSessionFile
-        }
-    }
 }
 
 $credFile = Join-Path $credDir "pan115.json"
@@ -53,6 +67,7 @@ docker run -d --name ark-push-native-test `
     -e STRM_ROOT=/app/strm `
     -e ARK_EMBEDDED_ENGINE=on `
     -e ARK_LITEPAN_PORT=15211 `
+    -e LITEPAN_URL=http://host.docker.internal:15211 `
     -e LINK_ENABLED=off `
     -e PAN115_API_BASE=http://host.docker.internal:19090 `
     -e PAN115_REFRESH_URL=http://host.docker.internal:19090/open/refreshToken `

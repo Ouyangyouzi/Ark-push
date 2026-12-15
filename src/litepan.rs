@@ -1108,6 +1108,15 @@ impl LitePanPool {
         self.client_for(&json!({"account_id": account_id})).await
     }
 
+    pub async fn pick_account_id(&self, account_id: i64) -> LpResult<i64> {
+        if account_id > 0 {
+            return Ok(account_id);
+        }
+        let client = self.client_for(&Value::Null).await?;
+        let account = client.pick_account(None).await?;
+        Ok(account.get("id").and_then(Value::as_i64).unwrap_or(0))
+    }
+
     pub fn clear(&self) {
         self.clients.write().clear();
     }

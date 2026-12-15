@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const DEFAULT_EXTENSIONS: &str = "mp4;mkv;avi;mov;wmv;flv;ts;m2ts;mpg;mpeg;webm;m4v;iso;rmvb;mp3;flac;aac;wav;m4a";
+const NATIVE_ACCOUNT_ID: i64 = -1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StrmTask {
@@ -766,14 +767,24 @@ impl StrmService {
     }
 
     async fn resolve_task_root(&self, task: &StrmTask) -> Result<(String, Vec<Value>), String> {
-        if task.account_id > 0 {
+        let account_id = if task.account_id > 0 {
+            task.account_id
+        } else if self.pan115.is_connected() {
+            NATIVE_ACCOUNT_ID
+        } else {
+            self.pool
+                .pick_account_id(0)
+                .await
+                .map_err(lp_err)?
+        };
+        if account_id > 0 {
             let client = self
                 .pool
-                .client_for_account(task.account_id)
+                .client_for_account(account_id)
                 .await
                 .map_err(lp_err)?;
             let root = client
-                .resolve_dir(task.account_id, &task.path, false)
+                .resolve_dir(account_id, &task.path, false)
                 .await
                 .map_err(lp_err)?;
             let parent_id = root

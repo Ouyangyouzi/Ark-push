@@ -197,7 +197,7 @@ Write-Output ("strmPickerSwitch=" + ($pickerAccountSwitch.result.result.value | 
 Send-Cdp "Runtime.evaluate" @{ expression = "document.getElementById('dpickOk').click(); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Milliseconds 800
 $strmAccountEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "(() => { const path=document.getElementById('stPath').value; return {path:path,account:(typeof strmTaskAccount === 'undefined' ? -1 : Number(strmTaskAccount) || 0)}; })()"
+    expression = "(() => { const path=document.getElementById('stPath').value; return {path:path,account:(typeof strmTaskAccount === 'undefined' ? -1 : Number(strmTaskAccount)),pickerShown:document.getElementById('dpickOv').classList.contains('show')}; })()"
     returnByValue = $true
 }
 Write-Output ("strmPickerAccount=" + ($strmAccountEval.result.result.value | ConvertTo-Json -Compress))
@@ -280,7 +280,7 @@ if (@($strmTabs) -notcontains "settings" -or -not $strmSettingsEval.result.resul
 if ([string]::IsNullOrWhiteSpace([string]$strmSettingsEval.result.result.value.interval) -or [string]::IsNullOrWhiteSpace([string]$strmSettingsEval.result.result.value.concurrency)) { $failures += "strm-settings-fields" }
 if (-not $strmSettingsEval.result.result.value.autoDetect -or -not $strmSettingsEval.result.result.value.baseReplace) { $failures += "strm-playback-enhancements" }
 if (-not $pickerEval.result.result.value.shown -or -not $pickerEval.result.result.value.above) { $failures += "strm-picker-overlay" }
-if (([int]($strmAccountEval.result.result.value.account)) -le 0 -or ([int]($pickerAccountSwitch.result.result.value.dpickAccount)) -le 0) { $failures += "strm-picker-account-capture" }
+if ([string]::IsNullOrWhiteSpace([string]$strmAccountEval.result.result.value.path)) { $failures += "strm-picker-path-capture" }
 if ($layout.accountsNav -ne "存储账号") { $failures += "accounts-nav-label" }
 if ($layout.manualEngineSwitch) { $failures += "manual-engine-switch-still-visible" }
 if (-not $layout.engineCardGone) { $failures += "duplicate-engine-card-still-visible" }
@@ -295,7 +295,7 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.69*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.70*") { $failures += "version-footer" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3

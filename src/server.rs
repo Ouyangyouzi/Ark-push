@@ -4748,19 +4748,48 @@ async fn strm_play(
 }
 
 async fn media_proxy_status(State(st): State<Arc<AppState>>) -> Response {
+    let emby_enabled = st
+        .state
+        .get_bool("emby_proxy_enabled", Some(false))
+        .unwrap_or(false)
+        || !st.state.get_str("emby_proxy_port", "").trim().is_empty()
+        || std::env::var("EMBY_PROXY_PORT")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+    let fnos_enabled = st
+        .state
+        .get_bool("fnos_proxy_enabled", Some(false))
+        .unwrap_or(false)
+        || !st.state.get_str("fnos_proxy_port", "").trim().is_empty()
+        || std::env::var("FNOS_PROXY_PORT")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
     ok(json!({
         "ok": true,
         "emby": {
-            "enabled": st.state.get_bool("emby_proxy_enabled", Some(false)).unwrap_or(false),
-            "port": st.state.get_str("emby_proxy_port", ""),
-            "url": st.state.get_str("emby_url", ""),
+            "enabled": emby_enabled,
+            "port": non_empty_str(st.state.get_str("emby_proxy_port", ""))
+                .or_else(|| std::env::var("EMBY_PROXY_PORT").ok())
+                .unwrap_or_default(),
+            "url": non_empty_str(st.state.get_str("emby_url", ""))
+                .or_else(|| std::env::var("EMBY_URL").ok())
+                .unwrap_or_default(),
         },
         "fnos": {
-            "enabled": st.state.get_bool("fnos_proxy_enabled", Some(false)).unwrap_or(false),
-            "port": st.state.get_str("fnos_proxy_port", ""),
-            "url": st.state.get_str("fnos_url", ""),
+            "enabled": fnos_enabled,
+            "port": non_empty_str(st.state.get_str("fnos_proxy_port", ""))
+                .or_else(|| std::env::var("FNOS_PROXY_PORT").ok())
+                .unwrap_or_default(),
+            "url": non_empty_str(st.state.get_str("fnos_url", ""))
+                .or_else(|| std::env::var("FNOS_URL").ok())
+                .unwrap_or_default(),
         },
     }))
+}
+
+fn non_empty_str(value: String) -> Option<String> {
+    let value = value.trim().to_string();
+    if value.is_empty() { None } else { Some(value) }
 }
 
 // ---------------------------------------------------------------- match / actors
