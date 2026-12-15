@@ -183,10 +183,24 @@ if ($modalShot.result -and $modalShot.result.data) {
 Send-Cdp "Runtime.evaluate" @{ expression = "openNetdiskPicker('strm_source'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 2
 $pickerEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "(() => { const p=document.getElementById('dpickOv'), m=document.getElementById('strmTaskOv'); const pz=Number(getComputedStyle(p).zIndex)||0, mz=Number(getComputedStyle(m).zIndex)||0; return {shown:p.classList.contains('show'),title:document.getElementById('dpickTitle').innerText,pickerZ:pz,modalZ:mz,above:pz>mz}; })()"
+    expression = "(() => { const p=document.getElementById('dpickOv'), m=document.getElementById('strmTaskOv'); const pz=Number(getComputedStyle(p).zIndex)||0, mz=Number(getComputedStyle(m).zIndex)||0; return {shown:p.classList.contains('show'),title:document.getElementById('dpickTitle').innerText,pickerZ:pz,modalZ:mz,above:pz>mz,accounts:[...document.querySelectorAll('#dpickAcc option')].map(o=>o.value)}; })()"
     returnByValue = $true
 }
 Write-Output ("strmPicker=" + ($pickerEval.result.result.value | ConvertTo-Json -Compress))
+Send-Cdp "Runtime.evaluate" @{ expression = "(() => { const sel=document.getElementById('dpickAcc'); const local=[...sel.options].find(o=>o.value==='3'); if(local){sel.value='3'; sel.dispatchEvent(new Event('change'));} return {selected:sel.value,account:dpick.accountId}; })()"; returnByValue = $true } | Out-Null
+Start-Sleep -Seconds 1
+$pickerAccountSwitch = Send-Cdp "Runtime.evaluate" @{
+    expression = "(() => { const rows=[...document.querySelectorAll('#dpickList .dpick-item[data-id]')]; if(rows[0]) rows[0].click(); return {rows:rows.length,dpickAccount:dpick.accountId,dpickPath:dpick.path}; })()"
+    returnByValue = $true
+}
+Write-Output ("strmPickerSwitch=" + ($pickerAccountSwitch.result.result.value | ConvertTo-Json -Compress))
+Send-Cdp "Runtime.evaluate" @{ expression = "document.getElementById('dpickOk').click(); 'ok'"; returnByValue = $true } | Out-Null
+Start-Sleep -Milliseconds 800
+$strmAccountEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "(() => { const path=document.getElementById('stPath').value; return {path:path,account:(typeof strmTaskAccount === 'undefined' ? -1 : Number(strmTaskAccount) || 0)}; })()"
+    returnByValue = $true
+}
+Write-Output ("strmPickerAccount=" + ($strmAccountEval.result.result.value | ConvertTo-Json -Compress))
 $pickerShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
 if ($pickerShot.result -and $pickerShot.result.data) {
     [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-strm-picker.png"), [Convert]::FromBase64String($pickerShot.result.data))
@@ -265,6 +279,8 @@ $strmTabs = @($strmSettingsEval.result.result.value.tabs)
 if (@($strmTabs) -notcontains "settings" -or -not $strmSettingsEval.result.result.value.settingsShown) { $failures += "strm-submenu-settings" }
 if ([string]::IsNullOrWhiteSpace([string]$strmSettingsEval.result.result.value.interval) -or [string]::IsNullOrWhiteSpace([string]$strmSettingsEval.result.result.value.concurrency)) { $failures += "strm-settings-fields" }
 if (-not $strmSettingsEval.result.result.value.autoDetect -or -not $strmSettingsEval.result.result.value.baseReplace) { $failures += "strm-playback-enhancements" }
+if (-not $pickerEval.result.result.value.shown -or -not $pickerEval.result.result.value.above) { $failures += "strm-picker-overlay" }
+if (([int]($strmAccountEval.result.result.value.account)) -le 0 -or ([int]($pickerAccountSwitch.result.result.value.dpickAccount)) -le 0) { $failures += "strm-picker-account-capture" }
 if ($layout.accountsNav -ne "存储账号") { $failures += "accounts-nav-label" }
 if ($layout.manualEngineSwitch) { $failures += "manual-engine-switch-still-visible" }
 if (-not $layout.engineCardGone) { $failures += "duplicate-engine-card-still-visible" }
@@ -279,7 +295,7 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.68*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.69*") { $failures += "version-footer" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3

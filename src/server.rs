@@ -4583,7 +4583,13 @@ async fn strm_task_run(State(st): State<Arc<AppState>>, Path(id): Path<i64>) -> 
             Ok(_) => {
                 let _ = indexer::run_strm_sync(&root, &search, &state, false).await;
             }
-            Err(e) => tracing::warn!("STRM 任务 {id} 执行失败: {e}"),
+            Err(e) => {
+                if let Some(task) = svc.get(id) {
+                    tracing::warn!("STRM 任务 {id} 执行失败(account_id={}): {}", task.account_id, e);
+                } else {
+                    tracing::warn!("STRM 任务 {id} 执行失败: {e}");
+                }
+            }
         }
     });
     Ok(ok_status(

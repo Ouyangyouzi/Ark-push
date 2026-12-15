@@ -78,6 +78,7 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
     let strm = Arc::new(strm_tasks::StrmService::new(
         cfg.clone(),
         state.clone(),
+        pool.clone(),
         pan115.clone(),
     ));
     let playback = Arc::new(playback::PlaybackService::new(

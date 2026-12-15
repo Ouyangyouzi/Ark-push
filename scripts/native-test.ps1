@@ -20,6 +20,19 @@ $strmDir = Join-Path $root "data\native-test\strm"
 $credDir = Join-Path $stateDir "creds"
 New-Item -ItemType Directory -Force -Path $credDir, $strmDir | Out-Null
 
+$enginePasswordFile = Join-Path $stateDir "litepan\admin_password"
+if (Test-Path -LiteralPath $enginePasswordFile) {
+    $enginePassword = (Get-Content -LiteralPath $enginePasswordFile -Raw).Trim()
+    $engineSessionFile = Join-Path $stateDir "litepan_session.json"
+    if ($enginePassword -and (Test-Path -LiteralPath $engineSessionFile)) {
+        $engineSession = Get-Content -LiteralPath $engineSessionFile -Raw | ConvertFrom-Json
+        if ($engineSession.base -eq "http://127.0.0.1:15211") {
+            $engineSession.base = "http://host.docker.internal:15211"
+            $engineSession | ConvertTo-Json -Depth 10 -Compress | Set-Content -Encoding utf8 $engineSessionFile
+        }
+    }
+}
+
 $credFile = Join-Path $credDir "pan115.json"
 if (-not (Test-Path $credFile)) {
     '{"access_token":"mock-access","refresh_token":"mock-refresh","expires_at":9999999999,"updated_at":1}' |
@@ -35,9 +48,11 @@ docker run -d --name ark-push-native-test `
     -p 17702:5866 `
     -p 18097:18097 `
     -p 18098:18098 `
+    -p 15211:15211 `
     -e STATE_DIR=/state `
     -e STRM_ROOT=/app/strm `
     -e ARK_EMBEDDED_ENGINE=on `
+    -e ARK_LITEPAN_PORT=15211 `
     -e LINK_ENABLED=off `
     -e PAN115_API_BASE=http://host.docker.internal:19090 `
     -e PAN115_REFRESH_URL=http://host.docker.internal:19090/open/refreshToken `
