@@ -1008,7 +1008,10 @@ async fn dashboard(State(st): State<Arc<AppState>>) -> Response {
     })
     .await;
     if let Ok(Some(data)) = fetched {
-        if let Some(list) = data.get("data").and_then(Value::as_array) {
+        if let Some(list) = data
+            .as_array()
+            .or_else(|| data.get("data").and_then(Value::as_array))
+        {
             for account in list {
                 accounts.push(account.clone());
             }

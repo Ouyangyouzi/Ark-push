@@ -475,11 +475,23 @@ $localSaved = Post-Json "/api/local/config" @{
     root_path = "/app/strm"
 }
 Check ($localSaved.configured -eq $true -and $localSaved.exists -eq $true) "本地存储可独立配置"
+$engineAccount = Post-Json "/api/storage/accounts" @{
+    name = "integration-engine"
+    driver_type = "localfs"
+    config = '{"root_path":"/app/strm"}'
+    is_active = $true
+    is_default = $false
+    sort_order = 0
+}
+$engineAccountId = [int64]$engineAccount.data.id
+Check ($engineAccountId -gt 0) "多平台存储账号可创建"
 $dashboard = Get-Json "/api/dashboard"
 Check ($dashboard.ok -eq $true) "仪表盘接口"
 Check (@($dashboard.accounts | Where-Object { $_.driver_type -eq "115_open" }).Count -ge 1) "仪表盘显示原生 115"
 Check (@($dashboard.accounts | Where-Object { $_.driver_type -eq "localfs" }).Count -ge 1) "仪表盘显示本地存储账号"
-Check (@($dashboard.accounts).Count -ge 2) "仪表盘显示全部已登录账号"
+Check (@($dashboard.accounts | Where-Object { $_.name -eq "integration-engine" }).Count -ge 1) "仪表盘显示多平台引擎账号"
+Check (@($dashboard.accounts).Count -ge 3) "仪表盘显示全部已登录账号"
+Invoke-Json "Delete" "/api/storage/accounts/$engineAccountId" $null | Out-Null
 Check ([int]$dashboard.strm.total -ge 2) "仪表盘显示 STRM 任务"
 Check ([int]$dashboard.index.numberOfDocuments -ge 1) "仪表盘显示搜索索引"
 $localList = Post-Json "/api/litepan/list" @{ account_id = -2; path = "integration-mock" }
