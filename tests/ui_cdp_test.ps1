@@ -194,6 +194,7 @@ $pickerAccountSwitch = Send-Cdp "Runtime.evaluate" @{
     returnByValue = $true
 }
 Write-Output ("strmPickerSwitch=" + ($pickerAccountSwitch.result.result.value | ConvertTo-Json -Compress))
+Start-Sleep -Milliseconds 500
 Send-Cdp "Runtime.evaluate" @{ expression = "document.getElementById('dpickOk').click(); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Milliseconds 800
 $strmAccountEval = Send-Cdp "Runtime.evaluate" @{
@@ -295,12 +296,12 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.70*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.71*") { $failures += "version-footer" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3
 $browseEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "(() => { const opts=[...document.querySelectorAll('#accountSel option')].map(o=>({value:o.value,text:o.textContent})); const native=opts.find(o=>o.value==='-1'); const favBtn=document.getElementById('btnFavToggle'); const selAll=document.getElementById('selAll'); return {native:!!native,optionCount:opts.length,options:opts,selected:document.getElementById('accountSel').value,favHiddenWhenClosed:!!favBtn && getComputedStyle(favBtn).display==='none',selAllVisible:!!selAll && selAll.getBoundingClientRect().height>8,rows:(document.getElementById('rows').innerText||'').slice(0,300)}; })()"
+    expression = "(() => { const opts=[...document.querySelectorAll('#accountSel option')].map(o=>({value:o.value,text:o.textContent})); const native=opts.find(o=>o.value==='-1'); const favBtn=document.getElementById('btnFavToggle'); const selAll=document.getElementById('selAll'); const row=document.querySelector('#rows .li'); const favBar=document.getElementById('favBar'); return {native:!!native,optionCount:opts.length,options:opts,selected:document.getElementById('accountSel').value,favOpen:!!favBar && !favBar.classList.contains('hidden'),favToggleVisible:!!favBtn && getComputedStyle(favBtn).display!=='none',selAllVisible:!!selAll && selAll.getBoundingClientRect().height>8,rowCheckVisible:!!row && !!row.querySelector('.row-check') && getComputedStyle(row.querySelector('.row-check')).display!=='none',rowDraggable:!!row && row.getAttribute('draggable')==='true',rubberBandGone:!document.querySelector('.rubber-band'),rows:(document.getElementById('rows').innerText||'').slice(0,300)}; })()"
     returnByValue = $true
 }
 $browseState = $browseEval.result.result.value
@@ -311,7 +312,7 @@ if (-not $browseState.native -or $browseState.selected -ne "-1" -or [string]::Is
 if ([int]$browseState.optionCount -lt 2 -or -not (@($browseState.options) | Where-Object { $_.text -like "integration-local*" })) {
     $failures += "browse-account-driver-options"
 }
-if (-not $browseState.favHiddenWhenClosed -or -not $browseState.selAllVisible) {
+if (-not $browseState.favOpen -or -not $browseState.favToggleVisible -or -not $browseState.selAllVisible -or -not $browseState.rowCheckVisible -or -not $browseState.rowDraggable -or -not $browseState.rubberBandGone) {
     $failures += "browse-header-controls"
 }
 Send-Cdp "Runtime.evaluate" @{ expression = "openCloudDownload(); 'ok'"; returnByValue = $true } | Out-Null

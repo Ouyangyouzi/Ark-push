@@ -187,8 +187,7 @@
   .list.fav-open .fav-head-cell .fav-btn{display:inline-flex}
   .master-check{width:15px;height:15px;accent-color:var(--accent);cursor:pointer;flex:0 0 auto;margin:0}
   .row-check-cell{display:flex;align-items:center;justify-content:center}
-  .row-check{display:none;width:16px;height:16px;accent-color:var(--accent);cursor:pointer;margin:0}
-  #rows.select-mode .row-check{display:inline-block}
+  .row-check{display:inline-block;width:16px;height:16px;accent-color:var(--accent);cursor:pointer;margin:0}
   .fav-bar{width:170px;flex:0 0 auto;position:sticky;top:84px;max-height:calc(100vh - 104px);
     display:flex;flex-direction:column;gap:4px;padding:6px;
     background:var(--glass);backdrop-filter:blur(16px) saturate(1.4);
@@ -210,8 +209,6 @@
   .fav-item.drop-on{outline:2px dashed var(--accent);outline-offset:-2px;background:var(--accent-soft)}
   .li.drop-on{outline:2px dashed var(--accent);outline-offset:-2px;background:var(--accent-soft)}
   .li.dragging{opacity:.45}
-  .rubber-band{position:fixed;z-index:120;display:none;border:1px solid #60a5fa;
-    background:rgba(37,99,235,.22);border-radius:2px;pointer-events:none}
   .fav-btn{border:none;background:none;color:var(--muted);cursor:pointer;font-size:16px;line-height:1;
     padding:2px 6px;border-radius:7px}
   .fav-btn:hover{background:var(--btn-hov-bg);color:var(--text)}
@@ -4112,7 +4109,6 @@ async function loadDir(parentId, path, stack, authRetry){
     browse.stack = stack || [];
     browse.items = d.items || [];
     browse.sel.clear(); updateSelBar();
-    $("rows").classList.remove("select-mode");
     const selAllBox = $("selAll");
     if (selAllBox){ selAllBox.checked = false; selAllBox.indeterminate = false; }
     renderCrumbs(); renderRows();
@@ -4248,7 +4244,7 @@ function renderRows(){
       + (it.is_dir ? "" : '<button class="op" data-open="' + idx + '" title="' + (isPlayable(it.name) ? "播放" : "打开") + '">' + (isPlayable(it.name) ? "▶" : "↗") + '</button>')
       + '<button class="op" data-rename="' + idx + '" title="重命名"><svg viewBox="0 0 24 24"><path d="M4 20h4L18 10l-4-4L4 16z"/><path d="m13 7 4 4"/></svg></button>'
       + '<button class="op danger" data-del="' + idx + '" title="删除(进回收站)"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6m4-6v6"/></svg></button>';
-    return '<div class="li' + (checked ? " sel" : "") + '" data-fid="' + esc(String(it.id)) + '">'
+    return '<div class="li' + (checked ? " sel" : "") + '" draggable="true" data-fid="' + esc(String(it.id)) + '">'
       + '<div class="row-check-cell"><input type="checkbox" class="pcheck row-check" data-sel="' + esc(String(it.id)) + '"' + checked + '></div>'
       + '<div class="name" data-idx="' + idx + '">'
       + '<i class="ico k-' + k + '" title="' + esc(it.name) + '">'
@@ -4423,7 +4419,6 @@ function syncMasterCheck(){
 const selAllEl = $("selAll");
 if (selAllEl) selAllEl.addEventListener("change", () => {
   const on = selAllEl.checked;
-  $("rows").classList.toggle("select-mode", on);
   browse.sel = on
     ? new Set(browse.items.map(i => String(i.id)))
     : new Set();
@@ -4431,7 +4426,6 @@ if (selAllEl) selAllEl.addEventListener("change", () => {
 });
 $("btnSelClear").addEventListener("click", () => {
   browse.sel.clear();
-  $("rows").classList.remove("select-mode");
   if (selAllEl){ selAllEl.checked = false; selAllEl.indeterminate = false; }
   renderRows(); updateSelBar();
 });
@@ -4750,84 +4744,8 @@ if (favHideBtn) favHideBtn.addEventListener("click", () => setFavOpen(false));
     try { localStorage.setItem("lps.fav.width", String(Math.round(bar.getBoundingClientRect().width))); } catch(e){}
   });
 })();
-setFavOpen(false);
-
-// ---- 框选(拖拽蓝色选框选择多行) ----
-(function initRubberBand(){
-  const host = $("rows");
-  if (!host) return;
-  const band = document.createElement("div");
-  band.className = "rubber-band";
-  document.body.appendChild(band);
-  let drag = null;
-  let suppressClick = false;
-  host.addEventListener("click", e => {
-    if (!suppressClick) return;
-    e.preventDefault();
-    e.stopPropagation();
-  }, true);
-  host.addEventListener("mousedown", e => {
-    if (e.button !== 0) return;
-    if (e.target.closest("button, input, a")) return;
-    drag = { x: e.clientX, y: e.clientY,
-             base: (e.ctrlKey || e.metaKey) ? new Set(browse.sel) : new Set(),
-             moved: false };
-  });
-  window.addEventListener("mousemove", e => {
-    if (!drag) return;
-    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (!drag.moved && Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-    drag.moved = true;
-    document.body.style.userSelect = "none";
-    const x = Math.min(drag.x, e.clientX), y = Math.min(drag.y, e.clientY);
-    const w = Math.abs(dx), h = Math.abs(dy);
-    band.style.display = "block";
-    band.style.left = x + "px"; band.style.top = y + "px";
-    band.style.width = w + "px"; band.style.height = h + "px";
-    const sel = new Set(drag.base);
-    host.querySelectorAll(".li").forEach(row => {
-      const r = row.getBoundingClientRect();
-      if (!(r.right < x || r.left > x + w || r.bottom < y || r.top > y + h)){
-        if (row.dataset.fid) sel.add(row.dataset.fid);
-      }
-    });
-    browse.sel = sel;
-    host.querySelectorAll(".li").forEach(r => r.classList.toggle("sel", sel.has(r.dataset.fid)));
-    updateSelBar();
-    syncMasterCheck();
-    if (e.clientY < 70) window.scrollBy(0, -16);
-    else if (e.clientY > window.innerHeight - 50) window.scrollBy(0, 16);
-  });
-  window.addEventListener("mouseup", e => {
-    if (!drag) return;
-    band.style.display = "none";
-    document.body.style.userSelect = "";
-    if (drag.moved){
-      suppressClick = true;
-      setTimeout(() => { suppressClick = false; }, 300);
-    }
-    if (!drag.moved){
-      const row = e.target.closest("#rows .li");
-      if (row && row.dataset.fid){
-        const id = row.dataset.fid;
-        if (e.ctrlKey || e.metaKey){
-          const s = new Set(browse.sel);
-          s.has(id) ? s.delete(id) : s.add(id);
-          browse.sel = s;
-        } else {
-          browse.sel = new Set([id]);
-        }
-        host.querySelectorAll(".li").forEach(r => r.classList.toggle("sel", browse.sel.has(r.dataset.fid)));
-        updateSelBar();
-      } else if (!e.target.closest(".name, button, input, a")){
-        browse.sel.clear();
-        host.querySelectorAll(".li").forEach(r => r.classList.remove("sel"));
-        updateSelBar();
-      }
-    }
-    drag = null;
-  });
-})();
+// 收藏夹默认展开；通过表头书签按钮或左箭头收起。
+setFavOpen(true);
 
 // ---- 路径 → 网盘目录 id(收藏跳转 / 拖动移动共用) ----
 async function resolveFolderPath(accountId, path){
