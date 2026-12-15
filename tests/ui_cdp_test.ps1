@@ -149,7 +149,7 @@ if ($proxyShot.result -and $proxyShot.result.data) {
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('settings'); showSettingsGroup('native'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 2
 $nativeEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "(() => { const card=document.getElementById('native115Status')?.closest('.storage-account-card'); return {status:document.getElementById('native115Status')?.innerText||'',base:document.getElementById('nativeStrmBase')?.value||'',oauthText:!!(card&&card.innerText.includes('OAuth 授权')),cookieLabel:!!(card&&card.innerText.includes('Cookie 登录')),oauthButton:!!(card&&card.querySelector('[data-sa-native-login]')),deleteButton:!!(card&&card.querySelector('[data-sa-native-clear]')),moreMenu:!!(card&&card.querySelector('.sa-more'))}; })()"
+    expression = "(() => { const card=document.getElementById('native115Status')?.closest('.storage-account-card'); return {status:document.getElementById('native115Status')?.innerText||'',base:document.getElementById('strmSettingsBase')?.value||'',oauthText:!!(card&&card.innerText.includes('OAuth 授权')),cookieLabel:!!(card&&card.innerText.includes('Cookie 登录')),oauthButton:!!(card&&card.querySelector('[data-sa-native-login]')),deleteButton:!!(card&&card.querySelector('[data-sa-native-clear]')),moreMenu:!!(card&&card.querySelector('.sa-more'))}; })()"
     returnByValue = $true
 }
 $nativeState = $nativeEval.result.result.value
@@ -164,7 +164,7 @@ Start-Sleep -Seconds 1
 Send-Cdp "Runtime.evaluate" @{ expression = "strmShowSub('settings'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Milliseconds 800
 $strmSettingsEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "(() => ({tabs:[...document.querySelectorAll('#strmSubTabs [data-strm-sub]')].map(b=>b.dataset.strmSub),settingsShown:!document.getElementById('strm-sub-settings').classList.contains('hidden'),interval:document.getElementById('strmSettingsInterval').value,concurrency:document.getElementById('strmSettingsConcurrency').value,signature:!!document.getElementById('strmSettingsSignature')}))()"
+    expression = "(() => ({tabs:[...document.querySelectorAll('#strmSubTabs [data-strm-sub]')].map(b=>b.dataset.strmSub),settingsShown:!document.getElementById('strm-sub-settings').classList.contains('hidden'),interval:document.getElementById('strmSettingsInterval').value,concurrency:document.getElementById('strmSettingsConcurrency').value,signature:!!document.getElementById('strmSettingsSignature'),autoDetect:!!document.getElementById('strmSettingsAutoDetect'),baseReplace:!!document.getElementById('btnStrmBaseReplaceAll')}))()"
     returnByValue = $true
 }
 Write-Output ("strmSettings=" + ($strmSettingsEval.result.result.value | ConvertTo-Json -Compress))
@@ -264,6 +264,7 @@ if (@($layout.enhTabs) -notcontains "index") { $failures += "index-enhance-tab-m
 $strmTabs = @($strmSettingsEval.result.result.value.tabs)
 if (@($strmTabs) -notcontains "settings" -or -not $strmSettingsEval.result.result.value.settingsShown) { $failures += "strm-submenu-settings" }
 if ([string]::IsNullOrWhiteSpace([string]$strmSettingsEval.result.result.value.interval) -or [string]::IsNullOrWhiteSpace([string]$strmSettingsEval.result.result.value.concurrency)) { $failures += "strm-settings-fields" }
+if (-not $strmSettingsEval.result.result.value.autoDetect -or -not $strmSettingsEval.result.result.value.baseReplace) { $failures += "strm-playback-enhancements" }
 if ($layout.accountsNav -ne "存储账号") { $failures += "accounts-nav-label" }
 if ($layout.manualEngineSwitch) { $failures += "manual-engine-switch-still-visible" }
 if (-not $layout.engineCardGone) { $failures += "duplicate-engine-card-still-visible" }
@@ -278,7 +279,7 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.67*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.68*") { $failures += "version-footer" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3
@@ -661,6 +662,13 @@ $indexEval = Send-Cdp "Runtime.evaluate" @{
 $indexState = $indexEval.result.result.value
 Write-Output ("enhanceIndex=" + ($indexState | ConvertTo-Json -Compress))
 if (-not $indexState.viewVisible -or -not $indexState.active -or -not $indexState.shown -or $indexState.title -notlike "*增强功能*") { $failures += "enhance-index-panel" }
+$strmBaseEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({task:!!document.getElementById('nativeStrmBase'),playback:!!document.getElementById('strmSettingsBase'),taskButton:!!document.getElementById('btnStrmBaseSave'),playbackButton:!!document.getElementById('btnStrmSettingsSave')})"
+    returnByValue = $true
+}
+$strmBaseState = $strmBaseEval.result.result.value
+Write-Output ("strmBaseFields=" + ($strmBaseState | ConvertTo-Json -Compress))
+if ($strmBaseState.task -or $strmBaseState.taskButton -or -not $strmBaseState.playback -or -not $strmBaseState.playbackButton) { $failures += "duplicate-strm-base-field" }
 $indexShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
 if ($indexShot.result -and $indexShot.result.data) {
     [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-index-scan.png"), [Convert]::FromBase64String($indexShot.result.data))

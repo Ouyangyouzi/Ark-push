@@ -1753,23 +1753,6 @@
         </div>
 
         <div class="strm-subpanel" id="strm-sub-tasks">
-        <div class="settings-card" style="margin-bottom:16px">
-          <div class="svc-head">
-            <div style="flex:1;min-width:0">
-              <h3>STRM 公共设置</h3>
-              <div class="desc" style="margin-left:39px">生成的 .strm 会使用这里的 Ark 外部地址，必须能从 Emby / 飞牛客户端访问。</div>
-            </div>
-          </div>
-          <div class="field">
-            <label>STRM 外部地址</label>
-            <div class="input-btn">
-              <input id="nativeStrmBase" type="text" placeholder="https://你的 Ark 域名">
-              <button class="btn primary sm" id="btnStrmBaseSave" type="button">保存地址</button>
-            </div>
-            <div class="hint">例如：https://ark.example.com；不要填 127.0.0.1，除非客户端和 Ark 在同一台机器。</div>
-          </div>
-        </div>
-
         <div class="settings-card">
           <div class="svc-head">
             <div style="flex:1;min-width:0">
@@ -1816,8 +1799,9 @@
                 <div class="input-btn">
                   <input id="strmSettingsBase" type="text" placeholder="https://你的 Ark 域名">
                   <button class="btn primary sm" id="btnStrmSettingsSave" type="button">保存</button>
+                  <button class="btn sm" id="btnStrmBaseReplaceAll" type="button" title="保存地址并批量重写 /app/strm 下已有 STRM 文件">一键替换</button>
                 </div>
-                <div class="hint">Emby / 飞牛客户端必须能访问这个地址。</div>
+                <div class="hint">Emby / 飞牛客户端必须能访问这个地址；“一键替换”会保留原密钥、路径和签名设置。</div>
               </div>
               <div class="field">
                 <label>默认扫描间隔（小时）</label>
@@ -1845,6 +1829,8 @@
               <div class="field">
                 <label class="check-line"><input id="strmSettingsSignature" type="checkbox"> 启用 STRM 路径签名</label>
                 <label class="check-line"><input id="strmSettingsIso" type="checkbox"> ISO 使用 .iso.strm 文件名</label>
+                <label class="check-line"><input id="strmSettingsAutoDetect" type="checkbox" checked> 自动检测 STRM 变化</label>
+                <div class="hint">开启后进入已配置 STRM 任务的目录时提示缺失的 STRM；关闭后不再自动检测，仍可手动生成。</div>
               </div>
             </div>
             <div class="field">
@@ -2429,6 +2415,7 @@ const LS = "lps.settings.v1";
 const THEME_LS = "lps.theme";
 let settings = { url:"", user:"", pass:"", accountId:"", emby:{ url:"", key:"", user:"", pass:"" } };
 let serverCredsSaved = false;
+let strmAutoDetectEnabled = true;
 let native115Online = false;
 let currentStorageDriver = "litepan";
 let activeType = "";
@@ -2764,6 +2751,7 @@ function renderQuickScanLive(st){
 async function loadRuntimeSettings(){
   try{
     const d = await api("/api/settings");
+    strmAutoDetectEnabled = d.strm_auto_detect_enabled !== false;
     ndRoots = (d.netdisk_roots || []).map(r => ({ path: r.path, account_id: r.account_id || 0 }));
     actorRoots = (d.actor_roots || []).map(r => ({ path: r.path, account_id: r.account_id || 0 }));
     renderChips($("ndRootList"), ndRoots, "nd");
@@ -5099,6 +5087,10 @@ $("btnBrowseClear").addEventListener("click", () => {
 async function checkPending(){
   $("banner").classList.add("hidden");
   const items = browse.items.map(i => ({ id: i.id, name: i.name, size: i.size, is_dir: i.is_dir }));
+  if (strmAutoDetectEnabled === false){
+    $("browseHint").textContent = "自动检测 STRM 变化已关闭；如需生成请手动点击“生成 STRM”。";
+    return;
+  }
   if (!items.some(i => !i.is_dir)){
     const dirs = items.filter(i => i.is_dir).length;
     $("browseHint").textContent = dirs > 0
@@ -6848,7 +6840,6 @@ async function loadNativeSettings(){
       native115Online = nativeProfileReady(profile);
     }
     currentStorageDriver = native115Online ? "115" : "litepan";
-    $("nativeStrmBase").value = s.strm_base_url || "";
     const statusEl = $("native115Status");
     if (statusEl) statusEl.textContent = native115Online
       ? ("115 已连接（剩余约 " + Math.round((p.expires_in || 0) / 60) + " 分钟）")
@@ -7970,16 +7961,10 @@ $("storageAcctSave").addEventListener("click", async () => {
   }
 });
 
-$("btnStrmBaseSave").addEventListener("click", async () => {
-  try{
-    await api("/api/settings", { strm_base_url: $("nativeStrmBase").value.trim() });
-    toast("STRM 外部地址已保存");
-    loadNativeSettings();
-  }catch(e){ toast("保存失败:" + e.message, true); }
-});
 async function loadStrmPlaybackSettings(){
   try{
     const d = await api("/api/settings");
+    strmAutoDetectEnabled = d.strm_auto_detect_enabled !== false;
     $("strmSettingsBase").value = d.strm_base_url || "";
     $("strmSettingsInterval").value = Math.max(1, Math.min(24, Math.round(Number(d.strm_default_scan_interval || 360) / 60) || 6));
     $("strmSettingsConcurrency").value = d.strm_task_concurrency || 3;
@@ -7988,6 +7973,7 @@ async function loadStrmPlaybackSettings(){
     $("strmSettingsExtensions").value = d.strm_default_extensions || "";
     $("strmSettingsSignature").checked = !!d.strm_signature_enabled;
     $("strmSettingsIso").checked = !!d.strm_iso_filename_enabled;
+    $("strmSettingsAutoDetect").checked = d.strm_auto_detect_enabled !== false;
   }catch(e){ toast("读取播放与调度失败:" + e.message, true); }
 }
 $("btnStrmSettingsSave").addEventListener("click", async () => {
@@ -8001,11 +7987,27 @@ $("btnStrmSettingsSave").addEventListener("click", async () => {
       strm_conflict_policy: $("strmSettingsConflict").value,
       strm_default_extensions: $("strmSettingsExtensions").value.trim(),
       strm_signature_enabled: $("strmSettingsSignature").checked,
-      strm_iso_filename_enabled: $("strmSettingsIso").checked
+      strm_iso_filename_enabled: $("strmSettingsIso").checked,
+      strm_auto_detect_enabled: $("strmSettingsAutoDetect").checked
     });
     toast("播放与调度设置已保存");
     loadNativeSettings();
   }catch(e){ toast("保存失败:" + e.message, true); }
+});
+$("btnStrmBaseReplaceAll").addEventListener("click", async () => {
+  const base = $("strmSettingsBase").value.trim();
+  if (!/^https?:\/\//i.test(base)) { toast("请先填写完整的 http/https 外部地址", true); return; }
+  if (!window.confirm("一键替换会用这个地址重写 /app/strm 下所有 STRM 文件，并保存为默认外部地址。原有密钥、路径和签名设置不会改变。继续？")) return;
+  const btn = $("btnStrmBaseReplaceAll");
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = "替换中…";
+  try{
+    const r = await api("/api/strm/base/replace", { base_url: base });
+    toast("已替换 " + (r.replaced_files || 0) + " 个 STRM 文件的外部地址");
+    await loadStrmPlaybackSettings();
+  }catch(e){ toast("替换失败:" + e.message, true); }
+  finally{ btn.disabled = false; btn.textContent = oldText; }
 });
 async function clear115Credentials(){
   if (!confirm("确定删除 115 网页 Cookie 账号？只会清除本机保存的凭据，不会删除 115 网盘里的文件。")) return;

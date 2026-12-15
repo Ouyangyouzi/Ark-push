@@ -214,6 +214,7 @@ $strmSettings = @{
     strm_default_extensions = "mp4;mkv;avi;mov;wmv;flv;ts;m2ts;mpg;mpeg;webm;m4v;iso;rmvb;mp3;flac;aac;wav;m4a"
     strm_signature_enabled = $false
     strm_iso_filename_enabled = $false
+    strm_auto_detect_enabled = $true
 }
 Invoke-Json "Post" "/api/settings" $strmSettings | Out-Null
 $strmSettingsSaved = Get-Json "/api/settings"
@@ -221,6 +222,7 @@ Check ([int]$strmSettingsSaved.strm_default_scan_interval -eq 360) "播放与调
 Check ([int]$strmSettingsSaved.strm_task_concurrency -eq 3) "播放与调度：任务并发保存"
 Check ([string]$strmSettingsSaved.strm_conflict_policy -eq "size_desc") "播放与调度：冲突策略保存"
 Check ([string]$strmSettingsSaved.strm_default_extensions -like "*mp4*") "播放与调度：默认文件类型保存"
+Check ($strmSettingsSaved.strm_auto_detect_enabled -eq $true) "播放与调度：自动检测 STRM 变化开关保存"
 $strmRun = Post-Json "/api/strm/generate" $strmTask
 Check ($strmRun.ok -eq $true) "STRM 任务执行"
 Check ([int]$strmRun.report.created -ge 1) "STRM 首次生成播放文件"
@@ -272,6 +274,13 @@ $keyReplace = Post-Json "/api/strm/keys/system/replace" @{}
 Check ($keyReplace.ok -eq $true -and $keyReplace.replaced_files -ge 1) "STRM 密钥一键替换并重写文件"
 $replacedLine = (Get-Content -LiteralPath $strmFile -Raw).Trim()
 Check ($replacedLine.Contains($keyReplace.key)) "STRM 文件已使用新密钥"
+$replacementBase = "http://127.0.0.1:19999"
+$baseReplace = Post-Json "/api/strm/base/replace" @{ base_url = $replacementBase }
+Check ($baseReplace.ok -eq $true -and $baseReplace.replaced_files -ge 1) "STRM 外部地址一键替换并重写文件"
+$replacedBaseLine = (Get-Content -LiteralPath $strmFile -Raw).Trim()
+Check ($replacedBaseLine.StartsWith($replacementBase)) "STRM 文件已使用新外部地址"
+Check ($replacedBaseLine.Contains($keyReplace.key)) "外部地址替换后保留密钥"
+Post-Json "/api/strm/base/replace" @{ base_url = $base } | Out-Null
 
 $pending = Post-Json "/api/pending" @{
     account_id = 0

@@ -588,6 +588,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/strm/keys", get(strm_keys_list).post(strm_keys_create))
         .route("/api/strm/keys/system/rotate", post(strm_system_key_rotate))
         .route("/api/strm/keys/system/replace", post(strm_system_key_replace))
+        .route("/api/strm/base/replace", post(strm_base_replace))
         .route("/api/strm/keys/{id}/toggle", post(strm_key_toggle))
         .route("/api/strm/keys/{id}/rotate", post(strm_key_rotate))
         .route("/api/strm/keys/{id}", delete(strm_key_delete))
@@ -707,6 +708,37 @@ fn replace_strm_key_in_tree(
     replaced
 }
 
+fn replace_strm_base_in_tree(root: &FsPath, base_url: &str, _strm: &crate::strm_tasks::StrmService) -> usize {
+    fn walk(dir: &FsPath, base_url: &str, count: &mut usize) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, base_url, count);
+                continue;
+            }
+            if path.extension().and_then(|value| value.to_str()).unwrap_or_default() != "strm" {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let Ok(text) = String::from_utf8(bytes) else { continue };
+            let line = text.trim().lines().next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            let marker = line.find("/api/strm/play/").or_else(|| line.find("/api/play/stream"));
+            let Some(marker) = marker else { continue };
+            let suffix = line[marker..].trim_start_matches('/');
+            let updated = format!("{}/{}\n", base_url.trim_end_matches('/'), suffix);
+            if updated.trim() != line && atomic_write(&path, updated.as_bytes(), None).is_ok() {
+                *count += 1;
+            }
+        }
+    }
+    let mut replaced = 0usize;
+    walk(root, base_url, &mut replaced);
+    replaced
+}
 fn cleanup_allowed_for_account(st: &AppState, account_id: i64) -> bool {
     let selected = st.state.get_setting("cleanup_accounts", json!([]));
     let ids: Vec<i64> = match selected {
@@ -1049,6 +1081,7 @@ async fn dashboard(State(st): State<Arc<AppState>>) -> Response {
             "search_backend": search_stats.get("backend").cloned().unwrap_or(json!("embedded")),
         },
         "strm_base_url": st.strm.base_url(),
+        "strm_auto_detect_enabled": st.state.get_bool("strm_auto_detect_enabled", Some(true)).unwrap_or(true),
     }))
 }
 
@@ -1088,6 +1121,7 @@ async fn get_settings(State(st): State<Arc<AppState>>) -> Response {
         "storage_driver": effective_storage_driver(&st),
         "playback_mode": st.playback.mode(),
         "strm_base_url": st.strm.base_url(),
+        "strm_auto_detect_enabled": st.state.get_bool("strm_auto_detect_enabled", Some(true)).unwrap_or(true),
         "strm_signature_enabled": st.strm.signature_enabled(),
         "strm_default_scan_interval": st.strm.default_scan_interval_minutes(),
         "strm_default_extensions": st.state.get_str("strm_default_extensions", "mp4;mkv;avi;mov;wmv;flv;ts;m2ts;mpg;mpeg;webm;m4v;iso;rmvb;mp3;flac;aac;wav;m4a"),
@@ -1176,6 +1210,9 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         if let Some(v) = body.get(key) {
             patch.insert(key.into(), Value::Bool(bool_from(Some(v), false)));
         }
+    }
+    if let Some(v) = body.get("strm_auto_detect_enabled") {
+        patch.insert("strm_auto_detect_enabled".into(), Value::Bool(bool_from(Some(v), true)));
     }
     for (key, min, max) in [
         ("strm_default_scan_interval", 1i64, 1440i64),
@@ -4628,6 +4665,25 @@ async fn strm_system_key_replace(State(st): State<Arc<AppState>>) -> ApiResult {
         "ok": true,
         "key": new,
         "old_key": old,
+        "base_url": base_url,
+        "replaced_files": replaced,
+        "root": root.to_string_lossy(),
+    })))
+}
+
+async fn strm_base_replace(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let base_url = json_str(&v, "base_url")
+        .trim_end_matches('/')
+        .to_string();
+    if base_url.is_empty() || (!base_url.starts_with("http://") && !base_url.starts_with("https://")) {
+        return Err(bad("base_url 必须是完整的 http/https 地址"));
+    }
+    st.state.set_setting("strm_base_url", json!(base_url.clone()));
+    let root = FsPath::new(&st.cfg.strm_root).to_path_buf();
+    let replaced = replace_strm_base_in_tree(&root, &base_url, &st.strm);
+    Ok(ok(json!({
+        "ok": true,
         "base_url": base_url,
         "replaced_files": replaced,
         "root": root.to_string_lossy(),
