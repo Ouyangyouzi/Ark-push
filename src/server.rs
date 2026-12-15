@@ -544,6 +544,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/litepan/offline/tasks", get(lp_offline_tasks))
         .route("/api/litepan/offline/tasks/delete", post(lp_offline_tasks_delete))
         .route("/api/litepan/list", post(lp_list))
+        .route("/api/litepan/resolve", post(lp_resolve))
         .route("/api/litepan/search", post(lp_search))
         .route("/api/litepan/offline", post(lp_offline))
         .route("/api/litepan/organize", post(lp_organize))
@@ -3100,6 +3101,44 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
     Ok(ok(json!({"ok": true, "account_id": account_id, "parent_id": data.get("parent_id").cloned().unwrap_or(json!("")), "items": data.get("items").cloned().unwrap_or(json!([]))})))
 }
 
+async fn lp_resolve(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    if !ark_guard(&st, &headers, &v) {
+        return Ok(ok_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true, "error": "请先登录 Ark-push 或提供正确的 X-Ark-Key"})));
+    }
+    let requested_account = json_i64(&v, "account_id", 0);
+    let path = json_str(&v, "path").trim_matches('/').to_string();
+    if path.is_empty() {
+        return Err(bad("缺少 path"));
+    }
+    if requested_account == LOCAL_ACCOUNT_ID {
+        return Err(bad("本地目录不需要解析网盘路径"));
+    }
+    if native_active_for(&st, requested_account) {
+        let resolved = st.pan115.resolve_dir(&path, false).await.map_err(|e| bad(e.to_string()))?;
+        return Ok(ok(json!({
+            "ok": true,
+            "account_id": NATIVE_ACCOUNT_ID,
+            "parent_id": json_str(&resolved, "parent_id"),
+            "path": json_str(&resolved, "path"),
+            "native": true,
+        })));
+    }
+    let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
+    let account_id = if requested_account == 0 {
+        client.pick_account(None).await.map_err(|e| bad(e.to_string()))?.get("id").and_then(Value::as_i64).unwrap_or(0)
+    } else {
+        requested_account
+    };
+    let resolved = client.resolve_dir(account_id, &path, false).await.map_err(|e| bad(e.to_string()))?;
+    Ok(ok(json!({
+        "ok": true,
+        "account_id": account_id,
+        "parent_id": json_str(&resolved, "parent_id"),
+        "path": json_str(&resolved, "path"),
+    })))
+}
+
 /// 列出某个目录（带 TTL 缓存）。返回 (目录内名字集合, 原始 items)。
 /// Err("notfound") 表示目录已不存在；其它 Err 表示网络/接口异常。
 async fn dir_listing(
@@ -4574,6 +4613,9 @@ async fn strm_task_toggle(State(st): State<Arc<AppState>>, Path(id): Path<i64>) 
 }
 
 async fn strm_task_run(State(st): State<Arc<AppState>>, Path(id): Path<i64>) -> ApiResult {
+    if !st.strm.mark_queued(id).map_err(bad)? {
+        return Err(bad("STRM 任务正在运行"));
+    }
     let svc = st.strm.clone();
     let search = st.search.clone();
     let state = st.state.clone();

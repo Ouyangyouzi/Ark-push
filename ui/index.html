@@ -1045,6 +1045,10 @@
     stroke-linecap:round;stroke-linejoin:round}
   .task-title{font-weight:650}
   .task-sub{font-size:11px;color:var(--muted-2);margin-top:2px}
+  .task-progress{position:relative;height:5px;min-width:130px;margin-top:6px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
+  .task-progress>span{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#5ea8ff,#8b7dff);transition:width .25s ease}
+  .task-progress.indeterminate>span{width:38%!important;animation:strmProgress 1.15s ease-in-out infinite}
+  @keyframes strmProgress{0%{transform:translateX(-120%)}100%{transform:translateX(300%)}}
   .strm-empty{padding:30px;text-align:center;color:var(--muted-2)}
   .modal-ov{position:fixed;inset:0;z-index:85;background:rgba(3,5,10,.55);backdrop-filter:blur(5px);
     display:none;align-items:center;justify-content:center;padding:18px}
@@ -3947,19 +3951,15 @@ async function openActorDir(name, a){
   const path = a.path || "";
   if (!path){ toast("没有该演员的目录记录", true); switchView("browse"); return; }
   toast("正在打开 " + path + " …");
-  const parts = path.split("/").map(s => s.trim()).filter(Boolean);
   try {
     const accId = String(browse.accountId || settings.accountId || "");
-    let parentId = "", stack = [];
-    for (const seg of parts){
-      const d = await api("/api/litepan/list", Object.assign({}, creds(), {
-        account_id: Number(accId), parent_id: parentId, path: stack.map(s => s.name).join("/")
-      }));
-      const match = (d.items || []).find(i => i.name === seg && i.is_dir);
-      if (!match){ toast("目录不存在:" + path, true); return; }
-      parentId = match.id; stack.push({ id: match.id, name: seg });
-    }
-    browse.accountId = accId;
+    const resolved = await api("/api/litepan/resolve", Object.assign({}, creds(), {
+      account_id: Number(accId), path: path
+    }));
+    const parts = String(resolved.path || path).split("/").map(s => s.trim()).filter(Boolean);
+    const parentId = resolved.parent_id || "";
+    const stack = parts.map((seg, i) => ({ name: seg, id: i === parts.length - 1 ? parentId : "" }));
+    browse.accountId = String(resolved.account_id || accId);
     $("accountSel").innerHTML = "";
     switchView("browse");
     let waited = 0;
@@ -6326,6 +6326,7 @@ function decorateSettings(){
 let strmTasksCache = [];
 let strmTaskAccount = 0;
 let strmKeysCache = null;
+let strmPollTimer = null;
 let enhTab = "strm";
 let strmSubTab = "tasks";
 let keyCreatedMode = false;
@@ -6442,13 +6443,23 @@ async function loadEnhance(){
 
 /* ---------- STRM 任务 ---------- */
 async function loadStrmTasks(){
+  if (strmPollTimer){ clearTimeout(strmPollTimer); strmPollTimer = null; }
+  let shouldPoll = false;
   try{
     const d = await api("/api/strm/tasks");
     strmTasksCache = d.tasks || [];
     renderStrmTasks();
+    shouldPoll = strmTasksCache.some(t => t.last_status === "queued" || t.last_status === "running");
   }catch(e){
     $("strmTaskRows").innerHTML = '<tr><td colspan="7" class="strm-empty">读取失败:' + esc(e.message) + '</td></tr>';
   }
+  if (shouldPoll) strmPollTimer = setTimeout(loadStrmTasks, 1000);
+}
+function strmTaskReport(t){
+  return t && t.last_report && typeof t.last_report === "object" && !Array.isArray(t.last_report) ? t.last_report : {};
+}
+function fmtTaskNum(value){
+  return Number(value || 0).toLocaleString();
 }
 function renderStrmTasks(){
   const rows = $("strmTaskRows");
@@ -6457,8 +6468,17 @@ function renderStrmTasks(){
     return;
   }
   rows.innerHTML = strmTasksCache.map(t => {
-      const status = t.last_status === "running"
+    const rep = strmTaskReport(t);
+    const processed = Number(rep.processed || 0);
+    const pending = Number(rep.pending || 0);
+    const total = Number(rep.total || 0);
+    const progress = Math.max(0, Math.min(100, Number(rep.progress || 0)));
+    const written = Number(rep.written != null ? rep.written : (Number(rep.created || 0) + Number(rep.updated || 0)));
+    const files = Number(rep.files || 0);
+    const status = t.last_status === "running"
         ? '<span class="badge play">运行中</span>'
+        : t.last_status === "queued"
+        ? '<span class="badge warn">排队中</span>'
         : t.last_status === "ok"
       ? '<span class="badge ok">正常</span>'
       : t.last_status === "partial"
@@ -6466,11 +6486,17 @@ function renderStrmTasks(){
         : t.last_status === "error"
           ? '<span class="badge" style="color:var(--err);border-color:rgba(255,122,122,.45)" title="' + esc(t.last_error || "") + '">失败</span>'
           : '<span class="badge off">未运行</span>';
-    const statusDetail = t.last_status === "running"
-      ? '<div class="task-sub">正在生成 STRM 文件…</div>'
+    const statusDetail = t.last_status === "queued"
+      ? '<div class="task-sub">等待执行…</div>'
+      : t.last_status === "running"
+      ? '<div class="task-sub">已处理 ' + fmtTaskNum(processed) + ' 项 · 已生成 ' + fmtTaskNum(written) + ' 个' + (total ? ' · ' + progress + '%' : '') + '</div>'
+        + '<div class="task-progress' + (total ? '' : ' indeterminate') + '"><span style="width:' + (total ? progress : 38) + '%"></span></div>'
       : t.last_error
       ? '<div class="task-sub" style="color:var(--err)" title="' + esc(t.last_error) + '">' + esc(t.last_error.length > 42 ? t.last_error.slice(0, 42) + "…" : t.last_error) + '</div>'
-      : '<div class="task-sub">' + esc(fmtRunTime(t.last_run)) + '</div>';
+        + (files || written ? '<div class="task-sub">生成 ' + fmtTaskNum(written) + ' 个 · 共 ' + fmtTaskNum(files) + ' 个</div>' : '')
+      : (files || written
+        ? '<div class="task-sub">生成 ' + fmtTaskNum(written) + ' 个 · 共 ' + fmtTaskNum(files) + ' 个</div>'
+        : '<div class="task-sub">' + esc(fmtRunTime(t.last_run)) + '</div>');
     return '<tr>'
       + '<td><div class="task-title">' + esc(t.name || t.path) + '</div><div class="task-sub">' + (t.enabled ? "定时开启" : "定时关闭") + '</div></td>'
       + '<td><span class="key-mono" title="' + esc(t.path) + '">' + esc(t.path) + '</span></td>'
@@ -6493,13 +6519,18 @@ $("strmTaskRows").addEventListener("click", async e => {
       const id = String(run.dataset.taskRun);
       const task = strmTasksCache.find(t => String(t.id) === id);
       if (task){
-        task.last_status = "running";
+        task.last_status = "queued";
         task.last_error = "";
+        task.last_report = {
+          phase: "queued", processed: 0, pending: 0, total: 0, progress: 0,
+          created: 0, updated: 0, skipped: 0, removed: 0, files: 0, written: 0
+        };
         renderStrmTasks();
       }
       await api("/api/strm/tasks/" + run.dataset.taskRun + "/run", {});
       toast("已开始执行任务");
-      setTimeout(loadStrmTasks, 1200);
+      if (strmPollTimer) clearTimeout(strmPollTimer);
+      strmPollTimer = setTimeout(loadStrmTasks, 600);
     }catch(err){ toast("运行失败:" + err.message, true); }
     return;
   }
@@ -6578,7 +6609,7 @@ $("stSave").addEventListener("click", async () => {
   const body = {
     name,
     path,
-    account_id: Number(strmTaskAccount) || Number(task && task.account_id) || 0,
+    account_id: Number(strmTaskAccount) || Number(old && old.account_id) || 0,
     output_folder: name,
     group_dir: $("stGroup").value.trim(),
     scan_mode: $("stScanMode").value,

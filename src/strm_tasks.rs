@@ -181,7 +181,18 @@ impl StrmService {
         let mut tasks = read_json(&path)
             .and_then(|v| serde_json::from_value::<Vec<StrmTask>>(v).ok())
             .unwrap_or_default();
-        let tasks_changed = dedupe_tasks(&mut tasks);
+        let mut tasks_changed = dedupe_tasks(&mut tasks);
+        for task in &mut tasks {
+            if matches!(task.last_status.as_str(), "queued" | "running") {
+                task.last_status = "error".to_string();
+                task.last_error = "上次任务执行被中断".to_string();
+                if let Some(report) = task.last_report.as_object_mut() {
+                    report.insert("phase".into(), json!("error"));
+                    report.insert("pending".into(), json!(0));
+                }
+                tasks_changed = true;
+            }
+        }
         let keys = read_json(&keys_path)
             .and_then(|v| serde_json::from_value::<Vec<StrmKey>>(v).ok())
             .unwrap_or_default();
@@ -221,6 +232,104 @@ impl StrmService {
 
     pub fn get(&self, id: i64) -> Option<StrmTask> {
         self.tasks.read().iter().find(|t| t.id == id).cloned()
+    }
+
+    fn set_task_report(&self, id: i64, status: &str, report: Value, save: bool) -> bool {
+        let changed = {
+            let mut list = self.tasks.write();
+            let Some(task) = list.iter_mut().find(|t| t.id == id) else {
+                return false;
+            };
+            task.last_status = status.to_string();
+            task.last_error.clear();
+            task.last_report = report;
+            true
+        };
+        if changed && save {
+            self.save();
+        }
+        changed
+    }
+
+    pub fn mark_queued(&self, id: i64) -> Result<bool, String> {
+        let mut list = self.tasks.write();
+        let Some(task) = list.iter_mut().find(|t| t.id == id) else {
+            return Err("STRM 任务不存在".to_string());
+        };
+        if matches!(task.last_status.as_str(), "queued" | "running") {
+            return Ok(false);
+        }
+        task.last_status = "queued".to_string();
+        task.last_error.clear();
+        task.last_report = json!({
+            "phase": "queued",
+            "processed": 0,
+            "pending": 0,
+            "total": 0,
+            "progress": 0,
+            "created": 0,
+            "updated": 0,
+            "skipped": 0,
+            "removed": 0,
+            "files": 0,
+            "written": 0,
+            "error_count": 0,
+        });
+        drop(list);
+        self.save();
+        Ok(true)
+    }
+
+    fn mark_running(&self, id: i64) {
+        let report = json!({
+            "phase": "running",
+            "processed": 0,
+            "pending": 0,
+            "total": 0,
+            "progress": 0,
+            "created": 0,
+            "updated": 0,
+            "skipped": 0,
+            "removed": 0,
+            "files": 0,
+            "written": 0,
+            "error_count": 0,
+        });
+        self.set_task_report(id, "running", report, true);
+    }
+
+    fn update_progress(
+        &self,
+        id: i64,
+        processed: u64,
+        pending: u64,
+        created: i64,
+        updated: i64,
+        skipped: i64,
+        error_count: usize,
+        files: usize,
+    ) {
+        let total = processed.saturating_add(pending);
+        let progress = if total > 0 {
+            ((processed.saturating_mul(100) / total).min(99)) as u64
+        } else {
+            0
+        };
+        let report = json!({
+            "phase": "running",
+            "processed": processed,
+            "pending": pending,
+            "total": total,
+            "progress": progress,
+            "created": created,
+            "updated": updated,
+            "skipped": skipped,
+            "removed": 0,
+            "files": files,
+            "written": created.saturating_add(updated).max(0),
+            "error_count": error_count,
+        });
+        self.set_task_report(id, "running", report, false);
     }
 
     pub fn upsert(&self, mut input: Value) -> Result<StrmTask, String> {
@@ -683,6 +792,13 @@ impl StrmService {
     }
 
     pub async fn run_task_value(&self, task: StrmTask) -> Result<Value, String> {
+        let already_queued = self
+            .get(task.id)
+            .map(|current| current.last_status == "queued")
+            .unwrap_or(false);
+        if !already_queued && !self.mark_queued(task.id)? {
+            return Err("STRM 任务正在运行".to_string());
+        }
         self.acquire_slot().await;
         let result = self.run_task_inner(&task).await;
         self.release_slot();
@@ -698,6 +814,11 @@ impl StrmService {
             task.last_run = now_secs();
             task.last_status = "error".into();
             task.last_error = error.chars().take(600).collect();
+            if let Some(report) = task.last_report.as_object_mut() {
+                report.insert("phase".into(), json!("error"));
+                report.insert("pending".into(), json!(0));
+                report.insert("error_count".into(), json!(1));
+            }
         }
         drop(list);
         self.save();
@@ -705,6 +826,7 @@ impl StrmService {
 
     async fn run_task_inner(&self, task: &StrmTask) -> Result<Value, String> {
         let _guard = self.run_lock.lock().await;
+        self.mark_running(task.id);
         let (parent_id, items) = self.resolve_task_root(task).await?;
         let base = Path::new(&self.cfg.strm_root).join(&task.output_folder);
         let mut expected = HashSet::new();
@@ -713,15 +835,26 @@ impl StrmService {
             "name": task.name,
             "root": task.path,
             "output": base.to_string_lossy(),
+            "phase": "running",
+            "processed": 0,
+            "pending": items.len(),
+            "total": items.len(),
+            "progress": 0,
             "created": 0,
             "updated": 0,
             "skipped": 0,
+            "removed": 0,
+            "files": 0,
+            "written": 0,
+            "error_count": 0,
             "errors": [],
         });
         let mut created = 0i64;
         let mut updated = 0i64;
         let mut skipped = 0i64;
         let mut errors: Vec<String> = Vec::new();
+        let mut processed = 0u64;
+        let mut pending = items.len() as u64;
         let exclude_dirs = split_keywords(&task.exclude_dir_keywords);
         let exclude_files = split_keywords(&task.exclude_file_keywords);
         walk_and_write(
@@ -733,6 +866,8 @@ impl StrmService {
             &base,
             &exclude_dirs,
             &exclude_files,
+            &mut processed,
+            &mut pending,
             &mut expected,
             &mut created,
             &mut updated,
@@ -740,6 +875,25 @@ impl StrmService {
             &mut errors,
         )
         .await;
+        let _ = self.set_task_report(
+            task.id,
+            "running",
+            json!({
+                "phase": "cleanup",
+                "processed": processed,
+                "pending": 0,
+                "total": processed,
+                "progress": 99,
+                "created": created,
+                "updated": updated,
+                "skipped": skipped,
+                "removed": 0,
+                "files": expected.len(),
+                "written": created.saturating_add(updated).max(0),
+                "error_count": errors.len(),
+            }),
+            false,
+        );
         let removed = if task.scan_mode == "missing" {
             0
         } else {
@@ -753,6 +907,13 @@ impl StrmService {
         report["removed"] = json!(removed);
         report["errors"] = json!(errors);
         report["files"] = json!(expected.len());
+        report["phase"] = json!("done");
+        report["processed"] = json!(processed);
+        report["pending"] = json!(0);
+        report["total"] = json!(processed);
+        report["progress"] = json!(100);
+        report["written"] = json!(created.saturating_add(updated).max(0));
+        report["error_count"] = json!(errors.len());
         {
             let mut list = self.tasks.write();
             if let Some(t) = list.iter_mut().find(|t| t.id == task.id) {
@@ -909,6 +1070,8 @@ impl StrmService {
         let mut updated = 0i64;
         let mut skipped = 0i64;
         let mut errors = Vec::new();
+        let mut processed = 0u64;
+        let mut pending = items.len() as u64;
         let exclude_dirs: Vec<String> = Vec::new();
         let exclude_files: Vec<String> = Vec::new();
         walk_and_write(
@@ -920,6 +1083,8 @@ impl StrmService {
             &base,
             &exclude_dirs,
             &exclude_files,
+            &mut processed,
+            &mut pending,
             &mut expected,
             &mut created,
             &mut updated,
@@ -935,6 +1100,9 @@ impl StrmService {
             "updated": updated,
             "skipped": skipped,
             "files": expected.len(),
+            "processed": processed,
+            "progress": 100,
+            "written": created.saturating_add(updated).max(0),
             "errors": errors,
         }))
     }
@@ -950,6 +1118,8 @@ async fn walk_and_write(
     output_root: &Path,
     exclude_dirs: &[String],
     exclude_files: &[String],
+    processed: &mut u64,
+    pending: &mut u64,
     expected: &mut HashSet<String>,
     created: &mut i64,
     updated: &mut i64,
@@ -963,15 +1133,27 @@ async fn walk_and_write(
         let name = item.get("name").and_then(Value::as_str).unwrap_or("");
         let id = item.get("id").and_then(Value::as_str).unwrap_or("");
         if name.is_empty() || id.is_empty() {
+            tick_strm_progress(
+                svc, task.id, processed, pending, *created, *updated, *skipped,
+                errors.len(), expected.len(),
+            );
             continue;
         }
         let is_dir = item.get("is_dir").and_then(Value::as_bool).unwrap_or(false);
         if is_dir {
             if !task.recursive {
+                tick_strm_progress(
+                    svc, task.id, processed, pending, *created, *updated, *skipped,
+                    errors.len(), expected.len(),
+                );
                 continue;
             }
             if excluded(name, exclude_dirs) {
                 *skipped += 1;
+                tick_strm_progress(
+                    svc, task.id, processed, pending, *created, *updated, *skipped,
+                    errors.len(), expected.len(),
+                );
                 continue;
             }
             if task.api_interval_ms > 0 {
@@ -981,20 +1163,41 @@ async fn walk_and_write(
                 Ok(v) => v,
                 Err(e) => {
                     errors.push(e);
+                    tick_strm_progress(
+                        svc, task.id, processed, pending, *created, *updated, *skipped,
+                        errors.len(), expected.len(),
+                    );
                     continue;
                 }
             };
             let mut next = rel_dirs.to_vec();
             next.push(name.to_string());
+            *pending = pending.saturating_sub(1);
+            *processed += 1;
+            *pending = pending.saturating_add(children.len() as u64);
+            svc.update_progress(
+                task.id,
+                *processed,
+                *pending,
+                *created,
+                *updated,
+                *skipped,
+                errors.len(),
+                expected.len(),
+            );
             Box::pin(walk_and_write(
-                svc, task, id, &children, &next, output_root, exclude_dirs, exclude_files, expected,
-                created, updated, skipped, errors,
+                svc, task, id, &children, &next, output_root, exclude_dirs, exclude_files,
+                processed, pending, expected, created, updated, skipped, errors,
             ))
             .await;
             continue;
         }
         if excluded(name, exclude_files) {
             *skipped += 1;
+            tick_strm_progress(
+                svc, task.id, processed, pending, *created, *updated, *skipped,
+                errors.len(), expected.len(),
+            );
             continue;
         }
         let extension = Path::new(name)
@@ -1003,11 +1206,19 @@ async fn walk_and_write(
             .unwrap_or("")
             .to_ascii_lowercase();
         if !allowed.contains(&extension) {
+            tick_strm_progress(
+                svc, task.id, processed, pending, *created, *updated, *skipped,
+                errors.len(), expected.len(),
+            );
             continue;
         }
         let size = item.get("size").and_then(Value::as_i64).unwrap_or(0);
         if min_size > 0 && size < min_size {
             *skipped += 1;
+            tick_strm_progress(
+                svc, task.id, processed, pending, *created, *updated, *skipped,
+                errors.len(), expected.len(),
+            );
             continue;
         }
         candidates.push((extension, item.clone()));
@@ -1039,6 +1250,10 @@ async fn walk_and_write(
             .to_string();
         if !kept_stems.insert(stem_name.clone()) {
             *skipped += 1;
+            tick_strm_progress(
+                svc, task.id, processed, pending, *created, *updated, *skipped,
+                errors.len(), expected.len(),
+            );
             continue;
         }
         let mut dirs = rel_dirs.to_vec();
@@ -1058,12 +1273,20 @@ async fn walk_and_write(
         if let Some(parent) = path.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
                 errors.push(format!("{rel}: {e}"));
+                tick_strm_progress(
+                    svc, task.id, processed, pending, *created, *updated, *skipped,
+                    errors.len(), expected.len(),
+                );
                 continue;
             }
         }
         if task.scan_mode == "missing" && path.exists() {
             *skipped += 1;
             expected.insert(rel);
+            tick_strm_progress(
+                svc, task.id, processed, pending, *created, *updated, *skipped,
+                errors.len(), expected.len(),
+            );
             continue;
         }
         let old = std::fs::read_to_string(&path).ok();
@@ -1081,8 +1304,37 @@ async fn walk_and_write(
             },
         }
         expected.insert(rel);
+        tick_strm_progress(
+            svc, task.id, processed, pending, *created, *updated, *skipped,
+            errors.len(), expected.len(),
+        );
     }
     let _ = parent_id;
+}
+
+fn tick_strm_progress(
+    svc: &StrmService,
+    task_id: i64,
+    processed: &mut u64,
+    pending: &mut u64,
+    created: i64,
+    updated: i64,
+    skipped: i64,
+    error_count: usize,
+    files: usize,
+) {
+    *processed += 1;
+    *pending = pending.saturating_sub(1);
+    svc.update_progress(
+        task_id,
+        *processed,
+        *pending,
+        created,
+        updated,
+        skipped,
+        error_count,
+        files,
+    );
 }
 
 impl StrmService {

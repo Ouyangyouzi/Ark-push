@@ -134,6 +134,38 @@ if ($shot.result -and $shot.result.data) {
     Write-Output ("screenshot failed: " + ($shot | ConvertTo-Json -Depth 8 -Compress))
 }
 
+$strmUiEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(async () => {
+  const oldCache = strmTasksCache;
+  strmTasksCache = [{id:991,name:'进度测试',path:'mock',output_folder:'进度测试',scan_mode:'update',schedule_mode:'always',enabled:true,last_status:'running',last_report:{phase:'running',processed:5,pending:5,total:10,progress:50,created:3,updated:1,skipped:1,files:4,written:4}}];
+  renderStrmTasks();
+  const row = document.querySelector('#strmTaskRows tr');
+  const progress = {text:row?.innerText||'', bar:!!row?.querySelector('.task-progress > span'), width:row?.querySelector('.task-progress > span')?.style.width||''};
+  strmTasksCache = oldCache; renderStrmTasks();
+  const oldApi = api, oldLoad = loadStrmTasks;
+  let saved = null;
+  api = async (path, body) => { if (path === '/api/strm/tasks'){ saved = body; return {ok:true,tasks:[body]}; } return oldApi(path, body); };
+  loadStrmTasks = () => {};
+  strmTaskAccount = 0;
+  openStrmTask(null);
+  document.getElementById('stName').value = 'UI 任务';
+  document.getElementById('stPath').value = 'Zpool/movies';
+  document.getElementById('stSave').click();
+  await new Promise(r => setTimeout(r, 40));
+  const save = {saved};
+  api = oldApi; loadStrmTasks = oldLoad; closeStrmTask();
+  return {progress,save};
+})()
+'@
+    awaitPromise = $true
+    returnByValue = $true
+}
+$strmUiState = $strmUiEval.result.result.value
+Write-Output ("strmUi=" + ($strmUiState | ConvertTo-Json -Compress))
+if (-not $strmUiState.progress.bar -or [string]$strmUiState.progress.width -ne "50%" -or [string]$strmUiState.progress.text -notmatch "已处理 5 项" -or [string]$strmUiState.progress.text -notmatch "已生成 4 个") { $failures += "strm-progress-render" }
+if (-not $strmUiState.save.saved -or [int]$strmUiState.save.saved.account_id -ne 0 -or [string]$strmUiState.save.saved.name -ne "UI 任务") { $failures += "strm-task-save" }
+
 Send-Cdp "Runtime.evaluate" @{ expression = "enhShowTab('proxy'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 1
 $proxyEval = Send-Cdp "Runtime.evaluate" @{
@@ -296,7 +328,7 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.74*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.75*") { $failures += "version-footer" }
 
 $actorPopEval = Send-Cdp "Runtime.evaluate" @{
     expression = "(() => { actors = [{name:'测试演员',path:'错误/目录',folders:['正确/测试演员','错误/别人','正确/测试演员']}]; openActorPop('测试演员', 200, 200); const buttons=[...document.querySelectorAll('#actorPop button[data-act=dir]')]; const result={count:buttons.length,paths:buttons.map(b=>b.dataset.path||''),text:document.getElementById('actorPop').innerText}; closeActorPop(); actors=[]; return result; })()"
@@ -305,6 +337,16 @@ $actorPopEval = Send-Cdp "Runtime.evaluate" @{
 $actorPopState = $actorPopEval.result.result.value
 Write-Output ("actorPopDirs=" + ($actorPopState | ConvertTo-Json -Compress))
 if ([int]$actorPopState.count -ne 1 -or (@($actorPopState.paths) -notcontains '正确/测试演员')) { $failures += "actor-multiple-dirs-menu" }
+
+$actorResolveEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "(async () => { const old=api; let called=null; api=async (p,b)=>{ if(p==='/api/litepan/resolve'){ called=b; return {ok:true,account_id:1,parent_id:'pidactor',path:'/Zpool/movies/mov/mov-A3/彩月七緒'}; } if(p==='/api/litepan/list') return {ok:true,parent_id:'pidactor',items:[]}; return old(p,b); }; const oldLoad=loadDir; let jumped=null; loadDir=(pid,path,stack)=>{ jumped={pid,path,stack}; }; await openActorDir('彩月七緒', {path:'Zpool/movies/mov/mov-A3/彩月七緒'}); await new Promise(r=>setTimeout(r,180)); api=old; loadDir=oldLoad; return {called,jumped}; })()"
+    awaitPromise = $true
+    returnByValue = $true
+}
+$actorResolveState = $actorResolveEval.result.result.value
+Write-Output ("actorResolve=" + ($actorResolveState | ConvertTo-Json -Compress))
+if (-not $actorResolveState.called -or $actorResolveState.called.path -ne 'Zpool/movies/mov/mov-A3/彩月七緒') { $failures += "actor-dir-resolve-call" }
+if (-not $actorResolveState.jumped -or $actorResolveState.jumped.pid -ne 'pidactor') { $failures += "actor-dir-resolve-jump" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3

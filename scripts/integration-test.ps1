@@ -196,6 +196,10 @@ Check ($momDirs -contains "Zpool/movies/mov/mov-A2/桃園怜奈") "演员目录�
 
 $actorBefore = Post-Json "/api/litepan/list" @{ path = "Zpool/movies/mov/mov-A1/彩月七緒"; account_id = 0 }
 Check ((Get-Names $actorBefore) -contains "ABC-001") "整理前存在残留番号文件夹"
+$actorResolved = Post-Json "/api/litepan/resolve" @{ path = "Zpool/movies/mov/mov-A1/彩月七緒"; account_id = 0 }
+Check ($actorResolved.ok -eq $true -and [string]$actorResolved.parent_id -eq "14") "演员进入目录按完整路径解析"
+$actorResolvedNative = Post-Json "/api/litepan/resolve" @{ path = "Zpool/movies/mov/mov-A1/彩月七緒"; account_id = -1 }
+Check ($actorResolvedNative.ok -eq $true -and [string]$actorResolvedNative.parent_id -eq "14") "115 原生演员进入目录按完整路径解析"
 
 $strmTask = @{
     name = "integration-mock"
@@ -265,6 +269,20 @@ Check ($strmCount -eq 1) "STRM 重复执行不产生重复文件"
 $strmTasks = Get-Json "/api/strm/tasks"
 $strmMatches = @($strmTasks.tasks | Where-Object { $_.name -eq "integration-mock" })
 Check ($strmMatches.Count -eq 1) "STRM 重复执行复用同名任务"
+$secondTask = Post-Json "/api/strm/tasks" @{
+    name = "integration-mock-2"
+    path = "mock"
+    output_folder = "integration-mock-2"
+    scan_mode = "update"
+    interval_min = 360
+    enabled = $false
+    recursive = $true
+    account_id = -1
+}
+Check ($secondTask.ok -eq $true -and [int]$secondTask.tasks[0].id -gt 0) "STRM 可添加第二个任务"
+$allStrmTasks = @((Get-Json "/api/strm/tasks").tasks | Where-Object { $_.name -like "integration-mock*" })
+Check ($allStrmTasks.Count -eq 2) "STRM 任务列表同时显示多个任务"
+Invoke-Json "Delete" "/api/strm/tasks/$($secondTask.tasks[0].id)" $null | Out-Null
 $toggleTaskId = [int64]$strmMatches[0].id
 $toggleOn = Post-Json "/api/strm/tasks/$toggleTaskId/toggle" @{}
 Check ($toggleOn.ok -eq $true -and $toggleOn.enabled -eq $true) "STRM 任务启用接口"
@@ -275,6 +293,7 @@ Check ($asyncRun.ok -eq $true -and $asyncRun.started -eq $true) "STRM 任务立�
 Start-Sleep -Seconds 2
 $taskStatus = @(Get-Json "/api/strm/tasks").tasks | Where-Object { [int]$_.id -eq [int]$toggleTaskId } | Select-Object -First 1
 Check ($taskStatus.last_status -eq "ok" -or $taskStatus.last_status -eq "partial") "STRM 异步运行状态回写"
+Check ([int]$taskStatus.last_report.progress -eq 100 -and [int]$taskStatus.last_report.processed -ge 1 -and [int]$taskStatus.last_report.files -ge 1) "STRM 完成后回写进度与文件数量"
 $badTask = Post-Json "/api/strm/tasks" @{
     name = "integration-missing-path"
     path = "definitely/not/exists/ark-push-test"
