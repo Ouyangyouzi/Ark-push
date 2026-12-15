@@ -6319,6 +6319,7 @@ let strmTasksCache = [];
 let strmTaskAccount = 0;
 let strmKeysCache = null;
 let strmPollTimer = null;
+let strmRetryCount = 0;
 let enhTab = "strm";
 let strmSubTab = "tasks";
 let keyCreatedMode = false;
@@ -6437,15 +6438,21 @@ async function loadEnhance(){
 async function loadStrmTasks(){
   if (strmPollTimer){ clearTimeout(strmPollTimer); strmPollTimer = null; }
   let shouldPoll = false;
+  let retry = false;
   try{
     const d = await api("/api/strm/tasks");
     strmTasksCache = d.tasks || [];
     renderStrmTasks();
+    strmRetryCount = 0;
     shouldPoll = strmTasksCache.some(t => t.last_status === "queued" || t.last_status === "running");
   }catch(e){
     $("strmTaskRows").innerHTML = '<tr><td colspan="7" class="strm-empty">读取失败:' + esc(e.message) + '</td></tr>';
+    const active = strmTasksCache.some(t => t.last_status === "queued" || t.last_status === "running");
+    retry = active || strmRetryCount < 4;
+    if (!active) strmRetryCount++;
+    if (active) shouldPoll = true;
   }
-  if (shouldPoll) strmPollTimer = setTimeout(loadStrmTasks, 1000);
+  if (shouldPoll || retry) strmPollTimer = setTimeout(loadStrmTasks, shouldPoll ? 1000 : 2000);
 }
 function strmTaskReport(t){
   return t && t.last_report && typeof t.last_report === "object" && !Array.isArray(t.last_report) ? t.last_report : {};

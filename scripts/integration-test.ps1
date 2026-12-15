@@ -268,6 +268,7 @@ Post-Json "/api/strm/generate" $strmTask | Out-Null
 
 $strmAgain = Post-Json "/api/strm/generate" $strmTask
 Check ($strmAgain.ok -eq $true) "STRM 任务重复执行"
+Check ($strmAgain.index.mode -eq "incremental" -and [int]$strmAgain.index.added -eq 0 -and [int]$strmAgain.index.changed -eq 0 -and [int]$strmAgain.index.removed -eq 0) "STRM 重复执行仅增量更新索引"
 $strmCount = @(Get-ChildItem -LiteralPath (Split-Path $strmFile -Parent) -Filter "*.strm").Count
 Check ($strmCount -eq 1) "STRM 重复执行不产生重复文件"
 $strmTasks = Get-Json "/api/strm/tasks"

@@ -488,8 +488,12 @@ pub async fn run_strm_sync(
     if !root_path.is_dir() {
         return json!({"mode":"incremental","scanned":0,"docs_total":search.count(),"errors":[format!("strm root not found: {root}")]});
     }
+    let previous = state.files();
+    let full_rebuild = full || (search.count() == 0 && !previous.is_empty());
+    let mut changed_docs = Vec::new();
+    let mut added = 0usize;
+    let mut changed = 0usize;
     let skip_names: HashSet<&str> = [".git", "@eaDir", "#recycle", "$RECYCLE.BIN", "node_modules"].into_iter().collect();
-    let mut docs = Vec::new();
     let mut files = Map::new();
     let mut stack = vec![root_path.clone()];
     let mut errors = Vec::new();
@@ -525,25 +529,48 @@ pub async fn run_strm_sync(
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0);
-                files.insert(rel.clone(), json!([mtime, meta.len() as i64]));
+                let fingerprint = json!([mtime, meta.len() as i64]);
+                files.insert(rel.clone(), fingerprint.clone());
+                if !full_rebuild && previous.get(&rel) == Some(&fingerprint) {
+                    continue;
+                }
                 match build_strm_doc(&path, &root_path) {
-                    Some(d) => docs.push(d),
+                    Some(d) => {
+                        if previous.contains_key(&rel) {
+                            changed += 1;
+                        } else {
+                            added += 1;
+                        }
+                        changed_docs.push(d);
+                    }
                     None => errors.push(format!("{rel}: parse failed")),
                 }
             }
         }
     }
+    let removed_ids: Vec<String> = previous
+        .keys()
+        .filter(|rel| !files.contains_key(*rel))
+        .map(|rel| doc_id(rel))
+        .collect();
+    let removed = removed_ids.len();
+    if full_rebuild {
+        search.set_docs(changed_docs);
+    } else {
+        search.upsert(changed_docs);
+        search.delete(&removed_ids);
+    }
+    let docs_total = search.count();
     let report = json!({
-        "mode": if full { "full" } else { "incremental" },
+        "mode": if full_rebuild { "full" } else { "incremental" },
         "scanned": files.len(),
-        "added": docs.len(),
-        "changed": 0,
-        "removed": 0,
-        "docs_total": docs.len(),
+        "added": added,
+        "changed": changed,
+        "removed": removed,
+        "docs_total": docs_total,
         "errors": errors,
         "duration_ms": started.elapsed().as_millis() as i64,
     });
-    search.set_docs(docs);
     state.record_sync(files, report.clone());
     report
 }
