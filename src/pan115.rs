@@ -439,6 +439,77 @@ impl Pan115Store {
         }))
     }
 
+    pub async fn resolve_dir_root_fallback(&self, path: &str) -> Pan115Result<Value> {
+        let clean = path.trim().trim_matches('/');
+        if clean.is_empty() {
+            return self.resolve_dir("", false).await;
+        }
+        if let Ok(found) = self.resolve_dir(clean, false).await {
+            return Ok(found);
+        }
+        let roots = self.list_files("0").await?;
+        let mut tops: Vec<(u8, String, String)> = roots
+            .iter()
+            .filter(|item| truthy(item.get("is_dir")))
+            .filter_map(|item| {
+                let name = item.get("name").and_then(Value::as_str)?.trim().to_string();
+                let id = item.get("id").and_then(Value::as_str)?.trim().to_string();
+                (!name.is_empty() && !id.is_empty()).then(|| {
+                    (crate::litepan::root_candidate_rank(&name), name, id)
+                })
+            })
+            .collect();
+        tops.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        let segments: Vec<&str> = clean.split('/').filter(|seg| !seg.trim().is_empty()).collect();
+        if segments.is_empty() {
+            return Err(Pan115Error::Message(format!("目录不存在: /{clean}")));
+        }
+        for (_, top_name, top_id) in tops {
+            if segments.first().is_some_and(|seg| *seg == top_name) {
+                continue;
+            }
+            let mut parent_id = top_id;
+            let mut walked = vec![top_name];
+            let mut ok = true;
+            for seg in &segments {
+                let listed = match self.list_files(&parent_id).await {
+                    Ok(items) => items,
+                    Err(_) => {
+                        ok = false;
+                        break;
+                    }
+                };
+                let Some(hit) = listed.iter().find(|item| {
+                    truthy(item.get("is_dir"))
+                        && item.get("name").and_then(Value::as_str) == Some(*seg)
+                }) else {
+                    ok = false;
+                    break;
+                };
+                parent_id = hit
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if parent_id.is_empty() {
+                    ok = false;
+                    break;
+                }
+                walked.push((*seg).to_string());
+            }
+            if !ok {
+                continue;
+            }
+            let items = self.list_files(&parent_id).await?;
+            return Ok(json!({
+                "parent_id": parent_id,
+                "path": walked.join("/"),
+                "items": items,
+            }));
+        }
+        Err(Pan115Error::Message(format!("目录不存在: /{clean}")))
+    }
+
     pub async fn download_url(&self, file_id: &str, ua: &str) -> Pan115Result<Pan115Download> {
         let info = self.get_file_info(file_id).await?;
         let pick_code = first_str(&info, &["pick_code", "pickcode", "pc", "code"]);

@@ -328,7 +328,7 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.75*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.76*") { $failures += "version-footer" }
 
 $actorPopEval = Send-Cdp "Runtime.evaluate" @{
     expression = "(() => { actors = [{name:'测试演员',path:'错误/目录',folders:['正确/测试演员','错误/别人','正确/测试演员']}]; openActorPop('测试演员', 200, 200); const buttons=[...document.querySelectorAll('#actorPop button[data-act=dir]')]; const result={count:buttons.length,paths:buttons.map(b=>b.dataset.path||''),text:document.getElementById('actorPop').innerText}; closeActorPop(); actors=[]; return result; })()"
@@ -339,14 +339,15 @@ Write-Output ("actorPopDirs=" + ($actorPopState | ConvertTo-Json -Compress))
 if ([int]$actorPopState.count -ne 1 -or (@($actorPopState.paths) -notcontains '正确/测试演员')) { $failures += "actor-multiple-dirs-menu" }
 
 $actorResolveEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "(async () => { const old=api; let called=null; api=async (p,b)=>{ if(p==='/api/litepan/resolve'){ called=b; return {ok:true,account_id:1,parent_id:'pidactor',path:'/Zpool/movies/mov/mov-A3/彩月七緒'}; } if(p==='/api/litepan/list') return {ok:true,parent_id:'pidactor',items:[]}; return old(p,b); }; const oldLoad=loadDir; let jumped=null; loadDir=(pid,path,stack)=>{ jumped={pid,path,stack}; }; await openActorDir('彩月七緒', {path:'Zpool/movies/mov/mov-A3/彩月七緒'}); await new Promise(r=>setTimeout(r,180)); api=old; loadDir=oldLoad; return {called,jumped}; })()"
+    expression = "(async () => { const old=api; let called=null; api=async (p,b)=>{ if(p==='/api/litepan/resolve'){ called=b; return {ok:true,account_id:-1,parent_id:'pidactor',path:'/Zpool/movies/mov/mov-A3/彩月七緒'}; } if(p==='/api/litepan/list') return {ok:true,parent_id:'pidactor',items:[]}; return old(p,b); }; const oldLoad=loadDir; let jumped=null; loadDir=(pid,path,stack)=>{ jumped={pid,path,stack}; }; await openActorDir('彩月七緒', {path:'movies/mov/mov-A3/彩月七緒'}); await new Promise(r=>setTimeout(r,500)); api=old; loadDir=oldLoad; return {called,jumped}; })()"
     awaitPromise = $true
     returnByValue = $true
 }
 $actorResolveState = $actorResolveEval.result.result.value
 Write-Output ("actorResolve=" + ($actorResolveState | ConvertTo-Json -Compress))
-if (-not $actorResolveState.called -or $actorResolveState.called.path -ne 'Zpool/movies/mov/mov-A3/彩月七緒') { $failures += "actor-dir-resolve-call" }
+if (-not $actorResolveState.called -or $actorResolveState.called.path -ne 'movies/mov/mov-A3/彩月七緒') { $failures += "actor-dir-resolve-call" }
 if (-not $actorResolveState.jumped -or $actorResolveState.jumped.pid -ne 'pidactor') { $failures += "actor-dir-resolve-jump" }
+if ([string]$actorResolveState.jumped.path -notmatch 'Zpool/movies/mov/mov-A3/彩月七緒') { $failures += "actor-dir-resolved-path" }
 
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('browse'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 3

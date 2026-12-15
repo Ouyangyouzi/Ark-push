@@ -3115,7 +3115,11 @@ async fn lp_resolve(State(st): State<Arc<AppState>>, headers: HeaderMap, body: B
         return Err(bad("本地目录不需要解析网盘路径"));
     }
     if native_active_for(&st, requested_account) {
-        let resolved = st.pan115.resolve_dir(&path, false).await.map_err(|e| bad(e.to_string()))?;
+        let resolved = st
+            .pan115
+            .resolve_dir_root_fallback(&path)
+            .await
+            .map_err(|e| bad(e.to_string()))?;
         return Ok(ok(json!({
             "ok": true,
             "account_id": NATIVE_ACCOUNT_ID,
@@ -3130,7 +3134,10 @@ async fn lp_resolve(State(st): State<Arc<AppState>>, headers: HeaderMap, body: B
     } else {
         requested_account
     };
-    let resolved = client.resolve_dir(account_id, &path, false).await.map_err(|e| bad(e.to_string()))?;
+    let resolved = client
+        .resolve_dir_root_fallback(account_id, &path)
+        .await
+        .map_err(|e| bad(e.to_string()))?;
     Ok(ok(json!({
         "ok": true,
         "account_id": account_id,

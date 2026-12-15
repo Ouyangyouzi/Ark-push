@@ -769,6 +769,98 @@ impl LitePanClient {
         }))
     }
 
+    pub async fn resolve_dir_root_fallback(
+        &self,
+        account_id: i64,
+        path: &str,
+    ) -> LpResult<Value> {
+        let normalized = path.replace('\\', "/");
+        let clean = normalized.trim_matches('/');
+        if clean.is_empty() {
+            return self.resolve_dir(account_id, "", false).await;
+        }
+        if let Ok(found) = self.resolve_dir(account_id, clean, false).await {
+            return Ok(found);
+        }
+        let root = self.list_dir(account_id, "", "", None).await?;
+        let mut tops: Vec<(u8, String, String)> = root
+            .get("items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|item| item.get("is_dir").and_then(Value::as_bool).unwrap_or(false))
+            .filter_map(|item| {
+                let name = item.get("name").and_then(Value::as_str)?.trim().to_string();
+                let id = item
+                    .get("id")
+                    .map(|v| v.to_string().trim_matches('"').to_string())
+                    .unwrap_or_default();
+                (!name.is_empty() && !id.is_empty())
+                    .then(|| (root_candidate_rank(&name), name, id))
+            })
+            .collect();
+        tops.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        let segments: Vec<&str> = clean.split('/').filter(|seg| !seg.trim().is_empty()).collect();
+        if segments.is_empty() {
+            return Err(LitePanError::NotFound(clean.to_string()));
+        }
+        for (_, top_name, top_id) in tops {
+            if segments.first().is_some_and(|seg| *seg == top_name) {
+                continue;
+            }
+            let mut parent_id = top_id;
+            let mut walked = vec![top_name];
+            let mut ok = true;
+            for seg in &segments {
+                let listed = match self.list_dir(account_id, &parent_id, "", None).await {
+                    Ok(value) => value,
+                    Err(_) => {
+                        ok = false;
+                        break;
+                    }
+                };
+                let Some(hit) = listed
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .and_then(|items| {
+                        items.iter().find(|item| {
+                            item.get("is_dir").and_then(Value::as_bool).unwrap_or(false)
+                                && item.get("name").and_then(Value::as_str) == Some(*seg)
+                        })
+                    })
+                else {
+                    ok = false;
+                    break;
+                };
+                parent_id = hit
+                    .get("id")
+                    .map(|v| v.to_string().trim_matches('"').to_string())
+                    .unwrap_or_default();
+                if parent_id.is_empty() {
+                    ok = false;
+                    break;
+                }
+                walked.push((*seg).to_string());
+            }
+            if !ok {
+                continue;
+            }
+            let items = self
+                .list_dir(account_id, &parent_id, "", None)
+                .await?
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            return Ok(json!({
+                "parent_id": parent_id,
+                "path": format!("/{}", walked.join("/")),
+                "items": items,
+            }));
+        }
+        Err(LitePanError::NotFound(clean.to_string()))
+    }
+
     pub async fn rename_file(&self, account_id: i64, file_id: &str, new_name: &str, parent_id: &str) -> LpResult<Value> {
         self.request(
             Method::PUT,
@@ -1157,5 +1249,21 @@ pub fn name_from_url(url: &str) -> String {
         raw.chars().take(80).collect()
     } else {
         base
+    }
+}
+
+pub(crate) fn root_candidate_rank(name: &str) -> u8 {
+    let low = name.trim().to_lowercase();
+    if low == "zpool" {
+        0
+    } else if matches!(
+        low.as_str(),
+        "media" | "movies" | "movie" | "video" | "videos" | "nas" | "storage" | "download" | "downloads"
+    ) {
+        1
+    } else if low.contains('云') || low.contains('盘') {
+        2
+    } else {
+        3
     }
 }

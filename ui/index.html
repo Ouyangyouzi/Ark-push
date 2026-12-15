@@ -2421,6 +2421,7 @@ let currentStorageDriver = "litepan";
 let activeType = "";
 let searchTimer = null;
 let browse = { accountId:"", parentId:"", stack:[], items:[], sortKey:"name", sortDir:1, sel:new Set() };
+let pendingBrowseTarget = null;
 const authRefreshInFlight = new Map();
 let actors = [];
 let actorFilter = "";
@@ -3945,7 +3946,7 @@ function closeActorPop(){ $("actorPop").classList.remove("show"); popActor = "";
 document.addEventListener("mousedown", e => {
   if (!$("actorPop").contains(e.target)) closeActorPop();
 });
-/* 进入该演员的目录:逐级定位后跳到「存储管理」 */
+/* 进入该演员的目录:解析出真实目录后跳到「存储管理」 */
 async function openActorDir(name, a){
   if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
   const path = a.path || "";
@@ -3960,16 +3961,9 @@ async function openActorDir(name, a){
     const parentId = resolved.parent_id || "";
     const stack = parts.map((seg, i) => ({ name: seg, id: i === parts.length - 1 ? parentId : "" }));
     browse.accountId = String(resolved.account_id || accId);
+    pendingBrowseTarget = { accountId: browse.accountId, parentId, path: parts.join("/"), stack };
     $("accountSel").innerHTML = "";
     switchView("browse");
-    let waited = 0;
-    const timer = setInterval(() => {
-      waited++;
-      if (browse.accountId || waited > 30){
-        clearInterval(timer);
-        loadDir(parentId, parts.join("/"), stack);
-      }
-    }, 100);
   } catch(err){ toast("打开失败:" + err.message, true); }
 }
 /* 进入 Emby/Jellyfin 该演员的播放页 */
@@ -4088,7 +4082,13 @@ async function bootBrowse(){
       ? String(remembered) : String(accounts[0].id);
     $("accountSel").value = preferred;
     browse.accountId = preferred;
-    loadDir("", "", []);
+    const target = pendingBrowseTarget;
+    pendingBrowseTarget = null;
+    if (target && String(target.accountId) === String(preferred)) {
+      loadDir(target.parentId, target.path, target.stack);
+    } else {
+      loadDir("", "", []);
+    }
   } catch(err){ toast("读取账号失败:" + err.message, true); }
 }
 function refreshStorageAuthOnce(accountId){
@@ -5238,17 +5238,9 @@ async function openPendingDir(item){
       parentId = match.id; stack.push({id: match.id, name: seg});
     }
     browse.accountId = accId;
+    pendingBrowseTarget = { accountId: accId, parentId, path: parts.join("/"), stack };
     $("accountSel").innerHTML = ""; // 强制 bootBrowse 重建账号下拉
     switchView("browse");
-    // bootBrowse 是异步的，等它选好账号后再 loadDir
-    let waited = 0;
-    const timer = setInterval(() => {
-      waited++;
-      if (browse.accountId || waited > 30){
-        clearInterval(timer);
-        loadDir(parentId, parts.join("/"), stack);
-      }
-    }, 100);
   }catch(err){ toast("打开失败:" + err.message, true); }
 }
 async function doGeneratePending(ids){

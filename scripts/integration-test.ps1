@@ -200,6 +200,10 @@ $actorResolved = Post-Json "/api/litepan/resolve" @{ path = "Zpool/movies/mov/mo
 Check ($actorResolved.ok -eq $true -and [string]$actorResolved.parent_id -eq "14") "演员进入目录按完整路径解析"
 $actorResolvedNative = Post-Json "/api/litepan/resolve" @{ path = "Zpool/movies/mov/mov-A1/彩月七緒"; account_id = -1 }
 Check ($actorResolvedNative.ok -eq $true -and [string]$actorResolvedNative.parent_id -eq "14") "115 原生演员进入目录按完整路径解析"
+$actorResolvedRelative = Post-Json "/api/litepan/resolve" @{ path = "movies/mov/mov-A1/彩月七緒"; account_id = 0 }
+Check ($actorResolvedRelative.ok -eq $true -and [string]$actorResolvedRelative.parent_id -eq "14" -and [string]$actorResolvedRelative.path -like "Zpool/movies/mov/mov-A1/*") "LitePan 演员相对目录自动补全根路径"
+$actorResolvedRelativeNative = Post-Json "/api/litepan/resolve" @{ path = "movies/mov/mov-A1/彩月七緒"; account_id = -1 }
+Check ($actorResolvedRelativeNative.ok -eq $true -and [string]$actorResolvedRelativeNative.parent_id -eq "14" -and [string]$actorResolvedRelativeNative.path -like "Zpool/movies/mov/mov-A1/*") "115 原生演员相对目录自动补全根路径"
 
 $strmTask = @{
     name = "integration-mock"
