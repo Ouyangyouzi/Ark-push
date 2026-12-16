@@ -194,6 +194,14 @@ $momDirs = @($actorDirs.map."桃園怜奈")
 Check ($caiDirs -contains "Zpool/movies/mov/mov-A1/彩月七緒") "演员目录匹配：彩月七緒"
 Check ($momDirs -contains "Zpool/movies/mov/mov-A2/桃園怜奈") "演员目录匹配：桃園怜奈"
 
+$arkPlayLookup = Post-Json "/api/ark/find-by-code" @{
+    code = "JUR-919"
+    actors = @("彩月七緒")
+}
+Check (@($arkPlayLookup.items | Where-Object {
+    $_.name -eq "JUR-919.mp4" -and $_.path -eq "Zpool/movies/mov/mov-A1/彩月七緒/JUR-919.mp4"
+}).Count -ge 1) "Ark 播放查询可从演员目录实时找到未索引文件"
+
 $actorBefore = Post-Json "/api/litepan/list" @{ path = "Zpool/movies/mov/mov-A1/彩月七緒"; account_id = 0 }
 Check ((Get-Names $actorBefore) -contains "ABC-001") "整理前存在残留番号文件夹"
 $actorResolved = Post-Json "/api/litepan/resolve" @{ path = "Zpool/movies/mov/mov-A1/彩月七緒"; account_id = 0 }

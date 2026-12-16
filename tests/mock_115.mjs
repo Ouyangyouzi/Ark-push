@@ -125,6 +125,7 @@ add(file("22", "ABC-001-C.mp4", 943718400), "20");
 add(file("23", "最新地址.jpg", 1024), "20");
 add(file("24", "readme.txt", 128), "20");
 add(file("25", "sample.mp4", 10485760), "20");
+add(file("26", "JUR-919.mp4", 1073741824), "14");
 
 function videoBody(res) {
   res.writeHead(200, {

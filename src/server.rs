@@ -3261,7 +3261,7 @@ async fn validate_index_hits(
                     }
                 }
                 let res = match tokio::time::timeout(
-                    Duration::from_secs(10),
+                    Duration::from_secs(6),
                     dir_listing(&cache, &store, account_id, &parent, known.as_deref()),
                 )
                 .await
@@ -5381,6 +5381,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let mut map = Map::new();
     let store = actor_store_for(&st, &v).await;
     let all_dirs = st.fileindex.all_dirs_cached();
+    let mut verified_paths: HashSet<String> = HashSet::new();
     // 先读持久缓存：重启后第一次匹配也能秒回，不用重新扫 mov-A* 桶。
     if let Some(store) = &store {
         let account_id = store.cache_id();
@@ -5399,6 +5400,9 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             )
             .await;
             if !live.is_empty() {
+                for path in &live {
+                    verified_paths.insert(path.clone());
+                }
                 map.insert(name.clone(), json!(live));
             } else {
                 // 缓存里的目录已不存在：删掉，下次重新探测。
@@ -5483,15 +5487,23 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 .as_array()
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default();
-            let live = filter_existing_dirs(
-                st.dir_cache.clone(),
-                store.clone(),
-                st.fileindex.clone(),
-                st.bucket_cache.clone(),
-                account_id,
-                paths,
-            )
-            .await;
+            let (trusted, pending): (Vec<String>, Vec<String>) = paths
+                .into_iter()
+                .partition(|path| verified_paths.contains(path));
+            let mut live = trusted;
+            if !pending.is_empty() {
+                live.extend(
+                    filter_existing_dirs(
+                        st.dir_cache.clone(),
+                        store.clone(),
+                        st.fileindex.clone(),
+                        st.bucket_cache.clone(),
+                        account_id,
+                        pending,
+                    )
+                    .await,
+                );
+            }
             if !live.is_empty() {
                 let exact_key = norm_actor_name(&name).to_lowercase();
                 let mut live = live;
@@ -6262,6 +6274,153 @@ async fn ark_cache_clear(State(_st): State<Arc<AppState>>, headers: HeaderMap) -
     }
 }
 
+async fn collect_code_files_in_actor_dirs(
+    store: &ActorStore,
+    account_id: i64,
+    dirs: &[String],
+    key: &str,
+    out: &mut Vec<Value>,
+    seen: &mut HashSet<(String, String)>,
+) {
+    let store_ref = store.clone();
+    let resolved: Vec<(String, String)> = stream::iter(
+        dirs.iter()
+            .take(12)
+            .cloned()
+            .map(|dir| {
+                let store = store_ref.clone();
+                async move {
+                    let path = format!("/{}", dir.trim_matches('/'));
+                    match tokio::time::timeout(Duration::from_secs(8), store.resolve_dir(&path)).await {
+                        Ok(Ok(value)) => value
+                            .get("parent_id")
+                            .and_then(Value::as_str)
+                            .map(|id| (dir, id.to_string())),
+                        _ => None,
+                    }
+                }
+            }),
+    )
+    .buffer_unordered(6)
+    .filter_map(|item| async move { item })
+    .collect()
+    .await;
+    let store_ref = store.clone();
+    let listed: Vec<(String, Vec<Value>)> = stream::iter(resolved.into_iter().map(|(dir, parent_id)| {
+        let store = store_ref.clone();
+        async move {
+            match tokio::time::timeout(
+                Duration::from_secs(12),
+                store.list_dir(&parent_id, "", true),
+            )
+            .await
+            {
+                Ok(Ok(value)) => (
+                    dir,
+                    value
+                        .get("items")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                ),
+                _ => (dir, Vec::new()),
+            }
+        }
+    }))
+    .buffer_unordered(6)
+    .collect()
+    .await;
+    let mut code_dirs: Vec<(String, String)> = Vec::new();
+    for (base, rows) in listed {
+        for item in rows {
+            let name = json_str(&item, "name");
+            if name.is_empty() {
+                continue;
+            }
+            let path = format!("{}/{}", base.trim_matches('/'), name);
+            if json_bool(&item, "is_dir", false) {
+                if normalize_key(&[&name]).contains(key) {
+                    let id = json_str(&item, "id");
+                    if !id.is_empty() {
+                        code_dirs.push((path, id));
+                    }
+                }
+                continue;
+            }
+            if !indexer::is_video(&name) || !normalize_key(&[&name]).contains(key) {
+                continue;
+            }
+            let id = json_str(&item, "id");
+            if id.is_empty() || !seen.insert((id.clone(), path.clone())) {
+                continue;
+            }
+            out.push(json!({
+                "id": id,
+                "name": name,
+                "path": path,
+                "size": json_i64(&item, "size", 0),
+                "is_dir": false,
+                "account_id": account_id,
+                "account_label": "",
+            }));
+        }
+    }
+    if code_dirs.is_empty() {
+        return;
+    }
+    let store_ref = store.clone();
+    let nested: Vec<(String, Vec<Value>)> = stream::iter(code_dirs.into_iter().map(|(dir, parent_id)| {
+        let store = store_ref.clone();
+        async move {
+            match tokio::time::timeout(
+                Duration::from_secs(12),
+                store.list_dir(&parent_id, "", true),
+            )
+            .await
+            {
+                Ok(Ok(value)) => (
+                    dir,
+                    value
+                        .get("items")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                ),
+                _ => (dir, Vec::new()),
+            }
+        }
+    }))
+    .buffer_unordered(6)
+    .collect()
+    .await;
+    for (base, rows) in nested {
+        for item in rows {
+            let name = json_str(&item, "name");
+            if name.is_empty()
+                || json_bool(&item, "is_dir", false)
+                || !indexer::is_video(&name)
+                || !normalize_key(&[&name]).contains(key)
+            {
+                continue;
+            }
+            let id = json_str(&item, "id");
+            let path = format!("{}/{}", base.trim_matches('/'), name);
+            if id.is_empty() || !seen.insert((id.clone(), path.clone())) {
+                continue;
+            }
+            out.push(json!({
+                "id": id,
+                "name": name,
+                "path": path,
+                "size": json_i64(&item, "size", 0),
+                "is_dir": false,
+                "account_id": account_id,
+                "account_label": "",
+            }));
+        }
+    }
+}
+
 async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     if !ark_guard(&st, &headers, &v) {
@@ -6292,6 +6451,56 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
             "id": id, "name": name, "path": path, "size": json_i64(&it, "size", 0),
             "is_dir": false, "account_id": json_i64(&it, "account_id", 0),
         }));
+    }
+    if out.is_empty() {
+        let actor_names: Vec<String> = v
+            .get("actors")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .take(8)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !actor_names.is_empty() {
+            if let Some(store) = actor_store_for(&st, &v).await {
+                let cache_id = store.cache_id();
+                let mut dirs: Vec<String> = Vec::new();
+                for name in &actor_names {
+                    for path in st.actor_paths.get(cache_id, name) {
+                        if !dirs.contains(&path) {
+                            dirs.push(path);
+                        }
+                    }
+                }
+                if dirs.is_empty() {
+                    let live = discover_actor_dirs(&st, store.clone(), &actor_names, "", 32).await;
+                    for values in live.values() {
+                        for path in values {
+                            if !dirs.contains(path) {
+                                dirs.push(path.clone());
+                            }
+                        }
+                    }
+                }
+                if !dirs.is_empty() {
+                    collect_code_files_in_actor_dirs(
+                        &store,
+                        store.file_account_id(),
+                        &dirs,
+                        &key,
+                        &mut out,
+                        &mut seen,
+                    )
+                    .await;
+                }
+            }
+        }
     }
     Ok(ok(json!({"ok": true, "items": out, "source": if out.is_empty() { "none" } else { "fileindex" }, "cached": false})))
 }
