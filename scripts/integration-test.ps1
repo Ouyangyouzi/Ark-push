@@ -732,5 +732,30 @@ Remove-Item -LiteralPath $localFileBody -Force -ErrorAction SilentlyContinue
 Check ($localFileCode -eq "200") "无直链驱动自动使用本机代理"
 Check ($localFileText -like "*api/strm/play*") "本机代理返回播放地址"
 
+$defaultAccount = Post-Json "/api/storage/accounts" @{
+    name = "integration-offline-default"
+    driver_type = "localfs"
+    config = '{"root_path":"/app/strm"}'
+    is_active = $true
+    is_default = $true
+    sort_order = 0
+}
+$defaultAccountId = [int64]$defaultAccount.data.id
+Post-Json "/api/pan115/clear" @{} | Out-Null
+$nativeCleared = Get-Json "/api/pan115/status"
+Check ($nativeCleared.connected -eq $false) "原生 115 已临时断开用于默认账号推送回归"
+$defaultPush = Post-Json "/api/litepan/offline" @{
+    urls = @("magnet:?xt=urn:btih:defaultaccounttest")
+    target_path = "mock"
+}
+Check ($defaultPush.ok -eq $true -and -not [string]::IsNullOrWhiteSpace([string]$defaultPush.id)) "未传 account_id 和 LitePan 密码时自动使用默认存储账号"
+Invoke-Json "Delete" "/api/storage/accounts/$defaultAccountId" $null | Out-Null
+$nativeRestored = Post-Json "/api/pan115/creds" @{
+    access_token = "mock-access"
+    refresh_token = "mock-refresh"
+    storage_driver = "115"
+}
+Check ($nativeRestored.ok -eq $true -and $nativeRestored.status.connected -eq $true) "恢复原生 115 测试连接"
+
 Write-Host ""
 Write-Host "ALL TESTS PASSED: $script:passed checks" -ForegroundColor Green

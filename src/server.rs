@@ -449,7 +449,12 @@ async fn actor_store_for(st: &AppState, payload: &Value) -> Option<ActorStore> {
     }
     let client = st.pool.client_for(&Value::Null).await.ok()?;
     let account_id = client
-        .pick_account(payload.get("account_id").and_then(Value::as_i64))
+        .pick_account(
+            payload
+                .get("account_id")
+                .and_then(Value::as_i64)
+                .filter(|id| *id > 0),
+        )
         .await
         .ok()
         .and_then(|a| a.get("id").and_then(Value::as_i64))
@@ -1463,15 +1468,37 @@ async fn submit_push(st: Arc<AppState>, body: Bytes, gate: bool) -> ApiResult {
     }
     let has_pwd = payload.get("password").and_then(Value::as_str).map(|s| !s.is_empty()).unwrap_or(false);
     let storage_account_id = payload.get("account_id").and_then(Value::as_i64).unwrap_or(0);
-    if !native_active_payload(&st, &payload)
-        && storage_account_id <= 0
-        && !has_pwd
-        && !st.cfg.push_allow_anon
-    {
-        return Ok(ok_status(
-            StatusCode::UNAUTHORIZED,
-            json!({"ok": false, "error": "请先选择存储账号，或在容器「存储账号」保存 LitePan 连接，或在请求里带上 username/password"}),
-        ));
+    let has_push_target = native_active_payload(&st, &payload)
+        || storage_account_id > 0
+        || has_pwd
+        || st.cfg.push_allow_anon;
+    if !has_push_target {
+        let mut has_default_account = false;
+        if let Ok(Ok(client)) = tokio::time::timeout(
+            Duration::from_secs(8),
+            st.pool.client_for(&Value::Null),
+        )
+        .await
+        {
+            if let Ok(Ok(account)) =
+                tokio::time::timeout(Duration::from_secs(8), client.pick_account(None)).await
+            {
+                has_default_account = account
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    > 0;
+            }
+        }
+        if !has_default_account {
+            return Ok(ok_status(
+                StatusCode::UNAUTHORIZED,
+                json!({
+                    "ok": false,
+                    "error": "没有可用的存储账号，请先在容器「存储账号」添加并连接网盘账号"
+                }),
+            ));
+        }
     }
     if payload.get("urls").is_none() && payload.get("url").is_none() && payload.get("magnet").is_none() {
         return Err(bad("缺少 urls/magnet"));
@@ -1535,7 +1562,10 @@ async fn push_chain(st: &Arc<AppState>, job_id: &str, payload: &Value) -> Result
         target_path = format!("/{target_path}");
     }
     let file_name = payload.get("file_name").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let account_id = payload.get("account_id").and_then(Value::as_i64);
+    let account_id = payload
+        .get("account_id")
+        .and_then(Value::as_i64)
+        .filter(|id| *id > 0);
     let provider_kind = payload.get("provider_kind").and_then(Value::as_str).map(str::to_string);
     let client = st.pool.client_for(payload).await.map_err(|e| e.to_string())?;
     st.jobs.step(job_id, "login", "ok", &client.base);
