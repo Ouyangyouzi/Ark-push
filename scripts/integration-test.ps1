@@ -239,6 +239,41 @@ Check ([int]$strmSettingsSaved.strm_task_concurrency -eq 3) "播放与调度：�
 Check ([string]$strmSettingsSaved.strm_conflict_policy -eq "size_desc") "播放与调度：冲突策略保存"
 Check ([string]$strmSettingsSaved.strm_default_extensions -like "*mp4*") "播放与调度：默认文件类型保存"
 Check ($strmSettingsSaved.strm_auto_detect_enabled -eq $true) "播放与调度：自动检测 STRM 变化开关保存"
+
+$mockBefore = Post-Json "/api/litepan/list" @{ path = "mock"; account_id = -1 }
+$mockItems = @($mockBefore.items | ForEach-Object {
+    @{ id = [string]$_.id; name = [string]$_.name; size = [int64]$_.size; is_dir = [bool]$_.is_dir }
+})
+$oneOffStatus = Post-Json "/api/litepan/strm-status" @{
+    account_id = -1
+    parent_id = "1"
+    path = "mock"
+    dirs = @("mock")
+    items = $mockItems
+}
+Check ([int]$oneOffStatus.status.pending_strm -ge 1 -and $oneOffStatus.status.one_off -eq $true) "STRM 当前目录自动检测缺少文件"
+$oneOffGenerate = Post-Json "/api/litepan/strm-generate" @{
+    account_id = -1
+    parent_id = "1"
+    path = "mock"
+    dirs = @("mock")
+    items = $mockItems
+}
+Check ([int]$oneOffGenerate.result.created -ge 1) "STRM 当前目录可直接生成"
+$oneOffAgain = Post-Json "/api/litepan/strm-status" @{
+    account_id = -1
+    parent_id = "1"
+    path = "mock"
+    dirs = @("mock")
+    items = $mockItems
+}
+Check ([int]$oneOffAgain.status.pending_strm -eq 0) "STRM 生成后自动检测归零"
+$strmSearch = Post-Json "/api/litepan/search" @{ keyword = "ABC-001"; account_id = -1 }
+$mockStrmHit = @($strmSearch.items | Where-Object { $_.local_strm -eq $true -and [string]$_.path -eq "mock/ABC-001.strm" })
+Check ($mockStrmHit.Count -ge 1) "存储搜索可直接命中本地 STRM"
+$strmRead = Post-Json "/api/strm/read" @{ path = "mock/ABC-001.strm" }
+Check ($strmRead.ok -eq $true -and [string]$strmRead.url -like "http*") "本地 STRM 可解析播放地址"
+
 $strmRun = Post-Json "/api/strm/generate" $strmTask
 Check ($strmRun.ok -eq $true) "STRM 任务执行"
 Check ([int]$strmRun.report.created -ge 1) "STRM 首次生成播放文件"
@@ -478,6 +513,50 @@ foreach ($file in @($embyHeadersFile, $fnosHeadersFile, $embyBodyFile, $fnosBody
     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
 }
 
+$fourBase = Join-Path $root "data/native-test/state/strm-four-src"
+$fourRoot = Join-Path $fourBase "strm-four"
+if (Test-Path -LiteralPath $fourRoot) {
+    $resolvedFour = [System.IO.Path]::GetFullPath($fourRoot)
+    if ($resolvedFour.StartsWith([System.IO.Path]::GetFullPath((Join-Path $root "data/native-test/state")), [System.StringComparison]::OrdinalIgnoreCase)) {
+        Remove-Item -LiteralPath ([System.IO.Path]::GetFullPath($fourBase)) -Recurse -Force
+    }
+}
+New-Item -ItemType Directory -Force -Path $fourRoot | Out-Null
+@("010125_100.mp4", "032124_998.mp4", "052124_100.mp4", "062924_100.mp4") | ForEach-Object {
+    Set-Content -LiteralPath (Join-Path $fourRoot $_) -Value "x" -NoNewline
+}
+$fourConfig = Post-Json "/api/local/config" @{ name = "strm-four"; root_path = "/state/strm-four-src" }
+Check ($fourConfig.configured -eq $true -and $fourConfig.exists -eq $true) "STRM 四文件本地目录可配置"
+$fourList = Post-Json "/api/litepan/list" @{ account_id = -2; path = "strm-four" }
+$fourItems = @($fourList.items | ForEach-Object {
+    @{ id = [string]$_.id; name = [string]$_.name; size = [int64]$_.size; is_dir = [bool]$_.is_dir }
+})
+Check ($fourItems.Count -eq 4) "STRM 四文件目录读取完整"
+$fourStatus = Post-Json "/api/litepan/strm-status" @{
+    account_id = -2
+    parent_id = "strm-four"
+    path = "strm-four"
+    items = $fourItems
+}
+Check ([int]$fourStatus.status.pending_strm -eq 4) "STRM 四文件全部识别为待生成"
+$fourGenerate = Post-Json "/api/litepan/strm-generate" @{
+    account_id = -2
+    parent_id = "strm-four"
+    path = "strm-four"
+    items = $fourItems
+}
+Check ([int]$fourGenerate.result.created -eq 4 -and [int]$fourGenerate.result.files -eq 4) "STRM 四文件一次生成四个"
+$fourFiles = @(Get-ChildItem -LiteralPath (Join-Path $root "data/native-test/strm/strm-four") -Filter "*.strm" -ErrorAction SilentlyContinue)
+Check ($fourFiles.Count -eq 4) "STRM 四文件全部落盘"
+$fourStatusAfter = Post-Json "/api/litepan/strm-status" @{
+    account_id = -2
+    parent_id = "strm-four"
+    path = "strm-four"
+    items = $fourItems
+}
+Check ([int]$fourStatusAfter.status.pending_strm -eq 0) "STRM 四文件生成后待处理归零"
+Invoke-Json "Delete" "/api/local/config" $null | Out-Null
+
 $localSaved = Post-Json "/api/local/config" @{
     name = "integration-local"
     root_path = "/app/strm"
@@ -500,7 +579,7 @@ Check (@($dashboard.accounts | Where-Object { $_.driver_type -eq "localfs" }).Co
 Check (@($dashboard.accounts | Where-Object { $_.name -eq "integration-engine" }).Count -ge 1) "仪表盘显示多平台引擎账号"
 Check (@($dashboard.accounts).Count -ge 3) "仪表盘显示全部已登录账号"
 Invoke-Json "Delete" "/api/storage/accounts/$engineAccountId" $null | Out-Null
-Check ([int]$dashboard.strm.total -ge 2) "仪表盘显示 STRM 任务"
+Check ([int]$dashboard.strm.total -ge 1) "仪表盘显示 STRM 任务"
 Check ([int]$dashboard.index.numberOfDocuments -ge 1) "仪表盘显示搜索索引"
 $localList = Post-Json "/api/litepan/list" @{ account_id = -2; path = "integration-mock" }
 Check (@($localList.items | ForEach-Object { [string]$_.name }) -contains "ABC-001.strm") "本地存储可独立浏览"

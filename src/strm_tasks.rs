@@ -19,6 +19,7 @@ use std::time::Duration;
 
 const DEFAULT_EXTENSIONS: &str = "mp4;mkv;avi;mov;wmv;flv;ts;m2ts;mpg;mpeg;webm;m4v;iso;rmvb;mp3;flac;aac;wav;m4a";
 const NATIVE_ACCOUNT_ID: i64 = -1;
+const LOCAL_ACCOUNT_ID: i64 = -2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StrmTask {
@@ -1018,6 +1019,26 @@ impl StrmService {
         items: &[Value],
         recursive: bool,
     ) -> Result<Value, String> {
+        self.generate_items_at(account_id, path, "", output_folder, items, recursive)
+            .await
+    }
+
+    pub async fn generate_items_at(
+        &self,
+        account_id: i64,
+        path: &str,
+        rel_dir: &str,
+        output_folder: &str,
+        items: &[Value],
+        recursive: bool,
+    ) -> Result<Value, String> {
+        let initial_dirs: Vec<String> = rel_dir
+            .trim_matches('/')
+            .split('/')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
         let task = StrmTask {
             id: 0,
             name: path.trim_matches('/').rsplit('/').next().unwrap_or("STRM").to_string(),
@@ -1043,7 +1064,9 @@ impl StrmService {
         if task.output_folder.is_empty() {
             return Err("STRM 输出目录不能为空".into());
         }
-        let (parent_id, items) = if task.account_id > 0 {
+        let (parent_id, items) = if task.account_id == LOCAL_ACCOUNT_ID {
+            ("".to_string(), items.to_vec())
+        } else if task.account_id > 0 {
             let client = self
                 .pool
                 .client_for_account(task.account_id)
@@ -1079,7 +1102,7 @@ impl StrmService {
             &task,
             &parent_id,
             &items,
-            &[],
+            &initial_dirs,
             &base,
             &exclude_dirs,
             &exclude_files,

@@ -328,7 +328,7 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.81*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.82*") { $failures += "version-footer" }
 
 $actorPopEval = Send-Cdp "Runtime.evaluate" @{
     expression = "(() => { actors = [{name:'测试演员',path:'错误/目录',folders:['正确/测试演员','错误/别人','正确/测试演员']}]; openActorPop('测试演员', 200, 200); const buttons=[...document.querySelectorAll('#actorPop button[data-act=dir]')]; const result={count:buttons.length,paths:buttons.map(b=>b.dataset.path||''),text:document.getElementById('actorPop').innerText}; closeActorPop(); actors=[]; return result; })()"
@@ -366,6 +366,14 @@ if ([int]$browseState.optionCount -lt 2 -or -not (@($browseState.options) | Wher
 if (-not $browseState.favOpen -or -not $browseState.favToggleVisible -or -not $browseState.selAllVisible -or -not $browseState.rowCheckVisible -or -not $browseState.rowDraggable -or -not $browseState.rubberBandGone) {
     $failures += "browse-header-controls"
 }
+$favScopeEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "(() => { const oldAcc=browse.accountId; const oldFavs=favItems; favItems=[{path:'mock',name:'mock',account_id:-1},{path:'local',name:'local',account_id:-2}]; browse.accountId='-1'; renderFavorites(); const first=[...document.querySelectorAll('#favList .fav-item')].map(b=>b.innerText); browse.accountId='-2'; renderFavorites(); const second=[...document.querySelectorAll('#favList .fav-item')].map(b=>b.innerText); browse.accountId=oldAcc; favItems=oldFavs; renderFavorites(); return {first,second}; })()"
+    returnByValue = $true
+}
+$favScope = $favScopeEval.result.result.value
+Write-Output ("favorites=" + ($favScope | ConvertTo-Json -Depth 5 -Compress))
+if (@($favScope.first).Count -ne 1 -or [string]$favScope.first[0] -notlike "*mock*") { $failures += "favorites-account-isolation-native" }
+if (@($favScope.second).Count -ne 1 -or [string]$favScope.second[0] -notlike "*local*") { $failures += "favorites-account-isolation-local" }
 Send-Cdp "Runtime.evaluate" @{ expression = "openCloudDownload(); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 1
 Send-Cdp "Runtime.evaluate" @{ expression = "switchCloudDlTab('records'); 'ok'"; returnByValue = $true } | Out-Null

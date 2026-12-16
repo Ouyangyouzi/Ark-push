@@ -4448,9 +4448,15 @@ function selItems(){
 }
 /* ---------- 播放 ---------- */
 async function playItem(it, accountId){
-  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); return; }
+  if (!it.local_strm && !hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); return; }
   toast("正在解析播放地址…");
   try {
+    if (it.local_strm){
+      const d = await api("/api/strm/read", { path: it.path });
+      if (!d.ok) throw new Error(d.error || "解析失败");
+      openPlayer(d.url, d.name, it, accountId);
+      return;
+    }
     const d = await api("/api/litepan/play", Object.assign({}, creds(), {
       account_id: Number(accountId || browse.accountId), file_id: it.id, name: it.name
     }));
@@ -4750,12 +4756,12 @@ async function browseSearch(){
       const acts = it.is_dir
         ? '<button class="btn sm" data-sr-enter="' + i + '">进入</button>'
         : '<button class="btn sm" data-sr-open="' + i + '">' + (isPlayable(it.name) ? "播放" : "打开") + '</button>'
-          + '<button class="btn sm" data-sr-loc="' + i + '">所在目录</button>';
+          + (it.local_strm ? '' : '<button class="btn sm" data-sr-loc="' + i + '">所在目录</button>');
       return '<div class="li" style="grid-template-columns:44px 1fr 120px 190px">'
         + '<div><i class="ico k-' + k + '" title="' + esc(it.name) + '">' + ICO_HTML[k] + '</i></div>'
         + '<div class="name" data-sr="' + i + '" title="' + esc(it.path) + '"><span>' + hlKeyword(it.name, kw)
         + ' <span class="dim">· ' + esc(it.path) + '</span></span></div>'
-        + '<div><span class="tag">' + esc(it.account_label || String(it.account_id || "")) + '</span></div>'
+        + '<div><span class="tag">' + esc(it.local_strm ? "本地 STRM" : (it.account_label || String(it.account_id || ""))) + '</span></div>'
         + '<div class="ops">' + acts + '</div></div>';
     }).join("") : ((d.errors && d.errors.length) ? '<div class="empty">搜索失败:' + esc(d.errors.join(" · ")) + '</div>' : '<div class="empty">没有搜索到匹配项</div>');
     $("browseHint").textContent = "搜索「" + kw + "」· 共 " + items.length + " 条(点文件夹进入 · 点文件打开 · 「所在目录」定位)" + ((d.fallback && d.fallback.length) ? " · 该存储不支持插件搜索,已用当前目录内查找" : "");
@@ -4807,12 +4813,16 @@ async function loadFavorites(){
 function renderFavorites(){
   const box = $("favList");
   if (!box) return;
-  if (!favItems.length){
-    box.innerHTML = '<div class="sub" style="padding:8px 6px;font-size:11.5px">还没有收藏。在文件夹上右键 → 收藏文件夹</div>';
+  const accountId = Number(browse.accountId || 0);
+  const visible = favItems
+    .map((item, index) => ({ item, index }))
+    .filter(entry => Number(entry.item.account_id || 0) === accountId);
+  if (!visible.length){
+    box.innerHTML = '<div class="sub" style="padding:8px 6px;font-size:11.5px">当前存储还没有收藏。在文件夹上右键 → 收藏文件夹</div>';
     return;
   }
   const cur = currentPath();
-  box.innerHTML = favItems.map((f, i) => {
+  box.innerHTML = visible.map(({ item: f, index: i }) => {
     const on = f.path === cur && Number(f.account_id || 0) === Number(browse.accountId || 0);
     const name = f.name || String(f.path || "").split("/").filter(Boolean).pop() || f.path;
     return '<button class="fav-item' + (on ? " on" : "") + '" data-fav="' + i + '" title="/' + esc(f.path) + '">'
@@ -5180,12 +5190,13 @@ async function checkPending(){
     if (pendingStrm > 0 && st.matched_task_id){
       $("bannerText").textContent = "发现 " + pendingStrm + " 个视频缺少 STRM,是否现在生成?";
       $("banner").classList.remove("hidden");
-      $("browseHint").textContent = "匹配到 STRM 任务 #" + st.matched_task_id
+      const taskLabel = st.one_off ? "当前目录（临时任务）" : "STRM 任务 #" + st.matched_task_id;
+      $("browseHint").textContent = "匹配到 " + taskLabel
         + " · 缺少 " + pendingStrm + " 个 STRM" + (pendingMeta > 0 ? " · 另有 " + pendingMeta + " 个元数据待补" : "");
     } else {
-      $("browseHint").textContent = st.matched_task_id
+      $("browseHint").textContent = st.matched_task_id && !st.one_off
         ? "此目录已完整,没有缺少 STRM(任务 #" + st.matched_task_id + ")"
-        : "此目录不在任何 STRM 任务范围内";
+        : "此目录已完整,没有缺少 STRM";
     }
   } catch(err){ $("browseHint").textContent = "待处理检测失败:" + err.message; }
 }

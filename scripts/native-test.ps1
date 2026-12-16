@@ -52,10 +52,13 @@ if (Test-Path -LiteralPath $litepanDataDir) {
 }
 $litepanSessionFile = Join-Path $stateDir "litepan_session.json"
 Remove-Item -LiteralPath $litepanSessionFile -Force -ErrorAction SilentlyContinue
+@("strm_tasks.json", "strm_keys.json") | ForEach-Object {
+    Remove-Item -LiteralPath (Join-Path $stateDir $_) -Force -ErrorAction SilentlyContinue
+}
 $arkStateFile = Join-Path $stateDir "state.json"
 if (Test-Path -LiteralPath $arkStateFile) {
     $arkState = Get-Content -LiteralPath $arkStateFile -Raw | ConvertFrom-Json
-    @("emby_proxy_enabled", "emby_proxy_port", "emby_url", "fnos_proxy_enabled", "fnos_proxy_port", "fnos_url") | ForEach-Object {
+    @("emby_proxy_enabled", "emby_proxy_port", "emby_url", "fnos_proxy_enabled", "fnos_proxy_port", "fnos_url", "local_account") | ForEach-Object {
         $arkState.settings.PSObject.Properties.Remove($_)
     }
     $arkState | ConvertTo-Json -Depth 30 -Compress | Set-Content -Encoding utf8 $arkStateFile
