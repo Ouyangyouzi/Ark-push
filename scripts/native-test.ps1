@@ -58,7 +58,13 @@ Remove-Item -LiteralPath $litepanSessionFile -Force -ErrorAction SilentlyContinu
 $arkStateFile = Join-Path $stateDir "state.json"
 if (Test-Path -LiteralPath $arkStateFile) {
     $arkState = Get-Content -LiteralPath $arkStateFile -Raw | ConvertFrom-Json
-    @("emby_proxy_enabled", "emby_proxy_port", "emby_url", "fnos_proxy_enabled", "fnos_proxy_port", "fnos_url", "local_account") | ForEach-Object {
+    @(
+        "emby_proxy_enabled", "emby_proxy_port", "emby_url", "emby_api_key",
+        "emby_direct_strm_clients", "emby_proxy_configs",
+        "fnos_proxy_enabled", "fnos_proxy_name", "fnos_proxy_port", "fnos_url",
+        "fnos_api_key", "fnos_direct_strm_clients", "fnos_strm_path_maps",
+        "local_account"
+    ) | ForEach-Object {
         $arkState.settings.PSObject.Properties.Remove($_)
     }
     $arkState | ConvertTo-Json -Depth 30 -Compress | Set-Content -Encoding utf8 $arkStateFile
@@ -95,9 +101,11 @@ docker run -d --name ark-push-native-test `
     -e PAN115_REFRESH_URL=http://host.docker.internal:19090/open/refreshToken `
     -e EMBY_PROXY_PORT=18097 `
     -e EMBY_URL=http://host.docker.internal:19090 `
+    -e EMBY_API_KEY=mock-key `
     -e EMBY_DIRECT_STRM_CLIENTS=Infuse `
     -e FNOS_PROXY_PORT=18098 `
     -e FNOS_URL=http://host.docker.internal:19090 `
+    -e FNOS_API_KEY=mock-key `
     -e FNOS_DIRECT_STRM_CLIENTS=Infuse `
     -v "${stateDir}:/state" `
     -v "${strmDir}:/app/strm" `

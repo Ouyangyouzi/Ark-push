@@ -485,7 +485,7 @@ $luckyHeaders = @(
     "-H", "X-Forwarded-For: 203.0.113.20",
     "-H", "X-Forwarded-Proto: https",
     "-H", "X-Forwarded-Host: ark.example.test",
-    "-H", "User-Agent: Infuse/7.0"
+    "-H", "User-Agent: VLC/3.0"
 )
 & curl.exe -s -D $embyHeadersFile -o NUL @luckyHeaders "http://127.0.0.1:18097/Videos/123/stream?MediaSourceId=mediasource_123&static=true"
 & curl.exe -s -D $fnosHeadersFile -o NUL @luckyHeaders "http://127.0.0.1:18098/emby/Videos/123/stream?MediaSourceId=mediasource_123&static=true"
@@ -509,9 +509,69 @@ Check ($embyCode -eq "200" -or $embyCode -eq "206") "Emby 跟随 302 后可播�
 Check ($fnosCode -eq "200" -or $fnosCode -eq "206") "飞牛跟随 302 后可播放"
 Check ($embyFinal.Contains("abc")) "Emby 302 后视频内容正确"
 Check ($fnosFinal.Contains("abc")) "飞牛 302 后视频内容正确"
-foreach ($file in @($embyHeadersFile, $fnosHeadersFile, $embyBodyFile, $fnosBodyFile)) {
+
+$embyDirectHeadersFile = Join-Path $env:TEMP "ark-emby-direct-h.txt"
+$fnosDirectHeadersFile = Join-Path $env:TEMP "ark-fnos-direct-h.txt"
+$embyDirectBodyFile = Join-Path $env:TEMP "ark-emby-direct-b.txt"
+$fnosDirectBodyFile = Join-Path $env:TEMP "ark-fnos-direct-b.txt"
+$directHeaders = @(
+    "-H", "X-Forwarded-Proto: https",
+    "-H", "X-Forwarded-Host: ark.example.test",
+    "-H", "User-Agent: Infuse/7.0"
+)
+& curl.exe -s -D $embyDirectHeadersFile -o $embyDirectBodyFile @directHeaders "http://127.0.0.1:18097/Videos/123/stream?MediaSourceId=mediasource_123&static=true"
+& curl.exe -s -D $fnosDirectHeadersFile -o $fnosDirectBodyFile @directHeaders "http://127.0.0.1:18098/emby/Videos/123/stream?MediaSourceId=mediasource_123&static=true"
+$embyDirectHdr = Get-Content -LiteralPath $embyDirectHeadersFile -Raw
+$fnosDirectHdr = Get-Content -LiteralPath $fnosDirectHeadersFile -Raw
+$embyDirectBody = Get-Content -LiteralPath $embyDirectBodyFile -Raw
+$fnosDirectBody = Get-Content -LiteralPath $fnosDirectBodyFile -Raw
+Check ($embyDirectHdr -match "200") "Emby 直读客户端返回 200 文本"
+Check ($fnosDirectHdr -match "200") "飞牛直读客户端返回 200 文本"
+Check ($embyDirectHdr -match "(?im)^content-type:\s*text/plain") "Emby 直读客户端 Content-Type 为 text/plain"
+Check ($fnosDirectHdr -match "(?im)^content-type:\s*text/plain") "飞牛直读客户端 Content-Type 为 text/plain"
+Check ($embyDirectBody -match "/api/strm/play/") "Emby 直读客户端返回 STRM 播放地址"
+Check ($fnosDirectBody -match "/api/strm/play/") "飞牛直读客户端返回 STRM 播放地址"
+
+foreach ($file in @($embyHeadersFile, $fnosHeadersFile, $embyBodyFile, $fnosBodyFile, $embyDirectHeadersFile, $fnosDirectHeadersFile, $embyDirectBodyFile, $fnosDirectBodyFile)) {
     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
 }
+
+$proxyConfigs = Get-Json "/api/media-proxy/configs"
+Check ($proxyConfigs.ok -eq $true -and @($proxyConfigs.emby.items).Count -ge 1) "反代配置列表返回 Emby 配置"
+$embyFirst = @($proxyConfigs.emby.items)[0]
+$proxyTest = Post-Json "/api/media-proxy/test" @{ kind = "emby"; id = [string]$embyFirst.id; emby_url = "http://host.docker.internal:19090"; api_key = "mock-key" }
+Check ($proxyTest.ok -eq $true) "Emby 反代测试连接"
+$fnosTest = Post-Json "/api/media-proxy/test" @{ kind = "fnos"; fnos_url = "http://host.docker.internal:19090" }
+Check ($fnosTest.ok -eq $true) "飞牛反代测试连接"
+$proxyRefresh = Post-Json "/api/media-proxy/refresh" @{ config_id = [string]$embyFirst.id }
+Check ($proxyRefresh.ok -eq $true) "Emby 反代手动刷库"
+$saveItems = @(
+    @{ id = [string]$embyFirst.id; name = "Emby 主库"; emby_url = "http://host.docker.internal:19090"; api_key = "mock-key"; proxy_port = "18097"; direct_strm_clients = "Infuse" },
+    @{ id = ""; name = "Jellyfin 备用"; emby_url = "http://host.docker.internal:19090"; api_key = "mock-key"; proxy_port = "18099"; direct_strm_clients = "" }
+)
+$savedEmby = Invoke-Json "Put" "/api/media-proxy/emby" @{ enabled = $true; items = $saveItems }
+Check (@($savedEmby.emby.items).Count -eq 2) "Emby 反代支持多配置保存"
+$runningEmby = @($savedEmby.emby.items | Where-Object { $_.running -eq $true })
+Check ($runningEmby.Count -eq 2) "Emby 反代多配置全部监听"
+$dupRejected = $false
+try {
+    Invoke-Json "Put" "/api/media-proxy/emby" @{ enabled = $true; items = @(
+        @{ id = [string]$embyFirst.id; name = "Emby 主库"; emby_url = "http://host.docker.internal:19090"; api_key = "mock-key"; proxy_port = "18099"; direct_strm_clients = "Infuse" },
+        @{ id = ""; name = "Jellyfin 备用"; emby_url = "http://host.docker.internal:19090"; api_key = "mock-key"; proxy_port = "18099"; direct_strm_clients = "" }
+    ) } | Out-Null
+} catch {
+    $dupRejected = $true
+}
+Check $dupRejected "Emby 反代拒绝重复端口"
+$restoreEmby = Invoke-Json "Put" "/api/media-proxy/emby" @{ enabled = $true; items = @(
+    @{ id = [string]$embyFirst.id; name = "Emby"; emby_url = "http://host.docker.internal:19090"; api_key = "mock-key"; proxy_port = "18097"; direct_strm_clients = "Infuse" }
+) }
+$restoredEmbyItems = @($restoreEmby.emby.items)
+Check ($restoredEmbyItems.Count -eq 1 -and $restoredEmbyItems[0].running -eq $true) "Emby 反代删除配置后恢复单配置"
+$savedFnos = Invoke-Json "Put" "/api/media-proxy/fnos" @{ enabled = $true; name = "飞牛影视"; fnos_url = "http://host.docker.internal:19090"; proxy_port = "18098"; direct_strm_clients = "Infuse"; strm_path_maps = "/mnt/strm/litepan:/app/strm" }
+Check ($savedFnos.fnos.name -eq "飞牛影视" -and $savedFnos.fnos.strm_path_maps -like "/mnt/strm/litepan*" -and $savedFnos.fnos.running -eq $true) "飞牛反代配置名称/路径映射保存"
+$restoreFnos = Invoke-Json "Put" "/api/media-proxy/fnos" @{ enabled = $true; name = "飞牛影视"; fnos_url = "http://host.docker.internal:19090"; proxy_port = "18098"; direct_strm_clients = "Infuse"; strm_path_maps = "" }
+Check ($restoreFnos.fnos.running -eq $true) "飞牛反代配置恢复"
 
 $fourBase = Join-Path $root "data/native-test/state/strm-four-src"
 $fourRoot = Join-Path $fourBase "strm-four"

@@ -71,6 +71,8 @@ pub struct LitePanClient {
     pub state_dir: PathBuf,
     pub session_path: PathBuf,
     http: HttpClient,
+    /// 播放流请求不跟随重定向：保留 LitePan 返回的 302，只有 LitePan 决定代理时才由 Ark 转发字节。
+    stream_http: HttpClient,
     jar: Arc<Jar>,
     logged_in: AtomicBool,
     /// net-search 插件 404 后短时间内不再请求，避免每次搜索白等超时
@@ -100,6 +102,14 @@ impl LitePanClient {
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| LitePanError::Message(format!("HTTP ?{e}")))?;
+        let stream_http = HttpClient::builder()
+            .danger_accept_invalid_certs(!verify)
+            .cookie_provider(jar.clone())
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(600))
+            .build()
+            .map_err(|e| LitePanError::Message(format!("HTTP ?{e}")))?;
         let session_path = PathBuf::from(state_dir).join("litepan_session.json");
         let client = Self {
             base,
@@ -108,6 +118,7 @@ impl LitePanClient {
             state_dir: PathBuf::from(state_dir),
             session_path,
             http,
+            stream_http,
             jar,
             logged_in: AtomicBool::new(false),
             net_search_off: AtomicI64::new(0),
@@ -1001,7 +1012,14 @@ impl LitePanClient {
         Ok(buf)
     }
 
-    pub async fn open_stream(&self, account_id: i64, file_id: &str, file_name: &str, range: &str) -> LpResult<Response> {
+    pub async fn open_stream(
+        &self,
+        account_id: i64,
+        file_id: &str,
+        file_name: &str,
+        range: &str,
+        ua: &str,
+    ) -> LpResult<Response> {
         let mut url = Url::parse(&format!("{}/api/files/download", self.base))
             .map_err(|e| LitePanError::Message(format!("URL :{e}")))?;
         {
@@ -1013,37 +1031,40 @@ impl LitePanClient {
                 q.append_pair("file_name", file_name);
             }
         }
-        let mut req = self.http.get(url).timeout(Duration::from_secs(600));
-        if !range.is_empty() {
-            req = req.header(reqwest::header::RANGE, range);
-        }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| LitePanError::Message(format!("?{e}")))?;
-        if resp.status() == StatusCode::UNAUTHORIZED || resp.status() == StatusCode::FORBIDDEN {
-            self.login(true).await?;
-            let mut url = Url::parse(&format!("{}/api/files/download", self.base))
-                .map_err(|e| LitePanError::Message(format!("URL :{e}")))?;
-            {
-                let mut q = url.query_pairs_mut();
-                q.append_pair("account_id", &account_id.to_string());
-                q.append_pair("file_id", file_id);
-                q.append_pair("inline", "1");
-                if !file_name.is_empty() {
-                    q.append_pair("file_name", file_name);
-                }
-            }
-            let mut req = self.http.get(url).timeout(Duration::from_secs(600));
+        // 115 CDN 直链与解析时的 User-Agent 绑定：必须把播放器自己的 UA 带给 LitePan，
+        // 这样 LitePan 返回的 302 地址才能被同一个播放器直接跟随。
+        let effective_ua = if ua.trim().is_empty() { USER_AGENT } else { ua.trim() };
+        let header_ua = reqwest::header::HeaderValue::from_str(effective_ua).ok();
+        let mut attempt = 0;
+        loop {
+            let mut req = self.stream_http.get(url.clone());
             if !range.is_empty() {
                 req = req.header(reqwest::header::RANGE, range);
             }
-            return req
+            if let Some(value) = header_ua.clone() {
+                req = req.header(reqwest::header::USER_AGENT, value);
+            }
+            let resp = req
                 .send()
                 .await
-                .map_err(|e| LitePanError::Message(format!("?{e}")));
+                .map_err(|e| LitePanError::Message(format!("?{e}")))?;
+            let status = resp.status();
+            if (status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN) && attempt == 0 {
+                self.login(true).await?;
+                attempt += 1;
+                continue;
+            }
+            if status.is_redirection() || status.is_success() {
+                return Ok(resp);
+            }
+            let text = resp.text().await.unwrap_or_default();
+            let body = text.chars().take(300).collect::<String>();
+            return Err(LitePanError::Message(format!(
+                "播放请求 HTTP {}:{}",
+                status.as_u16(),
+                body
+            )));
         }
-        Ok(resp)
     }
 
     pub async fn probe(&self) -> Value {
@@ -1265,5 +1286,75 @@ pub(crate) fn root_candidate_rank(name: &str) -> u8 {
         2
     } else {
         3
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::header;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn read_http_request(stream: &mut tokio::net::TcpStream) -> String {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            let n = stream.read(&mut chunk).await.unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&buf).to_string()
+    }
+
+    #[tokio::test]
+    async fn open_stream_preserves_upstream_redirect_and_forwards_ua() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request = read_http_request(&mut stream).await;
+            let response = "HTTP/1.1 302 Found\r\nLocation: https://cdn.example/video.mp4?sign=abc\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.shutdown().await;
+            request
+        });
+        let dir = std::env::temp_dir().join(format!("ark-litepan-test-{}", std::process::id()));
+        let client = LitePanClient::new(
+            &format!("http://{addr}"),
+            "tester",
+            "secret",
+            dir.to_str().unwrap(),
+            true,
+        )
+        .unwrap();
+        let resp = client
+            .open_stream(7, "file-7", "movie.mp4", "", "PlayerUA/1.0")
+            .await
+            .unwrap();
+        let request = server.await.unwrap();
+
+        assert_eq!(resp.status(), StatusCode::FOUND);
+        assert_eq!(
+            resp.headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("https://cdn.example/video.mp4?sign=abc")
+        );
+        let lower = request.to_lowercase();
+        assert!(
+            lower.contains("user-agent: playerua/1.0"),
+            "request={request}"
+        );
+        assert!(
+            request.contains(
+                "/api/files/download?account_id=7&file_id=file-7&inline=1&file_name=movie.mp4"
+            ),
+            "request={request}"
+        );
     }
 }

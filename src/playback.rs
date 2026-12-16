@@ -1,4 +1,4 @@
-use crate::litepan::LitePanPool;
+use crate::litepan::{LitePanClient, LitePanPool};
 use crate::pan115::{Pan115Download, Pan115Store};
 use axum::body::Body;
 use axum::http::header::{self, HeaderMap, HeaderValue};
@@ -46,16 +46,9 @@ impl PlaybackService {
         headers: &HeaderMap,
         method: Method,
     ) -> Response {
-        let ua = headers
-            .get(header::USER_AGENT)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        let range = headers
-            .get(header::RANGE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_string();
+        let ua = request_user_agent(headers);
         if self.use_native_for(account_id) {
+            let range = request_range(headers);
             let link = match self.native_link(file_id, ua).await {
                 Ok(link) => link,
                 Err(e) => return error_response(StatusCode::BAD_GATEWAY, e),
@@ -66,32 +59,89 @@ impl PlaybackService {
             return self.proxy_native(&link.url, ua, &range, method).await;
         }
 
-        // LitePan 回退：LitePan 的 /api/files/download 本身负责 115 代理/302，
-        // 这里保留原有行为，避免未配置原生 115 时影响现有部署。
+        // LitePan 引擎：账号 ID > 0 或未配置原生 115 时，由 LitePan 解析直链。
+        // 必须保留 LitePan 返回的 302，不能在这里跟随重定向变成 200 代理流。
         let client = match self.pool.client_for(&Value::Null).await {
             Ok(c) => c,
             Err(e) => return error_response(StatusCode::BAD_GATEWAY, e.to_string()),
         };
+        self.serve_with_client(client, account_id, file_id, file_name, headers, method)
+            .await
+    }
+
+    pub async fn serve_with_client(
+        &self,
+        client: Arc<LitePanClient>,
+        account_id: i64,
+        file_id: &str,
+        file_name: &str,
+        headers: &HeaderMap,
+        method: Method,
+    ) -> Response {
+        let ua = request_user_agent(headers);
+        let range = request_range(headers);
         let upstream = match client
-            .open_stream(account_id, file_id, file_name, &range)
+            .open_stream(account_id, file_id, file_name, &range, ua)
             .await
         {
             Ok(r) => r,
             Err(e) => return error_response(StatusCode::BAD_GATEWAY, e.to_string()),
         };
+        if upstream.status().is_redirection() {
+            if let Some(location) = upstream
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+            {
+                return redirect_response(location);
+            }
+            return error_response(
+                StatusCode::BAD_GATEWAY,
+                "LitePan 返回重定向但缺少 Location",
+            );
+        }
         let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
         let mut builder = Response::builder().status(status);
+        let mut content_type = upstream
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        if (content_type.is_empty() || content_type.starts_with("application/octet-stream"))
+            && !file_name.is_empty()
+        {
+            if let Some(mime) = mime_guess::from_path(file_name).first_raw() {
+                content_type = mime.to_string();
+            }
+        }
+        if !content_type.is_empty() {
+            builder = builder.header(header::CONTENT_TYPE, content_type);
+        }
         for key in [
-            header::CONTENT_TYPE,
             header::CONTENT_LENGTH,
             header::CONTENT_RANGE,
             header::ACCEPT_RANGES,
+            header::ETAG,
+            header::LAST_MODIFIED,
         ] {
             if let Some(v) = upstream.headers().get(&key) {
                 if let Ok(s) = v.to_str() {
                     builder = builder.header(key, s);
                 }
             }
+        }
+        if let Some(v) = upstream.headers().get(header::CONTENT_DISPOSITION) {
+            if let Ok(s) = v.to_str() {
+                builder = builder.header(header::CONTENT_DISPOSITION, s);
+            }
+        } else if status.is_success() {
+            builder = builder.header(header::CONTENT_DISPOSITION, "inline");
+        }
+        if method == Method::HEAD {
+            return builder
+                .body(Body::empty())
+                .unwrap_or_else(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
         }
         let stream = upstream
             .bytes_stream()
@@ -121,12 +171,31 @@ impl PlaybackService {
         file_id: &str,
         ua: &str,
     ) -> Result<String, String> {
-        if !self.use_native_for(account_id) {
-            return Err("当前不是原生 115 模式".into());
+        if self.use_native_for(account_id) {
+            return self
+                .native_link(file_id, ua)
+                .await
+                .map(|link| link.url);
         }
-        self.native_link(file_id, ua)
+        let client = self
+            .pool
+            .client_for(&Value::Null)
             .await
-            .map(|link| link.url)
+            .map_err(|e| e.to_string())?;
+        let resp = client
+            .open_stream(account_id, file_id, "", "", ua)
+            .await
+            .map_err(|e| e.to_string())?;
+        if resp.status().is_redirection() {
+            if let Some(location) = resp
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+            {
+                return Ok(location.to_string());
+            }
+        }
+        Err("当前播放源需要本机代理".into())
     }
 
     async fn native_link(&self, file_id: &str, ua: &str) -> Result<Pan115Download, String> {
@@ -236,6 +305,21 @@ fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
         .into_response()
 }
 
+fn request_user_agent(headers: &HeaderMap) -> &str {
+    headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+}
+
+fn request_range(headers: &HeaderMap) -> String {
+    headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string()
+}
+
 pub fn decode_file_key(raw: &str) -> String {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -265,5 +349,90 @@ mod tests {
     fn decodes_url_safe_file_key() {
         let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"987654321");
         assert_eq!(decode_file_key(&key), "987654321");
+    }
+
+    #[tokio::test]
+    async fn serve_with_client_preserves_redirect_for_storage_account() {
+        use super::{LitePanClient, PlaybackService};
+        use crate::config::Config;
+        use crate::litepan::LitePanPool;
+        use crate::pan115::Pan115Store;
+        use crate::state::StateStore;
+        use axum::http::header::{self, HeaderMap, HeaderValue};
+        use axum::http::{Method, StatusCode};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                let n = stream.read(&mut chunk).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: https://cdn.example/video.mp4\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            let _ = stream.shutdown().await;
+            String::from_utf8_lossy(&buf).to_string()
+        });
+
+        let state_dir =
+            std::env::temp_dir().join(format!("ark-playback-test-{}", std::process::id()));
+        std::env::set_var("STATE_DIR", &state_dir);
+        let state = Arc::new(StateStore::new(state_dir.to_str().unwrap()));
+        let cfg = Config::from_env().unwrap();
+        let service = PlaybackService::new(
+            Arc::new(Pan115Store::new(state.clone())),
+            Arc::new(LitePanPool::new(cfg, state)),
+        );
+        let client = Arc::new(
+            LitePanClient::new(
+                &format!("http://{addr}"),
+                "tester",
+                "secret",
+                state_dir.to_str().unwrap(),
+                true,
+            )
+            .unwrap(),
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(header::USER_AGENT, HeaderValue::from_static("VLC/3.0"));
+
+        let response = service
+            .serve_with_client(
+                client,
+                42,
+                "file-42",
+                "movie.mp4",
+                &headers,
+                Method::GET,
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::FOUND);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|value| value.to_str().ok()),
+            Some("https://cdn.example/video.mp4")
+        );
+        let request = seen.await.unwrap();
+        assert!(
+            request.to_lowercase().contains("user-agent: vlc/3.0"),
+            "{request}"
+        );
+        let _ = std::fs::remove_dir_all(&state_dir);
     }
 }

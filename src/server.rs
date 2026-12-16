@@ -6,6 +6,7 @@ use crate::fileindex::FileIndex;
 use crate::indexer;
 use crate::jobs::JobStore;
 use crate::litepan::{name_from_url, provider_from_caps, LitePanPool};
+use crate::media_proxy::{EmbyProxyConfig, FnosProxyConfig};
 use crate::organize::{options_from, organize_dir, organize_summary, OrganizeBackend};
 use crate::pending::PendingStore;
 use crate::indexer::detect_code;
@@ -455,6 +456,152 @@ async fn actor_store_for(st: &AppState, payload: &Value) -> Option<ActorStore> {
     Some(ActorStore::LitePan { client, account_id })
 }
 
+async fn actor_store_for_account(st: &AppState, account_id: i64) -> Option<ActorStore> {
+    if account_id == LOCAL_ACCOUNT_ID {
+        // 本地硬盘不参与网盘演员目录匹配。
+        return None;
+    }
+    if account_id <= 0 {
+        if st.pan115.is_connected() {
+            return Some(ActorStore::Native(st.pan115.clone()));
+        }
+        return None;
+    }
+    let client = st.pool.client_for_account(account_id).await.ok()?;
+    Some(ActorStore::LitePan { client, account_id })
+}
+
+/// 增强功能里的“ARK 离线演员匹配范围”。为空表示沿用旧行为（全库自动探测）。
+fn ark_actor_scope(st: &AppState) -> Vec<(i64, String)> {
+    st.state
+        .get_setting("ark_actor_roots", json!([]))
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|r| {
+                    let path = r
+                        .get("path")
+                        .and_then(Value::as_str)?
+                        .replace('\\', "/")
+                        .trim_matches('/')
+                        .trim()
+                        .to_string();
+                    if path.is_empty() {
+                        return None;
+                    }
+                    let account_id = r.get("account_id").and_then(Value::as_i64).unwrap_or(-1);
+                    Some((account_id, path))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn path_in_ark_scope(path: &str, scopes: &[(i64, String)]) -> bool {
+    let p = path.replace('\\', "/");
+    let p = p.trim_matches('/');
+    if p.is_empty() {
+        return false;
+    }
+    let p_rel = p.strip_prefix("Zpool/").unwrap_or(p);
+    scopes.iter().any(|(_, s)| {
+        let s = s.replace('\\', "/");
+        let s = s.trim_matches('/');
+        if s.is_empty() {
+            return false;
+        }
+        let s_rel = s.strip_prefix("Zpool/").unwrap_or(s);
+        p == s
+            || p.starts_with(&format!("{s}/"))
+            || p_rel == s_rel
+            || p_rel.starts_with(&format!("{s_rel}/"))
+    })
+}
+
+async fn actor_dirs_in_scope(
+    st: &AppState,
+    names: &[String],
+    scopes: &[(i64, String)],
+) -> HashMap<String, Vec<String>> {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for (_, dirs) in actor_dirs_by_account(st, names, scopes).await {
+        for (name, paths) in dirs {
+            let list = out.entry(name).or_default();
+            for path in paths {
+                if !list.contains(&path) && list.len() < 20 {
+                    list.push(path);
+                }
+            }
+        }
+    }
+    out.retain(|_, dirs| !dirs.is_empty());
+    out
+}
+
+/// 按账号分别返回范围内的演员目录：account_id -> 演员名 -> 目录列表。
+async fn actor_dirs_by_account(
+    st: &AppState,
+    names: &[String],
+    scopes: &[(i64, String)],
+) -> Vec<(i64, HashMap<String, Vec<String>>)> {
+    let mut accounts: Vec<i64> = Vec::new();
+    for (account_id, _) in scopes {
+        if !accounts.contains(account_id) {
+            accounts.push(*account_id);
+        }
+    }
+    let mut result = Vec::new();
+    for account_id in accounts {
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        // 先读持久缓存，命中且仍在范围内就直接用，避免每次都列网盘。
+        for name in names {
+            for path in st.actor_paths.get(account_id, name) {
+                if !path_in_ark_scope(&path, scopes) {
+                    continue;
+                }
+                let list = out.entry(name.clone()).or_default();
+                if !list.contains(&path) && list.len() < 20 {
+                    list.push(path);
+                }
+            }
+        }
+        if let Some(store) = actor_store_for_account(st, account_id).await {
+            let roots: Vec<String> = scopes
+                .iter()
+                .filter(|(a, _)| *a == account_id)
+                .map(|(_, p)| p.clone())
+                .collect();
+            let already = names.iter().all(|name| {
+                out.get(name)
+                    .map(|dirs| !dirs.is_empty())
+                    .unwrap_or(false)
+            });
+            if !already {
+                for root in roots {
+                    let live = discover_actor_dirs(st, store.clone(), names, &root, 24).await;
+                    for (name, dirs) in live {
+                        let list = out.entry(name).or_default();
+                        for dir in dirs {
+                            if !path_in_ark_scope(&dir, scopes) || list.contains(&dir) || list.len() >= 20 {
+                                continue;
+                            }
+                            list.push(dir);
+                        }
+                    }
+                }
+            }
+        }
+        for (name, dirs) in out.iter() {
+            if !dirs.is_empty() {
+                st.actor_paths.set(account_id, name, dirs);
+            }
+        }
+        out.retain(|_, dirs| !dirs.is_empty());
+        result.push((account_id, out));
+    }
+    result
+}
+
 async fn auth_middleware(State(st): State<Arc<AppState>>, req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
     if !allowed_without_auth(&path) {
@@ -561,7 +708,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/litepan/create-file", post(lp_create_file))
         .route("/api/litepan/play", post(lp_play))
         .route("/api/litepan/open", post(lp_open))
-        .route("/api/play/stream", get(play_stream))
+        .route("/api/play/stream", get(play_stream).head(play_stream))
         .route("/api/pan115/status", get(pan115_status))
         .route("/api/pan115/profile", get(pan115_profile))
         .route("/api/pan115/creds", get(pan115_creds_get).post(pan115_creds_post))
@@ -597,6 +744,17 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/strm/play/{account_id}/{file_key}", get(strm_play).head(strm_play))
         .route("/api/strm/read", post(strm_read))
         .route("/api/media-proxy/status", get(media_proxy_status))
+        .route("/api/media-proxy/configs", get(media_proxy_configs))
+        .route(
+            "/api/media-proxy/emby",
+            put(media_proxy_emby_save).post(media_proxy_emby_save),
+        )
+        .route(
+            "/api/media-proxy/fnos",
+            put(media_proxy_fnos_save).post(media_proxy_fnos_save),
+        )
+        .route("/api/media-proxy/test", post(media_proxy_test))
+        .route("/api/media-proxy/refresh", post(media_proxy_refresh))
         .route("/api/ark/search", post(ark_search))
         .route("/api/ark/index/scan", post(ark_index_scan))
         .route("/api/ark/index/status", get(ark_index_status))
@@ -1032,14 +1190,13 @@ async fn dashboard(State(st): State<Arc<AppState>>) -> Response {
         .sum();
     let strm_last_run = tasks.iter().map(|t| t.last_run).max().unwrap_or(0);
 
-    let emby_enabled = st
-        .state
-        .get_bool("emby_proxy_enabled", Some(false))
-        .unwrap_or(false);
-    let fnos_enabled = st
-        .state
-        .get_bool("fnos_proxy_enabled", Some(false))
-        .unwrap_or(false);
+    let (emby_enabled, emby_items) = st.media_proxy.emby_snapshot();
+    let (fnos_enabled, fnos_cfg) = st.media_proxy.fnos_snapshot();
+    let emby_running = emby_items
+        .iter()
+        .filter(|cfg| st.media_proxy.emby_runtime(cfg).0)
+        .count();
+    let fnos_running = st.media_proxy.fnos_runtime(&fnos_cfg).0;
     let proxy_enabled = emby_enabled as i64 + fnos_enabled as i64;
 
     let state_writable = std::fs::metadata(&st.cfg.state_dir)
@@ -1070,13 +1227,20 @@ async fn dashboard(State(st): State<Arc<AppState>>) -> Response {
         },
         "proxy": {
             "enabled": proxy_enabled,
+            "total": 2,
             "emby": {
                 "enabled": emby_enabled,
-                "port": st.state.get_str("emby_proxy_port", ""),
+                "count": emby_items.len(),
+                "running": emby_running,
+                "port": emby_items
+                    .first()
+                    .map(|cfg| cfg.proxy_port.clone())
+                    .unwrap_or_default(),
             },
             "fnos": {
                 "enabled": fnos_enabled,
-                "port": st.state.get_str("fnos_proxy_port", ""),
+                "running": fnos_running,
+                "port": fnos_cfg.proxy_port,
             },
         },
         "runtime": {
@@ -1127,6 +1291,7 @@ async fn get_settings(State(st): State<Arc<AppState>>) -> Response {
         "avatar_dir": avatar_dir(&st),
         "avatar_dir_default": st.cfg.avatar_dir_resolved(),
         "cleanup_accounts": st.state.get_setting("cleanup_accounts", json!([])),
+        "ark_actor_roots": st.state.get_setting("ark_actor_roots", json!([])),
         "storage_driver": effective_storage_driver(&st),
         "playback_mode": st.playback.mode(),
         "strm_base_url": st.strm.base_url(),
@@ -1140,11 +1305,20 @@ async fn get_settings(State(st): State<Arc<AppState>>) -> Response {
         "strm_conflict_policy": st.state.get_str("strm_conflict_policy", "size_desc"),
         "pan115": st.pan115.status(),
         "emby_proxy_enabled": st.state.get_bool("emby_proxy_enabled", Some(false)).unwrap_or(false),
+        "emby_proxy_configs": st.media_proxy.emby_snapshot().1.iter().map(|cfg| json!({
+            "id": cfg.id.clone(),
+            "name": cfg.name.clone(),
+            "emby_url": cfg.emby_url.clone(),
+            "api_key_set": !cfg.api_key.is_empty(),
+            "proxy_port": cfg.proxy_port.clone(),
+            "direct_strm_clients": cfg.direct_strm_clients.clone(),
+        })).collect::<Vec<_>>(),
         "emby_proxy_port": st.state.get_str("emby_proxy_port", ""),
         "emby_url": st.state.get_str("emby_url", ""),
         "emby_api_key_set": !st.state.get_str("emby_api_key", "").is_empty(),
         "emby_direct_strm_clients": st.state.get_str("emby_direct_strm_clients", ""),
         "fnos_proxy_enabled": st.state.get_bool("fnos_proxy_enabled", Some(false)).unwrap_or(false),
+        "fnos_proxy_name": st.state.get_str("fnos_proxy_name", "飞牛影视"),
         "fnos_proxy_port": st.state.get_str("fnos_proxy_port", ""),
         "fnos_url": st.state.get_str("fnos_url", ""),
         "fnos_api_key_set": !st.state.get_str("fnos_api_key", "").is_empty(),
@@ -1165,7 +1339,7 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         }
         patch.insert("index_source".into(), json!("netdisk"));
     }
-    for key in ["netdisk_roots", "actor_roots", "cleanup_accounts"] {
+    for key in ["netdisk_roots", "actor_roots", "cleanup_accounts", "ark_actor_roots"] {
         if let Some(v) = body.get(key) {
             if !v.is_array() {
                 return Err(bad(format!("{key} 需为数组")));
@@ -3436,7 +3610,8 @@ fn local_strm_hits(st: &AppState, keyword: &str, limit: usize) -> Vec<Value> {
                 filename
             }
         };
-        if !match_keyword(keyword, &name) && !match_keyword(keyword, &path) {
+        // 只按文件名/番号命中，避免搜索演员名时把该演员目录下的所有 STRM 全部列出来。
+        if !match_keyword(keyword, &name) {
             continue;
         }
         if local_strm_path(st, &path).is_none() || !seen.insert(path.clone()) {
@@ -3505,9 +3680,70 @@ fn actor_dirs_from_search_index(
     out
 }
 
+/// 搜索结果只保留真正命中关键词的条目：文件按名称命中，文件夹可按名称或完整路径命中，
+/// 避免搜索演员名时把演员目录下的所有文件/子目录一起刷出来。
+fn search_item_hit(keyword: &str, name: &str, path: &str, is_dir: bool) -> bool {
+    match_keyword(keyword, name) || (is_dir && match_keyword(keyword, path))
+}
+
 async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let keyword = json_str(&v, "keyword");
+    if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
+        // 本地硬盘驱动：只搜本地目录与本地 STRM，不混入 115 索引/网盘结果。
+        let mut out = Vec::new();
+        if keyword.is_empty() {
+            return Ok(ok(json!({"ok": true, "keyword": keyword, "items": out, "local": true})));
+        }
+        let mut seen: HashSet<String> = HashSet::new();
+        if let Ok(root) = local_root_path(&st) {
+            let mut queue: Vec<(PathBuf, String, usize)> = vec![(root, String::new(), 0)];
+            let mut visited = 0usize;
+            while let Some((dir, rel, depth)) = queue.pop() {
+                if visited >= 600 || out.len() >= 200 {
+                    break;
+                }
+                visited += 1;
+                let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.starts_with('.') {
+                        continue;
+                    }
+                    let Ok(meta) = entry.metadata() else { continue };
+                    let child_rel = if rel.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{rel}/{name}")
+                    };
+                    let is_dir = meta.is_dir();
+                    if is_dir && depth < 6 {
+                        queue.push((entry.path(), child_rel.clone(), depth + 1));
+                    }
+                    if !match_keyword(&keyword, &name) {
+                        continue;
+                    }
+                    if !seen.insert(child_rel.clone()) {
+                        continue;
+                    }
+                    out.push(json!({
+                        "id": child_rel, "name": name, "path": child_rel,
+                        "is_dir": is_dir, "size": if is_dir { 0 } else { meta.len() },
+                        "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
+                    }));
+                }
+            }
+        }
+        for mut it in local_strm_hits(&st, &keyword, 50) {
+            if !seen.insert(json_str(&it, "path")) {
+                continue;
+            }
+            it["account_id"] = json!(LOCAL_ACCOUNT_ID);
+            it["account_label"] = json!("本地 STRM");
+            out.push(it);
+        }
+        return Ok(ok(json!({"ok": true, "keyword": keyword, "items": out, "local": true})));
+    }
     if keyword.is_empty() {
         return Err(bad("请填写搜索关键词"));
     }
@@ -3582,7 +3818,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                         "account_id": NATIVE_ACCOUNT_ID,
                     });
                     upsert_rows.push(row);
-                    if !match_keyword(&keyword, &name) && !match_keyword(&keyword, &full) {
+                    if !search_item_hit(&keyword, &name, &full, json_bool(&it, "is_dir", false)) {
                         continue;
                     }
                     if !seen.insert(full.clone()) {
@@ -3727,7 +3963,9 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                             "path": full.clone(), "is_dir": json_bool(&it, "is_dir", false),
                             "size": json_i64(&it, "size", 0), "account_id": aid,
                         }));
-                        if !match_keyword(&keyword, &name) && !match_keyword(&keyword, &full) {
+                        // 只按名称命中；文件夹额外允许按完整路径命中，避免把当前目录下
+                        // 同一演员的全部文件当成搜索结果刷屏。
+                        if !search_item_hit(&keyword, &name, &full, json_bool(&it, "is_dir", false)) {
                             continue;
                         }
                         if !seen.insert((aid, full.clone())) {
@@ -3754,7 +3992,12 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                     let path = it.get("path").and_then(Value::as_str).unwrap_or("");
                     // LitePan 的 net-search 插件在部分驱动/中文关键词下会返回整目录列表；
                     // 这里必须再按关键词过滤，否则会把无关演员文件夹全部展示出来。
-                    if !match_keyword(&keyword, name) && !match_keyword(&keyword, path) {
+                    if !search_item_hit(
+                        &keyword,
+                        name,
+                        path,
+                        it.get("is_dir").and_then(Value::as_bool).unwrap_or(false),
+                    ) {
                         continue;
                     }
                     let full = path.trim_matches('/').to_string();
@@ -3773,7 +4016,12 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 for it in st.fileindex.search(&keyword, 50, aid) {
                     let name = json_str(&it, "name");
                     let path = json_str(&it, "path");
-                    if !match_keyword(&keyword, &name) && !match_keyword(&keyword, &path) {
+                    if !search_item_hit(
+                        &keyword,
+                        &name,
+                        &path,
+                        json_bool(&it, "is_dir", false),
+                    ) {
                         continue;
                     }
                     candidates.push(it);
@@ -3859,7 +4107,12 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                                     "is_dir": json_bool(&it, "is_dir", false),
                                     "size": json_i64(&it, "size", 0), "account_id": aid,
                                 }));
-                                if !match_keyword(&keyword, &name) && !match_keyword(&keyword, &full) {
+                                if !search_item_hit(
+                                    &keyword,
+                                    &name,
+                                    &full,
+                                    json_bool(&it, "is_dir", false),
+                                ) {
                                     continue;
                                 }
                                 if !seen.insert((aid, full.clone())) {
@@ -4632,17 +4885,22 @@ async fn lp_open(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     Ok(ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/play/stream?{qs}"), "name": name})))
 }
 
-async fn play_stream(State(st): State<Arc<AppState>>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
+async fn play_stream(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    method: Method,
+) -> Response {
     let account_id = q.get("account_id").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+    let file_id = q.get("file_id").cloned().unwrap_or_default();
+    let file_name = q.get("file_name").cloned().unwrap_or_default();
+    if file_id.is_empty() {
+        return ApiError::new(StatusCode::BAD_REQUEST, "缺少 file_id").into_response();
+    }
     if native_active_for(&st, account_id) {
-        let file_id = q.get("file_id").cloned().unwrap_or_default();
-        let file_name = q.get("file_name").cloned().unwrap_or_default();
-        if file_id.is_empty() {
-            return ApiError::new(StatusCode::BAD_REQUEST, "缺少 file_id").into_response();
-        }
         return st
             .playback
-            .serve(account_id, &file_id, &file_name, &headers, Method::GET)
+            .serve(account_id, &file_id, &file_name, &headers, method)
             .await;
     }
     let payload = json!({
@@ -4654,49 +4912,9 @@ async fn play_stream(State(st): State<Arc<AppState>>, Query(q): Query<HashMap<St
         Ok(c) => c,
         Err(e) => return ApiError::new(StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
     };
-    let file_id = q.get("file_id").cloned().unwrap_or_default();
-    let file_name = q.get("file_name").cloned().unwrap_or_default();
-    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let upstream = match client.open_stream(account_id, &file_id, &file_name, range).await {
-        Ok(r) => r,
-        Err(e) => return ApiError::new(StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
-    };
-    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
-    if !upstream.status().is_success() {
-        tracing::warn!(
-            "play_stream upstream {} account={} file={}",
-            upstream.status(),
-            account_id,
-            file_id
-        );
-    }
-    let mut builder = Response::builder().status(status);
-    let mut ctype = upstream
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string)
-        .unwrap_or_else(|| "application/octet-stream".into());
-    // 115 CDN 常返回 application/octet-stream，按文件名补成 video/mp4 等，浏览器才会当视频播。
-    if (ctype.is_empty() || ctype.starts_with("application/octet-stream")) && !file_name.is_empty() {
-        if let Some(m) = mime_guess::from_path(&file_name).first_raw() {
-            ctype = m.to_string();
-        }
-    }
-    builder = builder.header(header::CONTENT_TYPE, ctype);
-    builder = builder.header(header::CONTENT_DISPOSITION, "inline");
-    for key in [header::CONTENT_LENGTH, header::CONTENT_RANGE] {
-        if let Some(v) = upstream.headers().get(&key) {
-            if let Ok(s) = v.to_str() {
-                builder = builder.header(key, s);
-            }
-        }
-    }
-    if upstream.status() == reqwest::StatusCode::OK {
-        builder = builder.header(header::ACCEPT_RANGES, "bytes");
-    }
-    let stream = upstream.bytes_stream().map(|r| r.map_err(|e| std::io::Error::other(e.to_string())));
-    builder.body(Body::from_stream(stream)).unwrap_or_else(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())
+    st.playback
+        .serve_with_client(client, account_id, &file_id, &file_name, &headers, method)
+        .await
 }
 
 // ---------------------------------------------------------------- 115 native
@@ -5240,49 +5458,465 @@ async fn strm_play(
         .await
 }
 
-async fn media_proxy_status(State(st): State<Arc<AppState>>) -> Response {
-    let emby_enabled = st
-        .state
-        .get_bool("emby_proxy_enabled", Some(false))
-        .unwrap_or(false)
-        || !st.state.get_str("emby_proxy_port", "").trim().is_empty()
-        || std::env::var("EMBY_PROXY_PORT")
-            .map(|v| !v.trim().is_empty())
-            .unwrap_or(false);
-    let fnos_enabled = st
-        .state
-        .get_bool("fnos_proxy_enabled", Some(false))
-        .unwrap_or(false)
-        || !st.state.get_str("fnos_proxy_port", "").trim().is_empty()
-        || std::env::var("FNOS_PROXY_PORT")
-            .map(|v| !v.trim().is_empty())
-            .unwrap_or(false);
+fn header_first(headers: &HeaderMap, key: &str) -> String {
+    headers
+        .get(key)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(',').next().unwrap_or("").trim().to_string())
+        .unwrap_or_default()
+}
+
+fn proxy_public_base(headers: &HeaderMap, port: &str) -> String {
+    let port = port.trim();
+    if port.is_empty() {
+        return String::new();
+    }
+    let scheme = {
+        let value = header_first(headers, "x-forwarded-proto");
+        if value.is_empty() { "http".to_string() } else { value }
+    };
+    let host = {
+        let value = header_first(headers, "x-forwarded-host");
+        if value.is_empty() {
+            header_first(headers, "host")
+        } else {
+            value
+        }
+    };
+    if host.trim().is_empty() {
+        return format!("{scheme}://127.0.0.1:{port}");
+    }
+    let hostname = if host.starts_with('[') {
+        host.split(']')
+            .next()
+            .map(|value| format!("{value}]"))
+            .unwrap_or_else(|| host.clone())
+    } else {
+        host.split(':').next().unwrap_or(&host).to_string()
+    };
+    format!("{scheme}://{hostname}:{port}")
+}
+
+fn emby_state_json(st: &AppState, headers: &HeaderMap) -> Value {
+    let (enabled, items) = st.media_proxy.emby_snapshot();
+    let list: Vec<Value> = items
+        .iter()
+        .map(|cfg| {
+            let (running, last_error) = st.media_proxy.emby_runtime(cfg);
+            json!({
+                "id": cfg.id.clone(),
+                "name": cfg.name.clone(),
+                "emby_url": cfg.emby_url.clone(),
+                "api_key_set": !cfg.api_key.is_empty(),
+                "proxy_port": cfg.proxy_port.clone(),
+                "direct_strm_clients": cfg.direct_strm_clients.clone(),
+                "running": running,
+                "last_error": last_error,
+                "proxy_url": proxy_public_base(headers, &cfg.proxy_port),
+            })
+        })
+        .collect();
+    json!({"enabled": enabled, "items": list})
+}
+
+fn fnos_state_json(st: &AppState, headers: &HeaderMap) -> Value {
+    let (enabled, cfg) = st.media_proxy.fnos_snapshot();
+    let (running, last_error) = st.media_proxy.fnos_runtime(&cfg);
+    json!({
+        "enabled": enabled,
+        "name": cfg.name.clone(),
+        "fnos_url": cfg.fnos_url.clone(),
+        "api_key_set": !cfg.api_key.is_empty(),
+        "proxy_port": cfg.proxy_port.clone(),
+        "direct_strm_clients": cfg.direct_strm_clients.clone(),
+        "strm_path_maps": cfg.strm_path_maps.clone(),
+        "running": running,
+        "last_error": last_error,
+        "proxy_url": proxy_public_base(headers, &cfg.proxy_port),
+    })
+}
+
+fn value_string(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(text)) => text.trim().to_string(),
+        Some(Value::Number(number)) => number.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn normalize_proxy_url(raw: &str, label: &str) -> Result<String, ApiError> {
+    let value = raw.trim().trim_end_matches('/').to_string();
+    if value.is_empty() {
+        return Ok(value);
+    }
+    if !value.starts_with("http://") && !value.starts_with("https://") {
+        return Err(bad(format!("{label}地址必须以 http:// 或 https:// 开头")));
+    }
+    Ok(value)
+}
+
+fn normalize_proxy_port(raw: &str, label: &str, required: bool) -> Result<String, ApiError> {
+    let value = raw.trim();
+    if value.is_empty() {
+        if required {
+            return Err(bad(format!("请填写{label}反代端口")));
+        }
+        return Ok(String::new());
+    }
+    let port: u16 = value
+        .parse()
+        .map_err(|_| bad(format!("{label}反代端口必须是 1-65535 的数字")))?;
+    if port == 0 {
+        return Err(bad(format!("{label}反代端口必须是 1-65535 的数字")));
+    }
+    Ok(port.to_string())
+}
+
+async fn media_proxy_status(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let emby = emby_state_json(&st, &headers);
+    let fnos = fnos_state_json(&st, &headers);
+    let emby_enabled = emby.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+    let fnos_enabled = fnos.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+    let emby_items = emby
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let emby_running = emby_items
+        .iter()
+        .filter(|item| item.get("running").and_then(Value::as_bool).unwrap_or(false))
+        .count();
     ok(json!({
         "ok": true,
         "emby": {
             "enabled": emby_enabled,
-            "port": non_empty_str(st.state.get_str("emby_proxy_port", ""))
-                .or_else(|| std::env::var("EMBY_PROXY_PORT").ok())
-                .unwrap_or_default(),
-            "url": non_empty_str(st.state.get_str("emby_url", ""))
-                .or_else(|| std::env::var("EMBY_URL").ok())
-                .unwrap_or_default(),
+            "port": emby_items
+                .first()
+                .and_then(|item| item.get("proxy_port"))
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            "url": emby_items
+                .first()
+                .and_then(|item| item.get("emby_url"))
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            "count": emby_items.len(),
+            "running": emby_running,
+            "items": emby_items,
         },
         "fnos": {
             "enabled": fnos_enabled,
-            "port": non_empty_str(st.state.get_str("fnos_proxy_port", ""))
-                .or_else(|| std::env::var("FNOS_PROXY_PORT").ok())
-                .unwrap_or_default(),
-            "url": non_empty_str(st.state.get_str("fnos_url", ""))
-                .or_else(|| std::env::var("FNOS_URL").ok())
-                .unwrap_or_default(),
+            "port": fnos.get("proxy_port").cloned().unwrap_or(json!("")),
+            "url": fnos.get("fnos_url").cloned().unwrap_or(json!("")),
+            "running": fnos.get("running").cloned().unwrap_or(json!(false)),
+            "item": fnos,
         },
     }))
 }
 
-fn non_empty_str(value: String) -> Option<String> {
-    let value = value.trim().to_string();
-    if value.is_empty() { None } else { Some(value) }
+async fn media_proxy_configs(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    ok(json!({
+        "ok": true,
+        "emby": emby_state_json(&st, &headers),
+        "fnos": fnos_state_json(&st, &headers),
+    }))
+}
+
+async fn media_proxy_emby_save(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let body = parse_body(&body)?;
+    let enabled = bool_from(body.get("enabled"), false);
+    let inputs = body
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| bad("items 需为数组"))?;
+    let (_, existing) = st.media_proxy.emby_snapshot();
+    let existing_by_id: HashMap<String, EmbyProxyConfig> = existing
+        .into_iter()
+        .map(|cfg| (cfg.id.clone(), cfg))
+        .collect();
+    let (fnos_enabled, fnos_cfg) = st.media_proxy.fnos_snapshot();
+    let fnos_port = if fnos_enabled {
+        fnos_cfg.proxy_port.trim().to_string()
+    } else {
+        String::new()
+    };
+    let mut configs: Vec<EmbyProxyConfig> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut seen_ports: HashSet<String> = HashSet::new();
+    for (index, raw) in inputs.iter().enumerate() {
+        let Some(obj) = raw.as_object() else {
+            return Err(bad(format!("第 {} 个配置格式错误", index + 1)));
+        };
+        let name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            return Err(bad("请填写 Emby/Jellyfin 配置名称"));
+        }
+        if name.chars().count() > 40 {
+            return Err(bad("Emby/Jellyfin 配置名称不能超过 40 个字符"));
+        }
+        let name_key = name.to_lowercase();
+        if !seen_names.insert(name_key) {
+            return Err(bad("Emby/Jellyfin 配置名称不能重复"));
+        }
+        let raw_url = obj
+            .get("emby_url")
+            .or_else(|| obj.get("url"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let emby_url = normalize_proxy_url(raw_url, "Emby/Jellyfin ")?;
+        if emby_url.is_empty() {
+            return Err(bad("请填写 Emby/Jellyfin 地址"));
+        }
+        let port = normalize_proxy_port(
+            &value_string(obj.get("proxy_port").or_else(|| obj.get("port"))),
+            "Emby/Jellyfin ",
+            enabled,
+        )?;
+        if !port.is_empty() {
+            if !seen_ports.insert(port.clone()) {
+                return Err(bad("多个 Emby/Jellyfin 反代不能使用同一个端口"));
+            }
+            if !fnos_port.is_empty() && fnos_port == port {
+                return Err(bad("反代端口与飞牛影视反代端口冲突"));
+            }
+        }
+        let mut id = obj
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !id.is_empty() && !seen_ids.insert(id.clone()) {
+            return Err(bad("Emby/Jellyfin 配置重复"));
+        }
+        if id.is_empty() {
+            id = uuid::Uuid::new_v4().to_string();
+            seen_ids.insert(id.clone());
+        }
+        let mut api_key = obj
+            .get("api_key")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if api_key.is_empty() {
+            if let Some(old) = existing_by_id.get(&id) {
+                api_key = old.api_key.clone();
+            }
+        }
+        if api_key.is_empty() {
+            return Err(bad("请填写 Emby/Jellyfin API Key"));
+        }
+        let direct_strm_clients = obj
+            .get("direct_strm_clients")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        configs.push(EmbyProxyConfig {
+            id,
+            name,
+            emby_url,
+            api_key,
+            proxy_port: port,
+            direct_strm_clients,
+        });
+    }
+    let save_enabled = enabled && !configs.is_empty();
+    let raw_configs = serde_json::to_value(&configs).map_err(|e| bad(e.to_string()))?;
+    let mut patch = Map::new();
+    patch.insert("emby_proxy_configs".into(), raw_configs);
+    patch.insert("emby_proxy_enabled".into(), json!(save_enabled));
+    if let Some(first) = configs.first() {
+        patch.insert("emby_url".into(), json!(first.emby_url));
+        patch.insert("emby_proxy_port".into(), json!(first.proxy_port));
+        patch.insert("emby_api_key".into(), json!(first.api_key));
+        patch.insert(
+            "emby_direct_strm_clients".into(),
+            json!(first.direct_strm_clients),
+        );
+    } else {
+        for key in [
+            "emby_url",
+            "emby_proxy_port",
+            "emby_api_key",
+            "emby_direct_strm_clients",
+        ] {
+            patch.insert(key.into(), json!(""));
+        }
+    }
+    st.state.set_settings(patch);
+    st.media_proxy.clone().reload().await;
+    Ok(ok(json!({
+        "ok": true,
+        "emby": emby_state_json(&st, &headers),
+    })))
+}
+
+async fn media_proxy_fnos_save(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let body = parse_body(&body)?;
+    let enabled = bool_from(body.get("enabled"), false);
+    let (_, existing) = st.media_proxy.fnos_snapshot();
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("飞牛影视")
+        .to_string();
+    let raw_url = body
+        .get("fnos_url")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let fnos_url = normalize_proxy_url(raw_url, "飞牛影视")?;
+    if enabled && fnos_url.is_empty() {
+        return Err(bad("启用飞牛影视反代前请填写飞牛影视地址"));
+    }
+    let port = normalize_proxy_port(
+        &value_string(body.get("proxy_port")),
+        "飞牛影视",
+        enabled,
+    )?;
+    if !port.is_empty() {
+        let (emby_enabled, emby_items) = st.media_proxy.emby_snapshot();
+        if emby_enabled
+            && emby_items
+                .iter()
+                .any(|cfg| cfg.proxy_port.trim() == port)
+        {
+            return Err(bad("反代端口与 Emby/Jellyfin 反代端口冲突"));
+        }
+    }
+    let api_key = body
+        .get("api_key")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| existing.api_key.clone());
+    let direct_strm_clients = body
+        .get("direct_strm_clients")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let strm_path_maps = body
+        .get("strm_path_maps")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut patch = Map::new();
+    patch.insert("fnos_proxy_enabled".into(), json!(enabled));
+    patch.insert("fnos_proxy_name".into(), json!(name));
+    patch.insert("fnos_url".into(), json!(fnos_url));
+    patch.insert("fnos_proxy_port".into(), json!(port));
+    patch.insert("fnos_api_key".into(), json!(api_key));
+    patch.insert(
+        "fnos_direct_strm_clients".into(),
+        json!(direct_strm_clients),
+    );
+    patch.insert("fnos_strm_path_maps".into(), json!(strm_path_maps));
+    st.state.set_settings(patch);
+    st.media_proxy.clone().reload().await;
+    Ok(ok(json!({
+        "ok": true,
+        "fnos": fnos_state_json(&st, &headers),
+    })))
+}
+
+async fn media_proxy_test(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let body = parse_body(&body)?;
+    let kind = body
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    if kind == "emby" || kind == "jellyfin" || kind.is_empty() {
+        let id = body.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        let (_, items) = st.media_proxy.emby_snapshot();
+        let old = items.iter().find(|cfg| cfg.id == id);
+        let url = body
+            .get("emby_url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .or_else(|| old.map(|cfg| cfg.emby_url.clone()))
+            .unwrap_or_default();
+        let api_key = body
+            .get("api_key")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .or_else(|| old.map(|cfg| cfg.api_key.clone()))
+            .unwrap_or_default();
+        crate::media_proxy::test_emby_connection(&url, &api_key)
+            .await
+            .map_err(bad)?;
+        return Ok(ok(json!({"ok": true, "kind": "emby"})));
+    }
+    if kind == "fnos" {
+        let (_, existing) = st.media_proxy.fnos_snapshot();
+        let url = body
+            .get("fnos_url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or(existing.fnos_url);
+        crate::media_proxy::test_fnos_connection(&url)
+            .await
+            .map_err(bad)?;
+        return Ok(ok(json!({"ok": true, "kind": "fnos"})));
+    }
+    Err(bad("未知的反代类型"))
+}
+
+async fn media_proxy_refresh(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let body = parse_body(&body)?;
+    let id = body
+        .get("config_id")
+        .or_else(|| body.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let (_, items) = st.media_proxy.emby_snapshot();
+    let cfg = if id.is_empty() {
+        items.first()
+    } else {
+        items.iter().find(|cfg| cfg.id == id)
+    }
+    .ok_or_else(|| bad("所选 Emby/Jellyfin 配置不存在"))?;
+    if cfg.emby_url.trim().is_empty() {
+        return Err(bad("请先填写 Emby/Jellyfin 地址"));
+    }
+    let result = crate::media_proxy::refresh_emby_library(&cfg.emby_url, &cfg.api_key)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e))?;
+    Ok(ok(json!({
+        "ok": true,
+        "config_id": cfg.id.clone(),
+        "config_name": cfg.name.clone(),
+        "result": result,
+    })))
 }
 
 // ---------------------------------------------------------------- match / actors
@@ -5816,6 +6450,25 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     st.fileindex.ensure_known();
     let root_hint = v.get("root").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_string();
     let mut map = Map::new();
+    let scope = ark_actor_scope(&st);
+    if !scope.is_empty() {
+        // 已经配置了“离线演员匹配范围”：只在这些目录下检索，
+        // 不再回落到全盘 mov-* 扫描，避免把本地硬盘/其它网盘算进来。
+        let scoped = actor_dirs_in_scope(&st, &names, &scope).await;
+        for (name, dirs) in scoped {
+            map.insert(name, json!(dirs));
+        }
+        for name in &names {
+            if !map.contains_key(name) {
+                map.insert(name.clone(), json!([]));
+            }
+        }
+        return Ok(ok(json!({
+            "ok": true, "map": map, "source": "scope",
+            "scope": scope.iter().map(|(a, p)| json!({"account_id": a, "path": p})).collect::<Vec<_>>(),
+            "tree": {"ready": true, "building": false, "age": 0, "scanned": 0}
+        })));
+    }
     let store = actor_store_for(&st, &v).await;
     let all_dirs = st.fileindex.all_dirs_cached();
     let mut verified_paths: HashSet<String> = HashSet::new();
@@ -6666,7 +7319,11 @@ async fn ark_search(State(st): State<Arc<AppState>>, headers: HeaderMap, body: B
                     for it in found {
                         let name = json_str(&it, "name");
                         let path = json_str(&it, "path");
-                        if !key.is_empty() && !normalize_key(&[&name, &path]).contains(&key) {
+                        let is_dir = json_bool(&it, "is_dir", false);
+                        if !key.is_empty()
+                            && !normalize_key(&[&name]).contains(&key)
+                            && !(is_dir && normalize_key(&[&path]).contains(&key))
+                        {
                             continue;
                         }
                         items.push(json!({
@@ -6880,12 +7537,16 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
     let want = v.get("account_id").and_then(Value::as_i64).unwrap_or(0);
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+    let scope = ark_actor_scope(&st);
     for it in st.fileindex.search(&code, 200, want) {
         let name = json_str(&it, "name");
         if json_bool(&it, "is_dir", false) || !indexer::is_video(&name) {
             continue;
         }
         if !normalize_key(&[&name]).contains(&key) {
+            continue;
+        }
+        if !scope.is_empty() && !path_in_ark_scope(&json_str(&it, "path"), &scope) {
             continue;
         }
         let id = json_str(&it, "id");
@@ -6914,6 +7575,39 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
             })
             .unwrap_or_default();
         if !actor_names.is_empty() {
+            if !scope.is_empty() {
+                for (account_id, dirs) in actor_dirs_by_account(&st, &actor_names, &scope).await {
+                    if dirs.is_empty() {
+                        continue;
+                    }
+                    if let Some(store) = actor_store_for_account(&st, account_id).await {
+                        let mut paths: Vec<String> = Vec::new();
+                        for values in dirs.values() {
+                            for path in values {
+                                if !paths.contains(path) {
+                                    paths.push(path.clone());
+                                }
+                            }
+                        }
+                        if !paths.is_empty() {
+                            collect_code_files_in_actor_dirs(
+                                &store,
+                                store.file_account_id(),
+                                &paths,
+                                &key,
+                                &mut out,
+                                &mut seen,
+                            )
+                            .await;
+                        }
+                    }
+                }
+                return Ok(ok(json!({
+                    "ok": true, "items": out,
+                    "source": if out.is_empty() { "none" } else { "fileindex" },
+                    "cached": false, "scoped": true,
+                })));
+            }
             if let Some(store) = actor_store_for(&st, &v).await {
                 let cache_id = store.cache_id();
                 let mut dirs: Vec<String> = Vec::new();
@@ -7030,6 +7724,7 @@ async fn backup_export(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
             "auth_password_hash",
             "emby_api_key",
             "fnos_api_key",
+            "emby_proxy_configs",
         ] {
             settings.remove(key);
         }
@@ -7080,11 +7775,11 @@ async fn backup_import(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
     }
     let known = [
         "link_115", "index_source", "netdisk_roots", "actor_roots", "actor_root",
-        "actor_account_id", "cleanup_accounts", "cache_dir", "avatar_dir", "browse_favorites",
+        "actor_account_id", "cleanup_accounts", "ark_actor_roots", "cache_dir", "avatar_dir", "browse_favorites",
         "cache_roots", "cache_ttl_hours", "cache_refresh", "cache_auto", "cache_interval_days",
         "storage_driver", "playback_mode", "strm_base_url",
         "emby_proxy_enabled", "emby_proxy_port", "emby_url", "emby_api_key",
-        "emby_direct_strm_clients", "fnos_proxy_enabled", "fnos_proxy_port", "fnos_url",
+        "emby_proxy_configs", "emby_direct_strm_clients", "fnos_proxy_enabled", "fnos_proxy_name", "fnos_proxy_port", "fnos_url",
         "fnos_api_key", "fnos_direct_strm_clients", "fnos_strm_path_maps",
         "litepan_url", "litepan_username", "litepan_password", "litepan_insecure",
         "auth_user", "auth_password_hash",

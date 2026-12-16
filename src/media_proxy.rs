@@ -10,8 +10,9 @@ use axum::response::{IntoResponse, Response};
 use axum::Router;
 use futures::{SinkExt, StreamExt};
 use parking_lot::RwLock;
-use serde_json::Value;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,6 +25,7 @@ pub enum ProxyKind {
 
 #[derive(Debug, Clone)]
 pub struct ProxyConfig {
+    pub id: String,
     pub kind: ProxyKind,
     pub name: String,
     pub upstream: String,
@@ -31,6 +33,50 @@ pub struct ProxyConfig {
     pub api_key: String,
     pub direct_clients: String,
     pub path_maps: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EmbyProxyConfig {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub emby_url: String,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default, deserialize_with = "deserialize_loose_string")]
+    pub proxy_port: String,
+    #[serde(default)]
+    pub direct_strm_clients: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FnosProxyConfig {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub fnos_url: String,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default, deserialize_with = "deserialize_loose_string")]
+    pub proxy_port: String,
+    #[serde(default)]
+    pub direct_strm_clients: String,
+    #[serde(default)]
+    pub strm_path_maps: String,
+}
+
+fn deserialize_loose_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(match value {
+        Value::String(s) => s.trim().to_string(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    })
 }
 
 #[derive(Clone)]
@@ -53,6 +99,7 @@ pub struct MediaProxyManager {
     playback: Arc<PlaybackService>,
     strm: Arc<StrmService>,
     handles: Arc<RwLock<HashMap<String, tokio::task::JoinHandle<()>>>>,
+    last_errors: Arc<RwLock<HashMap<String, String>>>,
 }
 
 impl MediaProxyManager {
@@ -66,6 +113,7 @@ impl MediaProxyManager {
             playback,
             strm,
             handles: Arc::new(RwLock::new(HashMap::new())),
+            last_errors: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -76,105 +124,235 @@ impl MediaProxyManager {
 
     pub async fn reload(self: Arc<Self>) {
         let configs = self.configs();
-        let mut handles = self.handles.write();
-        for (key, handle) in handles.drain() {
-            if !configs.iter().any(|cfg| Self::config_key(cfg) == key) {
-                handle.abort();
+        let wanted: HashSet<String> = configs.iter().map(Self::config_key).collect();
+        let mut obsolete = Vec::new();
+        {
+            let handles = self.handles.read();
+            for (key, handle) in handles.iter() {
+                if !wanted.contains(key) || handle.is_finished() {
+                    obsolete.push(key.clone());
+                }
             }
         }
+        for key in obsolete {
+            let handle = { self.handles.write().remove(&key) };
+            if let Some(handle) = handle {
+                handle.abort();
+                let _ = handle.await;
+            }
+            self.last_errors.write().remove(&key);
+        }
+        self.last_errors.write().retain(|key, _| wanted.contains(key));
+
         for cfg in configs {
             let key = Self::config_key(&cfg);
-            if handles.contains_key(&key) {
+            if self.handles.read().contains_key(&key) {
                 continue;
             }
             let this = self.clone();
             let spawned_key = key.clone();
+            let (tx, rx) = tokio::sync::oneshot::channel();
             let handle = tokio::spawn(async move {
-                if let Err(e) = this.serve(cfg).await {
-                    tracing::warn!("媒体反代启动失败: {e}");
+                if let Err(e) = this.serve(cfg, Some(tx)).await {
+                    this.last_errors
+                        .write()
+                        .insert(spawned_key.clone(), e.to_string());
+                    tracing::warn!("媒体反代运行失败: {e}");
                 }
             });
-            handles.insert(spawned_key, handle);
+            self.handles.write().insert(key.clone(), handle);
+            match tokio::time::timeout(Duration::from_secs(3), rx).await {
+                Ok(Ok(Ok(()))) => {
+                    self.last_errors.write().remove(&key);
+                }
+                Ok(Ok(Err(message))) => {
+                    self.last_errors.write().insert(key.clone(), message);
+                    if let Some(handle) = self.handles.write().remove(&key) {
+                        handle.abort();
+                    }
+                }
+                Ok(Err(_)) => {}
+                Err(_) => {
+                    self.last_errors
+                        .write()
+                        .insert(key.clone(), "反代监听启动超时".to_string());
+                }
+            }
         }
     }
 
     fn config_key(cfg: &ProxyConfig) -> String {
-        format!("{:?}:{}:{}:{}:{}", cfg.kind, cfg.port, cfg.upstream, cfg.api_key, cfg.path_maps)
+        format!(
+            "{}:{:?}:{}:{}:{}:{}:{}",
+            cfg.id,
+            cfg.kind,
+            cfg.port,
+            cfg.upstream,
+            cfg.api_key,
+            cfg.direct_clients,
+            cfg.path_maps
+        )
+    }
+
+    /// 所有 Emby/Jellyfin 配置 + 是否启用。兼容旧版单配置字段和环境变量。
+    pub fn emby_snapshot(&self) -> (bool, Vec<EmbyProxyConfig>) {
+        let raw = self.state.get_setting("emby_proxy_configs", Value::Null);
+        if let Some(items) = raw.as_array() {
+            let mut out = Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                let cfg: EmbyProxyConfig =
+                    serde_json::from_value(item.clone()).unwrap_or_default();
+                let cfg = normalize_emby_config(cfg, index);
+                if cfg.emby_url.is_empty()
+                    && cfg.proxy_port.is_empty()
+                    && cfg.name.is_empty()
+                    && cfg.api_key.is_empty()
+                {
+                    continue;
+                }
+                out.push(cfg);
+            }
+            let enabled = self
+                .state
+                .get_bool("emby_proxy_enabled", Some(false))
+                .unwrap_or(false)
+                && !out.is_empty();
+            return (enabled, out);
+        }
+
+        let state_url = self.state.get_str("emby_url", "");
+        let state_port = self.state.get_str("emby_proxy_port", "");
+        let env_url = env_str("EMBY_URL").unwrap_or_default();
+        let env_port = env_str("EMBY_PROXY_PORT").unwrap_or_default();
+        let uri = non_empty(state_url.clone()).or_else(|| non_empty(env_url)).unwrap_or_default();
+        let port = if state_port.trim().is_empty() {
+            env_port
+        } else {
+            state_port.clone()
+        };
+        if uri.trim().is_empty() && port.trim().is_empty() {
+            return (false, Vec::new());
+        }
+        let has_state = !state_url.trim().is_empty() || !state_port.trim().is_empty();
+        let enabled = if has_state {
+            self.state
+                .get_bool("emby_proxy_enabled", Some(false))
+                .unwrap_or(false)
+        } else {
+            !uri.trim().is_empty() && !port.trim().is_empty()
+        };
+        let cfg = EmbyProxyConfig {
+            id: "legacy-emby".into(),
+            name: "Emby".into(),
+            emby_url: uri.trim().trim_end_matches('/').to_string(),
+            api_key: non_empty(self.state.get_str("emby_api_key", ""))
+                .or_else(|| env_str("EMBY_API_KEY"))
+                .unwrap_or_default(),
+            proxy_port: port.trim().to_string(),
+            direct_strm_clients: normalize_client_keywords(
+                &non_empty(self.state.get_str("emby_direct_strm_clients", ""))
+                    .or_else(|| env_str("EMBY_DIRECT_STRM_CLIENTS"))
+                    .unwrap_or_default(),
+            ),
+        };
+        (enabled, vec![cfg])
+    }
+
+    /// 飞牛影视单配置 + 是否启用。兼容旧版字段和环境变量。
+    pub fn fnos_snapshot(&self) -> (bool, FnosProxyConfig) {
+        let state_url = self.state.get_str("fnos_url", "");
+        let state_port = self.state.get_str("fnos_proxy_port", "");
+        let env_url = env_str("FNOS_URL").unwrap_or_default();
+        let env_port = env_str("FNOS_PROXY_PORT").unwrap_or_default();
+        let uri = non_empty(state_url.clone()).or_else(|| non_empty(env_url)).unwrap_or_default();
+        let port = if state_port.trim().is_empty() {
+            env_port
+        } else {
+            state_port.clone()
+        };
+        let has_state = !state_url.trim().is_empty() || !state_port.trim().is_empty();
+        let enabled = if has_state {
+            self.state
+                .get_bool("fnos_proxy_enabled", Some(false))
+                .unwrap_or(false)
+        } else {
+            !uri.trim().is_empty() && !port.trim().is_empty()
+        };
+        let cfg = FnosProxyConfig {
+            name: non_empty(self.state.get_str("fnos_proxy_name", ""))
+                .unwrap_or_else(|| "飞牛影视".into()),
+            fnos_url: uri.trim().trim_end_matches('/').to_string(),
+            api_key: non_empty(self.state.get_str("fnos_api_key", ""))
+                .or_else(|| env_str("FNOS_API_KEY"))
+                .unwrap_or_default(),
+            proxy_port: port.trim().to_string(),
+            direct_strm_clients: normalize_client_keywords(
+                &non_empty(self.state.get_str("fnos_direct_strm_clients", ""))
+                    .or_else(|| env_str("FNOS_DIRECT_STRM_CLIENTS"))
+                    .unwrap_or_default(),
+            ),
+            strm_path_maps: non_empty(self.state.get_str("fnos_strm_path_maps", ""))
+                .or_else(|| env_str("FNOS_STRM_PATH_MAPS"))
+                .unwrap_or_default(),
+        };
+        (enabled, cfg)
+    }
+
+    pub fn emby_runtime(&self, cfg: &EmbyProxyConfig) -> (bool, String) {
+        match proxy_from_emby(cfg) {
+            Some(proxy) => self.runtime_status(&proxy),
+            None => (false, String::new()),
+        }
+    }
+
+    pub fn fnos_runtime(&self, cfg: &FnosProxyConfig) -> (bool, String) {
+        match proxy_from_fnos(cfg) {
+            Some(proxy) => self.runtime_status(&proxy),
+            None => (false, String::new()),
+        }
+    }
+
+    fn runtime_status(&self, cfg: &ProxyConfig) -> (bool, String) {
+        let key = Self::config_key(cfg);
+        let running = self
+            .handles
+            .read()
+            .get(&key)
+            .map(|handle| !handle.is_finished())
+            .unwrap_or(false);
+        let error = self
+            .last_errors
+            .read()
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
+        (running, error)
     }
 
     fn configs(&self) -> Vec<ProxyConfig> {
         let mut out = Vec::new();
-        let emby_enabled = self
-            .state
-            .get_bool("emby_proxy_enabled", Some(false))
-            .unwrap_or(false);
-        let emby_state_port = self.state.get_str("emby_proxy_port", "");
-        let emby_env_port = env_u16("EMBY_PROXY_PORT");
-        let emby_port = emby_state_port
-            .parse()
-            .ok()
-            .or(emby_env_port)
-            .unwrap_or(0);
-        let emby_has_saved_config = !emby_state_port.trim().is_empty();
-        if emby_enabled || (!emby_has_saved_config && emby_env_port.is_some()) {
-            let upstream = non_empty(self.state.get_str("emby_url", ""))
-                .or_else(|| env_str("EMBY_URL"))
-                .unwrap_or_default();
-            if !upstream.is_empty() && emby_port > 0 {
-                out.push(ProxyConfig {
-                    kind: ProxyKind::Emby,
-                    name: "Emby".into(),
-                    upstream: upstream.trim_end_matches('/').to_string(),
-                    port: emby_port,
-                    api_key: non_empty(self.state.get_str("emby_api_key", ""))
-                        .or_else(|| env_str("EMBY_API_KEY"))
-                        .unwrap_or_default(),
-                    direct_clients: non_empty(self.state.get_str("emby_direct_strm_clients", ""))
-                        .or_else(|| env_str("EMBY_DIRECT_STRM_CLIENTS"))
-                        .unwrap_or_default(),
-                    path_maps: String::new(),
-                });
+        let (emby_enabled, emby_items) = self.emby_snapshot();
+        if emby_enabled {
+            for item in &emby_items {
+                if let Some(cfg) = proxy_from_emby(item) {
+                    out.push(cfg);
+                }
             }
         }
-
-        let fnos_enabled = self
-            .state
-            .get_bool("fnos_proxy_enabled", Some(false))
-            .unwrap_or(false);
-        let fnos_state_port = self.state.get_str("fnos_proxy_port", "");
-        let fnos_env_port = env_u16("FNOS_PROXY_PORT");
-        let fnos_port = fnos_state_port
-            .parse()
-            .ok()
-            .or(fnos_env_port)
-            .unwrap_or(0);
-        let fnos_has_saved_config = !fnos_state_port.trim().is_empty();
-        if fnos_enabled || (!fnos_has_saved_config && fnos_env_port.is_some()) {
-            let upstream = non_empty(self.state.get_str("fnos_url", ""))
-                .or_else(|| env_str("FNOS_URL"))
-                .unwrap_or_default();
-            if !upstream.is_empty() && fnos_port > 0 {
-                out.push(ProxyConfig {
-                    kind: ProxyKind::Fnos,
-                    name: "飞牛影视".into(),
-                    upstream: upstream.trim_end_matches('/').to_string(),
-                    port: fnos_port,
-                    api_key: non_empty(self.state.get_str("fnos_api_key", ""))
-                        .or_else(|| env_str("FNOS_API_KEY"))
-                        .unwrap_or_default(),
-                    direct_clients: non_empty(self.state.get_str("fnos_direct_strm_clients", ""))
-                        .or_else(|| env_str("FNOS_DIRECT_STRM_CLIENTS"))
-                        .unwrap_or_default(),
-                    path_maps: non_empty(self.state.get_str("fnos_strm_path_maps", ""))
-                        .or_else(|| env_str("FNOS_STRM_PATH_MAPS"))
-                        .unwrap_or_default(),
-                });
+        let (fnos_enabled, fnos) = self.fnos_snapshot();
+        if fnos_enabled {
+            if let Some(cfg) = proxy_from_fnos(&fnos) {
+                out.push(cfg);
             }
         }
         out
     }
 
-    async fn serve(&self, cfg: ProxyConfig) -> anyhow::Result<()> {
+    async fn serve(
+        &self,
+        cfg: ProxyConfig,
+        mut ready: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+    ) -> anyhow::Result<()> {
         let state = ProxyState {
             cfg: cfg.clone(),
             strm: self.strm.clone(),
@@ -187,7 +365,21 @@ impl MediaProxyManager {
         };
         let app = Router::new().fallback(handle).with_state(state);
         let addr = format!("0.0.0.0:{}", cfg.port);
-        let listener = tokio::net::TcpListener::bind(&addr).await?;
+        let listener = match tokio::net::TcpListener::bind(&addr).await {
+            Ok(listener) => {
+                if let Some(tx) = ready.take() {
+                    let _ = tx.send(Ok(()));
+                }
+                listener
+            }
+            Err(e) => {
+                let message = format!("反代端口 {} 监听失败: {e}", cfg.port);
+                if let Some(tx) = ready.take() {
+                    let _ = tx.send(Err(message.clone()));
+                }
+                return Err(anyhow::anyhow!(message));
+            }
+        };
         tracing::info!(
             "{:?} {} 反代监听 http://{} -> {}",
             cfg.kind,
@@ -198,6 +390,88 @@ impl MediaProxyManager {
         axum::serve(listener, app).await?;
         Ok(())
     }
+}
+
+fn normalize_client_keywords(value: &str) -> String {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for part in value.split([';', '；']) {
+        let keyword = part.trim();
+        if keyword.is_empty() {
+            continue;
+        }
+        let key = keyword.to_lowercase();
+        if seen.insert(key) {
+            out.push(keyword.to_string());
+        }
+    }
+    out.join(";")
+}
+
+fn normalize_emby_config(mut cfg: EmbyProxyConfig, index: usize) -> EmbyProxyConfig {
+    if cfg.id.trim().is_empty() {
+        cfg.id = format!("emby-{}", index + 1);
+    } else {
+        cfg.id = cfg.id.trim().to_string();
+    }
+    cfg.name = if cfg.name.trim().is_empty() {
+        if index == 0 {
+            "Emby".to_string()
+        } else {
+            format!("Emby {}", index + 1)
+        }
+    } else {
+        cfg.name.trim().to_string()
+    };
+    cfg.emby_url = cfg.emby_url.trim().trim_end_matches('/').to_string();
+    cfg.api_key = cfg.api_key.trim().to_string();
+    cfg.proxy_port = cfg.proxy_port.trim().to_string();
+    cfg.direct_strm_clients = normalize_client_keywords(&cfg.direct_strm_clients);
+    cfg
+}
+
+fn proxy_from_emby(cfg: &EmbyProxyConfig) -> Option<ProxyConfig> {
+    let port: u16 = cfg.proxy_port.trim().parse().ok()?;
+    let upstream = cfg.emby_url.trim().trim_end_matches('/').to_string();
+    if port == 0 || upstream.is_empty() {
+        return None;
+    }
+    Some(ProxyConfig {
+        id: cfg.id.clone(),
+        kind: ProxyKind::Emby,
+        name: if cfg.name.trim().is_empty() {
+            "Emby".into()
+        } else {
+            cfg.name.clone()
+        },
+        upstream,
+        port,
+        api_key: cfg.api_key.clone(),
+        direct_clients: cfg.direct_strm_clients.clone(),
+        path_maps: String::new(),
+    })
+}
+
+fn proxy_from_fnos(cfg: &FnosProxyConfig) -> Option<ProxyConfig> {
+    let port: u16 = cfg.proxy_port.trim().parse().ok()?;
+    let upstream = cfg.fnos_url.trim().trim_end_matches('/').to_string();
+    if port == 0 || upstream.is_empty() {
+        return None;
+    }
+    Some(ProxyConfig {
+        id: "fnos".into(),
+        kind: ProxyKind::Fnos,
+        name: if cfg.name.trim().is_empty() {
+            "飞牛影视".into()
+        } else {
+            cfg.name.clone()
+        },
+        upstream,
+        port,
+        api_key: cfg.api_key.clone(),
+        direct_clients: cfg.direct_strm_clients.clone(),
+        path_maps: cfg.strm_path_maps.clone(),
+    })
 }
 
 async fn handle(State(st): State<ProxyState>, req: Request) -> Response {
@@ -441,6 +715,9 @@ async fn handle_stream(
     query: &str,
     headers: &HeaderMap,
 ) -> Response {
+    if *method == Method::HEAD {
+        return proxy_upstream(st, method, path, query, headers, Bytes::new()).await;
+    }
     let q = query_map(query);
     let media_source_id = q.get("mediasourceid").or_else(|| q.get("MediaSourceId")).cloned();
     let item_id = item_id_from_path(path);
@@ -462,10 +739,71 @@ async fn handle_stream(
     let Some(url) = url else {
         return proxy_upstream(st, method, path, query, headers, Bytes::new()).await;
     };
+    if matches_client_keywords(headers, &st.cfg.direct_clients) {
+        return strm_descriptor(&url);
+    }
     if let Some(final_url) = resolve_own_strm_url(st, &url, headers).await {
         return redirect(final_url);
     }
     redirect(url)
+}
+
+/// 与 LitePan 的 DirectSTRMClients 一致：客户端名称或 UA 命中关键字时，把 STRM 地址作为
+/// 纯文本交给播放器自行读取，而不是由反代代取 302。
+fn matches_client_keywords(headers: &HeaderMap, value: &str) -> bool {
+    if value.trim().is_empty() {
+        return false;
+    }
+    let client = request_client_name(headers);
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let haystack = format!("{client}\n{ua}").to_lowercase();
+    value
+        .split([';', '；'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .any(|part| haystack.contains(&part.to_lowercase()))
+}
+
+fn request_client_name(headers: &HeaderMap) -> String {
+    for key in ["x-emby-authorization", "authorization"] {
+        if let Some(value) = headers.get(key).and_then(|v| v.to_str().ok()) {
+            for part in value.split(',') {
+                let mut part = part.trim();
+                if let Some(rest) = part.get(.."MediaBrowser ".len()) {
+                    if rest.eq_ignore_ascii_case("MediaBrowser ") {
+                        part = part["MediaBrowser ".len()..].trim();
+                    }
+                }
+                if let Some(prefix) = part.get(.."Client=".len()) {
+                    if prefix.eq_ignore_ascii_case("Client=") {
+                        return part["Client=".len()..]
+                            .trim_matches(|c| c == '"' || c == '\'' || c == ' ')
+                            .to_string();
+                    }
+                }
+            }
+        }
+    }
+    headers
+        .get("x-emby-client")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn strm_descriptor(url: &str) -> Response {
+    let body = format!("{}\n", url.trim());
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::CONTENT_LENGTH, body.len().to_string())
+        .body(Body::from(body))
+        .unwrap_or_else(|e| err(StatusCode::BAD_GATEWAY, e.to_string()))
 }
 
 async fn resolve_own_strm_url(
@@ -884,6 +1222,160 @@ fn err(status: StatusCode, message: impl Into<String>) -> Response {
         .into_response()
 }
 
+fn control_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+fn media_server_url(base: &str, path: &str, api_key: &str) -> String {
+    let base = base.trim().trim_end_matches('/');
+    if api_key.trim().is_empty() {
+        return format!("{base}{path}");
+    }
+    let sep = if path.contains('?') { '&' } else { '?' };
+    let encoded = urlencoding::encode(api_key.trim());
+    format!("{base}{path}{sep}ApiKey={encoded}&api_key={encoded}")
+}
+
+fn apply_media_auth(
+    req: reqwest::RequestBuilder,
+    api_key: &str,
+) -> reqwest::RequestBuilder {
+    let mut req = req;
+    let raw = format!("MediaBrowser Token=\"{}\"", api_key.trim().replace('"', ""));
+    if let Ok(value) = reqwest::header::HeaderValue::from_str(&raw) {
+        req = req.header(reqwest::header::AUTHORIZATION, value);
+    }
+    if let Ok(value) = reqwest::header::HeaderValue::from_str(api_key.trim()) {
+        req = req.header("X-Emby-Token", value);
+    }
+    req
+}
+
+pub async fn test_emby_connection(url: &str, api_key: &str) -> Result<(), String> {
+    if url.trim().is_empty() {
+        return Err("请先填写 Emby/Jellyfin 地址".into());
+    }
+    if api_key.trim().is_empty() {
+        return Err("请先填写 Emby/Jellyfin API Key".into());
+    }
+    let target = media_server_url(url, "/System/Info", api_key);
+    let client = control_client();
+    let resp = apply_media_auth(client.get(&target), api_key)
+        .send()
+        .await
+        .map_err(|e| format!("连接 Emby/Jellyfin 失败: {e}"))?;
+    let status = resp.status();
+    if status.is_success() || status.is_redirection() {
+        Ok(())
+    } else {
+        Err(format!("Emby/Jellyfin 返回 HTTP {}", status.as_u16()))
+    }
+}
+
+pub async fn test_fnos_connection(url: &str) -> Result<(), String> {
+    if url.trim().is_empty() {
+        return Err("请先填写飞牛影视地址".into());
+    }
+    let base = url.trim().trim_end_matches('/');
+    let client = control_client();
+    let mut last_error = String::new();
+    for path in ["/System/Info/Public", "/System/Info", "/"] {
+        match client.get(format!("{base}{path}")).send().await {
+            Ok(resp) if resp.status().as_u16() < 500 => return Ok(()),
+            Ok(resp) => last_error = format!("HTTP {}", resp.status().as_u16()),
+            Err(e) => last_error = e.to_string(),
+        }
+    }
+    Err(format!("连接飞牛影视失败: {last_error}"))
+}
+
+pub async fn refresh_emby_library(url: &str, api_key: &str) -> Result<Value, String> {
+    if url.trim().is_empty() {
+        return Err("请先填写 Emby/Jellyfin 地址".into());
+    }
+    if api_key.trim().is_empty() {
+        return Err("请先填写 Emby/Jellyfin API Key".into());
+    }
+    let base = url.trim().trim_end_matches('/');
+    let client = control_client();
+
+    let tasks_url = media_server_url(base, "/ScheduledTasks", api_key);
+    if let Ok(resp) = apply_media_auth(client.get(&tasks_url), api_key)
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(payload) = resp.json::<Value>().await {
+                let tasks = payload
+                    .as_array()
+                    .cloned()
+                    .or_else(|| payload.get("Items").and_then(Value::as_array).cloned())
+                    .unwrap_or_default();
+                for task in tasks {
+                    let name = task
+                        .get("Name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_lowercase();
+                    let key = task
+                        .get("Key")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_lowercase();
+                    let id = task
+                        .get("Id")
+                        .or_else(|| task.get("ID"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if id.is_empty()
+                        || !(name.contains("扫描媒体库")
+                            || name.contains("refresh library")
+                            || name.contains("scan media library")
+                            || key == "refreshlibrary")
+                    {
+                        continue;
+                    }
+                    let target = media_server_url(
+                        base,
+                        &format!("/ScheduledTasks/Running/{id}"),
+                        api_key,
+                    );
+                    if let Ok(started) = apply_media_auth(client.post(&target), api_key)
+                        .send()
+                        .await
+                    {
+                        if started.status().is_success() || started.status().is_redirection() {
+                            return Ok(json!({
+                                "ok": true,
+                                "mode": "scheduled_task",
+                                "task_id": id,
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let target = media_server_url(base, "/Library/Refresh", api_key);
+    let resp = apply_media_auth(client.post(&target), api_key)
+        .send()
+        .await
+        .map_err(|e| format!("Emby/Jellyfin 扫库请求失败: {e}"))?;
+    let status = resp.status();
+    if status.is_success() || status.is_redirection() {
+        Ok(json!({"ok": true, "mode": "global"}))
+    } else {
+        Err(format!("Emby/Jellyfin 扫库失败 HTTP {}", status.as_u16()))
+    }
+}
+
 fn env_str(key: &str) -> Option<String> {
     std::env::var(key)
         .ok()
@@ -900,5 +1392,38 @@ fn non_empty(s: String) -> Option<String> {
         None
     } else {
         Some(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn matches_direct_client_by_user_agent_and_authorization() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::USER_AGENT, HeaderValue::from_static("Infuse/7.0"));
+        assert!(matches_client_keywords(&headers, "Infuse;VidHub"));
+        assert!(!matches_client_keywords(&headers, "Yamby"));
+
+        let mut emby_headers = HeaderMap::new();
+        emby_headers.insert(
+            "x-emby-authorization",
+            HeaderValue::from_str("MediaBrowser Client=\"VidHub\", Device=\"Mac\"").unwrap(),
+        );
+        assert_eq!(request_client_name(&emby_headers), "VidHub");
+        assert!(matches_client_keywords(&emby_headers, "VidHub"));
+    }
+
+    #[test]
+    fn request_client_name_handles_non_ascii_headers() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_bytes("媒体客户端".as_bytes()).unwrap(),
+        );
+        assert_eq!(request_client_name(&headers), "");
+        assert!(!matches_client_keywords(&headers, "Infuse"));
     }
 }

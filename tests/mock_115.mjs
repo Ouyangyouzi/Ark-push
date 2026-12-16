@@ -147,6 +147,22 @@ const server = http.createServer((req, res) => {
   if (path === "/System/Info") {
     return send({ ServerName: "Mock Emby", Version: "4.8.0" });
   }
+  if (path === "/System/Info/Public") {
+    return send({ ServerName: "Mock Emby", Version: "4.8.0" });
+  }
+  if (path === "/ScheduledTasks") {
+    return send([
+      { Id: "refresh-library", Name: "扫描媒体库", Key: "RefreshLibrary" },
+    ]);
+  }
+  if (/^\/ScheduledTasks\/Running\/refresh-library$/i.test(path)) {
+    res.writeHead(204);
+    return res.end();
+  }
+  if (path === "/Library/Refresh") {
+    res.writeHead(204);
+    return res.end();
+  }
   if (path === "/Users/AuthenticateByName") {
     return send({ AccessToken: "mock-token", User: { Name: "mock" } });
   }

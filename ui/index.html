@@ -325,7 +325,9 @@
   .op:hover{color:var(--text);border-color:var(--btn-hov-line);background:var(--btn-hov-bg);transform:translateY(-1px)}
   .op.danger:hover{color:var(--err);border-color:rgba(255,122,122,.4);background:rgba(255,122,122,.1)}
 .op svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
-.browse-count{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--glass-2);color:var(--muted);font-size:11.5px;font-weight:700;white-space:nowrap}
+.browse-footer{display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap}
+.browse-footer .sub{margin:0;flex:1;min-width:180px}
+.browse-count{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--glass-2);color:var(--muted);font-size:11.5px;font-weight:700;white-space:nowrap;flex:0 0 auto}
 .file-filter{position:relative;display:inline-flex}
 .file-filter-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:40;min-width:200px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--top-bg);box-shadow:var(--shadow-lg);backdrop-filter:blur(18px) saturate(1.4)}
 .file-filter-menu label{display:flex;align-items:center;gap:8px;padding:6px 7px;border-radius:7px;font-size:12px;color:var(--text);cursor:pointer;user-select:none}
@@ -1053,6 +1055,61 @@
   .task-progress.indeterminate>span{width:38%!important;animation:strmProgress 1.15s ease-in-out infinite}
   @keyframes strmProgress{0%{transform:translateX(-120%)}100%{transform:translateX(300%)}}
   .strm-empty{padding:30px;text-align:center;color:var(--muted-2)}
+  .proxy-ws{display:grid;grid-template-columns:230px minmax(0,1fr);border:1px solid var(--line);
+    border-radius:14px;overflow:visible;background:var(--glass-2);margin-top:14px}
+  @media(max-width:760px){.proxy-ws{grid-template-columns:1fr}}
+  .proxy-ws-side{border-right:1px solid var(--line);background:var(--glass-2);padding:12px;
+    display:flex;flex-direction:column;gap:8px;min-height:360px;border-radius:14px 0 0 14px}
+  @media(max-width:760px){.proxy-ws-side{border-right:none;border-bottom:1px solid var(--line);min-height:auto;border-radius:14px 14px 0 0}}
+  .proxy-ws-list{display:flex;flex-direction:column;gap:6px;overflow:auto}
+  .proxy-ws-item{display:flex;align-items:center;gap:10px;padding:10px 10px;border-radius:10px;
+    border:1px solid transparent;background:transparent;color:var(--text);text-align:left;cursor:pointer;
+    transition:background var(--dur-1),border-color var(--dur-1)}
+  .proxy-ws-item:hover{background:var(--btn-hov-bg)}
+  .proxy-ws-item.on{background:var(--chip-on-bg);border-color:var(--chip-on-line)}
+  .proxy-ws-ic{width:30px;height:30px;border-radius:8px;background:var(--glass-3);display:flex;
+    align-items:center;justify-content:center;font-size:13px;flex:0 0 30px}
+  .proxy-ws-item.on .proxy-ws-ic{background:var(--accent-soft);color:var(--accent)}
+  .proxy-ws-text{min-width:0;flex:1}
+  .proxy-ws-text b{display:block;font-size:13px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .proxy-ws-text small{display:block;margin-top:2px;font-size:11px;color:var(--muted-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .proxy-ws-dot{width:8px;height:8px;border-radius:50%;background:var(--muted-2);flex:0 0 8px}
+  .proxy-ws-dot.on{background:var(--ok);box-shadow:0 0 8px rgba(61,220,151,.55)}
+  .proxy-ws-add{margin-top:auto;width:100%;padding:9px 10px;border:1px dashed var(--line);border-radius:9px;
+    background:transparent;color:var(--muted);font-size:12.5px;cursor:pointer}
+  .proxy-ws-add:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+  .proxy-ws-empty{padding:30px 8px;text-align:center;color:var(--muted-2);font-size:12px;line-height:1.8}
+  .proxy-ws-main{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0}
+  .proxy-ws-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+  .proxy-ws-title-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .proxy-ws-name{width:min(280px,100%);font-size:15px;font-weight:700;padding:5px 8px;border-radius:8px;
+    border:1px solid transparent;background:transparent}
+  .proxy-ws-name:hover{border-color:var(--line)}
+  .proxy-ws-name:focus{border-color:var(--accent);background:var(--glass-2)}
+  .proxy-ws-sub{font-size:12px;color:var(--muted-2);margin-top:3px}
+  .proxy-ws-del{padding:6px 12px;border:1px solid rgba(255,122,122,.4);border-radius:9px;
+    background:transparent;color:var(--err);font-size:12px;cursor:pointer}
+  .proxy-ws-del:hover{background:rgba(255,122,122,.10)}
+  .proxy-ws-field{display:flex;flex-direction:column;gap:6px}
+  .proxy-ws-label{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--muted);font-weight:550}
+  .proxy-help{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;
+    border-radius:50%;border:1px solid var(--line);background:var(--glass-2);color:var(--muted);
+    font-size:10.5px;cursor:help;position:relative;flex:0 0 16px}
+  .proxy-help:hover::after{content:attr(data-tip);position:absolute;left:0;top:22px;z-index:60;
+    width:min(330px,72vw);white-space:normal;padding:10px 12px;border:1px solid var(--line);
+    border-radius:10px;background:var(--top-bg);box-shadow:var(--shadow-lg);color:var(--muted);
+    font-size:12px;line-height:1.65;text-align:left;font-weight:400}
+  .proxy-ws-entry{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--glass)}
+  .proxy-ws-entry-row{display:flex;align-items:center;gap:8px;margin-top:6px}
+  .proxy-ws-entry-url{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+    font-size:12px;color:var(--text);word-break:break-all}
+  .proxy-ws-entry-url.muted{color:var(--muted-2);font-family:inherit}
+  .proxy-ws-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px}
+  .proxy-ws-spacer{flex:1}
+  .proxy-ws-err{font-size:12px;color:var(--err);word-break:break-word}
+  .proxy-ws-hint{font-size:11.5px;color:var(--muted-2);margin-top:-2px}
+  .proxy-ws-tip{padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--glass);
+    color:var(--muted);font-size:11.5px;line-height:1.55}
   .modal-ov{position:fixed;inset:0;z-index:85;background:rgba(3,5,10,.55);backdrop-filter:blur(5px);
     display:none;align-items:center;justify-content:center;padding:18px}
   .modal-ov.show{display:flex}
@@ -1386,7 +1443,6 @@
         <button class="btn sm primary" id="btnCloudDownload" type="button">云下载</button>
         <button class="btn sm" id="btnRecycleBin" type="button">回收站</button>
         <div class="crumbs" id="crumbs"></div>
-        <span class="browse-count" id="browseCount" title="当前目录文件数">文件 0 · 文件夹 0</span>
         <div class="file-filter">
           <button class="btn sm ghost" id="btnFileFilter" aria-haspopup="true" aria-expanded="false">文件筛选 ▾</button>
           <div class="file-filter-menu hidden" id="fileFilterMenu">
@@ -1448,7 +1504,10 @@
             </div>
             <div id="rows"></div>
           </div>
-          <div class="sub" id="browseHint" style="margin-top:12px"></div>
+          <div class="browse-footer">
+            <span class="browse-count" id="browseCount" title="当前目录文件数">文件 0 · 文件夹 0</span>
+            <div class="sub" id="browseHint"></div>
+          </div>
         </div>
       </div>
         </div>
@@ -1858,22 +1917,92 @@
           </div>
         </div>
         <div class="svc-card" id="svcCard"></div>
+
+        <div class="settings-card" style="margin-top:16px">
+          <div class="svc-head">
+            <div style="flex:1;min-width:0">
+              <h3>ARK 离线演员匹配范围</h3>
+              <div class="desc" style="margin-left:39px">油猴脚本用「Ark 离线」推送时，只在下面选定的网盘目录里找演员文件夹，不再全盘检索，也不会命中本地硬盘。</div>
+            </div>
+          </div>
+          <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:10px">
+            <button class="btn sm" id="btnArkScopeAdd" type="button">添加网盘目录</button>
+            <button class="btn sm primary" id="btnArkScopeSave" type="button">保存范围</button>
+            <span class="hint" id="arkScopeHint">未设置时保持原来的全库自动匹配。</span>
+          </div>
+          <div class="chips" id="arkScopeList" style="margin-top:10px"></div>
+        </div>
       </div>
 
       <div class="enh-panel hidden" id="enh-panel-proxy">
         <div class="settings-card">
           <div class="svc-head">
             <div style="flex:1;min-width:0">
-              <h3>Emby 反代</h3>
-              <div class="desc" style="margin-left:39px">把 Emby 的 PlaybackInfo 改写成 Ark STRM 播放；客户端请求 Stream 时单次 302 直跳 115。</div>
+              <h3>Emby/Jellyfin 反代</h3>
+              <div class="desc" style="margin-left:39px">将 Emby/Jellyfin 的 STRM 播放请求转换为网盘 302 直链，避免媒体流量经过媒体服务器中转。</div>
             </div>
-            <label class="switch" id="proxyEmbySwitch" title="启用 Emby 反代"></label>
+            <label class="switch" id="proxyEmbySwitch" title="启用 Emby/Jellyfin 反代"></label>
           </div>
-          <div class="inline-2">
-            <div class="field"><label>Emby 上游地址</label><input id="proxyEmbyUrl" type="text" placeholder="http://192.168.1.10:8096"></div>
-            <div class="field"><label>Emby 反代端口</label><input id="proxyEmbyPort" type="number" min="1" max="65535" placeholder="8097"></div>
-            <div class="field"><label>Emby API Key（可选）</label><input id="proxyEmbyKey" type="password" placeholder="留空则不修改"></div>
-            <div class="field"><label>直连 STRM 客户端</label><input id="proxyEmbyDirect" type="text" placeholder="Infuse;SenPlayer;Kodi"></div>
+
+          <div class="proxy-ws">
+            <aside class="proxy-ws-side">
+              <div class="proxy-ws-list" id="proxyEmbyList"></div>
+              <button class="proxy-ws-add" id="btnProxyEmbyAdd" type="button">＋ 添加配置</button>
+            </aside>
+            <section class="proxy-ws-main">
+              <div class="proxy-ws-head">
+                <div style="min-width:0;flex:1">
+                  <div class="proxy-ws-title-line">
+                    <input class="proxy-ws-name" id="proxyEmbyName" type="text" placeholder="例如：家庭媒体服务" autocomplete="off">
+                    <span class="proxy-help" data-tip="修改名称后点「保存」生效。">?</span>
+                  </div>
+                  <div class="proxy-ws-sub">STRM 直连 · 多媒体服务</div>
+                </div>
+                <button class="proxy-ws-del hidden" id="btnProxyEmbyDelete" type="button">删除配置</button>
+              </div>
+
+              <div class="proxy-ws-field">
+                <label class="proxy-ws-label" for="proxyEmbyUrl">Emby/Jellyfin 地址
+                  <span class="proxy-help" data-tip="你的 Emby 或 Jellyfin 服务器地址，例如 http://192.168.1.10:8096。给 Ark 连接媒体服务器使用，播放器里不要填这个。">?</span>
+                </label>
+                <input id="proxyEmbyUrl" type="text" placeholder="http://192.168.1.10:8096" autocomplete="off">
+              </div>
+              <div class="proxy-ws-field">
+                <label class="proxy-ws-label" for="proxyEmbyKey">API Key
+                  <span class="proxy-help" data-tip="在 Emby 或 Jellyfin 后台生成 API Key，粘贴到这里，用来连接媒体服务器、扫库和补全媒体信息。已保存时留空表示不修改。">?</span>
+                </label>
+                <input id="proxyEmbyKey" type="password" placeholder="Emby/Jellyfin API Key" autocomplete="new-password">
+              </div>
+              <div class="proxy-ws-field">
+                <label class="proxy-ws-label" for="proxyEmbyPort">反代端口
+                  <span class="proxy-help" data-tip="反代用的端口，随便选一个没被占用的数字就行，别和飞牛影视反代用同一个。留空则不启动反代。">?</span>
+                </label>
+                <input id="proxyEmbyPort" type="text" inputmode="numeric" placeholder="例如 18095" autocomplete="off">
+              </div>
+              <div class="proxy-ws-field">
+                <label class="proxy-ws-label" for="proxyEmbyDirect">STRM 直读客户端
+                  <span class="proxy-help" data-tip="一般无需填写。播放器无法通过反代播放 STRM 时，可让它自己读取 STRM 中的地址。填写客户端关键字，多个用分号隔开，例如 XXXPlay;YYYPlayer；未匹配的播放器仍由反代代取地址，填错了反而播不了。外网播放时，请确保 STRM 的 URL 基础地址可从外网访问。">?</span>
+                </label>
+                <input id="proxyEmbyDirect" type="text" placeholder="默认留空" autocomplete="off">
+              </div>
+
+              <div class="proxy-ws-entry">
+                <div class="proxy-ws-label">反代入口
+                  <span class="proxy-help" data-tip="在播放器里添加 Emby 或 Jellyfin 服务器时，填这个地址。注意不是上面的媒体服务器地址，别填混了。">?</span>
+                </div>
+                <div class="proxy-ws-entry-row">
+                  <span class="proxy-ws-entry-url muted" id="proxyEmbyEntryUrl">启动后生成入口</span>
+                  <button class="btn sm" id="btnProxyEmbyCopy" type="button" disabled>复制</button>
+                </div>
+              </div>
+              <div class="proxy-ws-err hidden" id="proxyEmbyErr"></div>
+              <div class="proxy-ws-foot">
+                <button class="btn sm" id="btnProxyEmbyTest" type="button">测试连接</button>
+                <button class="btn sm" id="btnProxyEmbyRefresh" type="button">手动刷库</button>
+                <span class="proxy-ws-spacer"></span>
+                <button class="btn sm primary" id="btnProxyEmbySave" type="button">保存</button>
+              </div>
+            </section>
           </div>
         </div>
 
@@ -1881,25 +2010,76 @@
           <div class="svc-head">
             <div style="flex:1;min-width:0">
               <h3>飞牛影视反代</h3>
-              <div class="desc" style="margin-left:39px">飞牛会自动补 /emby API 前缀，支持 STRM 路径映射、Range、WebSocket 与单次 302。</div>
+              <div class="desc" style="margin-left:39px">解决 Vidhub、Senplayer、爆米花等第三方播放器添加飞牛影视源后，无法播放 STRM 的问题。</div>
             </div>
-            <label class="switch" id="proxyFnosSwitch" title="启用飞牛反代"></label>
+            <label class="switch" id="proxyFnosSwitch" title="启用飞牛影视反代"></label>
           </div>
-          <div class="inline-2">
-            <div class="field"><label>飞牛上游地址</label><input id="proxyFnosUrl" type="text" placeholder="http://192.168.1.10:5666"></div>
-            <div class="field"><label>飞牛反代端口</label><input id="proxyFnosPort" type="number" min="1" max="65535" placeholder="8098"></div>
-            <div class="field"><label>飞牛 API Key（可选）</label><input id="proxyFnosKey" type="password" placeholder="留空则不修改"></div>
-            <div class="field"><label>直连 STRM 客户端</label><input id="proxyFnosDirect" type="text" placeholder="Infuse;SenPlayer;Kodi"></div>
-          </div>
-          <div class="field" style="margin-top:4px">
-            <label>STRM 路径映射（每行 宿主机路径=容器路径）</label>
-             <textarea id="proxyFnosMaps" rows="3" placeholder="/mnt/strm/litepan=/app/strm"></textarea>
-          </div>
-        </div>
 
-        <div class="row" style="margin-top:16px">
-          <button class="btn primary" id="btnProxySave">保存反代设置</button>
-          <span class="hint" style="margin:0">反代端口变更后需要重启 Ark 容器才会重新监听。</span>
+          <div class="proxy-ws">
+            <aside class="proxy-ws-side">
+              <div class="proxy-ws-list">
+                <div class="proxy-ws-item on">
+                  <span class="proxy-ws-ic">▷</span>
+                  <span class="proxy-ws-text">
+                    <b id="proxyFnosSideName">飞牛影视</b>
+                    <small id="proxyFnosSideMeta">未启用</small>
+                  </span>
+                  <span class="proxy-ws-dot" id="proxyFnosSideDot"></span>
+                </div>
+              </div>
+            </aside>
+            <section class="proxy-ws-main">
+              <div class="proxy-ws-head">
+                <div style="min-width:0;flex:1">
+                  <div class="proxy-ws-title-line">
+                    <input class="proxy-ws-name" id="proxyFnosName" type="text" placeholder="例如：飞牛影视" autocomplete="off">
+                  </div>
+                  <div class="proxy-ws-sub">STRM 直连 · 飞牛路径转换</div>
+                </div>
+              </div>
+
+              <div class="proxy-ws-field">
+                <label class="proxy-ws-label" for="proxyFnosUrl">飞牛影视地址
+                  <span class="proxy-help" data-tip="你的飞牛影视地址，端口一般是 8005（不是 NAS 管理页的 5666）。给 Ark 连接飞牛影视使用，播放器里不要填这个。">?</span>
+                </label>
+                <input id="proxyFnosUrl" type="text" placeholder="http://192.168.1.50:8005" autocomplete="off">
+              </div>
+              <div class="proxy-ws-field">
+                <label class="proxy-ws-label" for="proxyFnosMaps">飞牛 STRM 目录
+                  <span class="proxy-help" data-tip="把 Docker 里映射到 /app/strm 的宿主机路径填到这里。例如 /vol1/1000/Strm/LitePanGO:/app/strm，填 /vol1/1000/Strm/LitePanGO 即可；两边路径相同可留空。">?</span>
+                </label>
+                <textarea id="proxyFnosMaps" rows="2" placeholder="例如 /vol1/1000/Strm/LitePanGO（与 /app/strm 相同可留空）"></textarea>
+              </div>
+              <div class="proxy-ws-field">
+                <label class="proxy-ws-label" for="proxyFnosPort">反代端口
+                  <span class="proxy-help" data-tip="反代用的端口，随便选一个没被占用的数字就行，别和 Emby/Jellyfin 反代用同一个。留空则不启动反代。">?</span>
+                </label>
+                <input id="proxyFnosPort" type="text" inputmode="numeric" placeholder="例如 18098" autocomplete="off">
+              </div>
+              <div class="proxy-ws-field">
+                <label class="proxy-ws-label" for="proxyFnosDirect">STRM 直读客户端
+                  <span class="proxy-help" data-tip="目前已知只有 Infuse 不支持由反代代取下载地址，需要自己读取 STRM 中的地址。填写这些播放器的客户端关键字，多个用分号隔开，例如 Infuse;XXXPlay；未匹配的播放器仍由反代代取地址，填错了反而播不了。外网播放时，请确保 STRM 的 URL 基础地址可从外网访问。">?</span>
+                </label>
+                <input id="proxyFnosDirect" type="text" placeholder="Infuse;XXXPlay" autocomplete="off">
+              </div>
+
+              <div class="proxy-ws-entry">
+                <div class="proxy-ws-label">反代入口
+                  <span class="proxy-help" data-tip="在播放器里添加飞牛影视服务器时，填这个地址。注意不是上面的飞牛影视地址，别填混了。">?</span>
+                </div>
+                <div class="proxy-ws-entry-row">
+                  <span class="proxy-ws-entry-url muted" id="proxyFnosEntryUrl">启动后生成入口</span>
+                  <button class="btn sm" id="btnProxyFnosCopy" type="button" disabled>复制</button>
+                </div>
+              </div>
+              <div class="proxy-ws-err hidden" id="proxyFnosErr"></div>
+              <div class="proxy-ws-foot">
+                <button class="btn sm" id="btnProxyFnosTest" type="button">测试连接</button>
+                <span class="proxy-ws-spacer"></span>
+                <button class="btn sm primary" id="btnProxyFnosSave" type="button">保存</button>
+              </div>
+            </section>
+          </div>
         </div>
       </div>
 
@@ -2714,6 +2894,7 @@ $("btnCleanupScopeSave").addEventListener("click", async () => {
 let ndRoots = [];      // [{path, account_id}] 网盘索引目录
 let actorRoots = [];   // [{path, account_id}] 演员匹配目录
 let cacheRoots = [];   // [{path, account_id}] 演员扫描源目录(设置 → 索引与扫描)
+let arkScopeRoots = []; // [{path, account_id}] ARK 离线演员匹配范围
 let quickScanRoot = null;
 let quickScanLastStatus = null;
 function renderChips(listEl, arr, kind){
@@ -2729,9 +2910,54 @@ function renderChips(listEl, arr, kind){
     const i = Number(b.dataset.i);
     if (b.dataset.kind === "nd"){ ndRoots.splice(i, 1); renderChips($("ndRootList"), ndRoots, "nd"); }
     else if (b.dataset.kind === "actor"){ actorRoots.splice(i, 1); renderChips($("actorRootList"), actorRoots, "actor"); }
+    else if (b.dataset.kind === "arkscope"){ arkScopeRoots.splice(i, 1); renderArkScope(); }
     else { cacheRoots.splice(i, 1); renderChips($("cacheRootList"), cacheRoots, "cache"); }
   }));
 }
+function arkScopeAccLabel(accountId){
+  const list = storageAccountsCache || [];
+  const hit = list.find(a => storageAccountValue(a) === Number(accountId));
+  if (hit) return hit.name || hit.driver_type || ("账号 " + accountId);
+  return Number(accountId) < 0 ? "115 网页 Cookie" : ("账号 " + accountId);
+}
+function renderArkScope(){
+  const box = $("arkScopeList");
+  if (!box) return;
+  if (!arkScopeRoots.length){
+    box.innerHTML = '<span class="empty-tip">还没添加范围，当前为全库自动匹配</span>';
+    if ($("arkScopeHint")) $("arkScopeHint").textContent = "未设置时保持原来的全库自动匹配。";
+    return;
+  }
+  box.innerHTML = arkScopeRoots.map((r, i) =>
+    '<span class="chip"><span class="p" title="' + esc(r.path) + '">'
+    + '<b style="font-weight:600;margin-right:6px">' + esc(arkScopeAccLabel(r.account_id)) + '</b>'
+    + esc(r.path) + '</span>'
+    + '<button data-i="' + i + '" data-kind="arkscope" title="移除">✕</button></span>'
+  ).join("");
+  box.querySelectorAll("button[data-kind=arkscope]").forEach(b => b.addEventListener("click", () => {
+    arkScopeRoots.splice(Number(b.dataset.i), 1);
+    renderArkScope();
+  }));
+  if ($("arkScopeHint")) $("arkScopeHint").textContent = "已选 " + arkScopeRoots.length + " 个范围；保存后立即生效。";
+}
+async function loadArkScope(){
+  try{
+    const d = await api("/api/settings");
+    arkScopeRoots = (d.ark_actor_roots || []).map(r => ({ path: r.path, account_id: r.account_id || 0 }));
+    renderArkScope();
+  }catch(e){}
+}
+$("btnArkScopeAdd").addEventListener("click", () => openNetdiskPicker("arkscope"));
+$("btnArkScopeSave").addEventListener("click", async () => {
+  const btn = $("btnArkScopeSave");
+  btn.disabled = true;
+  try{
+    await api("/api/settings", { ark_actor_roots: arkScopeRoots.map(r => ({ path: r.path, account_id: Number(r.account_id) || 0 })) });
+    toast(arkScopeRoots.length ? ("已保存 ARK 离线匹配范围:" + arkScopeRoots.length + " 个目录") : "已清空范围，恢复全库匹配");
+    await loadArkScope();
+  }catch(e){ toast("保存失败:" + e.message, true); }
+  finally{ btn.disabled = false; }
+});
 function renderQuickScanRoot(){
   if (!quickScanRoot){
     quickScanRoot = cacheRoots[0] || ndRoots[0] || actorRoots[0] || null;
@@ -2924,6 +3150,7 @@ async function openNetdiskPicker(kind){
   const titles = { quick: "选择媒体总目录（一键扫描）", nd: "选择网盘索引目录", actor: "选择演员匹配目录", cache: "选择缓存扫描目录",
     poster_scan: "选择海报扫描目录", poster_save: "选择海报保存目录",
     strm_source: "选择 STRM 任务源目录",
+    arkscope: "选择 ARK 离线演员匹配范围目录",
     move: "移动到…(选择目标目录)", copy: "复制到…(选择目标目录)" };
   $("dpickTitle").textContent = titles[kind] || "选择网盘目录";
   $("dpickOk").textContent = kind === "move" ? "移动到此处目录"
@@ -3274,6 +3501,13 @@ $("dpickOk").addEventListener("click", async () => {
     $("stPath").value = dpick.path;
     strmTaskAccount = Number(dpick.accountId) || 0;
     toast("已选择 STRM 源目录:" + dpick.path);
+  } else if (dpick.target === "arkscope"){
+    const acc = Number(dpick.accountId) || 0;
+    if (!arkScopeRoots.some(r => r.path === hit.path && Number(r.account_id) === acc)){
+      arkScopeRoots.push({ path: hit.path, account_id: acc });
+    }
+    renderArkScope();
+    toast("已添加匹配范围:" + dpickAccName() + " / " + hit.path + "(记得点「保存范围」)");
   }
   $("dpickOv").classList.remove("show");
 });
@@ -4251,6 +4485,7 @@ function refreshStorageAuthOnce(accountId){
 async function loadDir(parentId, path, stack, authRetry){
   browse.editing = null;
   if (!browse.accountId) return;
+  resetBrowseSearch();
   $("rows").innerHTML = '<div class="empty">加载中…</div>';
   $("banner").classList.add("hidden");
   try {
@@ -5164,6 +5399,16 @@ $("btnBrowseClear").addEventListener("click", () => {
   $("btnBrowseClear").classList.add("hidden");
   $("browseSearch").value = "";
 });
+function resetBrowseSearch(){
+  const panel = $("searchPanel");
+  if (panel) panel.classList.add("hidden");
+  const rows = $("searchRows");
+  if (rows) rows.innerHTML = "";
+  const clear = $("btnBrowseClear");
+  if (clear) clear.classList.add("hidden");
+  const input = $("browseSearch");
+  if (input) input.value = "";
+}
 
 async function checkPending(){
   $("banner").classList.add("hidden");
@@ -6603,7 +6848,7 @@ async function apiPut(path, body){
 async function loadEnhance(){
   loadSettings();
   enhShowTab(enhTab);
-  await Promise.all([loadNativeSettings(), loadStrmTasks(), loadStrmKeys(), loadProxySettings()]);
+  await Promise.all([loadNativeSettings(), loadStrmTasks(), loadStrmKeys(), loadProxySettings(), loadStorageAccounts().then(loadArkScope).catch(() => {})]);
   strmShowSub(strmSubTab);
 }
 
@@ -6934,42 +7179,383 @@ $("stKeySave").addEventListener("click", async () => {
 });
 
 /* ---------- 反代设置 ---------- */
+let proxyEmbyState = { enabled: false, items: [] };
+let proxyEmbySelectedId = "";
+let proxyFnosState = {
+  enabled: false, name: "飞牛影视", fnos_url: "", proxy_port: "",
+  direct_strm_clients: "", strm_path_maps: "", api_key_set: false,
+  running: false, last_error: "", proxy_url: ""
+};
+
+function proxyEntryURL(cfg, portOverride){
+  const port = String(portOverride ?? (cfg && cfg.proxy_port) ?? "").trim();
+  if (!port) return "";
+  const base = (cfg && cfg.proxy_url) || "";
+  try{
+    const u = new URL(base || ("http://127.0.0.1:" + port));
+    let host = u.hostname || location.hostname || "127.0.0.1";
+    const isLocal = host === "127.0.0.1" || host === "localhost";
+    const pageLocal = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+    if (isLocal && !pageLocal) host = location.hostname;
+    const scheme = base ? u.protocol : (location.protocol || "http:");
+    const hostFmt = host.includes(":") && !host.startsWith("[") ? ("[" + host + "]") : host;
+    return scheme + "//" + hostFmt + ":" + port;
+  }catch(e){
+    return "";
+  }
+}
+
+function proxyEmbyCurrent(){
+  return proxyEmbyState.items.find(cfg => cfg.id === proxyEmbySelectedId) || null;
+}
+
+function renderProxyEmbyList(){
+  const box = $("proxyEmbyList");
+  if (!box) return;
+  if (!proxyEmbyState.items.length){
+    box.innerHTML = '<div class="proxy-ws-empty">还没有配置<br>点下方「添加配置」新建</div>';
+    return;
+  }
+  box.innerHTML = proxyEmbyState.items.map(cfg => {
+    const active = cfg.id === proxyEmbySelectedId;
+    const running = !!cfg.running && proxyEmbyState.enabled;
+    const status = running ? "运行中" : (proxyEmbyState.enabled && cfg.proxy_port ? "未监听" : "未启用");
+    const meta = (cfg.proxy_port ? (":" + cfg.proxy_port + " · ") : "") + status;
+    const shownName = active ? ($("proxyEmbyName").value.trim() || cfg.name || "未命名") : (cfg.name || "未命名");
+    const err = cfg.last_error ? (' title="' + esc(cfg.last_error) + '"') : "";
+    return '<button type="button" class="proxy-ws-item' + (active ? ' on' : '') + '" data-proxy-emby="' + esc(cfg.id) + '"' + err + '>'
+      + '<span class="proxy-ws-ic">▷</span>'
+      + '<span class="proxy-ws-text"><b>' + esc(shownName) + '</b><small>' + esc(meta) + '</small></span>'
+      + '<span class="proxy-ws-dot' + (running ? ' on' : '') + '"></span>'
+      + '</button>';
+  }).join("");
+  box.querySelectorAll("[data-proxy-emby]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const cfg = proxyEmbyState.items.find(item => item.id === btn.dataset.proxyEmby);
+      if (cfg) proxyFillEmbyForm(cfg);
+    });
+  });
+}
+
+function updateProxyEmbyMeta(){
+  const cfg = proxyEmbyCurrent();
+  const errEl = $("proxyEmbyErr");
+  if (cfg && cfg.last_error){
+    errEl.textContent = cfg.last_error;
+    errEl.classList.remove("hidden");
+  } else {
+    errEl.textContent = "";
+    errEl.classList.add("hidden");
+  }
+  const entryEl = $("proxyEmbyEntryUrl");
+  const running = !!(cfg && cfg.running && cfg.proxy_port);
+  if (running){
+    entryEl.textContent = proxyEntryURL(cfg, cfg.proxy_port);
+    entryEl.classList.remove("muted");
+  } else {
+    entryEl.textContent = "启动后生成入口";
+    entryEl.classList.add("muted");
+  }
+  $("btnProxyEmbyCopy").disabled = !running;
+  $("btnProxyEmbyDelete").classList.toggle("hidden", !cfg);
+  $("btnProxyEmbyRefresh").disabled = !cfg;
+}
+
+function proxyFillEmbyForm(cfg){
+  proxyEmbySelectedId = cfg ? cfg.id : "";
+  $("proxyEmbyName").value = cfg ? (cfg.name || "") : ("媒体服务 " + (proxyEmbyState.items.length + 1));
+  $("proxyEmbyUrl").value = cfg ? (cfg.emby_url || "") : "";
+  $("proxyEmbyKey").value = "";
+  $("proxyEmbyKey").placeholder = (cfg && cfg.api_key_set) ? "已保存（留空保持不变）" : "Emby/Jellyfin API Key";
+  $("proxyEmbyPort").value = cfg ? (cfg.proxy_port || "") : "";
+  $("proxyEmbyDirect").value = cfg ? (cfg.direct_strm_clients || "") : "";
+  updateProxyEmbyMeta();
+  renderProxyEmbyList();
+}
+
+function applyProxyEmbyState(state, preferredId){
+  proxyEmbyState = {
+    enabled: !!(state && state.enabled),
+    items: Array.isArray(state && state.items) ? state.items : []
+  };
+  $("proxyEmbySwitch").classList.toggle("on", proxyEmbyState.enabled);
+  let selected = null;
+  if (preferredId) selected = proxyEmbyState.items.find(cfg => cfg.id === preferredId) || null;
+  if (!selected) selected = proxyEmbyState.items.find(cfg => cfg.id === proxyEmbySelectedId) || proxyEmbyState.items[0] || null;
+  proxyFillEmbyForm(selected);
+}
+
+function proxyEmbyPayloadItems(override){
+  const items = proxyEmbyState.items.map(cfg => {
+    const editing = override && override.id === cfg.id;
+    return {
+      id: cfg.id,
+      name: editing ? override.name : cfg.name,
+      emby_url: editing ? override.emby_url : cfg.emby_url,
+      api_key: editing ? override.api_key : "",
+      proxy_port: editing ? override.proxy_port : cfg.proxy_port,
+      direct_strm_clients: editing ? override.direct_strm_clients : (cfg.direct_strm_clients || "")
+    };
+  });
+  if (override && !override.id) items.push(override);
+  return items;
+}
+
+function applyProxyFnosState(state){
+  const s = state || {};
+  proxyFnosState = {
+    enabled: !!s.enabled,
+    name: s.name || "飞牛影视",
+    fnos_url: s.fnos_url || "",
+    proxy_port: s.proxy_port || "",
+    direct_strm_clients: s.direct_strm_clients || "",
+    strm_path_maps: s.strm_path_maps || "",
+    api_key_set: !!s.api_key_set,
+    running: !!s.running,
+    last_error: s.last_error || "",
+    proxy_url: s.proxy_url || ""
+  };
+  $("proxyFnosSwitch").classList.toggle("on", proxyFnosState.enabled);
+  $("proxyFnosName").value = proxyFnosState.name;
+  $("proxyFnosUrl").value = proxyFnosState.fnos_url;
+  $("proxyFnosMaps").value = proxyFnosState.strm_path_maps;
+  $("proxyFnosPort").value = proxyFnosState.proxy_port;
+  $("proxyFnosDirect").value = proxyFnosState.direct_strm_clients;
+  updateProxyFnosStatus();
+}
+
+function updateProxyFnosStatus(){
+  $("proxyFnosSideName").textContent = $("proxyFnosName").value.trim() || "飞牛影视";
+  const port = proxyFnosState.proxy_port;
+  const running = !!proxyFnosState.running && proxyFnosState.enabled;
+  $("proxyFnosSideMeta").textContent = (port ? (":" + port + " · ") : "")
+    + (running ? "运行中" : (proxyFnosState.enabled ? "未监听" : "未启用"));
+  $("proxyFnosSideDot").classList.toggle("on", running);
+  const entryEl = $("proxyFnosEntryUrl");
+  if (running && port){
+    entryEl.textContent = proxyEntryURL(proxyFnosState, port);
+    entryEl.classList.remove("muted");
+  } else {
+    entryEl.textContent = "启动后生成入口";
+    entryEl.classList.add("muted");
+  }
+  $("btnProxyFnosCopy").disabled = !(running && port);
+  const errEl = $("proxyFnosErr");
+  if (proxyFnosState.last_error){
+    errEl.textContent = proxyFnosState.last_error;
+    errEl.classList.remove("hidden");
+  } else {
+    errEl.textContent = "";
+    errEl.classList.add("hidden");
+  }
+}
+
 async function loadProxySettings(){
   try{
-    const s = await api("/api/settings");
-    $("proxyEmbyUrl").value = s.emby_url || "";
-    $("proxyEmbyPort").value = s.emby_proxy_port || "";
-    $("proxyEmbyDirect").value = s.emby_direct_strm_clients || "";
-    $("proxyEmbySwitch").classList.toggle("on", !!s.emby_proxy_enabled);
-    $("proxyFnosUrl").value = s.fnos_url || "";
-    $("proxyFnosPort").value = s.fnos_proxy_port || "";
-    $("proxyFnosDirect").value = s.fnos_direct_strm_clients || "";
-    $("proxyFnosMaps").value = s.fnos_strm_path_maps || "";
-    $("proxyFnosSwitch").classList.toggle("on", !!s.fnos_proxy_enabled);
-  }catch(e){ toast("读取反代设置失败:" + e.message, true); }
+    const d = await api("/api/media-proxy/configs");
+    applyProxyEmbyState(d.emby || { enabled: false, items: [] }, proxyEmbySelectedId);
+    applyProxyFnosState(d.fnos || {});
+  }catch(e){
+    toast("读取反代设置失败:" + e.message, true);
+  }
 }
-$("proxyEmbySwitch").addEventListener("click", () => $("proxyEmbySwitch").classList.toggle("on"));
-$("proxyFnosSwitch").addEventListener("click", () => $("proxyFnosSwitch").classList.toggle("on"));
-$("btnProxySave").addEventListener("click", async () => {
-  const body = {
-    emby_proxy_enabled: $("proxyEmbySwitch").classList.contains("on"),
-    emby_url: $("proxyEmbyUrl").value.trim(),
-    emby_proxy_port: $("proxyEmbyPort").value.trim(),
-    emby_direct_strm_clients: $("proxyEmbyDirect").value.trim(),
-    fnos_proxy_enabled: $("proxyFnosSwitch").classList.contains("on"),
-    fnos_url: $("proxyFnosUrl").value.trim(),
-    fnos_proxy_port: $("proxyFnosPort").value.trim(),
-    fnos_direct_strm_clients: $("proxyFnosDirect").value.trim(),
-    fnos_strm_path_maps: $("proxyFnosMaps").value.trim()
-  };
-  if ($("proxyEmbyKey").value.trim()) body.emby_api_key = $("proxyEmbyKey").value.trim();
-  if ($("proxyFnosKey").value.trim()) body.fnos_api_key = $("proxyFnosKey").value.trim();
+
+$("btnProxyEmbyAdd").addEventListener("click", () => {
+  proxyFillEmbyForm(null);
+  $("proxyEmbyName").focus();
+});
+$("proxyEmbyName").addEventListener("input", renderProxyEmbyList);
+$("proxyEmbyPort").addEventListener("input", renderProxyEmbyList);
+
+$("proxyEmbySwitch").addEventListener("click", async () => {
+  const enabled = !proxyEmbyState.enabled;
+  const items = proxyEmbyPayloadItems(null);
+  if (enabled && !items.length){
+    toast("请先添加 Emby/Jellyfin 配置", true);
+    return;
+  }
+  if (enabled && items.some(cfg => !String(cfg.proxy_port || "").trim())){
+    toast("启用 Emby/Jellyfin 反代前，请为所有配置填写反代端口", true);
+    return;
+  }
   try{
-    await api("/api/settings", body);
-    $("proxyEmbyKey").value = "";
-    $("proxyFnosKey").value = "";
-    toast("反代设置已保存并立即生效；若改了端口，请同步修改 compose 的端口映射");
-  }catch(e){ toast("保存失败:" + e.message, true); }
+    const d = await apiPut("/api/media-proxy/emby", { enabled, items });
+    applyProxyEmbyState(d.emby || { enabled, items }, proxyEmbySelectedId);
+    toast(enabled ? "Emby/Jellyfin 反代已启用" : "Emby/Jellyfin 反代已停用");
+  }catch(e){
+    toast("保存失败:" + e.message, true);
+  }
+});
+
+$("btnProxyEmbySave").addEventListener("click", async () => {
+  const cfg = proxyEmbyCurrent();
+  const name = $("proxyEmbyName").value.trim();
+  const emby_url = $("proxyEmbyUrl").value.trim();
+  const api_key = $("proxyEmbyKey").value.trim();
+  const proxy_port = $("proxyEmbyPort").value.trim();
+  const direct_strm_clients = $("proxyEmbyDirect").value.trim();
+  if (!name){ toast("请填写配置名称", true); return; }
+  if (!emby_url){ toast("请填写 Emby/Jellyfin 地址", true); return; }
+  if (!/^https?:\/\//i.test(emby_url)){ toast("Emby/Jellyfin 地址必须以 http:// 或 https:// 开头", true); return; }
+  if (!cfg && !api_key){ toast("请填写 Emby/Jellyfin API Key", true); return; }
+  if (cfg && !cfg.api_key_set && !api_key){ toast("请填写 Emby/Jellyfin API Key", true); return; }
+  const override = {
+    id: cfg ? cfg.id : "",
+    name, emby_url, api_key, proxy_port, direct_strm_clients
+  };
+  const items = proxyEmbyPayloadItems(override);
+  const btn = $("btnProxyEmbySave");
+  btn.disabled = true;
+  try{
+    const d = await apiPut("/api/media-proxy/emby", { enabled: proxyEmbyState.enabled, items });
+    const next = (d.emby && d.emby.items) || [];
+    const normalizedUrl = emby_url.replace(/\/+$/, "");
+    const hit = next.find(item => item.name === name && item.emby_url === normalizedUrl)
+      || next.find(item => item.name === name)
+      || next[next.length - 1];
+    proxyEmbySelectedId = hit ? hit.id : "";
+    applyProxyEmbyState(d.emby || { enabled: proxyEmbyState.enabled, items: next }, proxyEmbySelectedId);
+    toast(cfg ? "Emby/Jellyfin 配置已保存" : "Emby/Jellyfin 配置已添加");
+  }catch(e){
+    toast("保存失败:" + e.message, true);
+  }finally{
+    btn.disabled = false;
+  }
+});
+
+$("btnProxyEmbyDelete").addEventListener("click", async () => {
+  const cfg = proxyEmbyCurrent();
+  if (!cfg) return;
+  if (!window.confirm("将删除「" + cfg.name + "」。引用它的自动联动需要重新选择 Emby/Jellyfin 配置。\n确定继续吗？")) return;
+  const items = proxyEmbyState.items
+    .filter(item => item.id !== cfg.id)
+    .map(item => ({
+      id: item.id, name: item.name, emby_url: item.emby_url, api_key: "",
+      proxy_port: item.proxy_port || "", direct_strm_clients: item.direct_strm_clients || ""
+    }));
+  try{
+    const d = await apiPut("/api/media-proxy/emby", { enabled: proxyEmbyState.enabled, items });
+    const nextItems = (d.emby && d.emby.items) || [];
+    proxyEmbySelectedId = nextItems[0] ? nextItems[0].id : "";
+    applyProxyEmbyState(d.emby || { enabled: proxyEmbyState.enabled, items: nextItems }, proxyEmbySelectedId);
+    toast("Emby/Jellyfin 配置已删除");
+  }catch(e){
+    toast("删除失败:" + e.message, true);
+  }
+});
+
+$("btnProxyEmbyTest").addEventListener("click", async () => {
+  const emby_url = $("proxyEmbyUrl").value.trim();
+  if (!emby_url){ toast("请先填写 Emby/Jellyfin 地址", true); return; }
+  const btn = $("btnProxyEmbyTest");
+  const oldText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "测试中…";
+  try{
+    const body = {
+      kind: "emby",
+      id: proxyEmbySelectedId || undefined,
+      emby_url,
+      api_key: $("proxyEmbyKey").value.trim()
+    };
+    await api("/api/media-proxy/test", body);
+    toast("Emby/Jellyfin 连接成功");
+  }catch(e){
+    toast("Emby/Jellyfin 连接失败:" + e.message, true);
+  }finally{
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
+});
+
+$("btnProxyEmbyRefresh").addEventListener("click", async () => {
+  const cfg = proxyEmbyCurrent();
+  if (!cfg){ toast("请先保存 Emby/Jellyfin 配置", true); return; }
+  const btn = $("btnProxyEmbyRefresh");
+  const oldText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "刷库中…";
+  try{
+    await api("/api/media-proxy/refresh", { config_id: cfg.id });
+    toast("已通知「" + (cfg.name || "Emby") + "」扫描全部媒体库");
+  }catch(e){
+    toast("Emby/Jellyfin 扫库失败:" + e.message, true);
+  }finally{
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
+});
+
+$("btnProxyEmbyCopy").addEventListener("click", () => {
+  const cfg = proxyEmbyCurrent();
+  const url = cfg && cfg.running ? proxyEntryURL(cfg, cfg.proxy_port) : "";
+  if (!url){ toast("反代尚未运行", true); return; }
+  copyText(url);
+});
+
+$("proxyFnosName").addEventListener("input", updateProxyFnosStatus);
+
+async function persistProxyFnos(enabled, message){
+  const name = $("proxyFnosName").value.trim() || "飞牛影视";
+  const fnos_url = $("proxyFnosUrl").value.trim();
+  const proxy_port = $("proxyFnosPort").value.trim();
+  const direct_strm_clients = $("proxyFnosDirect").value.trim();
+  const strm_path_maps = $("proxyFnosMaps").value.trim();
+  if (!fnos_url && enabled){ toast("启用飞牛影视反代前请填写飞牛影视地址", true); return false; }
+  if (!proxy_port && enabled){ toast("启用飞牛影视反代前请填写反代端口", true); return false; }
+  if (fnos_url && !/^https?:\/\//i.test(fnos_url)){ toast("飞牛影视地址必须以 http:// 或 https:// 开头", true); return false; }
+  try{
+    const d = await apiPut("/api/media-proxy/fnos", {
+      enabled, name, fnos_url, proxy_port, direct_strm_clients, strm_path_maps
+    });
+    applyProxyFnosState(d.fnos || {});
+    if (message) toast(message);
+    return true;
+  }catch(e){
+    toast("保存失败:" + e.message, true);
+    return false;
+  }
+}
+
+$("proxyFnosSwitch").addEventListener("click", async () => {
+  const enabled = !proxyFnosState.enabled;
+  await persistProxyFnos(enabled, enabled ? "飞牛影视反代已启用" : "飞牛影视反代已停用");
+});
+
+$("btnProxyFnosSave").addEventListener("click", async () => {
+  const btn = $("btnProxyFnosSave");
+  btn.disabled = true;
+  try{
+    await persistProxyFnos(proxyFnosState.enabled, "飞牛影视反代配置已保存");
+  }finally{
+    btn.disabled = false;
+  }
+});
+
+$("btnProxyFnosTest").addEventListener("click", async () => {
+  const fnos_url = $("proxyFnosUrl").value.trim();
+  if (!fnos_url){ toast("请先填写飞牛影视地址", true); return; }
+  const btn = $("btnProxyFnosTest");
+  const oldText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "测试中…";
+  try{
+    await api("/api/media-proxy/test", { kind: "fnos", fnos_url });
+    toast("飞牛影视连接成功");
+  }catch(e){
+    toast("飞牛影视连接失败:" + e.message, true);
+  }finally{
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
+});
+
+$("btnProxyFnosCopy").addEventListener("click", () => {
+  const url = proxyFnosState.running && proxyFnosState.proxy_port
+    ? proxyEntryURL(proxyFnosState, proxyFnosState.proxy_port)
+    : "";
+  if (!url){ toast("反代尚未运行", true); return; }
+  copyText(url);
 });
 
 /* ---------- 设置里的 115 直连 ---------- */
@@ -7113,6 +7699,9 @@ async function loadDashboard(){
   const embyOn = !!(proxy.emby && proxy.emby.enabled);
   const fnosOn = !!(proxy.fnos && proxy.fnos.enabled);
   const proxyOn = Number(proxy.enabled || ((embyOn ? 1 : 0) + (fnosOn ? 1 : 0)));
+  const proxyTotal = Math.max(2, Number(proxy.total || 2));
+  const embyConfigCount = Number((proxy.emby && proxy.emby.count) || 0);
+  const embyRunningCount = Number((proxy.emby && proxy.emby.running) || 0);
   const runtime = d.runtime || {};
   const version = runtime.version || "—";
 
@@ -7142,8 +7731,9 @@ async function loadDashboard(){
     dashTaskRow("pending", "待生成",
       pending + " 项待生成 · " + pendingGenerated + " 项已完成", pending, "pending"),
     dashTaskRow("proxy", "媒体反代",
-      "Emby " + (embyOn ? "已开启" : "未开启") + " · 飞牛 " + (fnosOn ? "已开启" : "未开启"),
-      proxyOn + " / 2", "proxy")
+      "Emby " + (embyOn ? ("已开启 · " + embyRunningCount + "/" + embyConfigCount + " 运行") : "未开启")
+        + " · 飞牛 " + (fnosOn ? "已开启" : "未开启"),
+      proxyOn + " / " + proxyTotal, "proxy")
   ].join("");
 
   $("dashRuntimeMeta").textContent = "v" + version + " · 启动于 " + (runtime.started_at || "—");

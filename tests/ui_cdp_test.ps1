@@ -169,10 +169,14 @@ if (-not $strmUiState.save.saved -or [int]$strmUiState.save.saved.account_id -ne
 Send-Cdp "Runtime.evaluate" @{ expression = "enhShowTab('proxy'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 1
 $proxyEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "({url:document.getElementById('proxyEmbyUrl').value,port:document.getElementById('proxyEmbyPort').value,fnos:document.getElementById('proxyFnosUrl').value})"
+    expression = "(() => { const el=id=>document.getElementById(id); const entry=el('proxyEmbyEntryUrl'); const copy=el('btnProxyEmbyCopy'); return {url:el('proxyEmbyUrl').value,port:el('proxyEmbyPort').value,fnos:el('proxyFnosUrl').value,name:el('proxyEmbyName').value,listCount:document.querySelectorAll('#proxyEmbyList .proxy-ws-item').length,hasAdd:!!el('btnProxyEmbyAdd'),hasTest:!!el('btnProxyEmbyTest'),hasRefresh:!!el('btnProxyEmbyRefresh'),hasDelete:!!el('btnProxyEmbyDelete'),hasSave:!!el('btnProxyEmbySave'),hasCopy:!!copy,entry:entry?entry.textContent:'',copyEnabled:!!copy&&!copy.disabled,fnosName:el('proxyFnosName')?el('proxyFnosName').value:'',fnosPort:el('proxyFnosPort')?el('proxyFnosPort').value:'',fnosMaps:!!el('proxyFnosMaps'),fnosDirect:!!el('proxyFnosDirect'),fnosTest:!!el('btnProxyFnosTest'),fnosSave:!!el('btnProxyFnosSave'),fnosCopy:!!el('btnProxyFnosCopy')}; })()"
     returnByValue = $true
 }
-Write-Output ("proxy=" + ($proxyEval.result.result.value | ConvertTo-Json -Compress))
+$proxyState = $proxyEval.result.result.value
+Write-Output ("proxy=" + ($proxyState | ConvertTo-Json -Compress))
+if ([int]$proxyState.listCount -lt 1 -or -not $proxyState.hasAdd -or -not $proxyState.hasTest -or -not $proxyState.hasRefresh -or -not $proxyState.hasDelete -or -not $proxyState.hasSave -or -not $proxyState.hasCopy) { $failures += "proxy-workspace-controls" }
+if ([string]::IsNullOrWhiteSpace([string]$proxyState.entry) -or [string]$proxyState.entry -like "*启动后生成*" -or -not $proxyState.copyEnabled) { $failures += "proxy-entry-url" }
+if ([string]::IsNullOrWhiteSpace([string]$proxyState.fnosName) -or -not $proxyState.fnosMaps -or -not $proxyState.fnosDirect -or -not $proxyState.fnosTest -or -not $proxyState.fnosSave -or -not $proxyState.fnosCopy) { $failures += "fnos-proxy-controls" }
 $proxyShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
 if ($proxyShot.result -and $proxyShot.result.data) {
     [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-proxy.png"), [Convert]::FromBase64String($proxyShot.result.data))
@@ -328,7 +332,7 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.82*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.83*") { $failures += "version-footer" }
 
 $actorPopEval = Send-Cdp "Runtime.evaluate" @{
     expression = "(() => { actors = [{name:'测试演员',path:'错误/目录',folders:['正确/测试演员','错误/别人','正确/测试演员']}]; openActorPop('测试演员', 200, 200); const buttons=[...document.querySelectorAll('#actorPop button[data-act=dir]')]; const result={count:buttons.length,paths:buttons.map(b=>b.dataset.path||''),text:document.getElementById('actorPop').innerText}; closeActorPop(); actors=[]; return result; })()"
