@@ -86,6 +86,26 @@ if (Test-Path -LiteralPath $enginePasswordFile) {
     $enginePassword = (Get-Content -LiteralPath $enginePasswordFile -Raw).Trim()
 }
 
+# 回归夹具：故意写入历史版本可能产生的重复/错误前缀缓存，
+# 启动后应自动规整为唯一的完整路径。
+$actorPathFixture = @{
+    "-1:彩月七緒" = @(
+        "Zpool/movies/mov/mov-A1/彩月七緒",
+        "movies/mov/mov-A1/彩月七緒",
+        "Zpool/Zpool/movies/mov/mov-A1/彩月七緒",
+        "彩月七緒"
+    )
+    "-1:桃園怜奈" = @(
+        "Zpool/movies/mov/mov-A2/桃園怜奈",
+        "Zpool/Zpool/movies/mov/mov-A2/桃園怜奈"
+    )
+} | ConvertTo-Json -Depth 5 -Compress
+[IO.File]::WriteAllText(
+    (Join-Path $stateDir "actor_paths.json"),
+    $actorPathFixture,
+    (New-Object System.Text.UTF8Encoding($false))
+)
+
 $credFile = Join-Path $credDir "pan115.json"
 if (-not (Test-Path $credFile)) {
     '{"access_token":"mock-access","refresh_token":"mock-refresh","expires_at":9999999999,"updated_at":1}' |

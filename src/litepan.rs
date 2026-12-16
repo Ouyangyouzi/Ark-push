@@ -364,7 +364,9 @@ impl LitePanClient {
             json!({
                 "id": dig(item, &["id", "account_id", "accountId"]).and_then(Value::as_i64).unwrap_or(0),
                 "name": dig(item, &["name", "account_name", "nickname", "remark"]).and_then(Value::as_str).unwrap_or(""),
-                "driver": dig(item, &["driver", "kind", "type", "provider"]).and_then(Value::as_str).unwrap_or(""),
+                "driver": dig(item, &["driver_type", "driver", "kind", "type", "provider"]).and_then(Value::as_str).unwrap_or(""),
+                "driver_card_name": dig(item, &["driver_card_name", "card_name"]).and_then(Value::as_str).unwrap_or(""),
+                "profile_nickname": dig(item, &["profile_nickname", "nickname"]).and_then(Value::as_str).unwrap_or(""),
             })
         };
         let normalized: Vec<Value> = accounts.iter().map(norm).collect();

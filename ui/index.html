@@ -4356,10 +4356,34 @@ function renderActorPop(a, name, x, y){
   const svc = activeMatchSvc();
   const svcName = svc ? SERVICES[svc].label : "Emby";
   const cfg = activeMatchCfg();
-  const folders = [...new Set((a.folders || (a.path ? [a.path] : []))
-    .map(p => String(p || "").trim()).filter(p => p && p.split("/").filter(Boolean).pop() === name))];
+  const rawFolders = a.folderItems && a.folderItems.length
+    ? a.folderItems
+    : (a.folders || (a.path ? [a.path] : [])).map(p => ({ path: p }));
+  const folders = [];
+  const seenFolders = new Set();
+  const folderKey = value => {
+    const parts = String(value || "").replace(/\\/g, "/").split("/").filter(Boolean);
+    while (parts.length && parts[0].toLowerCase() === "zpool") parts.shift();
+    return parts.join("/").toLowerCase();
+  };
+  rawFolders.forEach(item => {
+    const p = String((item && item.path) || (item && item.dir) || item || "").trim();
+    const key = folderKey(p);
+    if (!p || key && seenFolders.has(key) || p.split("/").filter(Boolean).pop() !== name) return;
+    seenFolders.add(key);
+    folders.push({
+      path: p,
+      accountId: item && item.account_id !== undefined ? item.account_id : item.accountId,
+      driverLabel: item && (item.driver_label || item.driverLabel || item.account_label || item.accountLabel),
+    });
+  });
   const dirButtons = folders.length
-    ? folders.map((p, i) => '<button data-act="dir" data-path="' + esc(p) + '"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span>进入目录 ' + (folders.length > 1 ? (i + 1) : "") + '<small>' + esc(p) + '</small></span></button>').join("")
+    ? folders.map((f, i) => {
+        const label = String(f.driverLabel || "").trim();
+        return '<button data-act="dir" data-path="' + esc(f.path) + '"' +
+          (f.accountId === undefined || f.accountId === null || f.accountId === "" ? "" : ' data-account-id="' + esc(f.accountId) + '"') +
+          '><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span>进入目录 ' + (folders.length > 1 ? (i + 1) : "") + '<small>' + (label ? esc(label) + " · " : "") + esc(f.path) + '</small></span></button>';
+      }).join("")
     : '<button data-act="dir"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span>进入目录<small>在存储管理里查找</small></span></button>';
   pop.innerHTML =
     '<div class="phead"><b>' + esc(name) + '</b><span>' + esc(a.facts || "") + '</span></div>'
@@ -4372,7 +4396,7 @@ function renderActorPop(a, name, x, y){
   pop.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
     const act = b.dataset.act;
     closeActorPop();
-    if (act === "dir") openActorDir(name, { ...a, path: b.dataset.path || a.path });
+    if (act === "dir") openActorDir(name, { ...a, path: b.dataset.path || a.path, account_id: b.dataset.accountId || "" });
     if (act === "emby") openActorMedia(a);
     if (act === "search") openSearch(name);
   }));
@@ -4404,9 +4428,10 @@ async function openActorDir(name, a){
   if (!path){ toast("没有该演员的目录记录", true); switchView("browse"); return; }
   toast("正在打开 " + path + " …");
   try {
-    const accId = String(browse.accountId || settings.accountId || "");
+    const accId = String(a.account_id || browse.accountId || settings.accountId || "");
     const resolved = await api("/api/litepan/resolve", Object.assign({}, creds(), {
-      account_id: Number(accId), path: path
+      account_id: Number(accId), path: path,
+      driver_label: a.driver_label || ""
     }));
     const parts = String(resolved.path || path).split("/").map(s => s.trim()).filter(Boolean);
     const parentId = resolved.parent_id || "";

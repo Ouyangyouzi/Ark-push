@@ -75,8 +75,37 @@ fn escape_like(value: &str) -> String {
         .replace('_', "\\_")
 }
 
-fn like_prefix(path: &str) -> String {
-    format!("{}/%", escape_like(path))
+fn subtree_bounds(path: &str) -> (String, String) {
+    (format!("{path}/"), format!("{path}0"))
+}
+
+fn compact_subtree_paths(paths: &HashSet<String>) -> Vec<String> {
+    let mut cleaned: Vec<String> = paths
+        .iter()
+        .map(|path| clean_path(path))
+        .filter(|path| !path.is_empty())
+        .collect();
+    cleaned.sort_by(|a, b| {
+        let depth_a = a.bytes().filter(|byte| *byte == b'/').count();
+        let depth_b = b.bytes().filter(|byte| *byte == b'/').count();
+        depth_a.cmp(&depth_b).then_with(|| a.cmp(b))
+    });
+    cleaned.dedup();
+    let mut roots: Vec<String> = Vec::new();
+    for path in cleaned {
+        let covered = roots.iter().any(|root| {
+            if path == *root {
+                return true;
+            }
+            path.len() > root.len()
+                && path.starts_with(root.as_str())
+                && path.as_bytes().get(root.len()) == Some(&b'/')
+        });
+        if !covered {
+            roots.push(path);
+        }
+    }
+    roots
 }
 
 fn now_ts() -> i64 {
@@ -375,15 +404,7 @@ impl NetCache {
             if keep.contains(&old) {
                 continue;
             }
-            let prefix = like_prefix(&old);
-            let _ = tx.execute(
-                "DELETE FROM items WHERE account_id=? AND (path=? OR path LIKE ? ESCAPE '\\')",
-                params![account_id, old, prefix],
-            );
-            let _ = tx.execute(
-                "DELETE FROM dir_sync WHERE account_id=? AND (path=? OR path LIKE ? ESCAPE '\\')",
-                params![account_id, old, prefix],
-            );
+            let _ = Self::delete_exact_and_subtree_tx(&tx, account_id, &old);
         }
         let _ = tx.execute(
             "INSERT INTO dir_sync(account_id,path,dir_id,last_scan,error) VALUES(?,?,?,?, '')
@@ -437,22 +458,32 @@ impl NetCache {
         added
     }
 
-    fn delete_path_tx(
+    fn delete_exact_and_subtree_tx(
         tx: &rusqlite::Transaction<'_>,
         account_id: i64,
         path: &str,
     ) -> usize {
-        let prefix = like_prefix(path);
+        let (subtree_start, subtree_end) = subtree_bounds(path);
         let mut removed = 0usize;
         if let Ok(n) = tx.execute(
-            "DELETE FROM items WHERE account_id=? AND (path=? OR path LIKE ? ESCAPE '\\')",
-            params![account_id, path, prefix],
+            "DELETE FROM items WHERE account_id=? AND path=?",
+            params![account_id, path],
+        ) {
+            removed += n;
+        }
+        if let Ok(n) = tx.execute(
+            "DELETE FROM items WHERE account_id=? AND path>=? AND path<?",
+            params![account_id, subtree_start, subtree_end],
         ) {
             removed += n;
         }
         let _ = tx.execute(
-            "DELETE FROM dir_sync WHERE account_id=? AND (path=? OR path LIKE ? ESCAPE '\\')",
-            params![account_id, path, prefix],
+            "DELETE FROM dir_sync WHERE account_id=? AND path=?",
+            params![account_id, path],
+        );
+        let _ = tx.execute(
+            "DELETE FROM dir_sync WHERE account_id=? AND path>=? AND path<?",
+            params![account_id, subtree_start, subtree_end],
         );
         removed
     }
@@ -466,11 +497,8 @@ impl NetCache {
             return 0;
         };
         let mut removed = 0usize;
-        for raw in paths {
-            let path = clean_path(raw);
-            if !path.is_empty() {
-                removed += Self::delete_path_tx(&tx, account_id, &path);
-            }
+        for path in compact_subtree_paths(paths) {
+            removed += Self::delete_exact_and_subtree_tx(&tx, account_id, &path);
         }
         let _ = tx.commit();
         removed
@@ -489,6 +517,9 @@ impl NetCache {
                 return 0;
             };
             for id in file_ids {
+                if id.trim().is_empty() {
+                    continue;
+                }
                 if let Ok(rows) = stmt.query_map(params![account_id, id], |r| r.get::<_, String>(0))
                 {
                     out.extend(rows.flatten());
@@ -511,6 +542,9 @@ impl NetCache {
             return out;
         };
         for id in file_ids {
+            if id.trim().is_empty() {
+                continue;
+            }
             if let Ok(rows) = stmt.query_map(params![account_id, id], |r| r.get::<_, String>(0)) {
                 out.extend(rows.flatten());
             }
@@ -570,15 +604,16 @@ impl NetCache {
         if is_dir {
             let old_prefix = format!("{old_path}/");
             let new_prefix = format!("{new_path}/");
+            let subtree_end = format!("{old_path}0");
             let rows: Vec<(String, String, i64, String, bool)> = {
                 let mut stmt = match tx.prepare(
-                    "SELECT path,name,size,file_id,is_dir FROM items WHERE account_id=? AND path LIKE ? ESCAPE '\\'",
+                    "SELECT path,name,size,file_id,is_dir FROM items
+                     WHERE account_id=? AND path>=? AND path<?",
                 ) {
                     Ok(s) => s,
                     Err(_) => return false,
                 };
-                let pattern = format!("{}/%", escape_like(&old_path));
-                stmt.query_map(params![account_id, pattern], |r| {
+                stmt.query_map(params![account_id, old_prefix, subtree_end], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
@@ -609,17 +644,19 @@ impl NetCache {
                 );
             }
             let _ = tx.execute(
-                "UPDATE dir_sync SET path = ? || substr(path, length(?) + 1) WHERE account_id=? AND path LIKE ? ESCAPE '\\'",
+                "UPDATE dir_sync SET path = ? || substr(path, length(?) + 1)
+                 WHERE account_id=? AND path>=? AND path<?",
                 params![
                     new_path,
                     old_path,
                     account_id,
-                    format!("{}/%", escape_like(&old_path))
+                    old_prefix,
+                    subtree_end
                 ],
             );
             let _ = tx.execute(
-                "DELETE FROM items WHERE account_id=? AND path LIKE ? ESCAPE '\\'",
-                params![account_id, format!("{}/%", escape_like(&old_path))],
+                "DELETE FROM items WHERE account_id=? AND path>=? AND path<?",
+                params![account_id, old_prefix, subtree_end],
             );
         }
         let _ = tx.execute(

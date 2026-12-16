@@ -264,6 +264,42 @@ $cleanupNames = Get-Names $cleanupList
 Check (-not ($cleanupNames -contains "TEST-001.mp4")) "删除文件"
 Check (-not ($cleanupNames -contains "integration-temp")) "删除临时文件夹"
 
+# 回归：批量删除嵌套目录时只清理目标子树，不能误删同前缀兄弟目录。
+$keepFolder = Post-Json "/api/litepan/create-folder" @{ parent_id = "1"; name = "delete-boundary-keep"; account_id = -1 }
+$killFolder = Post-Json "/api/litepan/create-folder" @{ parent_id = "1"; name = "delete-boundary"; account_id = -1 }
+$keepId = [string]$keepFolder.result.id
+$killId = [string]$killFolder.result.id
+$keepChild = Post-Json "/api/litepan/create-folder" @{ parent_id = $keepId; name = "nested"; account_id = -1 }
+$killChild = Post-Json "/api/litepan/create-folder" @{ parent_id = $killId; name = "nested"; account_id = -1 }
+$keepChildId = [string]$keepChild.result.id
+$killChildId = [string]$killChild.result.id
+Post-Json "/api/litepan/list" @{ path = "mock"; account_id = -1 } | Out-Null
+Post-Json "/api/litepan/delete" @{ file_ids = @($killId, $killChildId); account_id = -1 } | Out-Null
+$boundaryList = Post-Json "/api/litepan/list" @{ path = "mock"; account_id = -1 }
+$boundaryNames = Get-Names $boundaryList
+Check ($boundaryNames -contains "delete-boundary-keep" -and -not ($boundaryNames -contains "delete-boundary")) "批量删除子树不误删同前缀目录"
+$boundaryKeepList = Post-Json "/api/litepan/list" @{ path = "mock/delete-boundary-keep"; account_id = -1 }
+Check ((Get-Names $boundaryKeepList) -contains "nested") "批量删除子树保留兄弟目录的子目录"
+$boundarySearch = Post-Json "/api/ark/search" @{ keyword = "delete-boundary"; account_id = -1 }
+Check (@($boundarySearch.items | Where-Object { [string]$_.path -eq "mock/delete-boundary-keep" }).Count -eq 1) "批量删除后索引保留同前缀目录"
+Check (@($boundarySearch.items | Where-Object { [string]$_.path -eq "mock/delete-boundary" -or [string]$_.path -like "mock/delete-boundary/*" }).Count -eq 0) "批量删除后索引清理目标子树"
+Post-Json "/api/litepan/delete" @{ file_ids = @($keepId, $keepChildId); account_id = -1 } | Out-Null
+
+$renameRoot = Post-Json "/api/litepan/create-folder" @{ parent_id = "1"; name = "tree-rename-old"; account_id = -1 }
+$renameRootId = [string]$renameRoot.result.id
+$renameChild = Post-Json "/api/litepan/create-folder" @{ parent_id = $renameRootId; name = "tree-rename-child"; account_id = -1 }
+Post-Json "/api/litepan/list" @{ path = "mock"; account_id = -1 } | Out-Null
+Post-Json "/api/litepan/list" @{ path = "mock/tree-rename-old"; account_id = -1 } | Out-Null
+Post-Json "/api/litepan/rename" @{ file_id = $renameRootId; new_name = "tree-rename-new"; account_id = -1 } | Out-Null
+$renameList = Post-Json "/api/litepan/list" @{ path = "mock"; account_id = -1 }
+Check ((Get-Names $renameList) -contains "tree-rename-new" -and -not ((Get-Names $renameList) -contains "tree-rename-old")) "目录重命名子树缓存更新"
+$renameChildList = Post-Json "/api/litepan/list" @{ path = "mock/tree-rename-new"; account_id = -1 }
+Check ((Get-Names $renameChildList) -contains "tree-rename-child") "目录重命名保留子目录"
+$renameSearch = Post-Json "/api/ark/search" @{ keyword = "tree-rename"; account_id = -1 }
+Check (@($renameSearch.items | Where-Object { [string]$_.path -eq "mock/tree-rename-new/tree-rename-child" }).Count -eq 1) "目录重命名后索引更新子目录路径"
+Check (@($renameSearch.items | Where-Object { [string]$_.path -like "mock/tree-rename-old*" }).Count -eq 0) "目录重命名后索引不残留旧子树"
+Post-Json "/api/litepan/delete" @{ file_ids = @($renameRootId); account_id = -1 } | Out-Null
+
 $actorDirs = Post-Json "/api/actor/dirs" @{
     names = @("彩月七緒", "桃園怜奈")
     root = "Zpool/movies/mov"
@@ -272,6 +308,46 @@ $caiDirs = @($actorDirs.map."彩月七緒")
 $momDirs = @($actorDirs.map."桃園怜奈")
 Check ($caiDirs -contains "Zpool/movies/mov/mov-A1/彩月七緒") "演员目录匹配：彩月七緒"
 Check ($momDirs -contains "Zpool/movies/mov/mov-A2/桃園怜奈") "演员目录匹配：桃園怜奈"
+Check (@($caiDirs | Where-Object { $_ -like "Zpool/Zpool/*" }).Count -eq 0) "演员目录去除重复 Zpool 前缀"
+Check (@($caiDirs | Where-Object { $_ -eq "movies/mov/mov-A1/彩月七緒" }).Count -eq 0) "演员目录相对路径归并为完整路径"
+Check (@($caiDirs | Where-Object { $_ -eq "Zpool/movies/mov/mov-A1/彩月七緒" }).Count -eq 1) "演员目录候选自动去重"
+Check (@($actorDirs.candidates | Where-Object {
+    $_.name -eq "彩月七緒" -and $_.path -eq "Zpool/movies/mov/mov-A1/彩月七緒" -and
+    $_.driver_label -eq "115网盘" -and [int]$_.account_id -eq -1
+}).Count -eq 1) "演员目录返回驱动名称与账号"
+
+$matchDir = Post-Json "/api/match" @{ code = "JUR-919"; root = "" }
+Check ($matchDir.ok -eq $true) "番号匹配返回目录"
+Check (@($matchDir.dirs | Where-Object { $_ -like "Zpool/Zpool/*" }).Count -eq 0) "番号匹配目录无重复前缀"
+Check (@($matchDir.dir_items | Where-Object {
+    $_.driver_label -eq "115网盘" -and [int]$_.account_id -eq -1
+}).Count -ge 1) "番号匹配返回驱动名称"
+
+# 回归：删除错误目录后，刷新匹配应只返回剩余的正确目录。
+$wrongCreate = Post-Json "/api/litepan/create-folder" @{ account_id = -1; parent_id = "16"; name = "水戸かな" }
+$rightCreate = Post-Json "/api/litepan/create-folder" @{ account_id = -1; parent_id = "13"; name = "水戸かな" }
+Check ($wrongCreate.ok -eq $true -and $rightCreate.ok -eq $true) "创建同名演员目录回归夹具"
+$wrongList = Post-Json "/api/litepan/list" @{ account_id = -1; path = "Zpool/movies/mov/mov-A2" }
+$wrongFolder = @($wrongList.items | Where-Object { $_.name -eq "水戸かな" }) | Select-Object -First 1
+$rightList = Post-Json "/api/litepan/list" @{ account_id = -1; path = "Zpool/movies/mov/mov-A1" }
+$rightFolder = @($rightList.items | Where-Object { $_.name -eq "水戸かな" }) | Select-Object -First 1
+Check ($null -ne $wrongFolder -and $null -ne $rightFolder) "同名演员回归目录可枚举"
+$beforeDelete = Post-Json "/api/actor/dirs" @{ names = @("水戸かな"); root = ""; refresh = $true }
+$beforePaths = @($beforeDelete.map."水戸かな")
+Check (@($beforePaths | Where-Object { $_ -eq "Zpool/movies/mov/mov-A1/水戸かな" }).Count -eq 1 -and
+    @($beforePaths | Where-Object { $_ -eq "Zpool/movies/mov/mov-A2/水戸かな" }).Count -eq 1) "刷新匹配可返回同名演员多个目录"
+$delWrong = Post-Json "/api/litepan/delete" @{ account_id = -1; file_ids = @([string]$wrongFolder.id) }
+Check ($delWrong.ok -eq $true) "删除错误的演员目录"
+$afterDelete = Post-Json "/api/actor/dirs" @{ names = @("水戸かな"); root = ""; refresh = $true }
+$afterPaths = @($afterDelete.map."水戸かな")
+Check (@($afterPaths | Where-Object { $_ -eq "Zpool/movies/mov/mov-A2/水戸かな" }).Count -eq 0) "删除后不再返回已删目录"
+Check (@($afterPaths | Where-Object { $_ -eq "Zpool/movies/mov/mov-A1/水戸かな" }).Count -eq 1) "删除错误目录后刷新仍能匹配正确目录"
+$afterSearch = Post-Json "/api/litepan/search" @{ keyword = "水戸かな"; account_id = 0; parent_id = ""; path = "" }
+$afterSearchPaths = @($afterSearch.items | Where-Object { $_.is_dir -eq $true } | ForEach-Object { [string]$_.path })
+Check (@($afterSearchPaths | Where-Object { $_ -eq "Zpool/movies/mov/mov-A1/水戸かな" }).Count -ge 1) "删除后搜索仍能命中正确目录"
+Check (@($afterSearchPaths | Where-Object { $_ -like "*mov-A2/水戸かな" }).Count -eq 0) "删除后搜索不返回已删目录"
+Post-Json "/api/litepan/delete" @{ account_id = -1; file_ids = @([string]$rightFolder.id) } | Out-Null
+Post-Json "/api/pan115/delete" @{ file_ids = @([string]$wrongFolder.id, [string]$rightFolder.id) } | Out-Null
 
 $arkPlayLookup = Post-Json "/api/ark/find-by-code" @{
     code = "JUR-919"
@@ -495,6 +571,11 @@ $nativeActorSearch = Post-Json "/api/litepan/search" @{
     path = ""
 }
 Check ((@($nativeActorSearch.items | Where-Object { $_.path -eq "Zpool/movies/mov/mov-A1/彩月七緒" })).Count -ge 1) "原生 115 演员目录搜索"
+$caiSearchDirs = @($nativeActorSearch.items | Where-Object {
+    $_.is_dir -eq $true -and [string]$_.path -like "*彩月七緒*"
+})
+Check (@($caiSearchDirs | Where-Object { [string]$_.path -like "Zpool/Zpool/*" }).Count -eq 0) "搜索路径去除重复 Zpool 前缀"
+Check (@($caiSearchDirs | Where-Object { [string]$_.path -eq "Zpool/movies/mov/mov-A1/彩月七緒" }).Count -eq 1) "同目录搜索结果自动去重"
 
 $actorStrmDir = Join-Path $root "data/native-test/strm/彩月七緒"
 Check (Test-Path -LiteralPath (Join-Path $actorStrmDir "ABC-001.strm")) "整理后生成 ABC-001.strm"

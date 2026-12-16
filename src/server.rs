@@ -93,6 +93,212 @@ impl DirCache {
     }
 }
 
+fn normalize_path_segments(raw: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in raw.replace('\\', "/").split('/') {
+        let seg = part.trim();
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if out
+            .last()
+            .map(|prev: &String| prev.eq_ignore_ascii_case(seg))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        out.push(seg.to_string());
+    }
+    out
+}
+
+fn push_unique_anchor(anchors: &mut Vec<String>, raw: &str) {
+    let parts = normalize_path_segments(raw);
+    if parts.len() < 2 {
+        return;
+    }
+    let anchor = parts.join("/");
+    if !anchors.iter().any(|x| x.eq_ignore_ascii_case(&anchor)) {
+        anchors.push(anchor);
+    }
+}
+
+fn canonical_actor_anchors(extra: &[String]) -> Vec<String> {
+    let mut anchors: Vec<String> = Vec::new();
+    push_unique_anchor(&mut anchors, "Zpool/movies");
+    for raw in extra {
+        push_unique_anchor(&mut anchors, raw);
+    }
+    anchors
+}
+
+fn canonical_actor_dir_path(raw: &str, anchors: &[String]) -> String {
+    let parts = normalize_path_segments(raw);
+    if parts.is_empty() {
+        return String::new();
+    }
+    let base = parts.join("/");
+    for raw_anchor in anchors {
+        let a_parts = normalize_path_segments(raw_anchor);
+        if a_parts.len() < 2 {
+            continue;
+        }
+        let anchor = a_parts.join("/");
+        let prefixed = parts.len() >= a_parts.len()
+            && parts
+                .iter()
+                .take(a_parts.len())
+                .zip(a_parts.iter())
+                .all(|(a, b)| a.eq_ignore_ascii_case(b));
+        if prefixed {
+            if parts.len() == a_parts.len() {
+                return anchor;
+            }
+            return format!("{}/{}", anchor, parts[a_parts.len()..].join("/"));
+        }
+        let max_k = a_parts.len().saturating_sub(1).min(parts.len());
+        for k in (1..=max_k).rev() {
+            let a_suffix = &a_parts[a_parts.len() - k..];
+            let b_prefix = &parts[..k];
+            if a_suffix
+                .iter()
+                .zip(b_prefix.iter())
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
+            {
+                let prefix = a_parts[..a_parts.len() - k].join("/");
+                if !prefix.is_empty() {
+                    return format!("{}/{}", prefix, base);
+                }
+            }
+        }
+    }
+    base
+}
+
+fn actor_path_identity(path: &str) -> String {
+    let parts = normalize_path_segments(path);
+    if parts.is_empty() {
+        return String::new();
+    }
+    let mut idx = 0usize;
+    while idx < parts.len() && parts[idx].eq_ignore_ascii_case("Zpool") {
+        idx += 1;
+    }
+    if idx >= parts.len() {
+        return parts.join("/").to_lowercase();
+    }
+    parts[idx..].join("/").to_lowercase()
+}
+
+fn canonical_actor_dir_list(paths: &[String], anchors: &[String]) -> Vec<String> {
+    let mut entries: Vec<(String, String, u8)> = Vec::new();
+    let mut index_by_identity: HashMap<String, usize> = HashMap::new();
+    for raw in paths {
+        let raw_parts = normalize_path_segments(raw);
+        if raw_parts.len() < 2 {
+            continue;
+        }
+        let canonical = canonical_actor_dir_path(raw, anchors);
+        let parts = normalize_path_segments(&canonical);
+        if parts.len() < 2 {
+            continue;
+        }
+        let canonical = parts.join("/");
+        let identity = actor_path_identity(&canonical);
+        if identity.is_empty() {
+            continue;
+        }
+        let rank = if parts[0].eq_ignore_ascii_case("Zpool") { 2u8 } else { 1u8 };
+        if let Some(&idx) = index_by_identity.get(&identity) {
+            if rank > entries[idx].2 {
+                entries[idx].1 = canonical;
+                entries[idx].2 = rank;
+            }
+        } else {
+            index_by_identity.insert(identity.clone(), entries.len());
+            entries.push((identity, canonical, rank));
+        }
+    }
+    entries.into_iter().map(|(_, path, _)| path).collect()
+}
+
+fn json_first_str<'a>(value: &'a Value, keys: &[&str]) -> &'a str {
+    for key in keys {
+        if let Some(text) = value.get(*key).and_then(Value::as_str) {
+            let text = text.trim();
+            if !text.is_empty() {
+                return text;
+            }
+        }
+    }
+    ""
+}
+
+fn friendly_driver_label(driver: &str, card_name: &str) -> String {
+    let driver = driver.trim();
+    let card_name = card_name.trim();
+    let low = driver.to_ascii_lowercase();
+    let card_low = card_name.to_lowercase();
+    let hay = format!("{low} {card_low}");
+    if hay.contains("115") {
+        return "115网盘".into();
+    }
+    if hay.contains("123") {
+        return "123网盘".into();
+    }
+    if hay.contains("baidu") || card_low.contains("百度") {
+        return "百度网盘".into();
+    }
+    if hay.contains("quark") || card_low.contains("夸克") {
+        return "夸克网盘".into();
+    }
+    if hay.contains("guangya") || card_low.contains("光鸭") {
+        return "光鸭云盘".into();
+    }
+    if hay.contains("onedrive") {
+        return "OneDrive".into();
+    }
+    if hay.contains("openlist") {
+        return "OpenList".into();
+    }
+    if hay.contains("webdav") {
+        return "WebDAV".into();
+    }
+    if hay.contains("189") || card_low.contains("天翼") {
+        return "天翼云盘".into();
+    }
+    if hay.contains("139") || card_low.contains("移动云") {
+        return "移动云盘".into();
+    }
+    if hay.contains("aliyun") || hay.contains("aliyundrive") || card_low.contains("阿里") {
+        return "阿里云盘".into();
+    }
+    if low == "localfs"
+        || low == "local"
+        || low == "localup"
+        || card_low.contains("本机")
+        || card_low.contains("本地")
+    {
+        return "本地存储".into();
+    }
+    if !driver.is_empty() {
+        return driver.to_string();
+    }
+    if !card_name.is_empty() {
+        return card_name.to_string();
+    }
+    "网盘".into()
+}
+
+fn account_driver_label(account: &Value) -> String {
+    let driver = json_first_str(
+        account,
+        &["driver_type", "driver", "kind", "type", "provider"],
+    );
+    let card = json_first_str(account, &["driver_card_name", "card_name"]);
+    friendly_driver_label(driver, card)
+}
+
 /// 演员名 → 已验证目录 的持久缓存（重启后第一次匹配也不用重新扫桶目录）。
 #[derive(Default)]
 pub struct ActorPathCache {
@@ -103,17 +309,39 @@ pub struct ActorPathCache {
 impl ActorPathCache {
     pub fn new(state_dir: &str) -> Self {
         let path = FsPath::new(state_dir).join("actor_paths.json");
-        let map = read_json(&path)
+        let raw_map = read_json(&path)
             .and_then(|v| serde_json::from_value::<HashMap<String, Vec<String>>>(v).ok())
             .unwrap_or_default();
-        Self {
+        let mut map: HashMap<String, Vec<String>> = HashMap::new();
+        let mut changed = false;
+        for (key, dirs) in raw_map {
+            let cleaned = canonical_actor_dir_list(&dirs, &[]);
+            if cleaned != dirs {
+                changed = true;
+            }
+            if !cleaned.is_empty() {
+                map.insert(key, cleaned);
+            }
+        }
+        let cache = Self {
             path,
             map: parking_lot::RwLock::new(map),
+        };
+        if changed {
+            cache.save();
         }
+        cache
     }
 
     fn key(account_id: i64, name: &str) -> String {
         format!("{account_id}:{}", norm_actor_name(name).to_lowercase())
+    }
+
+    fn save(&self) {
+        let snapshot: HashMap<String, Vec<String>> = self.map.read().clone();
+        if let Ok(raw) = serde_json::to_vec(&snapshot) {
+            let _ = atomic_write(&self.path, &raw, None);
+        }
     }
 
     pub fn get(&self, account_id: i64, name: &str) -> Vec<String> {
@@ -126,18 +354,25 @@ impl ActorPathCache {
 
     pub fn set(&self, account_id: i64, name: &str, dirs: &[String]) {
         let key = Self::key(account_id, name);
+        let dirs = canonical_actor_dir_list(dirs, &[]);
         {
             let mut map = self.map.write();
             if dirs.is_empty() {
                 map.remove(&key);
             } else {
-                map.insert(key, dirs.to_vec());
+                map.insert(key, dirs);
             }
         }
-        let snapshot: HashMap<String, Vec<String>> = self.map.read().clone();
-        if let Ok(raw) = serde_json::to_vec(&snapshot) {
-            let _ = atomic_write(&self.path, &raw, None);
+        self.save();
+    }
+
+    pub fn clear_account(&self, account_id: i64) {
+        let prefix = format!("{account_id}:");
+        {
+            let mut map = self.map.write();
+            map.retain(|key, _| !key.starts_with(&prefix));
         }
+        self.save();
     }
 }
 
@@ -208,6 +443,12 @@ impl BucketCache {
             map.retain(|_, (at, _)| now - *at <= 12 * 3600);
         }
         map.insert(Self::key(account_id, path), (chrono::Utc::now().timestamp(), dirs));
+    }
+
+    pub fn clear_account(&self, account_id: i64) {
+        let prefix = format!("{account_id}:");
+        self.map.write().retain(|key, _| !key.starts_with(&prefix));
+        self.save();
     }
 
     pub fn save(&self) {
@@ -443,12 +684,21 @@ fn map_store_error(message: String) -> String {
     }
 }
 
-async fn actor_store_for(st: &AppState, payload: &Value) -> Option<ActorStore> {
+async fn actor_store_for_with_label(
+    st: &AppState,
+    payload: &Value,
+) -> (Option<ActorStore>, String) {
     if native_active_payload(st, payload) {
-        return Some(ActorStore::Native(st.pan115.clone()));
+        return (
+            Some(ActorStore::Native(st.pan115.clone())),
+            "115网盘".to_string(),
+        );
     }
-    let client = st.pool.client_for(&Value::Null).await.ok()?;
-    let account_id = client
+    let client = match st.pool.client_for(&Value::Null).await {
+        Ok(client) => client,
+        Err(_) => return (None, "网盘".to_string()),
+    };
+    let account = client
         .pick_account(
             payload
                 .get("account_id")
@@ -456,25 +706,76 @@ async fn actor_store_for(st: &AppState, payload: &Value) -> Option<ActorStore> {
                 .filter(|id| *id > 0),
         )
         .await
-        .ok()
+        .ok();
+    let account_id = account
+        .as_ref()
         .and_then(|a| a.get("id").and_then(Value::as_i64))
         .unwrap_or(0);
-    Some(ActorStore::LitePan { client, account_id })
+    let label = account
+        .as_ref()
+        .map(account_driver_label)
+        .unwrap_or_else(|| "网盘".to_string());
+    (Some(ActorStore::LitePan { client, account_id }), label)
 }
 
-async fn actor_store_for_account(st: &AppState, account_id: i64) -> Option<ActorStore> {
+async fn actor_store_for(st: &AppState, payload: &Value) -> Option<ActorStore> {
+    actor_store_for_with_label(st, payload).await.0
+}
+
+async fn actor_store_for_account_with_label(
+    st: &AppState,
+    account_id: i64,
+) -> (Option<ActorStore>, String) {
     if account_id == LOCAL_ACCOUNT_ID {
         // 本地硬盘不参与网盘演员目录匹配。
-        return None;
+        return (None, "本地存储".to_string());
     }
     if account_id <= 0 {
         if st.pan115.is_connected() {
-            return Some(ActorStore::Native(st.pan115.clone()));
+            return (
+                Some(ActorStore::Native(st.pan115.clone())),
+                "115网盘".to_string(),
+            );
         }
-        return None;
+        return (None, "网盘".to_string());
     }
-    let client = st.pool.client_for_account(account_id).await.ok()?;
-    Some(ActorStore::LitePan { client, account_id })
+    let client = match st.pool.client_for_account(account_id).await {
+        Ok(client) => client,
+        Err(_) => return (None, "网盘".to_string()),
+    };
+    let label = match tokio::time::timeout(
+        Duration::from_secs(2),
+        client.pick_account(Some(account_id)),
+    )
+    .await
+    {
+        Ok(Ok(account)) => account_driver_label(&account),
+        _ => "网盘".to_string(),
+    };
+    (Some(ActorStore::LitePan { client, account_id }), label)
+}
+
+async fn actor_store_for_account(st: &AppState, account_id: i64) -> Option<ActorStore> {
+    actor_store_for_account_with_label(st, account_id).await.0
+}
+
+fn invalidate_actor_caches(st: &AppState, cache_account_id: i64) {
+    st.dir_cache.clear();
+    st.actor_paths.clear_account(cache_account_id);
+    st.bucket_cache.clear_account(cache_account_id);
+}
+
+fn invalidate_actor_caches_for_payload(st: &AppState, payload: &Value) {
+    let account_id = if native_active_payload(st, payload) {
+        NATIVE_CACHE_ACCOUNT
+    } else {
+        json_i64(payload, "account_id", 0)
+    };
+    if account_id > 0 || account_id == NATIVE_CACHE_ACCOUNT {
+        invalidate_actor_caches(st, account_id);
+    } else {
+        st.dir_cache.clear();
+    }
 }
 
 /// 增强功能里的“ARK 离线演员匹配范围”。为空表示沿用旧行为（全库自动探测）。
@@ -524,32 +825,13 @@ fn path_in_ark_scope(path: &str, scopes: &[(i64, String)]) -> bool {
     })
 }
 
-async fn actor_dirs_in_scope(
-    st: &AppState,
-    names: &[String],
-    scopes: &[(i64, String)],
-) -> HashMap<String, Vec<String>> {
-    let mut out: HashMap<String, Vec<String>> = HashMap::new();
-    for (_, dirs) in actor_dirs_by_account(st, names, scopes).await {
-        for (name, paths) in dirs {
-            let list = out.entry(name).or_default();
-            for path in paths {
-                if !list.contains(&path) && list.len() < 20 {
-                    list.push(path);
-                }
-            }
-        }
-    }
-    out.retain(|_, dirs| !dirs.is_empty());
-    out
-}
-
-/// 按账号分别返回范围内的演员目录：account_id -> 演员名 -> 目录列表。
+/// 按账号分别返回范围内的演员目录：account_id / 驱动名 / 演员名 -> 目录列表。
 async fn actor_dirs_by_account(
     st: &AppState,
     names: &[String],
     scopes: &[(i64, String)],
-) -> Vec<(i64, HashMap<String, Vec<String>>)> {
+    refresh: bool,
+) -> Vec<(i64, String, HashMap<String, Vec<String>>)> {
     let mut accounts: Vec<i64> = Vec::new();
     for (account_id, _) in scopes {
         if !accounts.contains(account_id) {
@@ -558,37 +840,47 @@ async fn actor_dirs_by_account(
     }
     let mut result = Vec::new();
     for account_id in accounts {
+        let roots: Vec<String> = scopes
+            .iter()
+            .filter(|(a, _)| *a == account_id)
+            .map(|(_, p)| p.clone())
+            .collect();
+        let anchors = canonical_actor_anchors(&roots);
+        let (store, label) = actor_store_for_account_with_label(st, account_id).await;
         let mut out: HashMap<String, Vec<String>> = HashMap::new();
         // 先读持久缓存，命中且仍在范围内就直接用，避免每次都列网盘。
-        for name in names {
-            for path in st.actor_paths.get(account_id, name) {
-                if !path_in_ark_scope(&path, scopes) {
-                    continue;
-                }
-                let list = out.entry(name.clone()).or_default();
-                if !list.contains(&path) && list.len() < 20 {
-                    list.push(path);
+        if !refresh {
+            for name in names {
+                let cached: Vec<String> = canonical_actor_dir_list(
+                    &st.actor_paths.get(account_id, name),
+                    &anchors,
+                )
+                .into_iter()
+                .filter(|path| path_in_ark_scope(path, scopes))
+                .take(20)
+                .collect();
+                if !cached.is_empty() {
+                    out.insert(name.clone(), cached);
                 }
             }
         }
-        if let Some(store) = actor_store_for_account(st, account_id).await {
-            let roots: Vec<String> = scopes
-                .iter()
-                .filter(|(a, _)| *a == account_id)
-                .map(|(_, p)| p.clone())
-                .collect();
+        if let Some(store) = store {
             let already = names.iter().all(|name| {
                 out.get(name)
                     .map(|dirs| !dirs.is_empty())
                     .unwrap_or(false)
             });
-            if !already {
+            if refresh || !already {
                 for root in roots {
-                    let live = discover_actor_dirs(st, store.clone(), names, &root, 24).await;
+                    let root = canonical_actor_dir_path(&root, &anchors);
+                    let live = discover_actor_dirs(st, store.clone(), names, &root, 24, refresh).await;
                     for (name, dirs) in live {
                         let list = out.entry(name).or_default();
-                        for dir in dirs {
-                            if !path_in_ark_scope(&dir, scopes) || list.contains(&dir) || list.len() >= 20 {
+                        for dir in canonical_actor_dir_list(&dirs, &anchors) {
+                            if !path_in_ark_scope(&dir, scopes)
+                                || list.contains(&dir)
+                                || list.len() >= 20
+                            {
                                 continue;
                             }
                             list.push(dir);
@@ -597,13 +889,15 @@ async fn actor_dirs_by_account(
                 }
             }
         }
-        for (name, dirs) in out.iter() {
+        for (name, dirs) in out.iter_mut() {
+            *dirs = canonical_actor_dir_list(dirs, &anchors);
+            dirs.truncate(20);
             if !dirs.is_empty() {
                 st.actor_paths.set(account_id, name, dirs);
             }
         }
         out.retain(|_, dirs| !dirs.is_empty());
-        result.push((account_id, out));
+        result.push((account_id, label, out));
     }
     result
 }
@@ -3023,7 +3317,21 @@ async fn lp_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             }
         }
         st.fileindex.ensure_known();
-        let dirs = st.fileindex.dirs(0, &roots, depth, max_dirs);
+        let anchors = canonical_actor_anchors(&roots);
+        let mut seen_dirs: HashSet<String> = HashSet::new();
+        let dirs: Vec<Value> = st
+            .fileindex
+            .dirs(0, &roots, depth, max_dirs)
+            .into_iter()
+            .filter_map(|mut it| {
+                let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
+                if path.is_empty() || !seen_dirs.insert(actor_path_identity(&path)) {
+                    return None;
+                }
+                it["path"] = json!(path);
+                Some(it)
+            })
+            .collect();
         return Ok(ok(json!({
             "ok": true, "roots": roots, "dirs": dirs, "scanned": 0,
             "cached": true, "native": true
@@ -3060,11 +3368,27 @@ async fn lp_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     // 优先用已加载的 fileindex，毫秒级返回；refresh=true 或索引未覆盖时才实时 BFS。
     if !refresh {
         st.fileindex.ensure_known();
-        let idx_dirs = st.fileindex.dirs(account_id, &roots, depth, max_dirs);
+        let anchors = canonical_actor_anchors(&roots);
+        let mut seen_dirs: HashSet<String> = HashSet::new();
+        let idx_dirs: Vec<Value> = st
+            .fileindex
+            .dirs(account_id, &roots, depth, max_dirs)
+            .into_iter()
+            .filter_map(|mut it| {
+                let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
+                if path.is_empty() || !seen_dirs.insert(actor_path_identity(&path)) {
+                    return None;
+                }
+                it["path"] = json!(path);
+                Some(it)
+            })
+            .collect();
         if !idx_dirs.is_empty() {
             return Ok(ok(json!({"ok": true, "roots": roots, "dirs": idx_dirs, "scanned": 0, "cached": true})));
         }
     }
+    let anchors = canonical_actor_anchors(&roots);
+    let mut seen_live: HashSet<String> = HashSet::new();
     let mut dirs = Vec::new();
     let mut visited = 0usize;
     for root in &roots {
@@ -3095,7 +3419,13 @@ async fn lp_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 if name.is_empty() {
                     continue;
                 }
-                let full = format!("{}/{}", cur.trim_end_matches('/'), name).trim_matches('/').to_string();
+                let full = canonical_actor_dir_path(
+                    &format!("{}/{}", cur.trim_end_matches('/'), name),
+                    &anchors,
+                );
+                if full.is_empty() || !seen_live.insert(actor_path_identity(&full)) {
+                    continue;
+                }
                 dirs.push(json!({"path": full, "name": name}));
                 if !id.is_empty() {
                     queue.push((id, format!("/{full}"), d + 1));
@@ -3552,6 +3882,7 @@ fn actor_dirs_from_search_index(
     limit: usize,
 ) -> HashMap<String, Vec<String>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    let anchors = canonical_actor_anchors(&[]);
     for name in names {
         let result = st.search.search(&json!({
             "q": name,
@@ -3563,24 +3894,28 @@ fn actor_dirs_from_search_index(
         };
         for hit in hits {
             let path_owned = json_str(hit, "path");
-            let path = path_owned.trim_matches('/');
-            if path.is_empty() {
+            let parts_owned = normalize_path_segments(&path_owned);
+            if parts_owned.len() < 2 {
                 continue;
             }
-            let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
-            if parts.len() < 2 {
-                continue;
-            }
-            for (index, part) in parts.iter().enumerate().take(parts.len() - 1) {
+            for (index, part) in parts_owned.iter().enumerate().take(parts_owned.len() - 1) {
                 if !actor_name_hit(part, name) {
                     continue;
                 }
-                let dir = parts[..=index].join("/");
-                if dir.split('/').count() < 2 {
+                let dir = canonical_actor_dir_path(
+                    &parts_owned[..=index].join("/"),
+                    &anchors,
+                );
+                if normalize_path_segments(&dir).len() < 2 {
                     break;
                 }
                 let list = out.entry(name.clone()).or_default();
-                if !list.contains(&dir) && list.len() < 20 {
+                let existing = canonical_actor_dir_list(list, &anchors);
+                if !existing
+                    .iter()
+                    .any(|p| actor_path_identity(p) == actor_path_identity(&dir))
+                    && list.len() < 20
+                {
                     list.push(dir);
                 }
                 break;
@@ -3659,26 +3994,26 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     }
     if native_active_payload(&st, &v) {
         st.fileindex.ensure_known();
+        let anchors = canonical_actor_anchors(&[]);
         let hits = st.fileindex.search(&keyword, 500, -1);
-        let mut out: Vec<Value> = hits
-            .into_iter()
-            .map(|it| {
-                json!({
-                    "id": json_str(&it, "id"),
-                    "name": json_str(&it, "name"),
-                    "path": json_str(&it, "path").trim_matches('/'),
-                    "is_dir": json_bool(&it, "is_dir", false),
-                    "size": json_i64(&it, "size", 0),
-                    "account_id": NATIVE_ACCOUNT_ID,
-                    "account": "115 直连",
-                    "account_label": "115 直连",
-                })
-            })
-            .collect();
-        let mut seen: HashSet<String> = out
-            .iter()
-            .filter_map(|it| it.get("path").and_then(Value::as_str).map(str::to_string))
-            .collect();
+        let mut out: Vec<Value> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for it in hits {
+            let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
+            if path.is_empty() || !seen.insert(actor_path_identity(&path)) {
+                continue;
+            }
+            out.push(json!({
+                "id": json_str(&it, "id"),
+                "name": json_str(&it, "name"),
+                "path": path,
+                "is_dir": json_bool(&it, "is_dir", false),
+                "size": json_i64(&it, "size", 0),
+                "account_id": NATIVE_ACCOUNT_ID,
+                "account": "115 直连",
+                "account_label": "115 直连",
+            }));
+        }
         let cur_path = json_str(&v, "path").trim_matches('/').to_string();
         let cur_parent = json_str(&v, "parent_id");
         // 用户就在某个目录里搜索时，先查当前目录的实时列表。fileindex 尚未收录、
@@ -3712,13 +4047,12 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                     if name.is_empty() {
                         continue;
                     }
-                    let full = if base_path.is_empty() {
+                    let merged = if base_path.is_empty() {
                         name.clone()
                     } else {
                         format!("{base_path}/{name}")
-                    }
-                    .trim_matches('/')
-                    .to_string();
+                    };
+                    let full = canonical_actor_dir_path(&merged, &anchors);
                     let row = json!({
                         "id": json_str(&it, "id"),
                         "name": name,
@@ -3731,7 +4065,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                     if !search_item_hit(&keyword, &name, &full, json_bool(&it, "is_dir", false)) {
                         continue;
                     }
-                    if !seen.insert(full.clone()) {
+                    if !seen.insert(actor_path_identity(&full)) {
                         continue;
                     }
                     out.push(json!({
@@ -3759,7 +4093,8 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         };
         for (_, dirs) in indexed_actor_dirs {
             for path in dirs.into_iter().take(20) {
-                if !seen.insert(path.clone()) {
+                let path = canonical_actor_dir_path(&path, &anchors);
+                if path.is_empty() || !seen.insert(actor_path_identity(&path)) {
                     continue;
                 }
                 out.push(json!({
@@ -3782,11 +4117,13 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                     &[keyword.clone()],
                     "",
                     48,
+                    false,
                 )
                 .await;
                 for dirs in live.into_values() {
                     for path in dirs.into_iter().take(20) {
-                        if !seen.insert(path.clone()) {
+                        let path = canonical_actor_dir_path(&path, &anchors);
+                        if path.is_empty() || !seen.insert(actor_path_identity(&path)) {
                             continue;
                         }
                         let id = store
@@ -3817,7 +4154,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         // though the storage account has no file with the same name.
         for mut it in local_strm_hits(&st, &keyword, 50) {
             let path = json_str(&it, "path");
-            if !seen.insert(path.clone()) {
+            if !seen.insert(actor_path_identity(&path)) {
                 continue;
             }
             it["account_id"] = json!(NATIVE_ACCOUNT_ID);
@@ -3836,6 +4173,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let cur_path = v.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_string();
     let cur_parent = v.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
     let mut seen: HashSet<(i64, String)> = HashSet::new();
+    let anchors = canonical_actor_anchors(&[]);
     for a in &accounts {
         let aid = a.get("id").and_then(Value::as_i64).unwrap_or(0);
         if want > 0 && aid != want {
@@ -3863,11 +4201,12 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                         if name.is_empty() {
                             continue;
                         }
-                        let full = if cur_path.is_empty() {
+                        let raw_full = if cur_path.is_empty() {
                             name.clone()
                         } else {
                             format!("{cur_path}/{name}")
                         };
+                        let full = canonical_actor_dir_path(&raw_full, &anchors);
                         upsert_rows.push(json!({
                             "id": json_str(&it, "id"), "name": name,
                             "path": full.clone(), "is_dir": json_bool(&it, "is_dir", false),
@@ -3878,7 +4217,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                         if !search_item_hit(&keyword, &name, &full, json_bool(&it, "is_dir", false)) {
                             continue;
                         }
-                        if !seen.insert((aid, full.clone())) {
+                        if !seen.insert((aid, actor_path_identity(&full))) {
                             continue;
                         }
                         out.push(json!({
@@ -3900,20 +4239,21 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 for mut it in items {
                     let name = it.get("name").and_then(Value::as_str).unwrap_or("");
                     let path = it.get("path").and_then(Value::as_str).unwrap_or("");
+                    let full = canonical_actor_dir_path(path, &anchors);
                     // LitePan 的 net-search 插件在部分驱动/中文关键词下会返回整目录列表；
                     // 这里必须再按关键词过滤，否则会把无关演员文件夹全部展示出来。
                     if !search_item_hit(
                         &keyword,
                         name,
-                        path,
+                        &full,
                         it.get("is_dir").and_then(Value::as_bool).unwrap_or(false),
                     ) {
                         continue;
                     }
-                    let full = path.trim_matches('/').to_string();
-                    if !seen.insert((aid, full)) {
+                    if full.is_empty() || !seen.insert((aid, actor_path_identity(&full))) {
                         continue;
                     }
+                    it["path"] = json!(full);
                     it["account_id"] = json!(aid);
                     it["account_label"] = json!(label);
                     out.push(it);
@@ -3950,10 +4290,11 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 .await;
                 let mut got = 0usize;
                 for mut it in valid {
-                    let path = json_str(&it, "path").trim_matches('/').to_string();
-                    if !seen.insert((aid, path)) {
+                    let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
+                    if path.is_empty() || !seen.insert((aid, actor_path_identity(&path))) {
                         continue;
                     }
+                    it["path"] = json!(path);
                     it["account_label"] = json!(label);
                     out.push(it);
                     got += 1;
@@ -3974,7 +4315,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                             for h in hits {
                                 if let Some(path) = h.get("path").and_then(Value::as_str) {
                                     if let Some((parent, _)) = path.rsplit_once('/') {
-                                        let parent = parent.trim_matches('/').to_string();
+                                        let parent = canonical_actor_dir_path(parent, &anchors);
                                         if !parent.is_empty() && !parents.contains(&parent) {
                                             parents.push(parent);
                                         }
@@ -4011,7 +4352,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                                 if name.is_empty() {
                                     continue;
                                 }
-                                let full = format!("{parent}/{name}").trim_matches('/').to_string();
+                                let full = canonical_actor_dir_path(&format!("{parent}/{name}"), &anchors);
                                 upsert_rows.push(json!({
                                     "id": json_str(&it, "id"), "name": name, "path": full.clone(),
                                     "is_dir": json_bool(&it, "is_dir", false),
@@ -4025,7 +4366,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                                 ) {
                                     continue;
                                 }
-                                if !seen.insert((aid, full.clone())) {
+                                if full.is_empty() || !seen.insert((aid, actor_path_identity(&full))) {
                                     continue;
                                 }
                                 out.push(json!({
@@ -4053,13 +4394,13 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 if got == 0 && looks_like_actor_query(&keyword) {
                     let indexed = actor_dirs_from_search_index(&st, std::slice::from_ref(&keyword), 120);
                     if let Some(paths) = indexed.get(&keyword) {
-                        for p in paths.iter().take(8) {
-                            if !seen.insert((aid, p.clone())) {
+                        for p in canonical_actor_dir_list(paths, &anchors).into_iter().take(8) {
+                            if p.is_empty() || !seen.insert((aid, actor_path_identity(&p))) {
                                 continue;
                             }
                             let id = tokio::time::timeout(
                                 Duration::from_secs(4),
-                                client.resolve_dir(aid, p, false),
+                                client.resolve_dir(aid, &p, false),
                             )
                             .await
                             .ok()
@@ -4090,15 +4431,16 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                         &[keyword.clone()],
                         "",
                         80,
+                        false,
                     )
                     .await;
                     if let Some(paths) = live.get(&keyword) {
-                        for p in paths.iter().take(20) {
-                            if !seen.insert((aid, p.clone())) {
+                        for p in canonical_actor_dir_list(paths, &anchors).into_iter().take(20) {
+                            if p.is_empty() || !seen.insert((aid, actor_path_identity(&p))) {
                                 continue;
                             }
                             let id = client
-                                .resolve_dir(aid, p, false)
+                                .resolve_dir(aid, &p, false)
                                 .await
                                 .ok()
                                 .and_then(|v| {
@@ -4916,19 +5258,60 @@ async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     }
     let cache_aid = if native_active_payload(&st, &v) { 0 } else { json_i64(&v, "account_id", 0).max(0) };
     if native_active_payload(&st, &v) {
+        let removed_paths: HashSet<String> = st
+            .fileindex
+            .paths_by_file_ids(cache_aid, &ids)
+            .into_iter()
+            .collect();
         st.pan115.delete_files(&ids).await.map_err(|e| bad(e.to_string()))?;
-        st.dir_cache.clear();
+        if !removed_paths.is_empty() {
+            st.fileindex.remove_paths(cache_aid, &removed_paths);
+            for path in &removed_paths {
+                if let Some((parent, _)) = path.rsplit_once('/') {
+                    st.fileindex.invalidate_dir(cache_aid, parent);
+                }
+            }
+        }
         st.fileindex.remove_file_ids(cache_aid, &ids);
+        invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
         wake_netcache(&st);
         return Ok(ok(json!({"ok": true, "deleted": ids.len(), "native": true})));
     }
+    let requested_aid = json_i64(&v, "account_id", 0);
+    let removed_paths: HashSet<String> = st
+        .fileindex
+        .paths_by_file_ids(cache_aid, &ids)
+        .into_iter()
+        .collect();
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
     let res = client
-        .delete_files(json_i64(&v, "account_id", 0), &ids, v.get("parent_id").and_then(Value::as_str).unwrap_or(""))
+        .delete_files(requested_aid, &ids, v.get("parent_id").and_then(Value::as_str).unwrap_or(""))
         .await
         .map_err(|e| bad(e.to_string()))?;
-    st.dir_cache.clear();
+    if !removed_paths.is_empty() {
+        st.fileindex.remove_paths(cache_aid, &removed_paths);
+        for path in &removed_paths {
+            if let Some((parent, _)) = path.rsplit_once('/') {
+                st.fileindex.invalidate_dir(cache_aid, parent);
+            }
+        }
+    }
     st.fileindex.remove_file_ids(cache_aid, &ids);
+    let cache_actor_aid = if requested_aid > 0 {
+        requested_aid
+    } else {
+        client
+            .pick_account(None)
+            .await
+            .ok()
+            .and_then(|a| a.get("id").and_then(Value::as_i64))
+            .unwrap_or(0)
+    };
+    if cache_actor_aid > 0 {
+        invalidate_actor_caches(&st, cache_actor_aid);
+    } else {
+        st.dir_cache.clear();
+    }
     wake_netcache(&st);
     Ok(ok(json!({"ok": true, "result": res, "deleted": ids.len()})))
 }
@@ -4951,7 +5334,7 @@ async fn lp_move(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             .move_files(&ids, v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0"))
             .await
             .map_err(|e| bad(e.to_string()))?;
-        st.dir_cache.clear();
+        invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
         st.fileindex.remove_paths(cache_aid, &moved_paths);
         st.fileindex.invalidate_dir_by_file_id(cache_aid, &target_pid);
         wake_netcache(&st);
@@ -4962,7 +5345,7 @@ async fn lp_move(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         .move_files(json_i64(&v, "account_id", 0), &ids, v.get("target_parent_id").and_then(Value::as_str).unwrap_or(""), v.get("parent_id").and_then(Value::as_str).unwrap_or(""))
         .await
         .map_err(|e| bad(e.to_string()))?;
-    st.dir_cache.clear();
+    invalidate_actor_caches_for_payload(&st, &v);
     st.fileindex.remove_paths(cache_aid, &moved_paths);
     st.fileindex.invalidate_dir_by_file_id(cache_aid, &target_pid);
     wake_netcache(&st);
@@ -4982,7 +5365,7 @@ async fn lp_copy(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             .copy_files(&ids, v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0"))
             .await
             .map_err(|e| bad(e.to_string()))?;
-        st.dir_cache.clear();
+        invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
         st.fileindex.invalidate_dir_by_file_id(cache_aid, &target_pid);
         wake_netcache(&st);
         return Ok(ok(json!({"ok": true, "copied": ids.len(), "native": true})));
@@ -4992,7 +5375,7 @@ async fn lp_copy(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         .copy_files(json_i64(&v, "account_id", 0), &ids, v.get("target_parent_id").and_then(Value::as_str).unwrap_or(""), v.get("parent_id").and_then(Value::as_str).unwrap_or(""))
         .await
         .map_err(|e| bad(e.to_string()))?;
-    st.dir_cache.clear();
+    invalidate_actor_caches_for_payload(&st, &v);
     st.fileindex.invalidate_dir_by_file_id(cache_aid, &target_pid);
     wake_netcache(&st);
     Ok(ok(json!({"ok": true, "result": res, "copied": ids.len()})))
@@ -5015,7 +5398,7 @@ async fn lp_rename(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             .rename(&file_id, &new_name)
             .await
             .map_err(|e| bad(e.to_string()))?;
-        st.dir_cache.clear();
+        invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
         st.fileindex.rename_file_id(cache_aid, &file_id, &new_name);
         return Ok(ok(json!({"ok": true, "new_name": new_name, "native": true})));
     }
@@ -5024,7 +5407,7 @@ async fn lp_rename(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         .rename_file(json_i64(&v, "account_id", 0), &file_id, &new_name, v.get("parent_id").and_then(Value::as_str).unwrap_or(""))
         .await
         .map_err(|e| bad(e.to_string()))?;
-    st.dir_cache.clear();
+    invalidate_actor_caches_for_payload(&st, &v);
     st.fileindex.rename_file_id(cache_aid, &file_id, &new_name);
     Ok(ok(json!({"ok": true, "result": res, "new_name": new_name})))
 }
@@ -5057,6 +5440,7 @@ async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
             .create_folder(v.get("parent_id").and_then(Value::as_str).unwrap_or("0"), &name)
             .await
             .map_err(|e| bad(e.to_string()))?;
+        invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
         st.fileindex.invalidate_dir(cache_aid, &parent_cache_path);
         wake_netcache(&st);
         return Ok(ok(json!({"ok": true, "result": res, "name": name, "native": true})));
@@ -5066,6 +5450,7 @@ async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
         .create_folder(json_i64(&v, "account_id", 0), v.get("parent_id").and_then(Value::as_str).unwrap_or(""), &name)
         .await
         .map_err(|e| bad(e.to_string()))?;
+    invalidate_actor_caches_for_payload(&st, &v);
     st.fileindex.invalidate_dir(cache_aid, &parent_cache_path);
     wake_netcache(&st);
     Ok(ok(json!({"ok": true, "result": res, "name": name})))
@@ -5089,8 +5474,21 @@ async fn lp_create_file(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResu
 fn string_array(v: &Value, key: &str) -> Vec<String> {
     v.get(key)
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-        .or_else(|| v.get(key).and_then(Value::as_str).map(|s| vec![s.to_string()]))
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .or_else(|| {
+            v.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| vec![s.to_string()])
+        })
         .unwrap_or_default()
 }
 
@@ -5483,6 +5881,7 @@ async fn pan115_rename(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         .rename(&file_id, &new_name)
         .await
         .map_err(|e| bad(e.to_string()))?;
+    invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
     st.fileindex.rename_file_id(0, &file_id, &new_name);
     Ok(ok(json!({"ok": true})))
 }
@@ -5500,6 +5899,7 @@ async fn pan115_move(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
         .move_files(&ids, v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0"))
         .await
         .map_err(|e| bad(e.to_string()))?;
+    invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
     st.fileindex.remove_paths(0, &moved_paths);
     st.fileindex.invalidate_dir_by_file_id(0, &target_pid);
     wake_netcache(&st);
@@ -5514,6 +5914,7 @@ async fn pan115_copy(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
         .copy_files(&ids, v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0"))
         .await
         .map_err(|e| bad(e.to_string()))?;
+    invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
     st.fileindex.invalidate_dir_by_file_id(0, &target_pid);
     wake_netcache(&st);
     Ok(ok(json!({"ok": true, "copied": ids.len()})))
@@ -5522,11 +5923,28 @@ async fn pan115_copy(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
 async fn pan115_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let ids = string_array(&v, "file_ids");
+    if ids.is_empty() {
+        return Err(bad("缺少 file_ids"));
+    }
+    let removed_paths: HashSet<String> = st
+        .fileindex
+        .paths_by_file_ids(0, &ids)
+        .into_iter()
+        .collect();
     st.pan115
         .delete_files(&ids)
         .await
         .map_err(|e| bad(e.to_string()))?;
+    if !removed_paths.is_empty() {
+        st.fileindex.remove_paths(0, &removed_paths);
+        for path in &removed_paths {
+            if let Some((parent, _)) = path.rsplit_once('/') {
+                st.fileindex.invalidate_dir(0, parent);
+            }
+        }
+    }
     st.fileindex.remove_file_ids(0, &ids);
+    invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
     wake_netcache(&st);
     Ok(ok(json!({"ok": true, "deleted": ids.len()})))
 }
@@ -5541,6 +5959,7 @@ async fn pan115_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> A
         )
         .await
         .map_err(|e| bad(e.to_string()))?;
+    invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
     let parent_cache_path = v
         .get("parent_id")
         .and_then(Value::as_str)
@@ -6292,10 +6711,27 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     }
     let key: String = code.to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     if key.is_empty() {
-        return Ok(ok(json!({"ok": true, "matched": false, "dir": "", "dirs": [], "actor": "", "actors": [], "hits": 0})));
+        return Ok(ok(json!({
+            "ok": true, "matched": false, "dir": "", "dirs": [], "dir_items": [],
+            "actor": "", "actors": [], "hits": 0
+        })));
     }
     st.fileindex.ensure_known();
-    let mut dirs = Vec::new();
+    let root_hint = v.get("root").and_then(Value::as_str).unwrap_or("").trim();
+    let refresh = bool_from(v.get("refresh"), false);
+    let mut anchor_extra: Vec<String> = Vec::new();
+    if !root_hint.is_empty() {
+        anchor_extra.push(root_hint.to_string());
+    }
+    let anchors = canonical_actor_anchors(&anchor_extra);
+    let (store, store_label) = actor_store_for_with_label(&st, &v).await;
+    if refresh {
+        if let Some(store) = &store {
+            st.dir_cache.clear();
+            st.bucket_cache.clear_account(store.cache_id());
+        }
+    }
+    let mut raw_dirs: Vec<String> = Vec::new();
     let mut actors = Vec::new();
     for it in st.fileindex.search(code, 200, 0) {
         let name = json_str(&it, "name");
@@ -6308,26 +6744,31 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         } else {
             path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default()
         };
-        if !d.is_empty() && !dirs.contains(&d) {
-            dirs.push(d);
+        let d = canonical_actor_dir_path(&d, &anchors);
+        if normalize_path_segments(&d).len() >= 2 {
+            raw_dirs.push(d);
         }
-        if dirs.len() >= 8 {
+        if raw_dirs.len() >= 32 {
             break;
         }
     }
+    let mut dirs = canonical_actor_dir_list(&raw_dirs, &anchors);
+    dirs.truncate(8);
     // fileindex 只增不删：删除/改名后的旧目录必须实时核对，否则脚本会显示两个候选。
     if !dirs.is_empty() {
-        if let Some(store) = actor_store_for(&st, &v).await {
+        if let Some(store) = &store {
             let account_id = store.cache_id();
             dirs = filter_existing_dirs(
                 st.dir_cache.clone(),
-                store,
+                store.clone(),
                 st.fileindex.clone(),
                 st.bucket_cache.clone(),
                 account_id,
                 dirs,
             )
             .await;
+            dirs = canonical_actor_dir_list(&dirs, &anchors);
+            dirs.truncate(8);
         }
     }
     if let Some(d) = dirs.first() {
@@ -6336,10 +6777,24 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             actors.push(a);
         }
     }
+    let store_account_id = store.as_ref().map(|s| s.cache_id()).unwrap_or(0);
+    let dir_items: Vec<Value> = dirs
+        .iter()
+        .map(|path| {
+            json!({
+                "path": path,
+                "account_id": store_account_id,
+                "account_label": store_label,
+                "driver_label": store_label,
+            })
+        })
+        .collect();
     Ok(ok(json!({
         "ok": true, "matched": !dirs.is_empty(),
         "dir": dirs.first().cloned().unwrap_or_default(),
-        "dirs": dirs, "actor": actors.first().cloned().unwrap_or_default(),
+        "dirs": dirs, "dir_items": dir_items,
+        "account_id": store_account_id, "account_label": store_label,
+        "actor": actors.first().cloned().unwrap_or_default(),
         "actors": actors, "hits": 0, "source": if dirs.is_empty() { "" } else { "fileindex" },
     })))
 }
@@ -6442,6 +6897,7 @@ fn actor_name_hit(dir_name: &str, want: &str) -> bool {
 
 async fn actor_match_roots(st: &AppState, store: &ActorStore) -> Vec<String> {
     let mut roots: Vec<String> = Vec::new();
+    let anchors = canonical_actor_anchors(&[]);
     {
         let task_paths: Vec<String> = match store {
             ActorStore::LitePan { client, .. } => client
@@ -6454,19 +6910,18 @@ async fn actor_match_roots(st: &AppState, store: &ActorStore) -> Vec<String> {
             ActorStore::Native(_) => st.strm.list().into_iter().map(|t| t.path).collect(),
         };
         for p in task_paths {
-            if let Some(p) = Some(p.trim_matches('/'))
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-            {
-                if !roots.contains(&p) {
-                    roots.push(p);
-                }
+            let p = canonical_actor_dir_path(&p, &anchors);
+            if normalize_path_segments(&p).is_empty() {
+                continue;
+            }
+            if !roots.iter().any(|r| r.eq_ignore_ascii_case(&p)) {
+                roots.push(p);
             }
         }
     }
     if roots.is_empty() {
         roots.push("Zpool/movies".into());
-    } else if !roots.iter().any(|r| r == "Zpool/movies") {
+    } else if !roots.iter().any(|r| r.eq_ignore_ascii_case("Zpool/movies")) {
         // 本地 STRM 任务可能指向某个演员子目录；搜索没有 root hint 时仍保留
         // 默认媒体根，避免任务路径失配后完全找不到演员桶。
         roots.push("Zpool/movies".into());
@@ -6512,6 +6967,7 @@ async fn discover_actor_dirs(
     names: &[String],
     root_hint: &str,
     max_targets: usize,
+    refresh: bool,
 ) -> HashMap<String, Vec<String>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
     let cache_id = store.cache_id();
@@ -6520,12 +6976,23 @@ async fn discover_actor_dirs(
     let mut bucket_ids: HashMap<String, String> = HashMap::new();
     let mut roots: Vec<String> = Vec::new();
     let hint = root_hint.trim_matches('/').trim();
+    let hint = if hint.is_empty() {
+        String::new()
+    } else {
+        canonical_actor_dir_path(hint, &canonical_actor_anchors(&[hint.to_string()]))
+    };
+    let mut anchor_extra: Vec<String> = Vec::new();
+    if !hint.is_empty() {
+        anchor_extra.push(hint.clone());
+    }
+    let anchors = canonical_actor_anchors(&anchor_extra);
     if !hint.is_empty() {
         // 脚本已经给了演员根目录，就只扫它，避免把几十个 STRM 任务目录都算进来。
-        roots.push(hint.to_string());
+        roots.push(hint);
     } else {
         for r in actor_match_roots(st, &store).await.into_iter().take(3) {
-            if !roots.contains(&r) {
+            let r = canonical_actor_dir_path(&r, &anchors);
+            if !roots.iter().any(|x| x.eq_ignore_ascii_case(&r)) {
                 roots.push(r);
             }
         }
@@ -6536,7 +7003,10 @@ async fn discover_actor_dirs(
         if buckets.len() >= 80 {
             break;
         }
-        let root_path = root.trim_matches('/').to_string();
+        let root_path = canonical_actor_dir_path(root.trim_matches('/'), &anchors);
+        if root_path.is_empty() {
+            continue;
+        }
         // STRM 任务经常把“演员目录”本身当根（.../mov-A7/桃園怜奈），
         // 这种情况直接取它的父目录当桶，不用再列一遍演员目录里的几十个文件。
         if let Some((parent, _)) = root_path.rsplit_once('/') {
@@ -6589,7 +7059,7 @@ async fn discover_actor_dirs(
             if name.is_empty() {
                 continue;
             }
-            let full = format!("{root_path}/{name}").trim_matches('/').to_string();
+            let full = canonical_actor_dir_path(&format!("{root_path}/{name}"), &anchors);
             for want in names {
                 if actor_name_hit(&name, want) {
                     let e = out.entry(want.clone()).or_default();
@@ -6639,7 +7109,7 @@ async fn discover_actor_dirs(
             if name.is_empty() {
                 continue;
             }
-            let full = format!("{base}/{name}").trim_matches('/').to_string();
+            let full = canonical_actor_dir_path(&format!("{base}/{name}"), &anchors);
             for want in names {
                 if actor_name_hit(&name, want) {
                     let e = out.entry(want.clone()).or_default();
@@ -6659,7 +7129,7 @@ async fn discover_actor_dirs(
     }
     // 再补充索引里出现过的“桶目录”（mov-A7 / mov-10 / FC2-xxx 这种）。
     for d in st.fileindex.all_dirs_cached().iter() {
-        let p = json_str(d, "path").trim_matches('/').to_string();
+        let p = canonical_actor_dir_path(&json_str(d, "path"), &anchors);
         if let Some((parent, _)) = p.rsplit_once('/') {
             let base = parent.rsplit('/').next().unwrap_or("");
             if parent.split('/').count() >= 3 && bucketish(base) && !buckets.contains(&parent.to_string()) {
@@ -6708,12 +7178,14 @@ async fn discover_actor_dirs(
         let buckets = st.bucket_cache.clone();
         async move {
             // 桶目录内容持久缓存：重启后也不用重新扫网盘。
-            if let Some(dirs) = buckets.get(cache_id, &base, 6 * 3600) {
-                let rows = dirs
-                    .into_iter()
-                    .map(|(n, i)| json!({"name": n, "id": i, "is_dir": true}))
-                    .collect();
-                return (base, rows);
+            if !refresh {
+                if let Some(dirs) = buckets.get(cache_id, &base, 6 * 3600) {
+                    let rows = dirs
+                        .into_iter()
+                        .map(|(n, i)| json!({"name": n, "id": i, "is_dir": true}))
+                        .collect();
+                    return (base, rows);
+                }
             }
             match tokio::time::timeout(
                 Duration::from_secs(9),
@@ -6741,7 +7213,7 @@ async fn discover_actor_dirs(
             if name.is_empty() {
                 continue;
             }
-            let full = format!("{base}/{name}").trim_matches('/').to_string();
+            let full = canonical_actor_dir_path(&format!("{base}/{name}"), &anchors);
             for want in names {
                 if actor_name_hit(&name, want) {
                     let e = out.entry(want.clone()).or_default();
@@ -6755,8 +7227,9 @@ async fn discover_actor_dirs(
                 }
             }
         }
-        // 前 2 个名字都精确命中后才停止；只命中一个时继续找另一个演员。
-        if names.iter().take(2).all(|w| has_exact_dir(&out, w)) {
+        // 常规匹配在前 2 个名字都精确命中后提前停止以保速度；
+        // 手动刷新时必须继续扫完桶，才能发现同名演员的其它目录位置。
+        if !refresh && names.iter().take(2).all(|w| has_exact_dir(&out, w)) {
             break;
         }
     }
@@ -6765,6 +7238,10 @@ async fn discover_actor_dirs(
     if !upserts.is_empty() {
         let _ = st.fileindex.upsert(file_account_id, &upserts);
     }
+    for (_, dirs) in out.iter_mut() {
+        *dirs = canonical_actor_dir_list(dirs, &anchors);
+    }
+    out.retain(|_, dirs| !dirs.is_empty());
     out
 }
 
@@ -6782,44 +7259,95 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     }
     st.fileindex.ensure_known();
     let root_hint = v.get("root").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_string();
+    let refresh = bool_from(v.get("refresh"), false);
+    let mut anchor_extra: Vec<String> = Vec::new();
+    if !root_hint.trim().is_empty() {
+        anchor_extra.push(root_hint.clone());
+    }
+    let anchors = canonical_actor_anchors(&anchor_extra);
     let mut map = Map::new();
     let scope = ark_actor_scope(&st);
     if !scope.is_empty() {
         // 已经配置了“离线演员匹配范围”：只在这些目录下检索，
         // 不再回落到全盘 mov-* 扫描，避免把本地硬盘/其它网盘算进来。
-        let scoped = actor_dirs_in_scope(&st, &names, &scope).await;
-        for (name, dirs) in scoped {
-            map.insert(name, json!(dirs));
-        }
-        for name in &names {
-            if !map.contains_key(name) {
-                map.insert(name.clone(), json!([]));
+        if refresh {
+            st.dir_cache.clear();
+            let mut scoped_accounts: Vec<i64> = Vec::new();
+            for (account_id, _) in &scope {
+                if !scoped_accounts.contains(account_id) {
+                    scoped_accounts.push(*account_id);
+                }
+            }
+            for account_id in scoped_accounts {
+                st.actor_paths.clear_account(account_id);
+                st.bucket_cache.clear_account(account_id);
             }
         }
+        let scoped_accounts = actor_dirs_by_account(&st, &names, &scope, refresh).await;
+        let mut merged_by_name: HashMap<String, Vec<String>> = HashMap::new();
+        let mut candidates: Vec<Value> = Vec::new();
+        let mut seen_candidates: HashSet<(String, String, i64)> = HashSet::new();
+        for (account_id, label, dirs) in scoped_accounts {
+            let push_aid = if account_id <= 0 && st.pan115.is_connected() {
+                NATIVE_ACCOUNT_ID
+            } else {
+                account_id
+            };
+            for (name, paths) in dirs {
+                let list = merged_by_name.entry(name.clone()).or_default();
+                for path in canonical_actor_dir_list(&paths, &anchors) {
+                    if !list.contains(&path) && list.len() < 20 {
+                        list.push(path.clone());
+                    }
+                    if seen_candidates.insert((name.clone(), path.clone(), push_aid)) {
+                        candidates.push(json!({
+                            "name": name.clone(),
+                            "path": path,
+                            "account_id": push_aid,
+                            "account_label": label.clone(),
+                            "driver_label": label.clone(),
+                        }));
+                    }
+                }
+            }
+        }
+        for name in &names {
+            let dirs = merged_by_name.remove(name).unwrap_or_default();
+            map.insert(name.clone(), json!(dirs));
+        }
         return Ok(ok(json!({
-            "ok": true, "map": map, "source": "scope",
+            "ok": true, "map": map, "candidates": candidates, "source": "scope",
             "scope": scope.iter().map(|(a, p)| json!({"account_id": a, "path": p})).collect::<Vec<_>>(),
             "tree": {"ready": true, "building": false, "age": 0, "scanned": 0}
         })));
     }
-    let store = actor_store_for(&st, &v).await;
+    let (store, store_label) = actor_store_for_with_label(&st, &v).await;
+    if refresh {
+        if let Some(store) = &store {
+            let account_id = store.cache_id();
+            for name in &names {
+                st.actor_paths.set(account_id, name, &[]);
+            }
+            st.bucket_cache.clear_account(account_id);
+        }
+        st.dir_cache.clear();
+    }
     let all_dirs = st.fileindex.all_dirs_cached();
     let mut verified_paths: HashSet<String> = HashSet::new();
     // 先读持久缓存：重启后第一次匹配也能秒回，不用重新扫 mov-A* 桶。
     if let Some(store) = &store {
         let account_id = store.cache_id();
-        for name in &names {
-            let cached = st.actor_paths.get(account_id, name);
-            if cached.is_empty() {
-                continue;
-            }
-            for path in &cached {
-                verified_paths.insert(path.clone());
-            }
-            map.insert(name.clone(), json!(cached));
-            if cached.is_empty() {
-                // 缓存里的目录已不存在：删掉，下次重新探测。
-                st.actor_paths.set(account_id, name, &[]);
+        if !refresh {
+            for name in &names {
+                let cached =
+                    canonical_actor_dir_list(&st.actor_paths.get(account_id, name), &anchors);
+                if cached.is_empty() {
+                    continue;
+                }
+                for path in &cached {
+                    verified_paths.insert(path.clone());
+                }
+                map.insert(name.clone(), json!(cached));
             }
         }
     }
@@ -6833,13 +7361,12 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             if !json_bool(&it, "is_dir", false) {
                 continue;
             }
-            let p = json_str(&it, "path").trim_matches('/').to_string();
-            if !p.is_empty() && !dirs.contains(&p) {
-                verified_paths.insert(p.clone());
+            let p = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
+            if normalize_path_segments(&p).len() >= 2 && !dirs.contains(&p) && dirs.len() < 20 {
+                if !refresh {
+                    verified_paths.insert(p.clone());
+                }
                 dirs.push(p);
-            }
-            if dirs.len() >= 20 {
-                break;
             }
         }
         // 繁简/异体/日文写法的模糊匹配，同样只读缓存的目录列表，不做整棵树扫描。
@@ -6847,13 +7374,16 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             if !actor_name_hit(&json_str(d, "name"), name) {
                 continue;
             }
-            let p = json_str(d, "path").trim_matches('/').to_string();
-            if !p.is_empty() && !dirs.contains(&p) && dirs.len() < 20 {
-                verified_paths.insert(p.clone());
+            let p = canonical_actor_dir_path(&json_str(d, "path"), &anchors);
+            if normalize_path_segments(&p).len() >= 2 && !dirs.contains(&p) && dirs.len() < 20 {
+                if !refresh {
+                    verified_paths.insert(p.clone());
+                }
                 dirs.push(p);
             }
         }
         if !dirs.is_empty() {
+            let dirs = canonical_actor_dir_list(&dirs, &anchors);
             map.insert(name.clone(), json!(dirs));
         }
     }
@@ -6865,13 +7395,16 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
             .unwrap_or_default();
-        for dir in dirs {
+        for dir in canonical_actor_dir_list(&dirs, &anchors) {
             if !merged.contains(&dir) && merged.len() < 20 {
-                verified_paths.insert(dir.clone());
+                if !refresh {
+                    verified_paths.insert(dir.clone());
+                }
                 merged.push(dir);
             }
         }
         if !merged.is_empty() {
+            let merged = canonical_actor_dir_list(&merged, &anchors);
             map.insert(name, json!(merged));
         }
     }
@@ -6888,10 +7421,11 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     };
     // 只有前 2 个名字（通常是女演员及别名）没命中时才扫桶；
     // 男演员/片商名没有目录很正常，不能因此每次都跑一遍慢扫描。
-    let need_discover = names.iter().take(2).any(|n| !has_exact(n));
+    let need_discover = refresh || names.iter().take(2).any(|n| !has_exact(n));
     if need_discover {
         if let Some(store) = &store {
-            let live = discover_actor_dirs(&st, store.clone(), &names, &root_hint, 40).await;
+            let live =
+                discover_actor_dirs(&st, store.clone(), &names, &root_hint, 40, refresh).await;
             for (name, dirs) in live {
                 if !dirs.is_empty() {
                     let mut merged: Vec<String> = map
@@ -6899,12 +7433,13 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                         .and_then(Value::as_array)
                         .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                         .unwrap_or_default();
-                    for d in dirs {
+                    for d in canonical_actor_dir_list(&dirs, &anchors) {
                         if !merged.contains(&d) {
                             verified_paths.insert(d.clone());
                             merged.push(d);
                         }
                     }
+                    let merged = canonical_actor_dir_list(&merged, &anchors);
                     map.insert(name, json!(merged));
                 }
             }
@@ -6919,22 +7454,26 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 .as_array()
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default();
+            let paths = canonical_actor_dir_list(&paths, &anchors);
             let (trusted, pending): (Vec<String>, Vec<String>) = paths
                 .into_iter()
                 .partition(|path| verified_paths.contains(path));
             let mut live = trusted;
             if !pending.is_empty() {
-                live.extend(
-                    filter_existing_dirs(
-                        st.dir_cache.clone(),
-                        store.clone(),
-                        st.fileindex.clone(),
-                        st.bucket_cache.clone(),
-                        account_id,
-                        pending,
-                    )
-                    .await,
-                );
+                let checked = filter_existing_dirs(
+                    st.dir_cache.clone(),
+                    store.clone(),
+                    st.fileindex.clone(),
+                    st.bucket_cache.clone(),
+                    account_id,
+                    pending,
+                )
+                .await;
+                for path in canonical_actor_dir_list(&checked, &anchors) {
+                    if !live.contains(&path) {
+                        live.push(path);
+                    }
+                }
             }
             if !live.is_empty() {
                 let exact_key = norm_actor_name(&name).to_lowercase();
@@ -6956,6 +7495,18 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         }
         map = clean;
     }
+    let mut normalized = Map::new();
+    for (name, arr) in map {
+        let paths: Vec<String> = arr
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        let dirs = canonical_actor_dir_list(&paths, &anchors);
+        if !dirs.is_empty() {
+            normalized.insert(name, json!(dirs));
+        }
+    }
+    map = normalized;
     // 只持久化“命中”的结果：下次重启后第一次匹配也能直接秒回。
     if let Some(store) = &store {
         let account_id = store.cache_id();
@@ -6964,6 +7515,25 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 let dirs: Vec<String> = arr.iter().filter_map(Value::as_str).map(str::to_string).collect();
                 if !dirs.is_empty() {
                     st.actor_paths.set(account_id, name, &dirs);
+                }
+            }
+        }
+    }
+    let store_account_id = store.as_ref().map(|s| s.cache_id()).unwrap_or(0);
+    let mut candidates: Vec<Value> = Vec::new();
+    if let Some(store) = &store {
+        let aid = store.cache_id();
+        for (name, arr) in &map {
+            let paths = arr.as_array().cloned().unwrap_or_default();
+            for path in paths {
+                if let Some(path) = path.as_str() {
+                    candidates.push(json!({
+                        "name": name.clone(),
+                        "path": path,
+                        "account_id": aid,
+                        "account_label": store_label.clone(),
+                        "driver_label": store_label.clone(),
+                    }));
                 }
             }
         }
@@ -6980,7 +7550,9 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         -1
     };
     Ok(ok(json!({
-        "ok": true, "map": map, "source": "netcache+live",
+        "ok": true, "map": map, "candidates": candidates,
+        "account_id": store_account_id, "account_label": store_label,
+        "source": "netcache+live",
         "tree": {
             "ready": !info.building,
             "building": info.building,
@@ -7746,14 +8318,22 @@ async fn ark_search(State(st): State<Arc<AppState>>, headers: HeaderMap, body: B
         -1 => Some(0),
         _ => None,
     };
-    let mut items = st.fileindex.search(&keyword, 300, want);
-    for it in &mut items {
-        let aid = json_i64(it, "account_id", 0);
+    let anchors = canonical_actor_anchors(&[]);
+    let mut items: Vec<Value> = Vec::new();
+    let mut seen: HashSet<(i64, String)> = HashSet::new();
+    for mut it in st.fileindex.search(&keyword, 300, want) {
+        let aid = json_i64(&it, "account_id", 0);
+        let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
+        if path.is_empty() || !seen.insert((aid, actor_path_identity(&path))) {
+            continue;
+        }
+        it["path"] = json!(path);
         it["account_label"] = json!(if aid == 0 {
             "115 网页 Cookie"
         } else {
             "网盘存储"
         });
+        items.push(it);
     }
     let building = st
         .fileindex
@@ -7974,7 +8554,9 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
             .unwrap_or_default();
         if !actor_names.is_empty() {
             if !scope.is_empty() {
-                for (account_id, dirs) in actor_dirs_by_account(&st, &actor_names, &scope).await {
+                for (account_id, _label, dirs) in
+                    actor_dirs_by_account(&st, &actor_names, &scope, false).await
+                {
                     if dirs.is_empty() {
                         continue;
                     }
@@ -8017,7 +8599,8 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
                     }
                 }
                 if dirs.is_empty() {
-                    let live = discover_actor_dirs(&st, store.clone(), &actor_names, "", 32).await;
+                    let live =
+                        discover_actor_dirs(&st, store.clone(), &actor_names, "", 32, false).await;
                     for values in live.values() {
                         for path in values {
                             if !dirs.contains(path) {
