@@ -1,4 +1,5 @@
 import http from "node:http";
+import crypto from "node:crypto";
 
 const port = Number(process.env.MOCK_115_PORT || 19090);
 const publicBase = (process.env.MOCK_115_PUBLIC_BASE || `http://host.docker.internal:${port}`).replace(/\/+$/, "");
@@ -9,7 +10,15 @@ const parents = new Map();
 const recycle = new Map([
   ["rb1", { id: "rb1", file_name: "已删除-旧视频.mp4", dtime: "1797000000", size: "1048576" }],
 ]);
-const deletedOffline = new Set();
+const offlineTasks = new Map([
+  ["mockhash", {
+    info_hash: "mockhash",
+    status: 2,
+    percentDone: 100,
+    name: "ABC-001.mp4",
+    size: 6,
+  }],
+]);
 let nextId = 1000;
 const pngPixel = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=",
@@ -288,19 +297,38 @@ const server = http.createServer((req, res) => {
     });
   }
   if (path === "/open/offline/add_task_urls") {
-    readBody(req).then(() => {
+    readBody(req).then((body) => {
+      const p = form(body);
+      const urls = String(p.get("urls") || "")
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const items = urls.map((url) => {
+        const btih = url.match(/btih:([^&]+)/i);
+        const hash = btih
+          ? decodeURIComponent(btih[1]).toLowerCase()
+          : crypto.createHash("sha1").update(url).digest("hex");
+        const dn = url.match(/[?&]dn=([^&]+)/i);
+        const name = dn ? decodeURIComponent(dn[1].replace(/\+/g, " ")) : "离线任务";
+        offlineTasks.set(hash, {
+          info_hash: hash,
+          status: 2,
+          percentDone: 100,
+          name,
+          size: 6,
+        });
+        return {
+          state: true,
+          code: 0,
+          message: "ok",
+          info_hash: hash,
+          url,
+        };
+      });
       send({
         state: true,
         code: 0,
-        data: [
-          {
-            state: true,
-            code: 0,
-            message: "ok",
-            info_hash: "mockhash",
-            url: "magnet:?xt=urn:btih:mock",
-          },
-        ],
+        data: items,
       });
     });
     return;
@@ -310,14 +338,7 @@ const server = http.createServer((req, res) => {
       state: true,
       code: 0,
       data: {
-        tasks: [
-          {
-            info_hash: "mockhash",
-            status: 2,
-            percentDone: 100,
-            name: "ABC-001.mp4",
-          },
-        ].filter((task) => !deletedOffline.has(task.info_hash)),
+        tasks: [...offlineTasks.values()],
         page: 1,
         page_count: 1,
       },
@@ -327,7 +348,7 @@ const server = http.createServer((req, res) => {
     readBody(req).then((body) => {
       const p = form(body);
       const hash = String(p.get("info_hash") || "");
-      if (hash) deletedOffline.add(hash);
+      if (hash) offlineTasks.delete(hash);
       send({ state: true, code: 0, data: {} });
     });
     return;

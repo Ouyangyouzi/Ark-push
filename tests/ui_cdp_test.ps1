@@ -259,10 +259,6 @@ $layoutEval = Send-Cdp "Runtime.evaluate" @{
   const cleanup = document.getElementById('cleanupScopeActions');
   const cleanupBoxes = [...document.querySelectorAll('#cleanupScopeList [data-cleanup-acc]')];
   const engineSettings = document.getElementById('engAuthRefresh');
-  const quickScan = document.getElementById('btnQuickScan');
-  const advancedScan = document.querySelector('.scan-advanced');
-  const scanGuide = document.querySelector('.scan-guide');
-  const quickHint = document.getElementById('quickScanHint');
   return {
     navs,
     snavs,
@@ -274,13 +270,14 @@ $layoutEval = Send-Cdp "Runtime.evaluate" @{
     enginePanelGone: !document.querySelector('#view-accounts .sa-engine-panel'),
     engineSettingsInModal: !!(engineSettings && engineSettings.closest('#engineOv')),
     engineSettingsInSettings: !!(engineSettings && engineSettings.closest('#view-settings')),
-    quickScan: !!quickScan,
-    advancedScanOpen: !!(advancedScan && advancedScan.open),
-    scanGuide: (scanGuide || {}).textContent || '',
-    quickHint: (quickHint || {}).textContent || '',
+    legacyIndexGone: !document.getElementById('view-actcache')
+      && !document.getElementById('btnQuickScan')
+      && !document.querySelector('#enhTabs [data-enh="index"]')
+      && !document.querySelector('[data-g="index"]'),
     cloudDownload: !!document.getElementById('btnCloudDownload'),
     cloudRecords: !!document.getElementById('cloudDlTabRecords'),
     cloudRecordsPane: !!document.getElementById('cloudDlRecordsPane'),
+    cloudActive: !!document.getElementById('cloudDlTabActive') && !!document.getElementById('cloudDlActivePane'),
     recycleBin: !!document.getElementById('btnRecycleBin'),
     cleanupHidden: !!(cleanup && getComputedStyle(cleanup).display === 'none'),
     cleanupIds: cleanupBoxes.map(b => Number(b.dataset.cleanupAcc)),
@@ -311,7 +308,8 @@ if ($layout.pushNav) { $failures += "forced-push-nav-still-present" }
 if ($layout.playbackSelect -or $layout.playbackSave) { $failures += "manual-playback-mode-still-present" }
 if ($layout.posterNav) { $failures += "poster-nav-not-moved" }
 if (@($layout.enhTabs) -notcontains "poster") { $failures += "poster-enhance-tab-missing" }
-if (@($layout.enhTabs) -notcontains "index") { $failures += "index-enhance-tab-missing" }
+if (@($layout.enhTabs) -contains "index") { $failures += "index-enhance-tab-still-present" }
+if (-not $layout.legacyIndexGone) { $failures += "legacy-index-scan-ui-still-present" }
 $strmTabs = @($strmSettingsEval.result.result.value.tabs)
 if (@($strmTabs) -notcontains "settings" -or -not $strmSettingsEval.result.result.value.settingsShown) { $failures += "strm-submenu-settings" }
 if ([string]::IsNullOrWhiteSpace([string]$strmSettingsEval.result.result.value.interval) -or [string]::IsNullOrWhiteSpace([string]$strmSettingsEval.result.result.value.concurrency)) { $failures += "strm-settings-fields" }
@@ -324,15 +322,13 @@ if (-not $layout.engineCardGone) { $failures += "duplicate-engine-card-still-vis
 if (-not $layout.enginePanelGone) { $failures += "engine-panel-duplicate" }
 if ($layout.engineSettingsInModal) { $failures += "engine-settings-still-in-modal" }
 if (-not $layout.engineSettingsInSettings) { $failures += "engine-settings-not-in-settings" }
-if (-not $layout.quickScan -or $layout.advancedScanOpen) { $failures += "quick-scan-simplified" }
-if ($layout.scanGuide -notlike "*电影/演员*" -or [string]::IsNullOrWhiteSpace($layout.quickHint)) { $failures += "quick-scan-guide" }
-if (-not $layout.cloudDownload -or -not $layout.cloudRecords -or -not $layout.cloudRecordsPane -or -not $layout.recycleBin) { $failures += "storage-cloud-recycle-entries" }
+if (-not $layout.cloudDownload -or -not $layout.cloudRecords -or -not $layout.cloudRecordsPane -or -not $layout.cloudActive -or -not $layout.recycleBin) { $failures += "storage-cloud-recycle-entries" }
 if ($layout.cleanupHidden) { $failures += "cleanup-actions-hidden-in-native" }
 if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1) { $failures += "cleanup-scope-options-missing" }
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.83*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.84*") { $failures += "version-footer" }
 
 $actorPopEval = Send-Cdp "Runtime.evaluate" @{
     expression = "(() => { actors = [{name:'测试演员',path:'错误/目录',folders:['正确/测试演员','错误/别人','正确/测试演员']}]; openActorPop('测试演员', 200, 200); const buttons=[...document.querySelectorAll('#actorPop button[data-act=dir]')]; const result={count:buttons.length,paths:buttons.map(b=>b.dataset.path||''),text:document.getElementById('actorPop').innerText}; closeActorPop(); actors=[]; return result; })()"
@@ -390,6 +386,147 @@ $cloudRecordsState = $cloudRecordsEval.result.result.value
 Write-Output ("cloudRecordsTab=" + ($cloudRecordsState | ConvertTo-Json -Compress))
 if (-not $cloudRecordsState.dialog -or -not $cloudRecordsState.records -or -not $cloudRecordsState.newPane -or -not $cloudRecordsState.tab) {
     $failures += "cloud-records-submenu"
+}
+
+$cloudFilterEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(async () => {
+  const old = api;
+  api = async (path, body) => {
+    if (String(path).startsWith('/api/litepan/offline/tasks')) {
+      return {ok:true, tasks:[
+        {task_id:'run1', name:'正在下载任务', status:'running', progress:42, target_display_path:'mock'},
+        {task_id:'done1', name:'已完成任务', status:'success', progress:100, target_display_path:'mock'}
+      ]};
+    }
+    return old(path, body);
+  };
+  await loadOfflineTasks('active');
+  const activeText = document.getElementById('otaskActiveList').innerText;
+  const activeCount = document.getElementById('otaskActiveCount').innerText;
+  await loadOfflineTasks('records');
+  const recordText = document.getElementById('otaskList').innerText;
+  api = old;
+  return {activeText, activeCount, recordText};
+})()
+'@
+    awaitPromise = $true
+    returnByValue = $true
+}
+$cloudFilterState = $cloudFilterEval.result.result.value
+Write-Output ("cloudFilter=" + ($cloudFilterState | ConvertTo-Json -Compress))
+if ([string]$cloudFilterState.activeText -notlike "*正在下载任务*" -or [string]$cloudFilterState.activeText -like "*已完成任务*" -or [string]$cloudFilterState.recordText -notlike "*已完成任务*") {
+    $failures += "cloud-active-records-filter"
+}
+
+$cloudStructureEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(async () => {
+  switchCloudDlTab('new');
+  for (let i = 0; i < 30 && !cloudDl.caps; i++) await new Promise(r => setTimeout(r, 100));
+  const modal = document.getElementById('cloudDlOv');
+  const title = modal.querySelector('.dpick-head b')?.textContent || '';
+  const tabs = [...modal.querySelectorAll('.cloud-tab')].map(x => x.textContent.trim());
+  const target = document.getElementById('cloudDlPathText')?.textContent || '';
+  const cap = document.getElementById('cloudDlCapTitle')?.textContent || '';
+  const result = {
+    title,
+    tabs,
+    cap,
+    activePane: !!document.getElementById('cloudDlActivePane'),
+    providerTabs: !!document.getElementById('cloudDlProviderTabs'),
+    modeRail: !!document.getElementById('cloudDlModeRail'),
+    torrentDrop: !!document.getElementById('cloudDlTorrentDrop'),
+    torrentInput: !!document.getElementById('cloudDlTorrentFile'),
+    pickDir: !!document.getElementById('cloudDlPickDir'),
+    target
+  };
+  document.getElementById('cloudDlUrls').value = 'magnet:?xt=urn:btih:one\ned2k://|file|two|1|abc|/';
+  cloudDlRender();
+  result.urlMeta = document.getElementById('cloudDlModeMeta').textContent || '';
+  cloudDl.sourceMode = 'bt';
+  cloudDlRender();
+  result.btTitle = document.getElementById('cloudDlModeTitle').textContent || '';
+  result.btVisible = !document.getElementById('cloudDlBtPane').classList.contains('hidden');
+  cloudDl.sourceMode = 'url';
+  cloudDlRender();
+  return result;
+})()
+'@
+    awaitPromise = $true
+    returnByValue = $true
+}
+$cloudStructure = $cloudStructureEval.result.result.value
+Write-Output ("cloudStructure=" + ($cloudStructure | ConvertTo-Json -Depth 6 -Compress))
+if ($cloudStructure.title -ne "新建离线下载" -or @($cloudStructure.tabs).Count -ne 3 -or -not $cloudStructure.activePane -or -not $cloudStructure.providerTabs -or -not $cloudStructure.modeRail -or -not $cloudStructure.torrentDrop -or -not $cloudStructure.torrentInput -or -not $cloudStructure.pickDir) {
+    $failures += "cloud-download-modal-structure"
+}
+if ($cloudStructure.cap -like "*不支持*" -or $cloudStructure.urlMeta -notlike "*当前 2 条*" -or $cloudStructure.btTitle -ne "BT 种子" -or -not $cloudStructure.btVisible) {
+    $failures += "cloud-download-capabilities-and-modes"
+}
+
+$cloudPickerEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(async () => {
+  await openNetdiskPicker('cloud_dl');
+  await new Promise(r => setTimeout(r, 900));
+  const selected = document.getElementById('dpickAcc').disabled;
+  const rows = [...document.querySelectorAll('#dpickList .dpick-item[data-id]')];
+  const firstName = rows[0] ? rows[0].dataset.name : '';
+  if (rows[0]) rows[0].click();
+  await new Promise(r => setTimeout(r, 700));
+  document.getElementById('dpickOk').click();
+  await new Promise(r => setTimeout(r, 150));
+  return {
+    selected,
+    shown: document.getElementById('dpickOv').classList.contains('show'),
+    firstName,
+    path: cloudDl.targetPath,
+    parentId: cloudDl.targetParentId,
+    pathText: document.getElementById('cloudDlPathText').textContent
+  };
+})()
+'@
+    awaitPromise = $true
+    returnByValue = $true
+}
+$cloudPicker = $cloudPickerEval.result.result.value
+Write-Output ("cloudPicker=" + ($cloudPicker | ConvertTo-Json -Compress))
+if (-not $cloudPicker.selected -or $cloudPicker.shown -or [string]::IsNullOrWhiteSpace([string]$cloudPicker.path) -or $cloudPicker.path -ne $cloudPicker.firstName -or $cloudPicker.pathText -ne $cloudPicker.path) {
+    $failures += "cloud-download-directory-picker"
+}
+
+$cloudSubmitEval = Send-Cdp "Runtime.evaluate" @{
+    expression = @'
+(async () => {
+  switchCloudDlTab('new');
+  cloudDl.sourceMode = 'url';
+  cloudDl.providerKind = 'native';
+  document.getElementById('cloudDlUrls').value = 'magnet:?xt=urn:btih:uicloud&dn=UI-Cloud.mp4';
+  cloudDlRender();
+  const startEnabled = !document.getElementById('cloudDlStart').disabled;
+  document.getElementById('cloudDlStart').click();
+  await new Promise(r => setTimeout(r, 2200));
+  switchCloudDlTab('records');
+  await new Promise(r => setTimeout(r, 900));
+  const box = document.getElementById('otaskList');
+  const rows = [...box.querySelectorAll('.cloud-dl-task')];
+  const target = rows.find(row => (row.textContent || '').includes('UI-Cloud.mp4'));
+  const found = !!target;
+  const del = target ? target.querySelector('[data-otask]') : null;
+  if (del) del.click();
+  await new Promise(r => setTimeout(r, 900));
+  const after = box.innerText || '';
+  return {startEnabled, found, removed: !after.includes('UI-Cloud.mp4')};
+})()
+'@
+    awaitPromise = $true
+    returnByValue = $true
+}
+$cloudSubmit = $cloudSubmitEval.result.result.value
+Write-Output ("cloudSubmit=" + ($cloudSubmit | ConvertTo-Json -Compress))
+if (-not $cloudSubmit.startEnabled -or -not $cloudSubmit.found -or -not $cloudSubmit.removed) {
+    $failures += "cloud-download-ui-submit-delete"
 }
 Send-Cdp "Runtime.evaluate" @{ expression = "document.getElementById('cloudDlOv').classList.remove('show'); switchView('accounts'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Milliseconds 500
@@ -733,15 +870,15 @@ $credState = $credEval.result.result.value
 Write-Output ("credential=" + ($credState | ConvertTo-Json -Compress))
 if (-not $credState.nativeOnly -or $credState.litepanWithoutCreds) { $failures += "native-only-credential-gate" }
 
-Send-Cdp "Runtime.evaluate" @{ expression = "switchView('enhance'); enhShowTab('index'); 'ok'"; returnByValue = $true } | Out-Null
+Send-Cdp "Runtime.evaluate" @{ expression = "switchView('enhance'); enhShowTab('strm'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 1
-$indexEval = Send-Cdp "Runtime.evaluate" @{
-    expression = "({viewVisible:!document.getElementById('view-enhance').classList.contains('hidden'),active:document.querySelector('#enhTabs [data-enh=index]').classList.contains('on'),shown:!document.getElementById('enh-panel-index').classList.contains('hidden'),title:document.getElementById('pageTitle').textContent,sub:document.getElementById('pageSub').textContent})"
+$indexRemovedEval = Send-Cdp "Runtime.evaluate" @{
+    expression = "({viewVisible:!document.getElementById('view-enhance').classList.contains('hidden'),indexTab:!!document.querySelector('#enhTabs [data-enh=index]'),indexPanel:!!document.getElementById('enh-panel-index'),viewCache:!!document.getElementById('view-actcache'),quickScan:!!document.getElementById('btnQuickScan'),title:document.getElementById('pageTitle').textContent})"
     returnByValue = $true
 }
-$indexState = $indexEval.result.result.value
-Write-Output ("enhanceIndex=" + ($indexState | ConvertTo-Json -Compress))
-if (-not $indexState.viewVisible -or -not $indexState.active -or -not $indexState.shown -or $indexState.title -notlike "*增强功能*") { $failures += "enhance-index-panel" }
+$indexRemoved = $indexRemovedEval.result.result.value
+Write-Output ("legacyIndexRemoved=" + ($indexRemoved | ConvertTo-Json -Compress))
+if (-not $indexRemoved.viewVisible -or $indexRemoved.indexTab -or $indexRemoved.indexPanel -or $indexRemoved.viewCache -or $indexRemoved.quickScan -or $indexRemoved.title -notlike "*增强功能*") { $failures += "legacy-index-module-not-removed" }
 $strmBaseEval = Send-Cdp "Runtime.evaluate" @{
     expression = "({task:!!document.getElementById('nativeStrmBase'),playback:!!document.getElementById('strmSettingsBase'),taskButton:!!document.getElementById('btnStrmBaseSave'),playbackButton:!!document.getElementById('btnStrmSettingsSave')})"
     returnByValue = $true
@@ -749,11 +886,6 @@ $strmBaseEval = Send-Cdp "Runtime.evaluate" @{
 $strmBaseState = $strmBaseEval.result.result.value
 Write-Output ("strmBaseFields=" + ($strmBaseState | ConvertTo-Json -Compress))
 if ($strmBaseState.task -or $strmBaseState.taskButton -or -not $strmBaseState.playback -or -not $strmBaseState.playbackButton) { $failures += "duplicate-strm-base-field" }
-$indexShot = Send-Cdp "Page.captureScreenshot" @{ format = "png" }
-if ($indexShot.result -and $indexShot.result.data) {
-    [IO.File]::WriteAllBytes((Join-Path $env:TEMP "ark-index-scan.png"), [Convert]::FromBase64String($indexShot.result.data))
-}
-
 Send-Cdp "Runtime.evaluate" @{ expression = "switchView('dashboard'); 'ok'"; returnByValue = $true } | Out-Null
 Start-Sleep -Seconds 2
 $jumpEval = Send-Cdp "Runtime.evaluate" @{

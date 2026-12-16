@@ -89,15 +89,15 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 全部环境变量见 **[.env.example](./.env.example)**。网盘账号凭据保存在容器 `/state`，由内置引擎自动加载和刷新。
 
-常用项：`HTTP_PORT`、`STATE_DIR`、`STRM_ROOT`、`ARK_EMBEDDED_ENGINE`、`LINK_ENABLED`、`SYNC_INTERVAL_MIN`、`LINK_INTERVAL_MIN`、`OFFLINE_TIMEOUT_MIN`、`NETDISK_MAX_DIRS`、`LOG_LEVEL`、`TZ`。布尔值支持 `1`/`true`/`on`/`yes`/`y`。
+常用项：`HTTP_PORT`、`STATE_DIR`、`STRM_ROOT`、`ARK_EMBEDDED_ENGINE`、`LINK_ENABLED`、`SYNC_INTERVAL_MIN`、`LINK_INTERVAL_MIN`、`OFFLINE_TIMEOUT_MIN`、`NETCACHE_TTL_SEC`、`NETCACHE_SYNC_INTERVAL_SEC`、`LOG_LEVEL`、`TZ`。布尔值支持 `1`/`true`/`on`/`yes`/`y`。
 
-数据全部在 `/state`（`state.json`、`pending.db`、`search_fts.db`、`fileindex/`、`creds/`）。索引为派生数据可删除重建；`state.json` 与 `pending.db` 建议备份。
+数据全部在 `/state`（`state.json`、`pending.db`、`search_fts.db`、`netcache.db`、`creds/`）。目录缓存与搜索索引为派生数据，可删除后由后台自动重建；`state.json` 与 `pending.db` 建议备份。
 
 ## CLI
 
 ```bash
 ark-push serve                 # 启动 HTTP 服务（默认）
-ark-push sync [--full]         # 一次性索引同步
+ark-push sync [--full]         # 一次性同步本地 STRM 搜索索引
 ark-push link [--dry-run]      # 触发 STRM 任务
 ark-push doctor                # 健康检查
 ark-push probe                 # 存储引擎能力探测

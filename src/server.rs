@@ -2,10 +2,10 @@ use crate::actors::{is_actor_name, ActorService};
 use crate::auth::{allowed_without_auth, token_from_headers, AuthStore};
 use crate::backup;
 use crate::config::{iso_now, now_secs, Config};
-use crate::fileindex::FileIndex;
+use crate::netcache::NetCache;
 use crate::indexer;
 use crate::jobs::JobStore;
-use crate::litepan::{name_from_url, provider_from_caps, LitePanPool};
+use crate::litepan::{name_from_url, provider_from_caps, LitePanClient, LitePanPool};
 use crate::media_proxy::{EmbyProxyConfig, FnosProxyConfig};
 use crate::organize::{options_from, organize_dir, organize_summary, OrganizeBackend};
 use crate::pending::PendingStore;
@@ -235,7 +235,8 @@ pub struct AppState {
     pub playback: Arc<crate::playback::PlaybackService>,
     pub media_proxy: Arc<crate::media_proxy::MediaProxyManager>,
     pub search: Arc<SearchStore>,
-    pub fileindex: Arc<FileIndex>,
+    pub fileindex: Arc<NetCache>,
+    pub netcache_wake: Arc<tokio::sync::Notify>,
     pub dir_cache: Arc<DirCache>,
     pub actor_paths: Arc<ActorPathCache>,
     pub bucket_cache: Arc<BucketCache>,
@@ -691,6 +692,9 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/storage/qr/poll", post(storage_qr_poll))
         .route("/api/litepan/offline/tasks", get(lp_offline_tasks))
         .route("/api/litepan/offline/tasks/delete", post(lp_offline_tasks_delete))
+        .route("/api/litepan/offline/capabilities", get(lp_offline_capabilities))
+        .route("/api/litepan/offline/torrent/prepare", post(lp_offline_torrent_prepare))
+        .route("/api/litepan/offline/torrent", post(lp_offline_torrent_add))
         .route("/api/litepan/list", post(lp_list))
         .route("/api/litepan/resolve", post(lp_resolve))
         .route("/api/litepan/search", post(lp_search))
@@ -756,9 +760,6 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/media-proxy/test", post(media_proxy_test))
         .route("/api/media-proxy/refresh", post(media_proxy_refresh))
         .route("/api/ark/search", post(ark_search))
-        .route("/api/ark/index/scan", post(ark_index_scan))
-        .route("/api/ark/index/status", get(ark_index_status))
-        .route("/api/ark/cache/clear", post(ark_cache_clear))
         .route("/api/ark/play", post(ark_play))
         .route("/api/ark/find-by-code", post(ark_find_by_code))
         .route("/api/ark/rename", post(ark_rename))
@@ -770,13 +771,6 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/actor/profiles", post(actor_profiles))
         .route("/api/actor/by-code", post(actor_by_code))
         .route("/api/actor/ranking", get(actor_ranking))
-        .route("/api/actor-cache/config", get(actor_cache_config_get).post(actor_cache_config_post))
-        .route("/api/actor-cache/scan", post(actor_cache_scan))
-        .route("/api/actor-cache/tree-refresh", post(actor_cache_tree_refresh))
-        .route("/api/actor-cache/status", get(actor_cache_status))
-        .route("/api/actor-cache/roots", get(actor_cache_roots))
-        .route("/api/actor-cache/clear", post(actor_cache_clear))
-        .route("/api/actor-cache/actors", get(actor_cache_actors))
         .route("/api/emby/test", post(emby_test))
         .route("/api/emby/person", post(emby_person))
         .route("/api/actor/emby-count", post(emby_count))
@@ -1275,17 +1269,10 @@ async fn config(State(st): State<Arc<AppState>>) -> Response {
 }
 
 async fn get_settings(State(st): State<Arc<AppState>>) -> Response {
-    let actor_roots = actor_roots(&st, &json!({}));
-    let first = actor_roots.first().cloned().unwrap_or_else(|| json!({"path":"","account_id":0}));
     ok(json!({
         "ok": true,
         "link_115": true,
         "link_115_env": true,
-        "index_source": st.state.get_str("index_source", "netdisk"),
-        "netdisk_roots": st.state.get_setting("netdisk_roots", json!([])),
-        "actor_roots": actor_roots,
-        "actor_root": first.get("path").cloned().unwrap_or(json!("")),
-        "actor_account_id": first.get("account_id").cloned().unwrap_or(json!(0)),
         "cache_dir": cache_dir(&st),
         "cache_dir_default": st.cfg.cache_dir_resolved(),
         "avatar_dir": avatar_dir(&st),
@@ -1333,25 +1320,13 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
     if body.get("link_115").is_some() {
         patch.insert("link_115".into(), json!(true));
     }
-    if let Some(src) = body.get("index_source").and_then(Value::as_str) {
-        if src != "netdisk" {
-            return Err(bad("index_source 仅支持 netdisk"));
-        }
-        patch.insert("index_source".into(), json!("netdisk"));
-    }
-    for key in ["netdisk_roots", "actor_roots", "cleanup_accounts", "ark_actor_roots"] {
+    for key in ["cleanup_accounts", "ark_actor_roots"] {
         if let Some(v) = body.get(key) {
             if !v.is_array() {
                 return Err(bad(format!("{key} 需为数组")));
             }
             patch.insert(key.into(), v.clone());
         }
-    }
-    if let Some(v) = body.get("actor_root") {
-        patch.insert("actor_root".into(), v.clone());
-    }
-    if let Some(v) = body.get("actor_account_id") {
-        patch.insert("actor_account_id".into(), v.clone());
     }
     for key in ["cache_dir", "avatar_dir"] {
         if let Some(v) = body.get(key) {
@@ -1450,39 +1425,6 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
     let media_proxy = st.media_proxy.clone();
     tokio::spawn(async move { media_proxy.reload().await });
     Ok(get_settings(State(st)).await)
-}
-
-fn actor_roots(st: &AppState, body: &Value) -> Vec<Value> {
-    if let Some(root) = body.get("root").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
-        let mut acct = body.get("account_id").and_then(Value::as_i64).unwrap_or(0);
-        if acct == 0 {
-            if let Some(arr) = st.state.get_setting("actor_roots", json!([])).as_array() {
-                for r in arr {
-                    if r.get("path").and_then(Value::as_str).map(|p| p.trim_matches('/')) == Some(root.trim_matches('/')) {
-                        acct = r.get("account_id").and_then(Value::as_i64).unwrap_or(0);
-                        break;
-                    }
-                }
-            }
-        }
-        return vec![json!({"path": root.trim_matches('/'), "account_id": acct})];
-    }
-    let mut out = Vec::new();
-    if let Some(arr) = st.state.get_setting("actor_roots", json!([])).as_array() {
-        for r in arr {
-            let path = r.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/');
-            if !path.is_empty() {
-                out.push(json!({"path": path, "account_id": r.get("account_id").and_then(Value::as_i64).unwrap_or(0)}));
-            }
-        }
-    }
-    if out.is_empty() {
-        let legacy = st.state.get_str("actor_root", "");
-        if !legacy.is_empty() {
-            out.push(json!({"path": legacy.trim_matches('/'), "account_id": st.state.get_setting("actor_account_id", json!(0)).as_i64().unwrap_or(0)}));
-        }
-    }
-    out
 }
 
 fn cache_dir(st: &AppState) -> String {
@@ -1696,16 +1638,15 @@ async fn push_chain(st: &Arc<AppState>, job_id: &str, payload: &Value) -> Result
         st.jobs.step(job_id, "auto", "skip", "未勾选自动生成,等用户在「待生成」页点「生成」");
     }
 
-    let roots = indexer::infer_roots_from_settings(&st.state);
-    if !roots.is_empty() {
-        if let Ok(client) = st.pool.client_for(&Value::Null).await {
-            let rep = indexer::run_netdisk_sync(&client, &roots, &st.search, &st.state, indexer::netdisk_max_dirs()).await;
-            st.jobs.step(job_id, "index", "ok", &format!("{} 条", rep.get("docs_total").and_then(Value::as_i64).unwrap_or(0)));
-        }
+    let cache_aid = if native_active_payload(st, payload) {
+        0
     } else {
-        let rep = indexer::run_strm_sync(&st.cfg.strm_root, &st.search, &st.state, false).await;
-        st.jobs.step(job_id, "index", "ok", &format!("{} 条", rep.get("docs_total").and_then(Value::as_i64).unwrap_or(0)));
-    }
+        json_i64(payload, "account_id", 0).max(0)
+    };
+    st.fileindex.invalidate_dir(cache_aid, target_path.trim_matches('/'));
+    wake_netcache(st);
+    let rep = indexer::run_strm_sync(&st.cfg.strm_root, &st.search, &st.state, false).await;
+    st.jobs.step(job_id, "index", "ok", &format!("{} 条", rep.get("docs_total").and_then(Value::as_i64).unwrap_or(0)));
     Ok(json!({"submitted": task_ids, "registered": registered}))
 }
 
@@ -1809,6 +1750,8 @@ async fn push_chain_native(
             watch_native_auto(st2, jid, tids, reg_ids).await;
         });
     }
+    st.fileindex.invalidate_dir(0, &target_path);
+    wake_netcache(st);
     Ok(json!({
         "submitted": task_ids,
         "registered": registered,
@@ -1938,20 +1881,12 @@ async fn generate_pending_native(st: &AppState, ids: &[i64]) -> Result<Value, St
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let indexed: Vec<Value> = items
-            .iter()
-            .filter(|it| !json_str(it, "id").is_empty() && !json_str(it, "name").is_empty())
-            .map(|it| {
-                json!({
-                    "id": json_str(it, "id"),
-                    "name": json_str(it, "name"),
-                    "path": format!("{}/{}", target.trim_matches('/'), json_str(it, "name")),
-                    "is_dir": json_bool(it, "is_dir", false),
-                    "size": json_i64(it, "size", 0),
-                })
-            })
-            .collect();
-        st.fileindex.upsert(0, &indexed);
+        st.fileindex.replace_dir(
+            0,
+            target.trim_matches('/'),
+            &json_str(&resolved, "parent_id"),
+            &items,
+        );
         let output = target.rsplit('/').next().unwrap_or("STRM");
         let result = st
             .strm
@@ -2290,19 +2225,10 @@ async fn trigger_sync(State(st): State<Arc<AppState>>, q: Query<HashMap<String, 
             full = true;
         }
     }
-    let roots = indexer::infer_roots_from_settings(&st.state);
     let st2 = st.clone();
     tokio::spawn(async move {
-        let rep = if !roots.is_empty() {
-            match st2.pool.client_for(&Value::Null).await {
-                Ok(client) => indexer::run_netdisk_sync(&client, &roots, &st2.search, &st2.state, indexer::netdisk_max_dirs()).await,
-                Err(e) => json!({"error": e.to_string()}),
-            }
-        } else if indexer::has_fileindex(&st2.cfg.state_dir) {
-            indexer::sync_from_fileindex(&st2.cfg.state_dir, &st2.search)
-        } else {
-            indexer::run_strm_sync(&st2.cfg.strm_root, &st2.search, &st2.state, full).await
-        };
+        let rep = indexer::run_strm_sync(&st2.cfg.strm_root, &st2.search, &st2.state, full).await;
+        wake_netcache(&st2);
         tracing::info!("sync report: {rep}");
     });
     Ok(ok_status(StatusCode::ACCEPTED, json!({"ok": true, "started": true, "full": full})))
@@ -2505,21 +2431,13 @@ async fn generate_pending(st: &AppState, ids: &[i64], creds: &Value) -> Result<V
             .filter(|it| json_bool(it, "is_dir", false))
             .filter_map(|it| it.get("name").and_then(Value::as_str).map(str::to_string))
             .collect();
-        let upd: Vec<Value> = items
-            .iter()
-            .filter(|it| !json_str(it, "id").is_empty() && !json_str(it, "name").is_empty())
-            .map(|it| {
-                json!({
-                    "id": json_str(it, "id"), "name": json_str(it, "name"),
-                    "path": format!("{}/{}", path.trim_matches('/'), json_str(it, "name")),
-                    "is_dir": json_bool(it, "is_dir", false), "size": json_i64(it, "size", 0),
-                })
-            })
-            .collect();
-        let added = st.fileindex.upsert(account_id, &upd);
-        if added > 0 {
-            let _ = code;
-        }
+        st.fileindex.replace_dir(
+            account_id,
+            target.trim_matches('/'),
+            &parent_id,
+            &items,
+        );
+        let _ = code;
         let use_native = native_active_for(st, account_id);
         let result: Result<Value, String> = if use_native {
             let output = target
@@ -2553,16 +2471,6 @@ async fn generate_pending(st: &AppState, ids: &[i64], creds: &Value) -> Result<V
             }
         }
         reports.push(json!({"path": path, "items": items.len(), "ok": result.is_ok()}));
-        // 索引更新放后台：Windows 挂载盘上 FTS 写入可能很慢，
-        // 不能让它卡住「整理+STRM」完成状态。
-        {
-            let client = client.clone();
-            let search = st.search.clone();
-            let dir = path.clone();
-            tokio::spawn(async move {
-                let _ = indexer::refresh_dir_docs(&client, account_id, &dir, &search).await;
-            });
-        }
     }
     Ok(json!({"ok": true, "reports": reports, "summary": st.pending.summary()}))
 }
@@ -3084,24 +2992,6 @@ async fn lp_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 roots.push(r.to_string());
             }
         }
-        if roots.is_empty() {
-            if let Some(arr) = st.state.get_setting("actor_roots", json!([])).as_array() {
-                for r in arr {
-                    if let Some(p) = r.get("path").and_then(Value::as_str).map(|s| s.trim_matches('/')).filter(|s| !s.is_empty()) {
-                        roots.push(p.to_string());
-                    }
-                }
-            }
-        }
-        if roots.is_empty() {
-            if let Some(arr) = st.state.get_setting("netdisk_roots", json!([])).as_array() {
-                for r in arr {
-                    if let Some(p) = r.get("path").and_then(Value::as_str).map(|s| s.trim_matches('/')).filter(|s| !s.is_empty()) {
-                        roots.push(p.to_string());
-                    }
-                }
-            }
-        }
         st.fileindex.ensure_known();
         let dirs = st.fileindex.dirs(0, &roots, depth, max_dirs);
         return Ok(ok(json!({
@@ -3133,16 +3023,6 @@ async fn lp_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 let p = t.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/');
                 if !p.is_empty() && !roots.contains(&p.to_string()) {
                     roots.push(p.to_string());
-                }
-            }
-        }
-    }
-    if roots.is_empty() {
-        // 没有 STRM 任务时，退回设置里的演员/缓存根，避免脚本“目录树为空”
-        if let Some(arr) = st.state.get_setting("actor_roots", json!([])).as_array() {
-            for r in arr {
-                if let Some(p) = r.get("path").and_then(Value::as_str).map(|s| s.trim_matches('/')).filter(|s| !s.is_empty()) {
-                    roots.push(p.trim_matches('/').to_string());
                 }
             }
         }
@@ -3238,18 +3118,18 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
             json!({"parent_id": parent_id, "items": items})
         };
         if let Some(items) = data.get("items").and_then(Value::as_array) {
-            let base = path.trim_matches('/');
-            let rows: Vec<Value> = items.iter().filter_map(|it| {
-                let name = it.get("name").and_then(Value::as_str).unwrap_or("");
-                if name.is_empty() { return None; }
-                Some(json!({
-                    "id": json_str(it, "id"), "name": name,
-                    "path": if base.is_empty() { name.to_string() } else { format!("{base}/{name}") },
-                    "is_dir": json_bool(it, "is_dir", false), "size": json_i64(it, "size", 0),
-            "account_id": NATIVE_ACCOUNT_ID,
-                }))
-            }).collect();
-            st.fileindex.upsert(0, &rows);
+            let base = data
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or(path)
+                .trim_matches('/')
+                .to_string();
+            let pid = data
+                .get("parent_id")
+                .and_then(Value::as_str)
+                .unwrap_or(parent_id)
+                .to_string();
+            st.fileindex.replace_dir(0, &base, &pid, items);
         }
         return Ok(ok(json!({
             "ok": true, "account_id": NATIVE_ACCOUNT_ID,
@@ -3267,18 +3147,18 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
     let path = v.get("path").and_then(Value::as_str).unwrap_or("");
     let data = client.list_dir(account_id, parent_id, path, None).await.map_err(|e| bad(e.to_string()))?;
     if let Some(items) = data.get("items").and_then(Value::as_array) {
-        let base = path.trim_matches('/');
-        let rows: Vec<Value> = items.iter().filter_map(|it| {
-            let name = it.get("name").and_then(Value::as_str).unwrap_or("");
-            if name.is_empty() { return None; }
-            Some(json!({
-                "id": json_str(it, "id"), "name": name,
-                "path": if base.is_empty() { name.to_string() } else { format!("{base}/{name}") },
-                "is_dir": json_bool(it, "is_dir", false), "size": json_i64(it, "size", 0),
-                "account_id": account_id,
-            }))
-        }).collect();
-        st.fileindex.upsert(account_id, &rows);
+        let pid = data
+            .get("parent_id")
+            .and_then(Value::as_str)
+            .unwrap_or(parent_id)
+            .to_string();
+        let mut base = path.trim_matches('/').to_string();
+        if base.is_empty() && !pid.is_empty() {
+            base = st.fileindex.path_for_file_id(account_id, &pid).unwrap_or_default();
+        }
+        if !base.is_empty() || pid.is_empty() {
+            st.fileindex.replace_dir(account_id, &base, &pid, items);
+        }
     }
     Ok(ok(json!({"ok": true, "account_id": account_id, "parent_id": data.get("parent_id").cloned().unwrap_or(json!("")), "items": data.get("items").cloned().unwrap_or(json!([]))})))
 }
@@ -3372,7 +3252,7 @@ async fn dir_listing(
 }
 
 /// 索引里的目录 path -> id，省掉 resolve_dir 往返。
-fn dir_id_map(fileindex: &FileIndex) -> HashMap<String, String> {
+fn dir_id_map(fileindex: &NetCache) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for d in fileindex.all_dirs_cached().iter() {
         let p = json_str(&d, "path").trim_matches('/').to_string();
@@ -3388,7 +3268,7 @@ fn dir_id_map(fileindex: &FileIndex) -> HashMap<String, String> {
 async fn validate_index_hits(
     cache: Arc<DirCache>,
     store: ActorStore,
-    fileindex: Arc<FileIndex>,
+    fileindex: Arc<NetCache>,
     buckets: Arc<BucketCache>,
     account_id: i64,
     items: Vec<Value>,
@@ -3528,7 +3408,7 @@ async fn validate_index_hits(
 async fn filter_existing_dirs(
     cache: Arc<DirCache>,
     store: ActorStore,
-    fileindex: Arc<FileIndex>,
+    fileindex: Arc<NetCache>,
     buckets: Arc<BucketCache>,
     account_id: i64,
     paths: Vec<String>,
@@ -3749,7 +3629,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     }
     if native_active_payload(&st, &v) {
         st.fileindex.ensure_known();
-        let hits = st.fileindex.search(&keyword, 500, 0);
+        let hits = st.fileindex.search(&keyword, 500, -1);
         let mut out: Vec<Value> = hits
             .into_iter()
             .map(|it| {
@@ -4282,6 +4162,11 @@ fn native_offline_items(raw: &Value) -> Vec<Value> {
             json!({
                 "task_id": task_id,
                 "info_hash": task_id,
+                "account_id": NATIVE_ACCOUNT_ID,
+                "account_name": "115 网页 Cookie",
+                "driver_type": "115_open",
+                "source_kind": "url",
+                "source": json_str(&task, "url"),
                 "name": json_str(&task, "name"),
                 "status": status,
                 "status_code": code,
@@ -4291,9 +4176,350 @@ fn native_offline_items(raw: &Value) -> Vec<Value> {
                 "file_id": json_str(&task, "file_id"),
                 "message": message,
                 "target_display_path": "",
+                "remote_delete": true,
+                "created_at": 0,
+                "updated_at": 0,
             })
         })
         .collect()
+}
+
+fn with_ok(mut value: Value) -> Value {
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("ok".into(), Value::Bool(true));
+        value
+    } else {
+        json!({"ok": true, "data": value})
+    }
+}
+
+fn native_offline_capabilities() -> Value {
+    json!({
+        "ok": true,
+        "supported": true,
+        "supports_urls": true,
+        "supports_batch_urls": true,
+        "supports_torrent": true,
+        "url_schemes": ["http", "https", "ftp", "magnet", "ed2k"],
+        "root_target_allowed": true,
+        "remote_delete": true,
+        "builtin_enabled": false,
+        "builtin_supports_urls": false,
+        "builtin_url_schemes": [],
+        "builtin_supports_torrent": false,
+        "native": true,
+    })
+}
+
+async fn lp_offline_capabilities(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let requested = q
+        .get("account_id")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    if native_active_for(&st, requested) {
+        return Ok(ok(native_offline_capabilities()));
+    }
+    let client = st
+        .pool
+        .client_for(&Value::Null)
+        .await
+        .map_err(|e| bad(e.to_string()))?;
+    let aid = if requested > 0 {
+        requested
+    } else {
+        client
+            .pick_account(None)
+            .await
+            .map_err(|e| bad(e.to_string()))?
+            .get("id")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+    };
+    let caps = client
+        .offline_capabilities(aid)
+        .await
+        .map_err(|e| bad(e.to_string()))?;
+    Ok(ok(with_ok(caps)))
+}
+
+fn find_subslice(data: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || data.len() < needle.len() {
+        return None;
+    }
+    data.windows(needle.len()).position(|w| w == needle)
+}
+
+fn parse_multipart_simple(
+    content_type: &str,
+    body: &[u8],
+) -> Result<Vec<(String, Option<String>, Vec<u8>)>, String> {
+    let boundary = content_type
+        .split(';')
+        .filter_map(|part| {
+            let part = part.trim();
+            part.strip_prefix("boundary=")
+                .map(|b| b.trim().trim_matches('"').to_string())
+        })
+        .find(|b| !b.is_empty())
+        .ok_or_else(|| "缺少 multipart boundary".to_string())?;
+    let delim = format!("--{boundary}");
+    let delim_bytes = delim.as_bytes();
+    let next_delim = format!("\r\n--{boundary}");
+    let mut parts = Vec::new();
+    let mut pos = 0usize;
+    while let Some(idx) = find_subslice(&body[pos..], delim_bytes) {
+        let mut start = pos + idx + delim_bytes.len();
+        if body.get(start..).map(|s| s.starts_with(b"--")).unwrap_or(false) || start >= body.len() {
+            break;
+        }
+        if body.get(start..start + 2) == Some(b"\r\n") {
+            start += 2;
+        }
+        let Some(hdr_len) = find_subslice(&body[start..], b"\r\n\r\n") else {
+            break;
+        };
+        let headers = String::from_utf8_lossy(&body[start..start + hdr_len]).to_string();
+        let data_start = start + hdr_len + 4;
+        let Some(end_len) = find_subslice(&body[data_start..], next_delim.as_bytes()) else {
+            break;
+        };
+        let data_end = data_start + end_len;
+        pos = data_end + 2;
+        let mut name = String::new();
+        let mut filename = None;
+        for line in headers.lines() {
+            if !line.to_ascii_lowercase().starts_with("content-disposition:") {
+                continue;
+            }
+            for seg in line.split(';').skip(1) {
+                let seg = seg.trim();
+                if let Some(v) = seg.strip_prefix("name=") {
+                    name = v.trim().trim_matches('"').to_string();
+                } else if let Some(v) = seg.strip_prefix("filename=") {
+                    filename = Some(v.trim().trim_matches('"').to_string());
+                }
+            }
+        }
+        parts.push((name, filename, body[data_start..data_end].to_vec()));
+    }
+    Ok(parts)
+}
+
+async fn lp_offline_torrent_prepare(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    if body.len() > 18 * 1024 * 1024 {
+        return Err(bad("BT 种子文件不能超过 16 MiB"));
+    }
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let parts = parse_multipart_simple(&content_type, &body).map_err(bad)?;
+    let mut account_id = 0i64;
+    let mut file: Option<(String, Vec<u8>)> = None;
+    for (name, filename, data) in parts {
+        if name == "account_id" {
+            account_id = String::from_utf8_lossy(&data)
+                .trim()
+                .parse::<i64>()
+                .unwrap_or(0);
+        } else if name == "file" {
+            file = Some((filename.unwrap_or_default(), data));
+        }
+    }
+    let (filename, data) = file.ok_or_else(|| bad("请选择 .torrent 种子文件"))?;
+    if !filename.to_ascii_lowercase().ends_with(".torrent") {
+        return Err(bad("只支持 .torrent 种子文件"));
+    }
+    if data.len() > 16 * 1024 * 1024 {
+        return Err(bad("BT 种子文件不能超过 16 MiB"));
+    }
+    if native_active_for(&st, account_id) {
+        let parsed = crate::torrent::parse(&data)
+            .map_err(|e| bad(format!("BT 种子解析失败:{e}")))?;
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let expires_at = chrono::Utc::now().timestamp() + 30 * 60;
+        let files: Vec<Value> = parsed
+            .files
+            .iter()
+            .map(|f| {
+                json!({
+                    "index": f.index,
+                    "path": f.path,
+                    "size": f.size,
+                    "wanted": true,
+                })
+            })
+            .collect();
+        let record = json!({
+            "account_id": NATIVE_ACCOUNT_ID,
+            "preparation_id": id,
+            "torrent_name": parsed.name,
+            "total_size": parsed.total_size,
+            "info_hash": parsed.info_hash,
+            "magnet": parsed.magnet(),
+            "files": files,
+            "expires_at": expires_at,
+        });
+        let dir = PathBuf::from(&st.cfg.state_dir).join("offline_torrents");
+        std::fs::create_dir_all(&dir).map_err(|e| bad(e.to_string()))?;
+        let raw = serde_json::to_vec(&record).map_err(|e| bad(e.to_string()))?;
+        atomic_write(&dir.join(format!("{id}.json")), &raw, None)
+            .map_err(|e| bad(e.to_string()))?;
+        return Ok(ok(json!({
+            "ok": true,
+            "preparation_id": id,
+            "torrent_name": record["torrent_name"],
+            "total_size": record["total_size"],
+            "files": record["files"],
+            "expires_at": expires_at,
+            "info_hash": record["info_hash"],
+            "native": true,
+            "selectable": false,
+        })));
+    }
+    let client = st
+        .pool
+        .client_for(&Value::Null)
+        .await
+        .map_err(|e| bad(e.to_string()))?;
+    let aid = if account_id > 0 {
+        account_id
+    } else {
+        client
+            .pick_account(None)
+            .await
+            .map_err(|e| bad(e.to_string()))?
+            .get("id")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+    };
+    let data = client
+        .prepare_offline_torrent(aid, &filename, &data)
+        .await
+        .map_err(|e| bad(e.to_string()))?;
+    Ok(ok(with_ok(data)))
+}
+
+async fn lp_offline_torrent_add(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let account_id = json_i64(&v, "account_id", 0);
+    let prep_id = json_str(&v, "preparation_id");
+    if prep_id.is_empty()
+        || !prep_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(bad("缺少或非法的 preparation_id"));
+    }
+    if native_active_for(&st, account_id) {
+        let file = PathBuf::from(&st.cfg.state_dir)
+            .join("offline_torrents")
+            .join(format!("{prep_id}.json"));
+        let rec = read_json(&file).ok_or_else(|| bad("BT 种子解析结果已失效，请重新选择种子"))?;
+        let expires_at = json_i64(&rec, "expires_at", 0);
+        if expires_at > 0 && expires_at < chrono::Utc::now().timestamp() {
+            let _ = std::fs::remove_file(&file);
+            return Err(bad("BT 种子解析结果已过期，请重新选择种子"));
+        }
+        let magnet = json_str(&rec, "magnet");
+        let torrent_name = json_str(&rec, "torrent_name");
+        let mut target_path = v
+            .get("target_display_path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim_matches('/')
+            .to_string();
+        let mut parent_id = v
+            .get("target_parent_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if parent_id.is_empty() && !target_path.is_empty() {
+            let resolved = st
+                .pan115
+                .resolve_dir(&target_path, true)
+                .await
+                .map_err(|e| bad(e.to_string()))?;
+            parent_id = resolved
+                .get("parent_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if let Some(p) = resolved.get("path").and_then(Value::as_str) {
+                target_path = p.trim_matches('/').to_string();
+            }
+        }
+        if parent_id.is_empty() {
+            parent_id = "0".to_string();
+        }
+        let submitted = st
+            .pan115
+            .offline_add(std::slice::from_ref(&magnet), &parent_id)
+            .await
+            .map_err(|e| bad(e.to_string()))?;
+        let task_ids = task_ids_from(&submitted);
+        let organize = v.get("organize").map(|x| bool_from(Some(x), false)).unwrap_or(false);
+        let opts = v.get("organize_opts").cloned().unwrap_or_else(|| json!({}));
+        let opts_json = if opts.as_object().map(|m| !m.is_empty()).unwrap_or(false) {
+            serde_json::to_string(&opts).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let job_id = format!("torrent-{}", uuid::Uuid::new_v4().simple());
+        let pending_id = st
+            .pending
+            .add(
+                0,
+                &target_path,
+                &torrent_name,
+                0,
+                &magnet,
+                &job_id,
+                organize,
+                &opts_json,
+            )
+            .map_err(|e| bad(e.to_string()))?;
+        st.fileindex
+            .invalidate_dir(0, target_path.trim_matches('/'));
+        wake_netcache(&st);
+        return Ok(ok(json!({
+            "ok": true,
+            "native": true,
+            "submitted": task_ids,
+            "registered": [{"id": pending_id, "file_name": torrent_name, "path": target_path}],
+        })));
+    }
+    let client = st
+        .pool
+        .client_for(&v)
+        .await
+        .map_err(|e| bad(e.to_string()))?;
+    let aid = if account_id > 0 {
+        account_id
+    } else {
+        client
+            .pick_account(None)
+            .await
+            .map_err(|e| bad(e.to_string()))?
+            .get("id")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+    };
+    let mut payload = v.clone();
+    payload["account_id"] = json!(aid);
+    let data = client
+        .add_offline_torrent(&payload)
+        .await
+        .map_err(|e| bad(e.to_string()))?;
+    Ok(ok(with_ok(data)))
 }
 
 async fn lp_offline_tasks(
@@ -4312,7 +4538,14 @@ async fn lp_offline_tasks(
         return Ok(ok(json!({"ok": true, "tasks": tasks, "native": true})));
     }
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
-    let tasks = client.offline_tasks().await.map_err(|e| bad(e.to_string()))?;
+    let tasks = if account_id > 0 {
+        client
+            .offline_tasks_for(account_id, true)
+            .await
+            .map_err(|e| bad(e.to_string()))?
+    } else {
+        client.offline_tasks().await.map_err(|e| bad(e.to_string()))?
+    };
     Ok(ok(json!({"ok": true, "tasks": tasks})))
 }
 
@@ -4363,10 +4596,18 @@ async fn lp_offline_tasks_delete(State(st): State<Arc<AppState>>, body: Bytes) -
         .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
     if clear_finished {
-        ids = client
-            .offline_tasks()
-            .await
-            .map_err(|e| bad(e.to_string()))?
+        let existing = if json_i64(&v, "account_id", 0) > 0 {
+            client
+                .offline_tasks_for(json_i64(&v, "account_id", 0), true)
+                .await
+                .map_err(|e| bad(e.to_string()))?
+        } else {
+            client
+                .offline_tasks()
+                .await
+                .map_err(|e| bad(e.to_string()))?
+        };
+        ids = existing
             .into_iter()
             .filter(|task| {
                 let status = task.get("status").and_then(Value::as_str).unwrap_or("");
@@ -4643,9 +4884,12 @@ async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     if ids.is_empty() {
         return Err(bad("缺少 file_ids"));
     }
+    let cache_aid = if native_active_payload(&st, &v) { 0 } else { json_i64(&v, "account_id", 0).max(0) };
     if native_active_payload(&st, &v) {
         st.pan115.delete_files(&ids).await.map_err(|e| bad(e.to_string()))?;
         st.dir_cache.clear();
+        st.fileindex.remove_file_ids(cache_aid, &ids);
+        wake_netcache(&st);
         return Ok(ok(json!({"ok": true, "deleted": ids.len(), "native": true})));
     }
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
@@ -4654,6 +4898,8 @@ async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         .await
         .map_err(|e| bad(e.to_string()))?;
     st.dir_cache.clear();
+    st.fileindex.remove_file_ids(cache_aid, &ids);
+    wake_netcache(&st);
     Ok(ok(json!({"ok": true, "result": res, "deleted": ids.len()})))
 }
 
@@ -4663,12 +4909,22 @@ async fn lp_move(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     if ids.is_empty() {
         return Err(bad("缺少 file_ids"));
     }
+    let cache_aid = if native_active_payload(&st, &v) { 0 } else { json_i64(&v, "account_id", 0).max(0) };
+    let moved_paths: HashSet<String> = st
+        .fileindex
+        .paths_by_file_ids(cache_aid, &ids)
+        .into_iter()
+        .collect();
+    let target_pid = v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0").to_string();
     if native_active_payload(&st, &v) {
         st.pan115
             .move_files(&ids, v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0"))
             .await
             .map_err(|e| bad(e.to_string()))?;
         st.dir_cache.clear();
+        st.fileindex.remove_paths(cache_aid, &moved_paths);
+        st.fileindex.invalidate_dir_by_file_id(cache_aid, &target_pid);
+        wake_netcache(&st);
         return Ok(ok(json!({"ok": true, "moved": ids.len(), "native": true})));
     }
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
@@ -4677,6 +4933,9 @@ async fn lp_move(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         .await
         .map_err(|e| bad(e.to_string()))?;
     st.dir_cache.clear();
+    st.fileindex.remove_paths(cache_aid, &moved_paths);
+    st.fileindex.invalidate_dir_by_file_id(cache_aid, &target_pid);
+    wake_netcache(&st);
     Ok(ok(json!({"ok": true, "result": res, "moved": ids.len()})))
 }
 
@@ -4686,12 +4945,16 @@ async fn lp_copy(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     if ids.is_empty() {
         return Err(bad("缺少 file_ids"));
     }
+    let cache_aid = if native_active_payload(&st, &v) { 0 } else { json_i64(&v, "account_id", 0).max(0) };
+    let target_pid = v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0").to_string();
     if native_active_payload(&st, &v) {
         st.pan115
             .copy_files(&ids, v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0"))
             .await
             .map_err(|e| bad(e.to_string()))?;
         st.dir_cache.clear();
+        st.fileindex.invalidate_dir_by_file_id(cache_aid, &target_pid);
+        wake_netcache(&st);
         return Ok(ok(json!({"ok": true, "copied": ids.len(), "native": true})));
     }
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
@@ -4700,6 +4963,8 @@ async fn lp_copy(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         .await
         .map_err(|e| bad(e.to_string()))?;
     st.dir_cache.clear();
+    st.fileindex.invalidate_dir_by_file_id(cache_aid, &target_pid);
+    wake_netcache(&st);
     Ok(ok(json!({"ok": true, "result": res, "copied": ids.len()})))
 }
 
@@ -4714,12 +4979,14 @@ async fn lp_rename(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     if file_id.is_empty() || new_name.is_empty() {
         return Err(bad("缺少 file_id 或 new_name"));
     }
+    let cache_aid = if native_active_payload(&st, &v) { 0 } else { json_i64(&v, "account_id", 0).max(0) };
     if native_active_payload(&st, &v) {
         st.pan115
             .rename(&file_id, &new_name)
             .await
             .map_err(|e| bad(e.to_string()))?;
         st.dir_cache.clear();
+        st.fileindex.rename_file_id(cache_aid, &file_id, &new_name);
         return Ok(ok(json!({"ok": true, "new_name": new_name, "native": true})));
     }
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
@@ -4728,6 +4995,7 @@ async fn lp_rename(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         .await
         .map_err(|e| bad(e.to_string()))?;
     st.dir_cache.clear();
+    st.fileindex.rename_file_id(cache_aid, &file_id, &new_name);
     Ok(ok(json!({"ok": true, "result": res, "new_name": new_name})))
 }
 
@@ -4746,12 +5014,21 @@ async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
     if name.is_empty() {
         return Err(bad("缺少 name"));
     }
+    let cache_aid = if native_active_payload(&st, &v) { 0 } else { json_i64(&v, "account_id", 0).max(0) };
+    let parent_cache_path = v
+        .get("parent_id")
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty() && *p != "0")
+        .and_then(|p| st.fileindex.path_for_file_id(cache_aid, p))
+        .unwrap_or_default();
     if native_active_payload(&st, &v) {
         let res = st
             .pan115
             .create_folder(v.get("parent_id").and_then(Value::as_str).unwrap_or("0"), &name)
             .await
             .map_err(|e| bad(e.to_string()))?;
+        st.fileindex.invalidate_dir(cache_aid, &parent_cache_path);
+        wake_netcache(&st);
         return Ok(ok(json!({"ok": true, "result": res, "name": name, "native": true})));
     }
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
@@ -4759,6 +5036,8 @@ async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
         .create_folder(json_i64(&v, "account_id", 0), v.get("parent_id").and_then(Value::as_str).unwrap_or(""), &name)
         .await
         .map_err(|e| bad(e.to_string()))?;
+    st.fileindex.invalidate_dir(cache_aid, &parent_cache_path);
+    wake_netcache(&st);
     Ok(ok(json!({"ok": true, "result": res, "name": name})))
 }
 
@@ -5026,6 +5305,10 @@ async fn pan115_list(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
             .map_err(|e| bad(e.to_string()))?;
         let parent_id = resolved.get("parent_id").cloned().unwrap_or(json!("0"));
         let items = resolved.get("items").cloned().unwrap_or(json!([]));
+        let pid = parent_id.as_str().unwrap_or("").to_string();
+        if let Some(rows) = items.as_array() {
+            st.fileindex.replace_dir(0, path.trim_matches('/'), &pid, rows);
+        }
         return Ok(ok(json!({
             "ok": true, "path": path.trim_matches('/'), "parent_id": parent_id,
             "items": items, "account_id": 0,
@@ -5041,6 +5324,12 @@ async fn pan115_list(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
         .list_files(parent_id)
         .await
         .map_err(|e| bad(e.to_string()))?;
+    let base = if parent_id.is_empty() || parent_id == "0" {
+        String::new()
+    } else {
+        st.fileindex.path_for_file_id(0, parent_id).unwrap_or_default()
+    };
+    st.fileindex.replace_dir(0, &base, parent_id, &items);
     Ok(ok(json!({"ok": true, "parent_id": parent_id, "items": items, "account_id": 0})))
 }
 
@@ -5158,30 +5447,45 @@ async fn recycle_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResu
 
 async fn pan115_rename(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
+    let file_id = json_str(&v, "file_id");
+    let new_name = json_str(&v, "new_name");
     st.pan115
-        .rename(&json_str(&v, "file_id"), &json_str(&v, "new_name"))
+        .rename(&file_id, &new_name)
         .await
         .map_err(|e| bad(e.to_string()))?;
+    st.fileindex.rename_file_id(0, &file_id, &new_name);
     Ok(ok(json!({"ok": true})))
 }
 
 async fn pan115_move(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let ids = string_array(&v, "file_ids");
+    let moved_paths: HashSet<String> = st
+        .fileindex
+        .paths_by_file_ids(0, &ids)
+        .into_iter()
+        .collect();
+    let target_pid = v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0").to_string();
     st.pan115
         .move_files(&ids, v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0"))
         .await
         .map_err(|e| bad(e.to_string()))?;
+    st.fileindex.remove_paths(0, &moved_paths);
+    st.fileindex.invalidate_dir_by_file_id(0, &target_pid);
+    wake_netcache(&st);
     Ok(ok(json!({"ok": true, "moved": ids.len()})))
 }
 
 async fn pan115_copy(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let ids = string_array(&v, "file_ids");
+    let target_pid = v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0").to_string();
     st.pan115
         .copy_files(&ids, v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0"))
         .await
         .map_err(|e| bad(e.to_string()))?;
+    st.fileindex.invalidate_dir_by_file_id(0, &target_pid);
+    wake_netcache(&st);
     Ok(ok(json!({"ok": true, "copied": ids.len()})))
 }
 
@@ -5192,6 +5496,8 @@ async fn pan115_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         .delete_files(&ids)
         .await
         .map_err(|e| bad(e.to_string()))?;
+    st.fileindex.remove_file_ids(0, &ids);
+    wake_netcache(&st);
     Ok(ok(json!({"ok": true, "deleted": ids.len()})))
 }
 
@@ -5205,6 +5511,14 @@ async fn pan115_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> A
         )
         .await
         .map_err(|e| bad(e.to_string()))?;
+    let parent_cache_path = v
+        .get("parent_id")
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty() && *p != "0")
+        .and_then(|p| st.fileindex.path_for_file_id(0, p))
+        .unwrap_or_default();
+    st.fileindex.invalidate_dir(0, &parent_cache_path);
+    wake_netcache(&st);
     Ok(ok(json!({"ok": true, "result": result})))
 }
 
@@ -6098,18 +6412,7 @@ fn actor_name_hit(dir_name: &str, want: &str) -> bool {
 
 async fn actor_match_roots(st: &AppState, store: &ActorStore) -> Vec<String> {
     let mut roots: Vec<String> = Vec::new();
-    for key in ["actor_roots", "cache_roots", "netdisk_roots"] {
-        if let Some(arr) = st.state.get_setting(key, json!([])).as_array() {
-            for r in arr {
-                if let Some(p) = r.get("path").and_then(Value::as_str).map(|s| s.trim_matches('/')).filter(|s| !s.is_empty()) {
-                    if !roots.contains(&p.to_string()) {
-                        roots.push(p.to_string());
-                    }
-                }
-            }
-        }
-    }
-    if roots.is_empty() {
+    {
         let task_paths: Vec<String> = match store {
             ActorStore::LitePan { client, .. } => client
                 .strm_tasks()
@@ -6635,7 +6938,26 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             }
         }
     }
-    Ok(ok(json!({"ok": true, "map": map, "source": "fileindex+live", "tree": {"ready": true, "building": false, "age": 0, "scanned": 0}})))
+    let cache_key = store
+        .as_ref()
+        .map(|s| s.cache_id())
+        .map(|id| if id < 0 { 0 } else { id })
+        .unwrap_or(0);
+    let info = st.fileindex.sync_info(cache_key);
+    let age = if info.finished_at > 0 {
+        chrono::Utc::now().timestamp() - info.finished_at
+    } else {
+        -1
+    };
+    Ok(ok(json!({
+        "ok": true, "map": map, "source": "netcache+live",
+        "tree": {
+            "ready": !info.building,
+            "building": info.building,
+            "age": age,
+            "scanned": info.scanned,
+        }
+    })))
 }
 
 async fn actors_list(
@@ -6699,99 +7021,6 @@ async fn actors_list(
 async fn actor_ranking(State(st): State<Arc<AppState>>, Query(q): Query<HashMap<String, String>>) -> Response {
     let limit = q.get("limit").and_then(|s| s.parse::<usize>().ok()).unwrap_or(24);
     ok(st.actors.ranking(limit))
-}
-
-async fn actor_cache_config_get(State(st): State<Arc<AppState>>) -> Response {
-    ok(json!({
-        "ok": true,
-        "cache_roots": st.state.get_setting("cache_roots", st.state.get_setting("actor_roots", json!([]))),
-        "ttl_hours": st.state.get_setting("cache_ttl_hours", json!(168)),
-        "refresh": st.state.get_str("cache_refresh", "manual"),
-        "cache_auto": st.state.get_setting("cache_auto", json!(false)),
-        "interval_days": st.state.get_setting("cache_interval_days", json!(10)),
-        "cache_dir": cache_dir(&st),
-    }))
-}
-
-async fn actor_cache_config_post(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
-    let v = parse_body(&body)?;
-    let mut patch = Map::new();
-    for key in ["cache_roots", "cache_ttl_hours", "cache_refresh", "cache_auto", "interval_days", "cache_dir", "avatar_dir", "cleanup_accounts"] {
-        if let Some(val) = v.get(key) {
-            patch.insert(key.into(), val.clone());
-        }
-    }
-    if patch.is_empty() {
-        return Err(bad("没有可识别的配置项"));
-    }
-    st.state.set_settings(patch);
-    st.actors.invalidate_actors_cache();
-    Ok(actor_cache_config_get(State(st)).await)
-}
-
-async fn actor_cache_status(State(st): State<Arc<AppState>>) -> Response {
-    let roots = st.state.get_setting("cache_roots", st.state.get_setting("actor_roots", json!([])));
-    let stats = st.actors.cache_status();
-    ok(json!({
-        "ok": true, "state": "idle", "scanning": false, "full": false, "trigger": "manual",
-        "started_at": 0, "finished_at": 0, "duration_ms": 0, "root_index": 0,
-        "root_total": roots.as_array().map(|a| a.len()).unwrap_or(0), "current_root": "",
-        "dirs_seen": 0, "dirs_scanned": 0, "files_seen": 0, "added": 0, "updated": 0,
-        "invalidated": 0, "skipped": 0, "error": "", "errors": [], "last_scan": {},
-        "actors_total": stats.get("actors_total").cloned().unwrap_or(json!(0)),
-        "movies_total": stats.get("movies_total").cloned().unwrap_or(json!(0)),
-        "cache_dir": cache_dir(&st),
-    }))
-}
-
-async fn actor_cache_roots(State(st): State<Arc<AppState>>) -> Response {
-    let roots = st.state.get_setting("cache_roots", st.state.get_setting("actor_roots", json!([])));
-    let mut out = Vec::new();
-    if let Some(arr) = roots.as_array() {
-        for r in arr {
-            let path = r.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/');
-            if path.is_empty() {
-                continue;
-            }
-            out.push(json!({
-                "key": format!("{}|{}", r.get("account_id").and_then(Value::as_i64).unwrap_or(0), path),
-                "path": path, "account_id": r.get("account_id").and_then(Value::as_i64).unwrap_or(0),
-                "configured": true, "dir_count": 0, "scanned_at": 0, "age": -1,
-                "complete": false, "error": "", "used_count": 0, "last_used": 0,
-                "last_scan": 0, "last_added": 0, "last_removed": 0, "last_duration_ms": 0,
-                "last_state": "", "last_trigger": "",
-            }));
-        }
-    }
-    ok(json!({"ok": true, "roots": out}))
-}
-
-async fn actor_cache_scan(State(_st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
-    let _ = parse_body(&body).unwrap_or_else(|_| json!({}));
-    Ok(ok_status(StatusCode::ACCEPTED, json!({"ok": true, "started": true, "full": false})))
-}
-
-async fn actor_cache_tree_refresh(State(_st): State<Arc<AppState>>) -> Response {
-    ok(json!({"ok": true, "started": true}))
-}
-
-async fn actor_cache_clear(State(st): State<Arc<AppState>>) -> Response {
-    st.actors.invalidate_actors_cache();
-    ok(json!({"ok": true, "cleared": true}))
-}
-
-async fn actor_cache_actors(State(st): State<Arc<AppState>>, Query(q): Query<HashMap<String, String>>) -> Response {
-    let limit = q.get("limit").and_then(|s| s.parse::<usize>().ok()).unwrap_or(100);
-    let mut items: Vec<Value> = st
-        .actors
-        .actors_list_cached(false)
-        .iter()
-        .filter(|a| a.get("scanned").and_then(Value::as_bool).unwrap_or(false))
-        .cloned()
-        .collect();
-    let total = items.len();
-    items.truncate(limit);
-    ok(json!({"ok": true, "items": items, "total": total, "limit": limit}))
 }
 
 fn emby_client() -> &'static reqwest::Client {
@@ -7255,32 +7484,221 @@ fn ark_guard(st: &AppState, headers: &HeaderMap, body: &Value) -> bool {
     key.map(|k| st.auth.verify_password(k)).unwrap_or(false)
 }
 
-fn ark_root_groups(st: &AppState) -> HashMap<i64, Vec<String>> {
-    let mut groups: HashMap<i64, Vec<String>> = HashMap::new();
-    let mut seen = HashSet::new();
-    let mut pending_default = Vec::new();
-    let roots = st.state.get_setting("cache_roots", st.state.get_setting("actor_roots", st.state.get_setting("netdisk_roots", json!([]))));
-    if let Some(arr) = roots.as_array() {
-        for r in arr {
-            let p = r.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/');
-            if p.is_empty() {
-                continue;
+// ---------------------------------------------------------------- automatic netcache sync
+
+pub fn wake_netcache(st: &AppState) {
+    st.netcache_wake.notify_one();
+}
+
+#[derive(Clone)]
+enum CacheAccount {
+    Native,
+    Lite {
+        client: Arc<LitePanClient>,
+        account_id: i64,
+    },
+}
+
+impl CacheAccount {
+    fn cache_id(&self) -> i64 {
+        match self {
+            CacheAccount::Native => 0,
+            CacheAccount::Lite { account_id, .. } => *account_id,
+        }
+    }
+}
+
+pub fn spawn_netcache_sync(st: Arc<AppState>) {
+    tokio::spawn(async move {
+        let refresh_sec = std::env::var("NETCACHE_TTL_SEC")
+            .ok()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(3600)
+            .clamp(60, 7 * 86400);
+        let loop_sec = std::env::var("NETCACHE_SYNC_INTERVAL_SEC")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(30)
+            .clamp(5, 3600);
+        loop {
+            let started = std::time::Instant::now();
+            sync_netcache_cycle(&st, refresh_sec).await;
+            let elapsed = started.elapsed().as_secs();
+            let wait = if elapsed >= loop_sec { 2 } else { loop_sec - elapsed };
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(wait.max(1))) => {}
+                _ = st.netcache_wake.notified() => {}
             }
-            let a = r.get("account_id").and_then(Value::as_i64).unwrap_or(0);
-            if a == 0 {
-                pending_default.push(p.to_string());
-            } else if seen.insert((a, p.to_string())) {
-                groups.entry(a).or_default().push(p.to_string());
+        }
+    });
+}
+
+async fn netcache_accounts(st: &AppState) -> Vec<CacheAccount> {
+    let mut out = Vec::new();
+    if st.pan115.is_connected() {
+        out.push(CacheAccount::Native);
+    }
+    let (_, _, pwd) = st.pool.creds();
+    if !pwd.trim().is_empty() {
+        if let Ok(Ok(client)) =
+            tokio::time::timeout(Duration::from_secs(10), st.pool.client_for(&Value::Null)).await
+        {
+            if let Ok(Ok(accounts)) =
+                tokio::time::timeout(Duration::from_secs(12), client.accounts()).await
+            {
+                for a in accounts {
+                    let id = a.get("id").and_then(Value::as_i64).unwrap_or(0);
+                    if id <= 0 || out.iter().any(|x| x.cache_id() == id) {
+                        continue;
+                    }
+                    let driver = a
+                        .get("driver")
+                        .or_else(|| a.get("driver_type"))
+                        .or_else(|| a.get("type"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if driver == "localfs" || driver == "local" || driver == "localup" {
+                        continue;
+                    }
+                    out.push(CacheAccount::Lite {
+                        client: client.clone(),
+                        account_id: id,
+                    });
+                }
             }
         }
     }
-    if !pending_default.is_empty() {
-        groups.entry(0).or_default().extend(pending_default);
+    out
+}
+
+async fn netcache_list_dir(
+    st: &AppState,
+    account: &CacheAccount,
+    parent_id: &str,
+) -> Result<Vec<Value>, String> {
+    match account {
+        CacheAccount::Native => {
+            let items = tokio::time::timeout(
+                Duration::from_secs(15),
+                st.pan115.list_files(parent_id),
+            )
+            .await
+            .map_err(|_| "timeout".to_string())?
+            .map_err(|e| e.to_string())?;
+            Ok(items)
+        }
+        CacheAccount::Lite { client, account_id } => {
+            let data = tokio::time::timeout(
+                Duration::from_secs(15),
+                client.list_dir(*account_id, parent_id, "", Some(15)),
+            )
+            .await
+            .map_err(|_| "timeout".to_string())?
+            .map_err(|e| e.to_string())?;
+            Ok(data
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default())
+        }
     }
-    if groups.is_empty() {
-        groups.insert(0, vec![String::new()]);
+}
+
+async fn sync_netcache_cycle(st: &Arc<AppState>, refresh_sec: i64) {
+    let accounts = netcache_accounts(st).await;
+    for account in accounts {
+        sync_netcache_account(st, account, refresh_sec).await;
     }
-    groups
+}
+
+async fn sync_netcache_account(st: &Arc<AppState>, account: CacheAccount, refresh_sec: i64) {
+    use futures::StreamExt;
+    let cache_id = account.cache_id();
+    let started = chrono::Utc::now().timestamp();
+    let stale_before = started - refresh_sec;
+    let mut info = st.fileindex.sync_info(cache_id);
+    info.building = true;
+    info.started_at = started;
+    info.error.clear();
+    st.fileindex.set_sync_info(cache_id, info.clone());
+    let mut scanned = 0usize;
+    let mut errors = 0usize;
+    let cycle_started = std::time::Instant::now();
+    let max_seconds = 90u64;
+
+    if st.fileindex.root_last_scan(cache_id) < stale_before {
+        match netcache_list_dir(st, &account, "").await {
+            Ok(items) => {
+                st.fileindex.replace_dir(cache_id, "", "", &items);
+                scanned += 1;
+            }
+            Err(e) => {
+                errors += 1;
+                st.fileindex.note_dir_error(cache_id, "", &e);
+            }
+        }
+    }
+
+    loop {
+        if cycle_started.elapsed().as_secs() >= max_seconds || scanned >= 20_000 {
+            break;
+        }
+        let pending = st.fileindex.pending_dirs(cache_id, stale_before, 256);
+        if pending.is_empty() {
+            break;
+        }
+        let total_now = st.fileindex.dir_count_account(cache_id) + 1;
+        st.fileindex
+            .update_sync_progress(cache_id, scanned, total_now);
+        let results: Vec<(String, String, Result<Vec<Value>, String>)> =
+            futures::stream::iter(pending.into_iter().map(|(path, dir_id)| {
+                let account = account.clone();
+                let st = st.clone();
+                async move {
+                    let res = netcache_list_dir(&st, &account, &dir_id).await;
+                    (path, dir_id, res)
+                }
+            }))
+            .buffer_unordered(6)
+            .collect()
+            .await;
+        let mut progressed = false;
+        for (path, dir_id, res) in results {
+            match res {
+                Ok(items) => {
+                    st.fileindex.replace_dir(cache_id, &path, &dir_id, &items);
+                    scanned += 1;
+                    progressed = true;
+                }
+                Err(e) => {
+                    errors += 1;
+                    st.fileindex.note_dir_error(cache_id, &path, &e);
+                }
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+
+    let remaining = st.fileindex.pending_dirs(cache_id, stale_before, 1).len() > 0
+        || st.fileindex.root_last_scan(cache_id) < stale_before;
+    let total_final = st.fileindex.dir_count_account(cache_id) + 1;
+    info.building = remaining;
+    info.scanned = scanned;
+    info.total = total_final;
+    info.finished_at = chrono::Utc::now().timestamp();
+    if errors > 0 && info.error.is_empty() {
+        info.error = format!("{errors} 个目录刷新失败，稍后自动重试");
+    }
+    st.fileindex.set_sync_info(cache_id, info);
+    if scanned > 0 || errors > 0 {
+        tracing::info!(
+            "netcache sync account={cache_id} listed={scanned} errors={errors} items={} remaining={remaining}",
+            st.fileindex.count_account(cache_id)
+        );
+    }
 }
 
 async fn ark_search(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
@@ -7293,88 +7711,38 @@ async fn ark_search(State(st): State<Arc<AppState>>, headers: HeaderMap, body: B
         return Err(bad("请填写搜索关键词"));
     }
     let want = v.get("account_id").and_then(Value::as_i64).unwrap_or(0);
-    st.fileindex.ensure_known();
-    let groups = ark_root_groups(&st);
-    let mut building = false;
-    for (acc, roots) in &groups {
-        // 没有配置扫描根目录时，不要为了让脚本能搜索就全盘扫一遍（会打满 LitePan）。
-        if roots.iter().all(|r| r.trim_matches('/').is_empty()) {
-            continue;
-        }
-        let aid = if *acc == 0 { 0 } else { *acc };
-        let s = st.fileindex.ensure(aid, roots);
-        building = building || s.get("building").and_then(Value::as_bool).unwrap_or(false);
-    }
+    let account_filter = match want {
+        id if id > 0 => Some(id),
+        -1 => Some(0),
+        _ => None,
+    };
     let mut items = st.fileindex.search(&keyword, 300, want);
-    let mut source = "fileindex";
-    if items.is_empty() && json_bool(&v, "fresh", false) {
-        source = "live";
-        if let Ok(client) = st.pool.client_for(&v).await {
-            for acc in groups.keys().copied() {
-                let aid = if acc == 0 {
-                    client.pick_account(None).await.ok().and_then(|a| a.get("id").and_then(Value::as_i64)).unwrap_or(0)
-                } else { acc };
-                if let Ok(found) = client.net_search(&keyword, aid, 50, false, Some(8)).await {
-                    let key: String = keyword.to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-                    for it in found {
-                        let name = json_str(&it, "name");
-                        let path = json_str(&it, "path");
-                        let is_dir = json_bool(&it, "is_dir", false);
-                        if !key.is_empty()
-                            && !normalize_key(&[&name]).contains(&key)
-                            && !(is_dir && normalize_key(&[&path]).contains(&key))
-                        {
-                            continue;
-                        }
-                        items.push(json!({
-                            "id": json_str(&it, "id"), "name": name, "path": path,
-                            "is_dir": json_bool(&it, "is_dir", false), "size": json_i64(&it, "size", 0),
-                            "account_id": aid, "account_label": "",
-                        }));
-                        if items.len() >= 60 { break; }
-                    }
-                }
-                if items.len() >= 60 { break; }
-            }
-        }
+    for it in &mut items {
+        let aid = json_i64(it, "account_id", 0);
+        it["account_label"] = json!(if aid == 0 {
+            "115 网页 Cookie"
+        } else {
+            "网盘存储"
+        });
+    }
+    let building = st
+        .fileindex
+        .summary()
+        .iter()
+        .any(|s| {
+            let aid = json_i64(s, "account_id", -99);
+            (account_filter.is_none() || account_filter == Some(aid))
+                && s.get("building").and_then(Value::as_bool).unwrap_or(false)
+        });
+    if items.is_empty() {
+        wake_netcache(&st);
     }
     Ok(ok(json!({
         "ok": true, "keyword": keyword, "items": items, "building": building,
-        "source": source, "errors": if items.is_empty() && building { vec!["搜索索引构建中(首次扫盘需要一点时间),请稍候重试"] } else { vec![] },
-        "cached": false,
+        "source": "netcache",
+        "errors": if items.is_empty() && building { vec!["目录缓存正在后台同步，请稍候重试"] } else { vec![] },
+        "cached": true,
     })))
-}
-
-async fn ark_index_scan(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
-    let v = parse_body(&body)?;
-    if !ark_guard(&st, &headers, &v) {
-        return Ok(ok_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true})));
-    }
-    let groups = ark_root_groups(&st);
-    for (acc, roots) in groups {
-        let aid = if acc == 0 { 0 } else { acc };
-        if json_bool(&v, "full", true) {
-            st.fileindex.force(aid, &roots);
-        } else {
-            st.fileindex.ensure(aid, &roots);
-        }
-    }
-    Ok(ok_status(StatusCode::ACCEPTED, json!({"ok": true, "started": true})))
-}
-
-async fn ark_index_status(State(st): State<Arc<AppState>>) -> Response {
-    ok(json!({"ok": true, "accounts": st.fileindex.status(), "search": st.search.stats(), "cache": {}}))
-}
-
-async fn ark_cache_clear(State(_st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if token_from_headers(&headers, None)
-        .map(|t| _st.auth.check(Some(&t)))
-        .unwrap_or(false)
-    {
-        ok(json!({"ok": true, "cleared": true}))
-    } else {
-        ok_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "error": "请先登录"}))
-    }
 }
 
 async fn collect_code_files_in_actor_dirs(
@@ -7774,9 +8142,7 @@ async fn backup_import(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         return Err(bad("不是有效的备份文件"));
     }
     let known = [
-        "link_115", "index_source", "netdisk_roots", "actor_roots", "actor_root",
-        "actor_account_id", "cleanup_accounts", "ark_actor_roots", "cache_dir", "avatar_dir", "browse_favorites",
-        "cache_roots", "cache_ttl_hours", "cache_refresh", "cache_auto", "cache_interval_days",
+        "link_115", "cleanup_accounts", "ark_actor_roots", "cache_dir", "avatar_dir", "browse_favorites",
         "storage_driver", "playback_mode", "strm_base_url",
         "emby_proxy_enabled", "emby_proxy_port", "emby_url", "emby_api_key",
         "emby_proxy_configs", "emby_direct_strm_clients", "fnos_proxy_enabled", "fnos_proxy_name", "fnos_proxy_port", "fnos_url",
@@ -8259,7 +8625,7 @@ async fn runtime_ffmpeg_install(State(_st): State<Arc<AppState>>) -> Response {
 
 async fn runtime_storage(State(st): State<Arc<AppState>>) -> Response {
     let mut items = Vec::new();
-    for name in ["state.json", "litepan_session.json", "pending.db", "cache", "avatars", "plugins", "plugin-data", "ffmpeg", "search_index.json", "fileindex"] {
+    for name in ["state.json", "litepan_session.json", "pending.db", "netcache.db", "cache", "avatars", "plugins", "plugin-data", "ffmpeg", "search_index.json"] {
         let p = PathBuf::from(&st.cfg.state_dir).join(name);
         if p.is_dir() {
             items.push(json!({"name": name, "kind": "dir", "exists": true}));
@@ -8324,10 +8690,6 @@ async fn plugin_config(State(_st): State<Arc<AppState>>, Path(id): Path<String>)
 }
 
 // ---------------------------------------------------------------- helper
-pub fn resolve_roots(st: &AppState) -> Vec<Value> {
-    indexer::infer_roots_from_settings(&st.state)
-}
-
 pub fn detect_search_doc_id(path: &str) -> String {
     doc_id(path)
 }

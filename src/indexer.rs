@@ -1,4 +1,3 @@
-use crate::litepan::LitePanClient;
 use crate::search::SearchDoc;
 use crate::search_fts::SearchStore;
 use crate::search::doc_id;
@@ -6,7 +5,7 @@ use crate::state::StateStore;
 use crate::util::{json_bool, json_i64, json_str, nfkc, stem};
 use fancy_regex::Regex as FRegex;
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -301,182 +300,6 @@ pub fn build_strm_doc(abs: &Path, root: &Path) -> Option<SearchDoc> {
     Some(doc)
 }
 
-pub fn build_netdisk_doc(account_id: i64, dir_path: &str, item: &Value) -> SearchDoc {
-    let filename = json_str(item, "name");
-    let stemv = stem(&filename);
-    let title = clean_title(stemv);
-    let (season, episode) = detect_episode(stemv);
-    let year = detect_year(stemv);
-    let code = detect_code(stemv).unwrap_or_default();
-    let rel = format!("{}/{}", dir_path.trim_matches('/'), filename);
-    let media_type = if episode.is_some() || season.is_some() {
-        "episode"
-    } else if year.is_some() || !code.is_empty() {
-        "movie"
-    } else {
-        "other"
-    };
-    let mut aliases = Vec::new();
-    if !code.is_empty() {
-        aliases.push(code.clone());
-    }
-    aliases.extend(crate::search::pinyin_key(&title).split_whitespace().map(str::to_string));
-    aliases.extend(crate::search::pinyin_key(dir_path).split_whitespace().map(str::to_string));
-    aliases.truncate(10);
-    let mut doc = SearchDoc::default();
-    doc.id = doc_id(&format!("nd:{account_id}:{rel}"));
-    doc.title = title;
-    doc.stem = stemv.to_string();
-    doc.code = code;
-    doc.aliases = aliases;
-    doc.year = year;
-    doc.r#type = media_type.to_string();
-    doc.season = season;
-    doc.episode = episode;
-    doc.netdisk = dir_path.trim_matches('/').split('/').next().unwrap_or("").to_string();
-    doc.dir = dir_path.trim_matches('/').to_string();
-    doc.path = rel;
-    doc.filename = filename;
-    doc.ext = crate::util::ext_lower(&doc.filename);
-    doc.size = json_i64(item, "size", 0);
-    doc.has_nfo = false;
-    doc.source = Some("netdisk".into());
-    doc
-}
-
-pub fn netdisk_max_dirs() -> usize {
-    std::env::var("NETDISK_MAX_DIRS")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(20_000)
-        .clamp(100, 100_000)
-}
-
-pub async fn run_netdisk_sync(
-    client: &LitePanClient,
-    roots: &[Value],
-    search: &SearchStore,
-    state: &StateStore,
-    max_dirs: usize,
-) -> Value {
-    let started = std::time::Instant::now();
-    let mut docs = Vec::new();
-    let mut scanned = 0usize;
-    let mut errors: Vec<String> = Vec::new();
-    for root in roots {
-        let account_id = root.get("account_id").and_then(Value::as_i64).unwrap_or(0);
-        let account_id = if account_id == 0 {
-            client.pick_account(None).await.ok().and_then(|a| a.get("id").and_then(Value::as_i64)).unwrap_or(0)
-        } else {
-            account_id
-        };
-        let path = root.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_string();
-        if path.is_empty() {
-            continue;
-        }
-        let resolved = match client.resolve_dir(account_id, &path, false).await {
-            Ok(v) => v,
-            Err(e) => {
-                errors.push(format!("{path}: {e}"));
-                continue;
-            }
-        };
-        let mut queue: Vec<(String, String, usize)> = vec![(
-            resolved.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string(),
-            format!("/{}", path.trim_matches('/')),
-            0,
-        )];
-        let mut head = 0;
-        while head < queue.len() && scanned < max_dirs {
-            let (pid, cur, depth) = queue[head].clone();
-            head += 1;
-            scanned += 1;
-            let listed = match client.list_dir(account_id, &pid, "", None).await {
-                Ok(v) => v,
-                Err(e) => {
-                    errors.push(format!("{cur}: {e}"));
-                    continue;
-                }
-            };
-            let items = listed.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
-            for it in items {
-                let name = json_str(&it, "name");
-                if name.is_empty() {
-                    continue;
-                }
-                if json_bool(&it, "is_dir", false) {
-                    if depth + 1 < 8 {
-                        let id = json_str(&it, "id");
-                        if !id.is_empty() {
-                            queue.push((id, format!("{}/{}", cur.trim_end_matches('/'), name), depth + 1));
-                        }
-                    }
-                } else if is_video(&name) {
-                    docs.push(build_netdisk_doc(account_id, &cur, &it));
-                }
-            }
-        }
-    }
-    search.set_docs(docs.clone());
-    let report = json!({
-        "mode": "netdisk_full",
-        "scanned": scanned,
-        "docs_total": docs.len(),
-        "duration_ms": started.elapsed().as_millis() as i64,
-        "errors": errors,
-    });
-    let files = Map::new();
-    state.record_sync(files, report.clone());
-    report
-}
-
-pub fn has_fileindex(state_dir: &str) -> bool {
-    std::fs::read_dir(std::path::Path::new(state_dir).join("fileindex"))
-        .map(|mut d| d.any(|e| e.map(|x| x.path().extension().and_then(|s| s.to_str()) == Some("json")).unwrap_or(false)))
-        .unwrap_or(false)
-}
-
-pub fn sync_from_fileindex(state_dir: &str, search: &SearchStore) -> Value {
-    let dir = std::path::Path::new(state_dir).join("fileindex");
-    let started = std::time::Instant::now();
-    let mut docs = Vec::new();
-    let mut accounts = 0usize;
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return json!({"mode":"fileindex","docs_total":search.count(),"note":"fileindex directory not found"});
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        let Some(account_id) = name.strip_suffix(".json").and_then(|s| s.parse::<i64>().ok()) else {
-            continue;
-        };
-        let Some(v) = crate::util::read_json(&entry.path()) else { continue };
-        let Some(items) = v.get("items").and_then(Value::as_array) else { continue };
-        accounts += 1;
-        for it in items {
-            if json_bool(it, "is_dir", false) {
-                continue;
-            }
-            let filename = json_str(it, "name");
-            if filename.is_empty() || !is_video(&filename) {
-                continue;
-            }
-            let path = json_str(it, "path").trim_matches('/').to_string();
-            let dir_path = path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
-            docs.push(build_netdisk_doc(account_id, &dir_path, it));
-        }
-    }
-    let total = docs.len();
-    search.set_docs(docs);
-    let report = json!({
-        "mode": "fileindex",
-        "accounts": accounts,
-        "docs_total": total,
-        "duration_ms": started.elapsed().as_millis() as i64,
-    });
-    tracing::info!("FTS5 rebuilt from fileindex: {} docs", total);
-    report
-}
-
 pub async fn run_strm_sync(
     root: &str,
     search: &SearchStore,
@@ -573,42 +396,4 @@ pub async fn run_strm_sync(
     });
     state.record_sync(files, report.clone());
     report
-}
-
-pub fn infer_roots_from_settings(state: &StateStore) -> Vec<Value> {
-    let raw = state.get_setting("netdisk_roots", json!([]));
-    raw.as_array().cloned().unwrap_or_default()
-}
-
-pub async fn refresh_dir_docs(
-    client: &LitePanClient,
-    account_id: i64,
-    path: &str,
-    search: &SearchStore,
-) -> Value {
-    let resolved = match client.resolve_dir(account_id, path, false).await {
-        Ok(v) => v,
-        Err(e) => return json!({"ok": false, "error": e.to_string()}),
-    };
-    let pid = resolved.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
-    let items = match client.list_dir(account_id, &pid, "", None).await {
-        Ok(v) => v.get("items").and_then(Value::as_array).cloned().unwrap_or_default(),
-        Err(e) => return json!({"ok": false, "error": e.to_string()}),
-    };
-    let docs: Vec<SearchDoc> = items
-        .iter()
-        .filter(|it| !json_bool(it, "is_dir", false) && is_video(&json_str(it, "name")))
-        .map(|it| build_netdisk_doc(account_id, path, it))
-        .collect();
-    let n = docs.len();
-    search.upsert(docs);
-    json!({"ok": true, "docs": n})
-}
-
-pub fn doc_summary(docs: &[SearchDoc]) -> HashMap<String, i64> {
-    let mut m = HashMap::new();
-    for d in docs {
-        *m.entry(d.r#type.clone()).or_insert(0) += 1;
-    }
-    m
 }

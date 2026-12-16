@@ -70,6 +70,17 @@ if (Test-Path -LiteralPath $arkStateFile) {
     $arkState | ConvertTo-Json -Depth 30 -Compress | Set-Content -Encoding utf8 $arkStateFile
 }
 
+# 自动目录缓存每次测试从空库开始（容器内 5 秒内会后台同步 mock 目录树）。
+Get-ChildItem -LiteralPath $stateDir -Filter "netcache.db*" -ErrorAction SilentlyContinue |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+$legacyIndexDir = Join-Path $stateDir "fileindex"
+if (Test-Path -LiteralPath $legacyIndexDir) {
+    $resolvedLegacy = [System.IO.Path]::GetFullPath($legacyIndexDir)
+    if ($resolvedLegacy.StartsWith([System.IO.Path]::GetFullPath($stateDir), [System.StringComparison]::OrdinalIgnoreCase)) {
+        Remove-Item -LiteralPath $resolvedLegacy -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 $enginePasswordFile = Join-Path $stateDir "litepan\admin_password"
 if (Test-Path -LiteralPath $enginePasswordFile) {
     $enginePassword = (Get-Content -LiteralPath $enginePasswordFile -Raw).Trim()

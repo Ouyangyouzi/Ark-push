@@ -474,6 +474,71 @@ impl LitePanClient {
         .await
     }
 
+    pub async fn prepare_offline_torrent(
+        &self,
+        account_id: i64,
+        file_name: &str,
+        data: &[u8],
+    ) -> LpResult<Value> {
+        let file_name = file_name.to_string();
+        let mut attempt = 0;
+        loop {
+            let part = reqwest::multipart::Part::bytes(data.to_vec())
+                .file_name(file_name.clone())
+                .mime_str("application/x-bittorrent")
+                .map_err(|e| LitePanError::Message(format!("multipart: {e}")))?;
+            let form = reqwest::multipart::Form::new()
+                .text("account_id", account_id.to_string())
+                .part("file", part);
+            let resp = self
+                .http
+                .post(format!(
+                    "{}/api/files/offline-download/torrent/prepare",
+                    self.base
+                ))
+                .multipart(form)
+                .timeout(Duration::from_secs(60))
+                .send()
+                .await
+                .map_err(|e| LitePanError::Message(format!("{file_name}: {e}")))?;
+            let status = resp.status();
+            if (status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN)
+                && attempt == 0
+            {
+                attempt += 1;
+                self.login(true).await?;
+                continue;
+            }
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                return Err(LitePanError::Message(format!(
+                    "HTTP {}:{}",
+                    status.as_u16(),
+                    text.chars().take(300).collect::<String>()
+                )));
+            }
+            let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            if payload.get("success").and_then(Value::as_bool) == Some(false) {
+                let msg = dig(&payload, &["message", "error"])
+                    .and_then(Value::as_str)
+                    .unwrap_or("BT 种子解析失败");
+                return Err(LitePanError::Message(msg.to_string()));
+            }
+            let data = payload.get("data").cloned().unwrap_or(payload);
+            return Ok(data);
+        }
+    }
+
+    pub async fn add_offline_torrent(&self, body: &Value) -> LpResult<Value> {
+        self.request(
+            Method::POST,
+            "/api/files/offline-download/torrent",
+            None,
+            Some(body.clone()),
+        )
+        .await
+    }
+
     pub async fn add_offline_urls(
         &self,
         urls: &[String],
@@ -501,8 +566,29 @@ impl LitePanClient {
     }
 
     pub async fn offline_tasks(&self) -> LpResult<Vec<Value>> {
+        self.offline_tasks_for(0, true).await
+    }
+
+    pub async fn offline_tasks_for(
+        &self,
+        account_id: i64,
+        refresh: bool,
+    ) -> LpResult<Vec<Value>> {
+        let mut query: Vec<(String, String)> = Vec::new();
+        if account_id > 0 {
+            query.push(("account_id".to_string(), account_id.to_string()));
+        }
+        query.push((
+            "refresh".to_string(),
+            if refresh { "true" } else { "false" }.to_string(),
+        ));
         let data = self
-            .request(Method::GET, "/api/files/offline-download/tasks", None, None)
+            .request(
+                Method::GET,
+                "/api/files/offline-download/tasks",
+                Some(&query),
+                None,
+            )
             .await?;
         let value = if data.is_object() {
             dig(&data, &["tasks", "list", "items"]).cloned().unwrap_or_else(|| Value::Array(vec![]))

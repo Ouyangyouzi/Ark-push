@@ -65,6 +65,19 @@ Write-Host "== Ark-push native integration test ==" -ForegroundColor Cyan
 $login = Post-Json "/api/auth/login" @{ username = "admin"; password = "admin" }
 Check ($login.ok -eq $true) "管理员登录"
 
+# 不先打开目录，直接验证后台自动目录缓存已提供全局演员搜索。
+$arkCacheSearch = $null
+for ($i = 0; $i -lt 30; $i++) {
+    $arkCacheSearch = Post-Json "/api/ark/search" @{ keyword = "彩月七緒"; account_id = 0 }
+    if (@($arkCacheSearch.items | Where-Object {
+        $_.is_dir -eq $true -and [string]$_.path -eq "Zpool/movies/mov/mov-A1/彩月七緒"
+    }).Count -ge 1) { break }
+    Start-Sleep -Milliseconds 500
+}
+Check (@($arkCacheSearch.items | Where-Object {
+    $_.is_dir -eq $true -and [string]$_.path -eq "Zpool/movies/mov/mov-A1/彩月七緒"
+}).Count -ge 1) "自动目录缓存无需先打开目录即可全局搜索演员"
+
 $settings = Get-Json "/api/settings"
 Check ($settings.storage_driver -eq "115") "存储驱动为原生 115"
 Check ($settings.pan115.connected -eq $true) "原生 115 已连接"
@@ -149,6 +162,62 @@ Check ((@($offlineDeleted.deleted) -contains "mockhash")) "云下载记录可删
 $offlineAfter = Get-Json "/api/litepan/offline/tasks"
 Check ((@($offlineAfter.tasks)).Count -eq 0) "云下载记录删除后不再显示"
 
+$offlineCaps = Get-Json "/api/litepan/offline/capabilities?account_id=-1"
+Check ($offlineCaps.ok -eq $true -and $offlineCaps.supported -eq $true -and $offlineCaps.supports_urls -eq $true -and $offlineCaps.supports_torrent -eq $true) "原生 115 离线下载能力"
+
+$torrentPath = Join-Path $env:TEMP "ark-offline-test.torrent"
+[IO.File]::WriteAllText(
+    $torrentPath,
+    "d4:infod6:lengthi123e4:name8:test.mp4ee",
+    (New-Object System.Text.UTF8Encoding($false))
+)
+$prepRaw = & curl.exe -s -H "Cookie: lps_session=$($login.token)" `
+    -F "account_id=-1" -F "file=@$torrentPath;filename=test.torrent" `
+    "$base/api/litepan/offline/torrent/prepare"
+$torrentPrep = $prepRaw | ConvertFrom-Json
+Check ($torrentPrep.ok -eq $true -and -not [string]::IsNullOrWhiteSpace([string]$torrentPrep.preparation_id) -and @($torrentPrep.files).Count -eq 1) "BT 种子上传解析与文件列表"
+Check ($torrentPrep.selectable -eq $false) "原生 115 BT 种子标明整包提交"
+
+$torrentSubmit = Post-Json "/api/litepan/offline/torrent" @{
+    account_id = -1
+    preparation_id = [string]$torrentPrep.preparation_id
+    wanted = @(0)
+    target_parent_id = "1"
+    target_display_path = "mock"
+}
+Check ($torrentSubmit.ok -eq $true -and @($torrentSubmit.submitted).Count -ge 1) "BT 种子任务提交到原生 115"
+$afterTorrentTasks = Get-Json "/api/litepan/offline/tasks?account_id=-1"
+$torrentTask = @($afterTorrentTasks.tasks | Where-Object { [string]$_.name -eq "test.mp4" })
+Check ($torrentTask.Count -eq 1) "BT 种子任务进入离线任务列表"
+Post-Json "/api/litepan/offline/tasks/delete" @{
+    account_id = -1
+    task_ids = @([string]$torrentTask[0].task_id)
+} | Out-Null
+
+$urlSubmit = Post-Json "/api/litepan/offline" @{
+    account_id = -1
+    target_path = "mock"
+    urls = @("magnet:?xt=urn:btih:urltest&dn=URL-Test.mp4")
+    create_dirs = $true
+}
+Check ($urlSubmit.ok -eq $true -and -not [string]::IsNullOrWhiteSpace([string]$urlSubmit.id)) "云下载链接任务提交"
+$urlJobState = ""
+for ($i = 0; $i -lt 40; $i++) {
+    Start-Sleep -Milliseconds 300
+    $urlJob = Get-Json "/api/push/$($urlSubmit.id)"
+    $urlJobState = [string]$urlJob.job.state
+    if ($urlJobState -eq "done" -or $urlJobState -eq "error") { break }
+}
+Check ($urlJobState -eq "done") "云下载链接任务异步处理完成"
+$afterUrlTasks = Get-Json "/api/litepan/offline/tasks?account_id=-1"
+$urlTask = @($afterUrlTasks.tasks | Where-Object { [string]$_.name -eq "URL-Test.mp4" })
+Check ($urlTask.Count -eq 1) "云下载链接任务进入离线任务列表"
+$deleteUrlTask = Post-Json "/api/litepan/offline/tasks/delete" @{
+    account_id = -1
+    task_ids = @([string]$urlTask[0].task_id)
+}
+Check (@($deleteUrlTask.deleted).Count -eq 1) "新提交的云下载记录可删除"
+
 $recycle = Get-Json "/api/recycle/items?account_id=0"
 Check ($recycle.ok -eq $true -and $recycle.supported -eq $true) "115 原生回收站读取"
 Check ((@($recycle.items)).Count -ge 1) "回收站记录存在"
@@ -163,6 +232,16 @@ Check ((Get-Names $mock) -contains "ABC-001.mp4") "网盘目录列表"
 $created = Post-Json "/api/litepan/create-folder" @{ parent_id = "1"; name = "integration-temp"; account_id = 0 }
 $folderId = [string]$created.result.id
 Check (-not [string]::IsNullOrWhiteSpace($folderId)) "新建文件夹"
+
+$cacheRenameFolder = Post-Json "/api/litepan/create-folder" @{ parent_id = "1"; name = "cache-rename-old"; account_id = -1 }
+$cacheRenameId = [string]$cacheRenameFolder.result.id
+Post-Json "/api/litepan/list" @{ path = "mock"; account_id = -1 } | Out-Null
+Post-Json "/api/litepan/rename" @{ file_id = $cacheRenameId; new_name = "cache-rename-new"; account_id = -1 } | Out-Null
+$oldCacheHits = Post-Json "/api/ark/search" @{ keyword = "cache-rename-old"; account_id = -1 }
+$newCacheHits = Post-Json "/api/ark/search" @{ keyword = "cache-rename-new"; account_id = -1 }
+Check ((@($oldCacheHits.items | Where-Object { [string]$_.path -eq "mock/cache-rename-old" })).Count -eq 0 -and
+    (@($newCacheHits.items | Where-Object { [string]$_.path -eq "mock/cache-rename-new" })).Count -eq 1) "目录重命名后缓存不残留旧路径"
+Post-Json "/api/litepan/delete" @{ file_ids = @($cacheRenameId); account_id = -1 } | Out-Null
 
 Post-Json "/api/litepan/copy" @{ file_ids = @("123"); target_parent_id = $folderId; account_id = 0 } | Out-Null
 $tempList = Post-Json "/api/litepan/list" @{ path = "mock/integration-temp"; account_id = 0 }

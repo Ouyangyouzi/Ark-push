@@ -2,7 +2,7 @@ mod actors;
 mod auth;
 mod backup;
 mod config;
-mod fileindex;
+mod netcache;
 mod indexer;
 mod jobs;
 mod litepan;
@@ -16,6 +16,7 @@ mod search_fts;
 mod server;
 mod state;
 mod strm_tasks;
+mod torrent;
 mod util;
 
 use clap::{Parser, Subcommand};
@@ -91,7 +92,7 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         strm.clone(),
     ));
     let search = Arc::new(search_fts::SearchStore::new(&cfg.state_dir));
-    let fileindex = Arc::new(fileindex::FileIndex::new(&cfg.state_dir, pool.clone()));
+    let netcache = Arc::new(netcache::NetCache::new(&cfg.state_dir));
     let pending = Arc::new(pending::PendingStore::new(&cfg.state_dir)?);
     let jobs = Arc::new(jobs::JobStore::new());
     let actors = Arc::new(actors::ActorService::new(
@@ -111,7 +112,8 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         playback,
         media_proxy,
         search,
-        fileindex,
+        fileindex: netcache,
+        netcache_wake: Arc::new(tokio::sync::Notify::new()),
         dir_cache: Arc::new(server::DirCache::default()),
         actor_paths,
         bucket_cache,
@@ -126,6 +128,7 @@ async fn cmd_serve(cfg: Config) -> anyhow::Result<()> {
     let st = build_state(cfg.clone()).await?;
     st.strm.clone().spawn_scheduler();
     st.media_proxy.clone().spawn_all();
+    server::spawn_netcache_sync(st.clone());
     server::resume_auto_pending(&st);
     let app = server::build_router(st.clone());
     let addr = format!("0.0.0.0:{}", cfg.http_port);
@@ -160,15 +163,7 @@ async fn cmd_serve(cfg: Config) -> anyhow::Result<()> {
 
 async fn cmd_sync(cfg: Config, full: bool) -> anyhow::Result<()> {
     let st = build_state(cfg).await?;
-    let roots = indexer::infer_roots_from_settings(&st.state);
-    let report = if !roots.is_empty() {
-        let client = st.pool.client_for(&Value::Null).await?;
-        indexer::run_netdisk_sync(&client, &roots, &st.search, &st.state, indexer::netdisk_max_dirs()).await
-    } else if indexer::has_fileindex(&st.cfg.state_dir) {
-        indexer::sync_from_fileindex(&st.cfg.state_dir, &st.search)
-    } else {
-        indexer::run_strm_sync(&st.cfg.strm_root, &st.search, &st.state, full).await
-    };
+    let report = indexer::run_strm_sync(&st.cfg.strm_root, &st.search, &st.state, full).await;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }

@@ -96,8 +96,7 @@ docker compose exec ark-push ark-push doctor
 
 1. **修改密码**：「设置 → 账号与安全」。默认密码仅用于首次登录。
 2. **添加存储账号**：「存储账号 → 添加账号」直接选择 115 / 123 / 百度 / 夸克 / OneDrive / OpenList / WebDAV / 本地存储；115 网页 Cookie 也可单独登录。
-3. **配置索引根目录**：在设置页填写需要索引的网盘根目录（`roots`）。
-4. **触发首次索引**：「设置 → 同步」或 `docker compose exec ark-push ark-push sync --full`。
+3. 目录缓存和搜索会自动在后台建立，不需要手动选择索引根目录或扫描。
 
 ---
 
@@ -205,10 +204,11 @@ docker compose -f docker-compose.dev.yml up -d --build
 | `ARK_LITEPAN_PORT` | `15211` | 内置引擎在容器内监听的端口（仅 127.0.0.1） |
 | `LINK_ENABLED` | `on` | STRM 定时调度 |
 | `PUSH_ALLOW_ANON` | `off` | 允许匿名推送 |
-| `SYNC_INTERVAL_MIN` | `10` | 索引同步间隔（分钟） |
+| `SYNC_INTERVAL_MIN` | `10` | 本地 STRM 搜索同步间隔（分钟） |
 | `LINK_INTERVAL_MIN` | `60` | STRM 任务间隔（分钟） |
 | `OFFLINE_TIMEOUT_MIN` | `120` | 离线任务超时（分钟） |
-| `NETDISK_MAX_DIRS` | `20000` | 网盘 BFS 最大目录数 |
+| `NETCACHE_TTL_SEC` | `3600` | 网盘目录缓存有效期（秒） |
+| `NETCACHE_SYNC_INTERVAL_SEC` | `30` | 自动缓存同步检查间隔（秒） |
 | `LOG_LEVEL` | `info` | `trace` / `debug` / `info` / `warn` / `error` |
 | `TZ` | `Asia/Shanghai` | 时区 |
 
@@ -223,7 +223,7 @@ docker compose -f docker-compose.dev.yml up -d --build
 | `state.json` | 设置、会话、认证信息 | 否（删除会重置登录与配置） |
 | `pending.db` | 待生成任务 | 否 |
 | `search_fts.db` | FTS5 全文索引 | 可删除，之后重建 |
-| `fileindex/*.json` | 文件与目录索引 | 可删除，之后重建 |
+| `netcache.db` | 自动网盘目录缓存与搜索数据 | 可删除，后台会自动重建 |
 | `creds/` | 网盘 / 外部服务连接凭据 | 可删除，需重新登录 |
 | `cache/`、`avatars/` | 缓存与头像 | 可删除 |
 
@@ -280,14 +280,14 @@ docker compose logs --tail=100 ark-push
 
 ### 搜索无结果
 
-1. 确认已在设置页填写索引根目录（`roots`）
-2. 执行一次 `ark-push sync --full`
-3. 查看 `/api/stats` 的 `numberOfDocuments` 是否大于 0
-4. 若索引损坏，删除 `data/state/search_fts.db` 后重新同步
+1. 新账号首次添加后等待后台缓存同步完成（默认每 30 秒检查一次）
+2. 确认存储账号在线，且目标目录存在
+3. 若缓存损坏，可删除 `data/state/netcache.db`，容器会自动重新建立
+4. 本地 STRM 搜索异常时删除 `data/state/search_fts.db` 后重新运行 STRM 任务
 
 ### 内存占用高
 
-空载 RSS 约 6–10 MB。若内存增长明显，通常是 `fileindex/<account>.json` 过大。可降低 `NETDISK_MAX_DIRS`（默认 20000）减少遍历量。
+空载 RSS 约 6–10 MB。目录缓存保存在 SQLite `netcache.db`，不会整份常驻内存；如增长异常，可在停止容器后删除 `netcache.db` 让后台自动重建。
 
 ### 端口冲突
 

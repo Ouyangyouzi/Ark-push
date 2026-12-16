@@ -418,6 +418,81 @@
   .cloud-tab{padding:7px 14px;border:0;border-radius:7px;background:transparent;color:var(--muted);
     font-size:12px;font-weight:750;cursor:pointer}
   .cloud-tab.on{background:var(--accent);color:#fff}
+  .cloud-dl-modal{width:min(860px,96vw);max-height:90vh}
+  .cloud-dl-pane{display:flex;flex-direction:column;min-height:0;flex:1}
+  .cloud-dl-scroll{padding:16px;display:grid;gap:12px;overflow:auto;min-height:0}
+  .cloud-dl-account-row{display:flex;align-items:center;gap:10px}
+  .cloud-dl-account-row label{font-size:12px;font-weight:750;color:var(--muted);white-space:nowrap}
+  .cloud-dl-account-row select{flex:0 1 260px;min-width:150px;padding:8px 10px;border:1px solid var(--line);
+    border-radius:9px;background:var(--glass-2);color:var(--text)}
+  .offline-capability{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid rgba(96,165,250,.32);
+    border-radius:12px;background:linear-gradient(135deg,rgba(59,130,246,.10),var(--glass-2))}
+  .offline-capability-icon{width:40px;height:40px;flex:0 0 40px;display:inline-flex;align-items:center;justify-content:center;
+    border-radius:10px;background:rgba(96,165,250,.14);color:#60a5fa;font-size:21px}
+  .offline-capability-body{min-width:0;display:flex;flex-direction:column;gap:4px}
+  .offline-capability-body strong{font-size:14px;color:var(--text)}
+  .offline-capability-body small,.offline-panel-head small,.offline-target-body small,.offline-field-hint,.cloud-dl-status{
+    font-size:12px;color:var(--muted);line-height:1.45}
+  .offline-provider-tabs{display:flex;gap:8px;border-bottom:1px solid var(--line-soft)}
+  .offline-provider-tabs button{padding:9px 13px;border:0;border-bottom:2px solid transparent;background:transparent;
+    color:var(--muted);font-size:12.5px;font-weight:750;cursor:pointer}
+  .offline-provider-tabs button.on{border-bottom-color:var(--accent);color:var(--accent)}
+  .offline-body{display:grid;grid-template-columns:58px minmax(0,1fr);gap:12px;min-height:260px}
+  .offline-body.single{grid-template-columns:minmax(0,1fr)}
+  .offline-mode-rail{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:11px;overflow:hidden;
+    background:var(--glass-2)}
+  .offline-mode-btn{flex:1;min-height:130px;padding:12px 0;border:0;border-left:3px solid transparent;background:transparent;
+    color:var(--muted);cursor:pointer;font-weight:750}
+  .offline-mode-btn+.offline-mode-btn{border-top:1px solid var(--line-soft)}
+  .offline-mode-btn.on{color:var(--accent);background:rgba(96,165,250,.10);border-left-color:var(--accent)}
+  .offline-mode-btn:disabled{opacity:.45;cursor:not-allowed}
+  .offline-mode-vertical{writing-mode:vertical-rl;text-orientation:mixed;letter-spacing:2px;font-size:12px}
+  .offline-mode-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
+  .offline-panel-head{display:flex;flex-direction:column;gap:5px}
+  .offline-panel-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .offline-panel-title-row strong{font-size:14px}
+  .offline-panel-content{display:flex;flex-direction:column;gap:10px;min-height:0}
+  .offline-textarea{width:100%;min-height:170px;resize:vertical;padding:12px 13px;border:1px solid var(--line);
+    border-radius:11px;background:var(--glass-2);color:var(--text);font:inherit;font-size:13px;line-height:1.55;
+    box-sizing:border-box}
+  .offline-textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(96,165,250,.12)}
+  .offline-torrent-drop{min-height:190px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+    padding:20px;border:1.5px dashed var(--line);border-radius:12px;background:var(--glass-2);cursor:pointer;text-align:center}
+  .offline-torrent-drop:hover,.offline-torrent-drop.drag{border-color:var(--accent);background:rgba(96,165,250,.08)}
+  .offline-torrent-drop.loading{opacity:.7;pointer-events:none}
+  .offline-torrent-drop small{font-size:12px;color:var(--muted)}
+  .offline-torrent-icon{font-size:32px}
+  .offline-torrent-result{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--glass-2)}
+  .offline-torrent-files-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:11px 13px;
+    border-bottom:1px solid var(--line-soft)}
+  .offline-torrent-files-head strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .offline-torrent-files{max-height:230px;overflow:auto}
+  .offline-torrent-file{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:9px;align-items:center;
+    padding:9px 13px;border-bottom:1px solid var(--line-soft);font-size:12.5px}
+  .offline-torrent-file:last-child{border-bottom:0}
+  .offline-torrent-file.head{position:sticky;top:0;background:var(--top-bg);font-weight:750;z-index:1}
+  .offline-torrent-file span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .offline-torrent-file span:last-child{color:var(--muted);white-space:nowrap}
+  .offline-target{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);
+    border-radius:12px;background:var(--glass-2)}
+  .offline-target-icon{width:38px;height:38px;flex:0 0 38px;display:inline-flex;align-items:center;justify-content:center;
+    border-radius:10px;background:rgba(96,165,250,.12);font-size:20px}
+  .offline-target-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+  .offline-target-body strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+  .cloud-dl-list-head{display:flex;align-items:center;gap:10px;padding:12px 16px}
+  .cloud-dl-task-list{max-height:56vh}
+  .cloud-dl-task{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;border-radius:10px}
+  .cloud-dl-task:hover{background:var(--btn-hov-bg)}
+  .cloud-dl-task-main{flex:1;min-width:0}
+  .cloud-dl-task-title{font-weight:750;word-break:break-all}
+  .cloud-dl-task-meta{margin-top:4px;font-size:12px;color:var(--muted);line-height:1.45;word-break:break-all}
+  .cloud-dl-progress{height:5px;margin-top:7px;border-radius:999px;background:var(--glass-2);overflow:hidden}
+  .cloud-dl-progress>span{display:block;height:100%;border-radius:inherit;background:var(--accent)}
+  .cloud-dl-progress.done>span{background:var(--ok)}
+  .cloud-dl-progress.fail>span{background:var(--err)}
+  @media (max-width:640px){
+    .offline-body{grid-template-columns:48px minmax(0,1fr)}
+  }
   .storage-account-card .sa-badge{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;border:1px solid var(--line);font-size:10.5px;color:var(--muted)}
   .storage-account-card .sa-badge.ok{color:var(--ok);border-color:rgba(74,222,128,.35)}
   .storage-account-card .sa-badge.warn{color:var(--warn);border-color:rgba(245,192,74,.35)}
@@ -1363,7 +1438,6 @@
       
       <div class="toolbar">
         <input id="actorFilter" type="search" placeholder="按名字过滤…" style="max-width:240px">
-        <button class="btn sm" id="btnActorsScanCfg" style="margin-left:auto" title="索引与扫描设置" aria-label="索引与扫描设置"><svg class="bic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2m0 14.4v2M2.8 12h2m14.4 0h2M5.2 5.2l1.4 1.4m10.8 10.8 1.4 1.4m0-12.8-1.4 1.4M6.6 17.4l-1.4 1.4"/></svg></button>
         <button class="btn sm ghost" id="btnActorsRefresh">刷新</button>
       </div>
       <div class="sub" id="actorsMeta" style="margin-bottom:14px">加载中…</div>
@@ -1384,44 +1458,6 @@
       </div>
       <div class="rank-podium" id="rankPodium"></div>
       <div class="actor-grid" id="rankGrid"></div>
-    </section>
-
-    <section id="view-actcache" class="hidden">
-      <div class="toolbar">
-        <span class="sub grow" id="acMeta">缓存状态加载中…</span>
-        <button class="btn sm primary" id="btnAcScan"><svg class="bic" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></svg></button>
-        <button class="btn sm" id="btnAcFull">全量重建</button>
-        <button class="btn sm ghost" id="btnAcRefresh">刷新</button>
-      </div>
-
-      <div class="banner hidden" id="acCfgHint">
-        <span class="sub grow">扫描目录与定时扫描规则已移至 <b>增强功能 → 索引与扫描</b>;本页只看扫描状态与结果。</span>
-        <button class="btn sm" id="btnAcCfgGo">去配置</button>
-      </div>
-      <div style="height:14px"></div>
-
-      <div class="settings-card" style="margin-bottom:14px">
-        <h3>缓存目录使用状态</h3>
-        <div class="desc">最近与高频使用的缓存目录、匹配目录入口与各目录的更新状态;匹配流程用到某目录的树快照时会累计使用次数。</div>
-        <div id="acRootsList" style="margin-top:10px"></div>
-      </div>
-
-      <div class="settings-card" style="margin-bottom:14px">
-        <h3>扫描状态与结果</h3>
-        <div class="sub" id="acState">—</div>
-        <div class="tiles" id="acTiles"></div>
-        <div class="sub" id="acProgress" style="margin:8px 0"></div>
-        <div class="banner hidden" id="acErrBox" style="border-color:rgba(248,113,113,.4)">
-          <span class="sub grow" id="acErrText" style="color:var(--err)"></span>
-        </div>
-        <div class="sub" id="acLastScan"></div>
-      </div>
-
-      <div class="settings-card">
-        <h3>已缓存演员</h3>
-        <div class="desc">块②索引聚合结果:每位演员的影片数量与番号列表;「演员文件夹 + 番号」可秒级定位影片所在目录。</div>
-        <div id="acActorList" style="margin-top:10px"></div>
-      </div>
     </section>
 
     <section id="view-pending" class="hidden">
@@ -1617,106 +1653,6 @@
 
       </div>
 
-      <div class="sgroup hidden" data-g="index">
-        <div class="settings-card">
-          <h3>一键扫描（推荐）</h3>
-          <div class="desc">不需要理解缓存、索引或扫描规则。选择一次存放演员和影片的总目录，点下面的按钮即可。Ark 会自动完成搜索索引、演员目录和影片定位缓存，之后日常不用再操作。</div>
-          <div class="scan-guide">
-            <span><b>1</b>选择存放电影/演员的总目录</span>
-            <span class="arrow">→</span>
-            <span><b>2</b>点「开始扫描」</span>
-            <span class="arrow">→</span>
-            <span><b>3</b>等待后台完成</span>
-          </div>
-          <div class="field">
-            <label>电影/演员总目录</label>
-            <div class="row">
-              <input id="quickScanPath" type="text" readonly placeholder="例如 Zpool/movies/mov，点右边选择" style="flex:1">
-              <button class="btn sm" id="btnQuickScanPick" type="button">选择目录</button>
-            </div>
-            <div class="hint">选网盘里放电影和演员文件夹的那个总目录。选错了不会删除文件，可以重新选。</div>
-          </div>
-          <div class="row">
-              <button class="btn primary" id="btnQuickScan" type="button">开始扫描（推荐）</button>
-            <button class="btn" id="btnQuickScanStatus" type="button">刷新状态</button>
-          </div>
-          <div class="scan-live" id="quickScanHint">
-            <span class="scan-live-title">还没扫描</span>
-            <span>选好目录后，点一次「开始扫描（推荐）」就行。第一次会慢一点，以后不用管。</span>
-          </div>
-        </div>
-
-        <details class="scan-advanced">
-          <summary>高级设置（一般不用打开）<span class="sub">只有需要分别扫描多个目录时才展开；普通用户只用上面的两个按钮</span></summary>
-        <div class="settings-card">
-          <h3>手动管理扫描目录</h3>
-          <div class="desc">上面的「一键扫描」会自动把同一个目录用于搜索索引、演员匹配和缓存扫描。只有你想分别扫描多个目录时，才需要在这里单独添加。普通用户保持默认即可。</div>
-          <div id="netdiskBox">
-            <div class="field">
-              <label>搜索索引目录（可添加多个）</label>
-              <div class="chips" id="ndRootList"></div>
-              <div style="margin-top:8px"><button class="btn" id="btnAddNd">+ 添加目录</button></div>
-              <div class="hint">点「添加目录」选择网盘目录；选完点「保存」生效。「保存并重建索引」会扫描这里的所有目录。</div>
-            </div>
-          </div>
-          <div class="field" style="margin-top:12px">
-            <label>演员文件夹匹配目录（油猴脚本用，可添加多个）</label>
-            <div class="chips" id="actorRootList"></div>
-            <div style="margin-top:8px"><button class="btn" id="btnAddActor">+ 添加目录</button></div>
-            <div class="hint">油猴「演员/番号文件夹匹配」会扫描这些目录，直接走当前存储引擎 API，无需挂载。留空时自动使用 STRM 任务源目录。</div>
-          </div>
-          <div class="row">
-            <button class="btn" id="btnStrmRootSave">保存</button>
-            <button class="btn primary" id="btnStrmRootSync">保存并重建索引</button>
-          </div>
-        </div>
-
-        <div class="settings-card">
-          <h3>自动更新与维护</h3>
-          <div class="desc">默认设置适合大多数情况。定时扫描只是定期刷新目录缓存，不会改动网盘里的文件。</div>
-          <div class="field">
-            <label>独立演员缓存目录（可添加多个）</label>
-            <div class="chips" id="cacheRootList"></div>
-            <div style="margin-top:8px"><button class="btn" id="btnAddCacheRoot">+ 添加扫描目录</button></div>
-            <div class="hint">留空时使用上面的「一键扫描」目录。目录改名或迁移会在下一次扫描中自动按「失效 + 新增」处理。</div>
-          </div>
-          <div class="inline-2">
-            <div class="field">
-              <label>定时自动扫描</label>
-              <div style="display:flex;gap:10px;align-items:center;margin-top:4px">
-                <label style="display:flex;gap:6px;align-items:center;font-size:13px">
-                  <input type="checkbox" id="acAuto" style="width:16px;height:16px;accent-color:var(--accent)"> 开启定时扫描
-                </label>
-                <span style="font-size:13px;color:var(--muted)">每</span>
-                <input id="acInterval" type="number" min="1" max="365" value="10" style="width:72px">
-                <span style="font-size:13px;color:var(--muted)">天一次</span>
-              </div>
-              <div class="hint">默认关闭。首次安装会自动扫描一次建立缓存;开启后每 N 天自动重建一次;日常匹配优先用缓存,未命中走 Ark 搜索,不会频繁扫盘。</div>
-            </div>
-            <div class="field">
-              <label>缓存有效期(小时)</label>
-              <input id="acTtl" type="number" min="1" max="8760" value="24">
-              <div class="hint">仅用于状态显示与手动重建判断；过期不会自动重扫。</div>
-            </div>
-          </div>
-          <div class="row">
-            <button class="btn primary" id="btnAcSave">保存高级设置</button>
-          </div>
-          <div class="desc" style="margin-top:16px">需要手动维护时再使用：增量扫描只处理有变化的目录；全量重建适合刚迁移目录或怀疑缓存不准的情况。</div>
-          <div class="row">
-            <button class="btn primary" id="btnActorScanNow"><svg class="bic" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></svg> 增量扫描</button>
-            <button class="btn" id="btnActorScanFull">全量重建</button>
-            <button class="btn" id="btnTreeRefresh">刷新目录缓存</button>
-          </div>
-        <div class="hint" style="margin-top:8px">匹配优先用缓存,未命中会自动走网盘搜索（内置多平台引擎或 115 网页 Cookie）。首次使用请点「增量扫描」建立一次缓存;之后新增目录直接在搜索中命中,日常不再扫盘。</div>
-          <div class="sub" id="actorScanHint" style="margin-top:10px">—</div>
-          <div class="banner hidden" id="actorScanErr" style="border-color:rgba(248,113,113,.4);margin-top:8px">
-            <span class="sub grow" id="actorScanErrText" style="color:var(--err)"></span>
-          </div>
-        </div>
-        </details>
-      </div>
-
       <div class="sgroup hidden" data-g="auth">
         <div class="settings-card">
           <h3>登录账号</h3>
@@ -1802,7 +1738,6 @@
     <section id="view-enhance" class="hidden">
       <div class="enh-tabs" id="enhTabs">
         <button class="chip on" data-enh="strm">STRM 任务</button>
-        <button class="chip" data-enh="index">索引与扫描</button>
         <button class="chip" data-enh="match">匹配服务</button>
         <button class="chip" data-enh="proxy">反代配置</button>
         <button class="chip" data-enh="poster">海报生成</button>
@@ -2420,50 +2355,110 @@
 
 <!-- 存储页：提交云下载 -->
 <div class="dpick-ov" id="cloudDlOv">
-  <div class="dpick" style="width:min(680px,94vw)">
+  <div class="dpick cloud-dl-modal">
     <div class="dpick-head">
       <div style="display:flex;align-items:center;gap:10px">
-        <b>云下载</b>
-        <span class="sub grow">提交磁力 / ed2k / HTTP 链接</span>
+        <b>新建离线下载</b>
+        <span class="sub grow" id="cloudDlHint">链接与 BT 种子任务</span>
         <button class="btn sm ghost" id="cloudDlClose" type="button">关闭</button>
       </div>
       <div class="cloud-tabs">
         <button class="cloud-tab on" id="cloudDlTabNew" type="button">发起下载</button>
+        <button class="cloud-tab" id="cloudDlTabActive" type="button">下载中</button>
         <button class="cloud-tab" id="cloudDlTabRecords" type="button">下载记录</button>
       </div>
     </div>
-    <div id="cloudDlNewPane">
-      <div style="padding:16px;display:grid;gap:12px;overflow:auto">
-        <div class="field">
-          <label>存储账号</label>
+    <div id="cloudDlNewPane" class="cloud-dl-pane">
+      <div class="cloud-dl-scroll">
+        <div class="cloud-dl-account-row">
+          <label for="cloudDlAcc">存储账号</label>
           <select id="cloudDlAcc"></select>
+          <span class="sub" id="cloudDlAccountMeta"></span>
         </div>
-        <div class="field">
-          <label>保存目录</label>
-          <div class="row">
-            <input id="cloudDlPath" type="text" placeholder="默认保存到当前存储目录" style="flex:1">
-            <button class="btn sm" id="cloudDlUseCurrent" type="button">使用当前目录</button>
+        <div class="offline-capability">
+          <span class="offline-capability-icon">☁</span>
+          <span class="offline-capability-body">
+            <strong id="cloudDlCapTitle">正在读取下载能力…</strong>
+            <small id="cloudDlCapDesc"></small>
+          </span>
+        </div>
+        <div class="offline-provider-tabs hidden" id="cloudDlProviderTabs">
+          <button type="button" class="on" data-cloud-provider="native">原生下载器</button>
+          <button type="button" data-cloud-provider="builtin">内置下载器</button>
+        </div>
+        <div class="offline-body" id="cloudDlBody">
+          <div class="offline-mode-rail" id="cloudDlModeRail">
+            <button class="offline-mode-btn on" type="button" data-cloud-mode="url" title="链接任务">
+              <span class="offline-mode-vertical">链接任务</span>
+            </button>
+            <button class="offline-mode-btn" type="button" data-cloud-mode="bt" title="BT种子">
+              <span class="offline-mode-vertical">BT种子</span>
+            </button>
+          </div>
+          <div class="offline-mode-panel">
+            <div class="offline-panel-head">
+              <div class="offline-panel-title-row">
+                <strong id="cloudDlModeTitle">下载链接</strong>
+                <button class="btn sm ghost hidden" id="cloudDlTorrentReset" type="button">重新选择</button>
+              </div>
+              <small id="cloudDlModeMeta"></small>
+            </div>
+            <div class="offline-panel-content" id="cloudDlUrlPane">
+              <textarea id="cloudDlUrls" class="offline-textarea" rows="6"
+                placeholder="一行一个链接，可批量提交"></textarea>
+              <div class="offline-field-hint" id="cloudDlUrlHint"></div>
+            </div>
+            <div class="offline-panel-content hidden" id="cloudDlBtPane">
+              <div class="offline-torrent-drop" id="cloudDlTorrentDrop">
+                <span class="offline-torrent-icon">📄</span>
+                <strong id="cloudDlDropTitle">选择 .torrent 种子文件</strong>
+                <small>也可以把种子文件拖到这里，最大 16 MiB</small>
+                <input id="cloudDlTorrentFile" type="file" accept=".torrent,application/x-bittorrent" hidden>
+              </div>
+              <div class="offline-torrent-result hidden" id="cloudDlTorrentResult">
+                <div class="offline-torrent-files-head">
+                  <strong id="cloudDlTorrentName"></strong>
+                  <span class="sub" id="cloudDlTorrentSummary"></span>
+                </div>
+                <div class="offline-torrent-files" id="cloudDlTorrentFiles"></div>
+              </div>
+            </div>
           </div>
         </div>
-        <div class="field">
-          <label>下载链接（每行一条）</label>
-          <textarea id="cloudDlUrls" rows="6" placeholder="magnet:?xt=urn:btih:...&#10;ed2k://|file|..."></textarea>
-          <div class="hint">提交后可在「下载记录」查看进度；删除记录不会删除网盘里已完成的文件。</div>
+        <div class="offline-target">
+          <span class="offline-target-icon">📁</span>
+          <span class="offline-target-body">
+            <small>保存位置</small>
+            <strong id="cloudDlPathText">根目录</strong>
+          </span>
+          <button class="btn sm" id="cloudDlPickDir" type="button">更改目录</button>
         </div>
-        <div class="sub" id="cloudDlStatus"></div>
+        <div class="cloud-dl-status" id="cloudDlStatus"></div>
+        <input id="cloudDlPath" type="hidden">
       </div>
       <div class="dpick-foot">
-        <div class="curpath">支持 magnet / ed2k / http 链接</div>
+        <div class="curpath" id="cloudDlFootHint">提交后可在「下载中」和「下载记录」查看进度</div>
         <button class="btn" id="cloudDlCancel" type="button">取消</button>
-        <button class="btn primary" id="cloudDlStart" type="button">开始云下载</button>
+        <button class="btn primary" id="cloudDlStart" type="button">开始离线下载</button>
       </div>
     </div>
-    <div id="cloudDlRecordsPane" class="hidden">
-      <div style="padding:12px 16px;display:flex;align-items:center;gap:10px">
+    <div id="cloudDlActivePane" class="cloud-dl-pane hidden">
+      <div class="cloud-dl-list-head">
+        <span class="sub grow" id="otaskActiveCount"></span>
+        <button class="btn sm ghost" id="otaskActiveRefresh" type="button">刷新</button>
+      </div>
+      <div class="dpick-list cloud-dl-task-list" id="otaskActiveList"></div>
+      <div class="dpick-foot">
+        <div class="curpath">只显示等待中、下载中和重试中的任务</div>
+        <button class="btn" id="cloudDlActiveBack" type="button">返回</button>
+      </div>
+    </div>
+    <div id="cloudDlRecordsPane" class="cloud-dl-pane hidden">
+      <div class="cloud-dl-list-head">
         <span class="sub grow" id="otaskCount"></span>
         <button class="btn sm ghost" id="otaskClear" type="button">清除已完成/失败</button>
       </div>
-      <div class="dpick-list" id="otaskList" style="max-height:54vh"></div>
+      <div class="dpick-list cloud-dl-task-list" id="otaskList"></div>
       <div class="dpick-foot">
         <div class="curpath">记录由当前存储引擎保存；删除记录不会删除网盘里的文件</div>
         <button class="btn" id="cloudDlRecordsClose" type="button">返回</button>
@@ -2769,7 +2764,6 @@ function loadSettings(){
       : "尚未保存到服务端(填账号密码后点「测试并保存」)";
     checkLpStatus();
   }).catch(() => {});
-  loadRuntimeSettings();
 }
 function saveSettings(){
   localStorage.setItem(LS, JSON.stringify(settings));
@@ -2890,30 +2884,8 @@ $("btnCleanupScopeSave").addEventListener("click", async () => {
   } catch(e){ toast("保存失败:" + e.message, true); }
 });
 
-/* 运行时设置(服务端持久化,重启不丢):索引目录 + 演员匹配目录 */
-let ndRoots = [];      // [{path, account_id}] 网盘索引目录
-let actorRoots = [];   // [{path, account_id}] 演员匹配目录
-let cacheRoots = [];   // [{path, account_id}] 演员扫描源目录(设置 → 索引与扫描)
-let arkScopeRoots = []; // [{path, account_id}] ARK 离线演员匹配范围
-let quickScanRoot = null;
-let quickScanLastStatus = null;
-function renderChips(listEl, arr, kind){
-  if (!arr.length){
-    listEl.innerHTML = '<span class="empty-tip">还没有添加目录</span>';
-    return;
-  }
-  listEl.innerHTML = arr.map((r, i) =>
-    '<span class="chip"><span class="p" title="' + esc(r.path) + '">' + esc(r.path) + '</span>'
-    + '<button data-i="' + i + '" data-kind="' + kind + '" title="移除">✕</button></span>'
-  ).join("");
-  listEl.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
-    const i = Number(b.dataset.i);
-    if (b.dataset.kind === "nd"){ ndRoots.splice(i, 1); renderChips($("ndRootList"), ndRoots, "nd"); }
-    else if (b.dataset.kind === "actor"){ actorRoots.splice(i, 1); renderChips($("actorRootList"), actorRoots, "actor"); }
-    else if (b.dataset.kind === "arkscope"){ arkScopeRoots.splice(i, 1); renderArkScope(); }
-    else { cacheRoots.splice(i, 1); renderChips($("cacheRootList"), cacheRoots, "cache"); }
-  }));
-}
+/* ARK 离线演员匹配范围 (增强功能) */
+let arkScopeRoots = []; // [{path, account_id}]
 function arkScopeAccLabel(accountId){
   const list = storageAccountsCache || [];
   const hit = list.find(a => storageAccountValue(a) === Number(accountId));
@@ -2957,128 +2929,6 @@ $("btnArkScopeSave").addEventListener("click", async () => {
     await loadArkScope();
   }catch(e){ toast("保存失败:" + e.message, true); }
   finally{ btn.disabled = false; }
-});
-function renderQuickScanRoot(){
-  if (!quickScanRoot){
-    quickScanRoot = cacheRoots[0] || ndRoots[0] || actorRoots[0] || null;
-    if (quickScanRoot) quickScanRoot = { path: quickScanRoot.path, account_id: quickScanRoot.account_id || 0 };
-  }
-  const input = $("quickScanPath");
-  if (!input) return;
-  input.value = quickScanRoot ? quickScanRoot.path : "";
-  renderQuickScanLive(quickScanLastStatus);
-}
-function renderQuickScanLive(st){
-  const hint = $("quickScanHint");
-  if (!hint) return;
-  const last = (st && st.last_scan) || {};
-  let html = "";
-  if (st && st.scanning){
-    const progress = st.root_total ? ((st.root_index || 0) + "/" + st.root_total) : "进行中";
-    html = '<span class="scan-live-title">正在扫描 ' + esc(progress) + '</span>'
-      + '<span>已处理 ' + (st.dirs_scanned || 0) + ' 个目录 · 新增 ' + (st.added || 0)
-      + ' · 演员 ' + (st.actors_total || 0) + ' · 影片 ' + (st.movies_total || 0) + '</span>';
-    hint.classList.add("scanning");
-  } else if (last.finished_at){
-    html = '<span class="scan-live-title">上次扫描完成于 ' + esc(fmtAgo(last.finished_at)) + '</span>'
-      + '<span>目录 ' + (last.dirs_seen || 0) + ' · 演员 ' + (last.actors_total || 0)
-      + ' · 影片 ' + (last.movies_total || 0) + '。现在可以直接搜索，日常不用重复扫描。</span>';
-    hint.classList.remove("scanning");
-  } else if (quickScanRoot && quickScanRoot.path){
-    html = '<span class="scan-live-title">已选择 ' + esc(quickScanRoot.path) + '</span>'
-      + '<span>点「开始扫描」后，Ark 会自动建立搜索索引、演员目录和影片定位缓存。</span>';
-    hint.classList.remove("scanning");
-  } else {
-    html = '<span class="scan-live-title">尚未扫描</span>'
-      + '<span>先选择媒体总目录，再点「开始扫描」。首次扫描时间取决于文件数量，之后无需重复操作。</span>';
-    hint.classList.remove("scanning");
-  }
-  hint.innerHTML = html;
-}
-async function loadRuntimeSettings(){
-  try{
-    const d = await api("/api/settings");
-    strmAutoDetectEnabled = d.strm_auto_detect_enabled !== false;
-    ndRoots = (d.netdisk_roots || []).map(r => ({ path: r.path, account_id: r.account_id || 0 }));
-    actorRoots = (d.actor_roots || []).map(r => ({ path: r.path, account_id: r.account_id || 0 }));
-    renderChips($("ndRootList"), ndRoots, "nd");
-    renderChips($("actorRootList"), actorRoots, "actor");
-    renderQuickScanRoot();
-  }catch(e){}
-}
-function indexPayload(){
-  return {
-    index_source: "netdisk",
-    netdisk_roots: ndRoots,
-    actor_roots: actorRoots,
-  };
-}
-$("btnStrmRootSave").addEventListener("click", async () => {
-  try{
-    const d = await api("/api/settings", indexPayload());
-    toast("设置已保存(索引来源:" + (d.index_source === "netdisk" ? "网盘（多平台引擎 / 115 网页 Cookie）" : "strm 目录") + ")");
-    loadRuntimeSettings();
-  }catch(e){ toast("保存失败:" + e.message, true); }
-});
-$("btnStrmRootSync").addEventListener("click", async () => {
-  try{
-    await api("/api/settings", indexPayload());
-    const d = await api("/api/sync", { full: true });
-    toast("已开始全量重建索引(来源:" + (d.source === "netdisk" ? "网盘（多平台引擎 / 115 网页 Cookie）,逐目录扫描,稍等" : "strm 目录") + ");边扫边搜不中断");
-  }catch(e){ toast("失败:" + e.message, true); }
-});
-function addQuickRoot(list, hit){
-  if (!list.some(r => r.path === hit.path && String(r.account_id) === String(hit.account_id))) list.push(hit);
-}
-async function runQuickScan(){
-  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
-  if (!quickScanRoot || !quickScanRoot.path){
-    toast("先选择媒体总目录", true);
-    openNetdiskPicker("quick");
-    return;
-  }
-  const btn = $("btnQuickScan");
-  const hint = $("quickScanHint");
-  btn.disabled = true; btn.textContent = "正在启动…";
-  hint.classList.add("scanning");
-  hint.innerHTML = '<span class="scan-live-title">正在保存并启动扫描</span><span>后台任务提交后会自动显示进度。</span>';
-  try{
-    const hit = { path: quickScanRoot.path, account_id: Number(quickScanRoot.account_id) || 0 };
-    addQuickRoot(ndRoots, hit);
-    addQuickRoot(actorRoots, hit);
-    addQuickRoot(cacheRoots, hit);
-    renderChips($("ndRootList"), ndRoots, "nd");
-    renderChips($("actorRootList"), actorRoots, "actor");
-    renderChips($("cacheRootList"), cacheRoots, "cache");
-    await api("/api/settings", indexPayload());
-    await api("/api/actor-cache/config", {
-      cache_roots: cacheRoots,
-      ttl_hours: Number($("acTtl").value) || 24,
-      refresh: $("acAuto").checked ? "auto" : "manual",
-      cache_auto: $("acAuto").checked,
-      interval_days: Number($("acInterval").value) || 10
-    });
-    await api("/api/sync", { full: true });
-    await api("/api/actor-cache/scan", { full: false });
-    hint.innerHTML = '<span class="scan-live-title">扫描已启动</span><span>搜索索引 + 演员目录/影片缓存正在后台建立；完成前也可以继续使用搜索。</span>';
-    toast("一键扫描已启动，后台会自动完成");
-    loadScanSettings();
-    pollScanSettingsStatus();
-  }catch(e){
-    hint.classList.remove("scanning");
-    hint.textContent = "启动失败：" + e.message;
-    toast("一键扫描失败:" + e.message, true);
-  }finally{
-    btn.disabled = false; btn.textContent = "开始扫描";
-  }
-}
-$("btnQuickScanPick").addEventListener("click", () => openNetdiskPicker("quick"));
-$("btnQuickScan").addEventListener("click", runQuickScan);
-$("btnQuickScanStatus").addEventListener("click", async () => {
-  await loadRuntimeSettings();
-  await loadScanSettings();
-  renderQuickScanRoot();
-  toast("扫描状态已刷新");
 });
 
 /* ---------- 网盘目录选择悬浮窗 ---------- */
@@ -3147,14 +2997,15 @@ function dpickNav(parentId, path, stack){
 }
 async function openNetdiskPicker(kind){
   dpick.target = kind;
-  const titles = { quick: "选择媒体总目录（一键扫描）", nd: "选择网盘索引目录", actor: "选择演员匹配目录", cache: "选择缓存扫描目录",
-    poster_scan: "选择海报扫描目录", poster_save: "选择海报保存目录",
+  const titles = { poster_scan: "选择海报扫描目录", poster_save: "选择海报保存目录",
     strm_source: "选择 STRM 任务源目录",
     arkscope: "选择 ARK 离线演员匹配范围目录",
+    cloud_dl: "选择离线下载保存目录",
     move: "移动到…(选择目标目录)", copy: "复制到…(选择目标目录)" };
   $("dpickTitle").textContent = titles[kind] || "选择网盘目录";
   $("dpickOk").textContent = kind === "move" ? "移动到此处目录"
-    : kind === "copy" ? "复制到此处目录" : "选择此目录";
+    : kind === "copy" ? "复制到此处目录"
+    : kind === "cloud_dl" ? "保存到当前目录" : "选择此目录";
   $("dpickOv").classList.add("show");
   $("dpickList").innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">加载中…</div>';
   dpick.stack = []; dpick.path = ""; dpick.parentId = ""; dpick.items = []; dpick.filter = "";
@@ -3168,13 +3019,22 @@ async function openNetdiskPicker(kind){
     if (!accounts.length) throw new Error("存储账号里没有可用网盘账号");
     $("dpickAcc").innerHTML = accounts.map(a =>
       '<option value="' + a.id + '">' + esc(a.name || a.driver || ("账号 " + a.id)) + '</option>').join("");
+    if (kind === "cloud_dl") {
+      dpick.accountId = cloudDlAccountId();
+      if (!accounts.some(a => String(a.id) === String(dpick.accountId))) {
+        throw new Error("当前存储账号不支持目录选择");
+      }
+    }
     const keep = accounts.some(a => String(a.id) === String(dpick.accountId));
     dpick.accountId = keep ? dpick.accountId : accounts[0].id;
     if (!keep && settings.accountId && accounts.some(a => String(a.id) === String(settings.accountId))) {
       dpick.accountId = Number(settings.accountId);
     }
     // 移动/复制:目标必须和当前浏览同一账号,锁定账号选择
-    if (kind === "move" || kind === "copy"){
+    if (kind === "cloud_dl"){
+      dpick.accountId = cloudDlAccountId();
+      $("dpickAcc").disabled = true;
+    } else if (kind === "move" || kind === "copy"){
       dpick.accountId = Number(browse.accountId) || dpick.accountId;
       $("dpickAcc").disabled = true;
     } else {
@@ -3212,63 +3072,410 @@ $("dpickNewFolder").addEventListener("click", async () => {
     dpickNav(dpick.parentId, dpick.path, dpick.stack);
   } catch (err) { toast("新建失败:" + err.message, true); }
 });
-/* ---------- 云下载记录 ---------- */
+/* ---------- 云下载记录 / 离线任务 ---------- */
 const OTASK_DONE = ["success","completed","failed","error","canceled","cancelled","removed"];
+const cloudDl = {
+  caps: null,
+  providerKind: "native",
+  sourceMode: "url",
+  targetPath: "",
+  targetParentId: "0",
+  prep: null,
+  selected: new Set(),
+  submitting: false,
+  seq: 0,
+  prepareSeq: 0,
+  jobSeq: 0,
+  taskTimer: null
+};
 function cloudDlAccountId(){
   const raw = $("cloudDlAcc") ? $("cloudDlAcc").value : (browse.accountId || "");
   const value = Number(raw);
   if (!Number.isFinite(value) || value === 0) return -1;
   return value;
 }
-async function loadOfflineTasks(){
-  const box = $("otaskList");
+function cloudDlAccounts(){
+  return (storageAccountsCache || []).filter(a => !storageIsLocalAccount(a));
+}
+function cloudDlOptionLabel(a){
+  const name = (a && (a.name || a.driver_type || a.driver)) || "网盘账号";
+  if (a && a.native) return name + " · 115 网页 Cookie";
+  const driver = a && (a.driver_type || a.driver);
+  return driver ? name + " · " + driver : name;
+}
+function cloudDlAccountOptions(selected){
+  return cloudDlAccounts().map(a => {
+    const value = storageAccountValue(a);
+    return '<option value="' + value + '"' + (String(value) === String(selected) ? " selected" : "") + '>'
+      + esc(cloudDlOptionLabel(a)) + '</option>';
+  }).join("");
+}
+function cloudDlAccountName(){
+  const acc = cloudDlAccountId();
+  const row = cloudDlAccounts().find(a => storageAccountValue(a) === acc);
+  return row ? (row.name || row.driver_type || row.driver || "存储账号") : "当前账号";
+}
+function cloudDlSetTarget(path, parentId){
+  cloudDl.targetPath = String(path || "").replace(/^\/+|\/+$/g, "");
+  cloudDl.targetParentId = String(parentId || "").trim() || (cloudDl.targetPath ? "" : "0");
+  $("cloudDlPath").value = cloudDl.targetPath;
+  $("cloudDlPathText").textContent = cloudDl.targetPath || "根目录";
+  $("cloudDlPathText").title = cloudDl.targetPath || "根目录";
+}
+function cloudDlResetTarget(){
+  const selected = cloudDlAccountId();
+  const currentAcc = storageAccountValue(storageAccountOf(browse.accountId));
+  if (String(currentAcc) === String(selected)) {
+    cloudDlSetTarget(currentPath(), browse.parentId || "0");
+  } else {
+    cloudDlSetTarget("", "0");
+  }
+}
+function cloudDlResetTorrent(){
+  cloudDl.prep = null;
+  cloudDl.selected = new Set();
+  $("cloudDlTorrentFile").value = "";
+}
+function cloudDlTrackerText(){
+  const caps = cloudDl.caps || {};
+  const provider = cloudDl.providerKind;
+  const schemes = provider === "builtin"
+    ? ((caps.builtin_url_schemes && caps.builtin_url_schemes.length) ? caps.builtin_url_schemes : ["http","https"])
+    : (caps.url_schemes || []);
+  return (schemes || []).map(x => String(x || "").trim().toUpperCase()).filter(Boolean).join(" / ");
+}
+function cloudDlRenderTorrent(){
+  const prep = cloudDl.prep;
+  $("cloudDlTorrentDrop").classList.toggle("hidden", !!prep);
+  $("cloudDlTorrentResult").classList.toggle("hidden", !prep);
+  $("cloudDlTorrentReset").classList.toggle("hidden", !prep);
+  if (!prep) return;
+  const files = Array.isArray(prep.files) ? prep.files : [];
+  const selectable = prep.selectable !== false;
+  const allSelected = files.length > 0 && files.every(f => cloudDl.selected.has(Number(f.index)));
+  const selectedCount = selectable ? files.filter(f => cloudDl.selected.has(Number(f.index))).length : files.length;
+  const selectedSize = files
+    .filter(f => !selectable || cloudDl.selected.has(Number(f.index)))
+    .reduce((sum, f) => sum + Number(f.size || 0), 0);
+  $("cloudDlTorrentName").textContent = prep.torrent_name || "BT 种子";
+  $("cloudDlTorrentSummary").textContent = files.length + " 个文件 · " + storageFmtBytes(selectedSize)
+    + " · 已选择 " + selectedCount + " 个" + (selectable ? "" : "（仅支持整包提交）");
+  let html = '<label class="offline-torrent-file head">'
+    + '<input type="checkbox" id="cloudDlTorrentAll"' + (allSelected || !selectable ? " checked" : "")
+    + (selectable ? "" : " disabled") + '>'
+    + '<span>选择下载内容</span><span>大小</span></label>';
+  html += files.map(f => {
+    const idx = Number(f.index);
+    const checked = !selectable || cloudDl.selected.has(idx);
+    return '<label class="offline-torrent-file">'
+      + '<input type="checkbox" data-cloud-torrent-file="' + idx + '"' + (checked ? " checked" : "")
+      + (selectable ? "" : " disabled") + '>'
+      + '<span title="' + esc(f.path || "") + '">' + esc(f.path || ("文件 " + (idx + 1))) + '</span>'
+      + '<span>' + esc(storageFmtBytes(f.size)) + '</span></label>';
+  }).join("");
+  $("cloudDlTorrentFiles").innerHTML = html;
+  const all = $("cloudDlTorrentAll");
+  if (all && selectable) all.addEventListener("change", () => {
+    if (all.checked) cloudDl.selected = new Set(files.map(f => Number(f.index)));
+    else cloudDl.selected = new Set();
+    cloudDlRenderTorrent();
+    cloudDlRender();
+  });
+  $("cloudDlTorrentFiles").querySelectorAll("[data-cloud-torrent-file]").forEach(box => {
+    if (!selectable) return;
+    box.addEventListener("change", () => {
+      const idx = Number(box.dataset.cloudTorrentFile);
+      if (box.checked) cloudDl.selected.add(idx);
+      else cloudDl.selected.delete(idx);
+      cloudDlRenderTorrent();
+      cloudDlRender();
+    });
+  });
+}
+function cloudDlRender(){
+  const caps = cloudDl.caps || {};
+  const provider = cloudDl.providerKind;
+  const nativeUrls = caps.supported !== false && !!caps.supports_urls;
+  const builtinUrls = !!caps.builtin_enabled && !!caps.builtin_supports_urls;
+  const showProviders = nativeUrls && builtinUrls;
+  const urlsAvailable = provider === "builtin" ? builtinUrls : nativeUrls;
+  const torrentsAvailable = provider === "native" && !!caps.supports_torrent;
+  const supported = caps.supported !== false && (urlsAvailable || torrentsAvailable);
+  if (cloudDl.sourceMode === "bt" && !torrentsAvailable) cloudDl.sourceMode = "url";
+  if (cloudDl.sourceMode === "url" && !urlsAvailable && torrentsAvailable) cloudDl.sourceMode = "bt";
+  $("cloudDlProviderTabs").classList.toggle("hidden", !showProviders);
+  $("cloudDlProviderTabs").querySelectorAll("[data-cloud-provider]").forEach(btn => {
+    btn.classList.toggle("on", btn.dataset.cloudProvider === provider);
+    btn.disabled = !supported;
+  });
+  const rail = $("cloudDlModeRail");
+  const showRail = urlsAvailable && torrentsAvailable;
+  rail.classList.toggle("hidden", !showRail);
+  $("cloudDlBody").classList.toggle("single", !showRail);
+  rail.querySelectorAll("[data-cloud-mode]").forEach(btn => {
+    const mode = btn.dataset.cloudMode;
+    btn.classList.toggle("on", mode === cloudDl.sourceMode);
+    btn.disabled = mode === "url" ? !urlsAvailable : !torrentsAvailable;
+  });
+  const isBt = cloudDl.sourceMode === "bt";
+  $("cloudDlUrlPane").classList.toggle("hidden", isBt);
+  $("cloudDlBtPane").classList.toggle("hidden", !isBt);
+  $("cloudDlModeTitle").textContent = isBt ? "BT 种子" : "下载链接";
+  $("cloudDlUrls").disabled = !urlsAvailable || !supported;
+  const urlLines = $("cloudDlUrls").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const schemeText = cloudDlTrackerText();
+  const batch = provider === "builtin" ? true : !!caps.supports_batch_urls;
+  if (!isBt) {
+    $("cloudDlModeMeta").textContent = urlsAvailable
+      ? ("支持 " + (schemeText || "HTTP / HTTPS")
+        + (batch ? "，当前 " + urlLines.length + " 条" : "，一次提交 1 条")
+        + (provider === "builtin" ? "，下载完成后自动转入上传" : ""))
+      : "当前账号不支持链接离线下载";
+    $("cloudDlUrlHint").textContent = batch
+      ? "一行一个链接，可批量提交；提交后可在「下载中」和「下载记录」查看进度。"
+      : "一次提交一个链接；提交后可在「下载中」和「下载记录」查看进度。";
+  } else {
+    const prep = cloudDl.prep;
+    const files = prep && Array.isArray(prep.files) ? prep.files : [];
+    $("cloudDlModeMeta").textContent = !torrentsAvailable
+      ? "当前账号不支持 BT 种子任务"
+      : prep
+        ? ("已解析种子，" + (prep.selectable === false ? "当前账号仅支持整包提交" : "可选择下载内容")
+          + "；已选择 " + (prep.selectable === false ? files.length : cloudDl.selected.size) + " 个文件")
+        : "上传种子文件后解析下载内容";
+    $("cloudDlUrlHint").textContent = "";
+  }
+  const accountName = cloudDlAccountName();
+  if (!supported) {
+    $("cloudDlCapTitle").textContent = accountName + "暂不支持离线下载";
+    $("cloudDlCapDesc").textContent = caps.error || "请切换其他存储账号，或检查账号授权状态。";
+  } else if (provider === "builtin") {
+    $("cloudDlCapTitle").textContent = accountName + "可使用内置下载器处理 HTTP/HTTPS 链接";
+    $("cloudDlCapDesc").textContent = "下载完成后会自动交给上传任务继续入盘。";
+  } else if (torrentsAvailable) {
+    $("cloudDlCapTitle").textContent = accountName + "支持链接和 BT 种子任务";
+    $("cloudDlCapDesc").textContent = caps.supports_batch_urls
+      ? "链接可以批量提交；BT 种子解析后可选择下载内容。"
+      : "支持离线下载链接；BT 种子解析后可确认下载内容。";
+  } else if (urlsAvailable) {
+    $("cloudDlCapTitle").textContent = accountName + "支持离线下载";
+    $("cloudDlCapDesc").textContent = "当前账号支持 " + (schemeText || "HTTP / HTTPS") + " 链接任务。";
+  } else {
+    $("cloudDlCapTitle").textContent = accountName + "暂不支持离线下载";
+    $("cloudDlCapDesc").textContent = "请切换其他存储账号，或检查账号授权状态。";
+  }
+  $("cloudDlHint").textContent = supported
+    ? ((schemeText || "离线下载") + (torrentsAvailable ? " · BT 种子" : ""))
+    : "当前账号不支持离线下载";
+  $("cloudDlFootHint").textContent = "提交后可在「下载中」和「下载记录」查看进度";
+  const btReady = !!cloudDl.prep && (cloudDl.prep.selectable === false || cloudDl.selected.size > 0);
+  $("cloudDlStart").disabled = cloudDl.submitting || !supported
+    || (isBt ? !btReady : (urlLines.length === 0 || !urlsAvailable));
+  $("cloudDlStart").textContent = cloudDl.submitting ? "正在提交…" : "开始离线下载";
+  cloudDlRenderTorrent();
+}
+async function cloudDlLoadCapabilities(){
+  const seq = ++cloudDl.seq;
+  const accountId = cloudDlAccountId();
+  cloudDl.caps = null;
+  cloudDl.prep = null;
+  cloudDl.selected = new Set();
+  $("cloudDlCapTitle").textContent = "正在读取下载能力…";
+  $("cloudDlCapDesc").textContent = "";
+  cloudDlRender();
+  try {
+    const d = await api("/api/litepan/offline/capabilities?account_id=" + encodeURIComponent(accountId));
+    if (seq !== cloudDl.seq || accountId !== cloudDlAccountId()) return;
+    cloudDl.caps = d || { supported: false };
+    const nativeUrls = !!d.supports_urls;
+    const builtinUrls = !!d.builtin_enabled && !!d.builtin_supports_urls;
+    cloudDl.providerKind = builtinUrls && !nativeUrls ? "builtin" : "native";
+    cloudDl.sourceMode = "url";
+    cloudDlRender();
+  } catch (err) {
+    if (seq !== cloudDl.seq) return;
+    cloudDl.caps = { supported: false, error: err.message || String(err) };
+    cloudDlRender();
+    toast("读取离线下载能力失败:" + (err.message || err), true);
+  }
+}
+function cloudDlPrepareTorrent(file){
+  if (!file) return;
+  if (!String(file.name || "").toLowerCase().endsWith(".torrent")) {
+    toast("请选择 .torrent 种子文件", true);
+    return;
+  }
+  const accountId = cloudDlAccountId();
+  const seq = ++cloudDl.prepareSeq;
+  cloudDlResetTorrent();
+  $("cloudDlTorrentDrop").classList.add("loading");
+  $("cloudDlDropTitle").textContent = "正在上传并解析种子…";
+  cloudDlRender();
+  const form = new FormData();
+  form.append("account_id", String(accountId));
+  form.append("file", file, file.name);
+  fetch("/api/litepan/offline/torrent/prepare", { method: "POST", body: form })
+    .then(async resp => {
+      let data = {};
+      try { data = await resp.json(); } catch (e) {}
+      if (!resp.ok || data.ok === false) {
+        throw new Error(data.error || ("HTTP " + resp.status));
+      }
+      return data;
+    })
+    .then(d => {
+      if (seq !== cloudDl.prepareSeq || accountId !== cloudDlAccountId()) return;
+      const files = Array.isArray(d.files) ? d.files : [];
+      cloudDl.prep = Object.assign({}, d, {
+        files,
+        selectable: d.selectable !== false
+      });
+      cloudDl.selected = new Set(
+        files.filter(f => f.wanted !== false).map(f => Number(f.index))
+      );
+      if (!cloudDl.selected.size && cloudDl.prep.selectable !== false) {
+        cloudDl.selected = new Set(files.map(f => Number(f.index)));
+      }
+      toast("种子解析完成");
+      cloudDlRender();
+    })
+    .catch(err => {
+      if (seq !== cloudDl.prepareSeq) return;
+      toast("BT 种子解析失败:" + (err.message || err), true);
+      cloudDlRender();
+    })
+    .finally(() => {
+      if (seq !== cloudDl.prepareSeq) return;
+      $("cloudDlTorrentDrop").classList.remove("loading");
+      $("cloudDlDropTitle").textContent = "选择 .torrent 种子文件";
+      $("cloudDlTorrentFile").value = "";
+      cloudDlRender();
+    });
+}
+function offlineStatusText(status){
+  const st = String(status || "").toLowerCase();
+  if (st === "pending") return "等待中";
+  if (st === "running") return "下载中";
+  if (st === "retrying") return "重试中";
+  if (st === "success" || st === "completed") return "已完成";
+  if (st === "failed" || st === "error") return "失败";
+  if (st === "canceled" || st === "cancelled") return "已取消";
+  if (st === "removed") return "已移除";
+  return st || "未知";
+}
+function offlineTaskId(task){
+  return String(task.task_id || task.id || task.info_hash || task.provider_task_id || "");
+}
+function offlineTaskRowsHtml(tasks){
+  return tasks.map(t => {
+    const st = String(t.status || "").toLowerCase();
+    const bad = /fail|error/.test(st);
+    const done = /success|completed/.test(st);
+    const icon = bad ? "❌" : (done ? "✅" : "📥");
+    const progressVal = Number(t.progress != null ? t.progress : (t.percentDone != null ? t.percentDone : 0));
+    const progress = Math.max(0, Math.min(100, Number.isFinite(progressVal) ? progressVal : 0));
+    const id = offlineTaskId(t);
+    const meta = [
+      offlineStatusText(st),
+      (st === "running" || st === "pending" || st === "retrying") ? progress.toFixed(0) + "%" : "",
+      t.target_display_path || "",
+      t.message || t.error || ""
+    ].filter(Boolean).join(" · ");
+    return '<div class="cloud-dl-task">'
+      + '<span class="ic">' + icon + '</span>'
+      + '<div class="cloud-dl-task-main">'
+      + '<div class="cloud-dl-task-title">' + esc(t.name || id || "未命名任务") + '</div>'
+      + '<div class="cloud-dl-task-meta">' + esc(meta) + '</div>'
+      + ((st === "running" || st === "pending" || st === "retrying")
+        ? '<div class="cloud-dl-progress"><span style="width:' + progress + '%"></span></div>' : "")
+      + '</div>'
+      + (id ? '<button class="btn sm ghost" data-otask="' + esc(id) + '">删除记录</button>' : "")
+      + '</div>';
+  }).join("");
+}
+function bindOfflineTaskDelete(box, mode){
+  box.querySelectorAll("[data-otask]").forEach(btn => btn.addEventListener("click", async () => {
+    const id = btn.dataset.otask;
+    if (!id) return;
+    btn.disabled = true;
+    btn.textContent = "删除中…";
+    try {
+      const r = await api("/api/litepan/offline/tasks/delete", {
+        account_id: cloudDlAccountId(),
+        task_ids: [id]
+      });
+      if ((r.deleted || []).length) toast("已删除云下载记录");
+      else toast((r.errors && r.errors[0]) || "删除失败", true);
+      await loadOfflineTasks(mode);
+    } catch (err) {
+      toast("删除失败:" + err.message, true);
+      btn.disabled = false;
+      btn.textContent = "删除记录";
+    }
+  }));
+}
+async function loadOfflineTasks(mode){
+  mode = mode === "active" ? "active" : "records";
+  const activeMode = mode === "active";
+  const box = $(activeMode ? "otaskActiveList" : "otaskList");
+  const countEl = $(activeMode ? "otaskActiveCount" : "otaskCount");
   const acc = cloudDlAccountId();
   box.innerHTML = '<div class="empty" style="padding:20px;text-align:center;color:var(--muted)">加载中…</div>';
   try {
     const d = await api("/api/litepan/offline/tasks?account_id=" + encodeURIComponent(acc));
     const raw = d.tasks;
-    const tasks = Array.isArray(raw) ? raw
-      : (raw && Array.isArray(raw.tasks) ? raw.tasks : []);
-    $("otaskCount").textContent = "共 " + tasks.length + " 条";
-    if (!tasks.length){
-      box.innerHTML = '<div class="empty" style="padding:20px;text-align:center;color:var(--muted)">暂无云下载记录</div>';
+    let tasks = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.tasks) ? raw.tasks : []);
+    if (activeMode) {
+      tasks = tasks.filter(t => {
+        const st = String(t.status || "").toLowerCase();
+        return /pending|running|retrying|queued|submitting/.test(st);
+      });
+    }
+    countEl.textContent = activeMode
+      ? (tasks.length ? "共 " + tasks.length + " 个任务正在处理" : "当前没有下载中的任务")
+      : "共 " + tasks.length + " 条记录";
+    if (!tasks.length) {
+      box.innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">'
+        + (activeMode ? "当前没有下载中的任务" : "暂无云下载记录") + '</div>';
       return;
     }
-    box.innerHTML = tasks.map(t => {
-      const st = String(t.status || "");
-      const bad = /fail|error/i.test(st);
-      const icon = bad ? "❌" : (/success|completed/i.test(st) ? "✅" : "📥");
-      return '<div class="dpick-item" style="cursor:default;align-items:flex-start">'
-        + '<span class="ic">' + icon + '</span>'
-        + '<span style="flex:1 1 auto;min-width:0;word-break:break-all">'
-        + '<b>' + esc(t.name || t.task_id || "") + '</b>'
-        + '<div style="font-size:12px;color:var(--muted)">'
-        + esc(st || "-") + (t.progress != null ? " · " + esc(String(t.progress)) + "%" : "")
-        + ' · ' + esc(t.target_display_path || "") + (t.message || t.error ? ' · ' + esc(t.message || t.error) : "")
-        + '</div></span>'
-        + '<button class="btn sm ghost" data-otask="' + esc(String(t.task_id || "")) + '">删除记录</button>'
-        + '</div>';
-    }).join("");
-    box.querySelectorAll("[data-otask]").forEach(b => b.addEventListener("click", async () => {
-      b.disabled = true; b.textContent = "删除中…";
-      try {
-        const r = await api("/api/litepan/offline/tasks/delete", { account_id: acc, task_ids: [b.dataset.otask] });
-        if ((r.deleted || []).length) toast("已删除云下载记录");
-        else toast((r.errors && r.errors[0]) || "删除失败", true);
-        await loadOfflineTasks();
-      } catch(err){ toast("删除失败:" + err.message, true); b.disabled = false; b.textContent = "删除记录"; }
-    }));
-  } catch(err){
-    box.innerHTML = '<div class="empty" style="padding:20px;text-align:center;color:var(--muted)">加载失败:' + esc(err.message) + '</div>';
+    box.innerHTML = offlineTaskRowsHtml(tasks);
+    bindOfflineTaskDelete(box, mode);
+  } catch (err) {
+    box.innerHTML = '<div class="empty" style="padding:20px;text-align:center;color:var(--muted)">加载失败:'
+      + esc(err.message || err) + '</div>';
   }
+}
+function cloudDlStopTaskTimer(){
+  if (cloudDl.taskTimer) {
+    clearInterval(cloudDl.taskTimer);
+    cloudDl.taskTimer = null;
+  }
+}
+function cloudDlStartTaskTimer(){
+  cloudDlStopTaskTimer();
+  cloudDl.taskTimer = setInterval(() => {
+    if ($("cloudDlOv").classList.contains("show")
+      && !$("cloudDlActivePane").classList.contains("hidden")
+      && !document.hidden) {
+      loadOfflineTasks("active");
+    }
+  }, 4000);
+}
+function cloudDlClose(){
+  cloudDlStopTaskTimer();
+  cloudDl.jobSeq++;
+  cloudDl.seq++;
+  cloudDl.prepareSeq++;
+  $("cloudDlOv").classList.remove("show");
 }
 $("otaskClear").addEventListener("click", async () => {
   if (!confirm("删除所有已完成/失败/已取消的云下载记录？\n(只删记录,不会删除网盘里已下载好的文件)")) return;
   try {
     const r = await api("/api/litepan/offline/tasks/delete", { account_id: cloudDlAccountId(), clear_finished: true });
     toast("已清除 " + ((r.deleted || []).length) + " 条记录");
-    await loadOfflineTasks();
-  } catch(err){ toast("清除失败:" + err.message, true); }
+    await loadOfflineTasks("records");
+  } catch (err) { toast("清除失败:" + err.message, true); }
 });
 
 /* ---------- 存储页：云下载 / 回收站 ---------- */
@@ -3279,7 +3486,7 @@ function storageAccountOptions(selected){
   const accounts = storageAccountsCache.length ? storageAccountsCache : [];
   return accounts.map(a => {
     const value = storageAccountValue(a);
-  const label = (a.name || "网盘账号") + (a.native ? " · OAuth 登录" : "");
+    const label = (a.name || "网盘账号") + (a.native ? " · OAuth 登录" : "");
     return '<option value="' + value + '"' + (String(value) === String(selected) ? " selected" : "") + '>'
       + esc(label) + '</option>';
   }).join("");
@@ -3289,37 +3496,65 @@ async function ensureStorageAccounts(){
 }
 async function openCloudDownload(){
   await ensureStorageAccounts();
-  if (!storageAccountsCache.length){ toast("还没有可用网盘账号", true); return; }
-  const selected = storageAccountValue(storageAccountOf(browse.accountId));
-  $("cloudDlAcc").innerHTML = storageAccountOptions(selected);
-  $("cloudDlPath").value = currentPath();
+  const accounts = cloudDlAccounts();
+  if (!accounts.length) { toast("还没有可用于离线下载的网盘账号", true); return; }
+  const currentValue = storageAccountValue(storageAccountOf(browse.accountId));
+  const selected = accounts.some(a => storageAccountValue(a) === currentValue)
+    ? currentValue
+    : storageAccountValue(accounts[0]);
+  $("cloudDlAcc").innerHTML = cloudDlAccountOptions(selected);
+  $("cloudDlAcc").value = String(selected);
+  cloudDl.caps = null;
+  cloudDl.providerKind = "native";
+  cloudDl.sourceMode = "url";
+  cloudDl.submitting = false;
+  cloudDl.seq++;
+  cloudDl.prepareSeq++;
+  cloudDl.jobSeq++;
+  cloudDlResetTorrent();
+  cloudDlResetTarget();
   $("cloudDlUrls").value = "";
   $("cloudDlStatus").textContent = "";
   switchCloudDlTab("new");
+  cloudDlRender();
   $("cloudDlOv").classList.add("show");
+  await cloudDlLoadCapabilities();
 }
 function switchCloudDlTab(tab){
+  const active = tab === "active";
   const records = tab === "records";
-  $("cloudDlNewPane").classList.toggle("hidden", records);
+  $("cloudDlNewPane").classList.toggle("hidden", active || records);
+  $("cloudDlActivePane").classList.toggle("hidden", !active);
   $("cloudDlRecordsPane").classList.toggle("hidden", !records);
-  $("cloudDlTabNew").classList.toggle("on", !records);
+  $("cloudDlTabNew").classList.toggle("on", !active && !records);
+  $("cloudDlTabActive").classList.toggle("on", active);
   $("cloudDlTabRecords").classList.toggle("on", records);
-  if (records) loadOfflineTasks();
+  cloudDlStopTaskTimer();
+  if (active) {
+    loadOfflineTasks("active");
+    cloudDlStartTaskTimer();
+  } else if (records) {
+    loadOfflineTasks("records");
+  }
 }
 async function pollCloudJob(id){
   const status = $("cloudDlStatus");
+  const seq = ++cloudDl.jobSeq;
   for (let i = 0; i < 40; i++){
     await new Promise(resolve => setTimeout(resolve, 1500));
+    if (seq !== cloudDl.jobSeq) return;
     try{
       const d = await api("/api/push/" + encodeURIComponent(id));
       const j = d.job || {};
       const steps = (j.steps || []).slice(-1)[0];
+      if (seq !== cloudDl.jobSeq) return;
       status.textContent = "任务状态：" + (j.state || "处理中")
         + (steps ? (" · " + (steps.name || "") + " " + (steps.message || steps.state || "")) : "");
       if (j.state === "done"){
-        status.textContent = "云下载任务已提交完成；可在「云下载记录」查看进度。";
+        status.textContent = "云下载任务已提交完成。";
         toast("云下载任务已提交完成");
-        await loadOfflineTasks();
+        if (!$("cloudDlActivePane").classList.contains("hidden")) await loadOfflineTasks("active");
+        else if (!$("cloudDlRecordsPane").classList.contains("hidden")) await loadOfflineTasks("records");
         return;
       }
       if (j.state === "error"){
@@ -3329,40 +3564,127 @@ async function pollCloudJob(id){
       }
     }catch(e){ status.textContent = "查询任务失败：" + e.message; }
   }
-  status.textContent = "任务已提交，后台仍在处理；可稍后在「云下载记录」查看。";
+  status.textContent = "任务已提交，后台仍在处理；可稍后在「下载中」查看。";
 }
 async function startCloudDownload(){
+  if (cloudDl.submitting) return;
+  const isBt = cloudDl.sourceMode === "bt";
   const urls = $("cloudDlUrls").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  if (!urls.length){ toast("请至少填写一条下载链接", true); return; }
+  if (isBt) {
+    if (!cloudDl.prep) { toast("请先选择并解析 .torrent 种子文件", true); return; }
+    if (cloudDl.prep.selectable !== false && !cloudDl.selected.size) {
+      toast("请至少选择一个 BT 文件", true);
+      return;
+    }
+  } else if (!urls.length) {
+    toast("请至少填写一条下载链接", true);
+    return;
+  }
   const btn = $("cloudDlStart");
-  btn.disabled = true; btn.textContent = "提交中…";
-  $("cloudDlStatus").textContent = "正在提交云下载任务…";
+  cloudDl.submitting = true;
+  cloudDlRender();
+  $("cloudDlStatus").textContent = isBt ? "正在提交 BT 离线下载任务…" : "正在提交云下载任务…";
   try{
-    const r = await api("/api/litepan/offline", {
-      account_id: Number($("cloudDlAcc").value) || 0,
-      target_path: $("cloudDlPath").value.trim(),
-      urls,
-      create_dirs: true
-    });
-    if (!r.id) throw new Error(r.error || "未返回任务 ID");
-    $("cloudDlStatus").textContent = "已提交任务 " + r.id + "，等待处理…";
-    toast("云下载任务已提交");
-    pollCloudJob(r.id);
+    if (isBt) {
+      const prep = cloudDl.prep;
+      const wanted = prep.selectable === false
+        ? (prep.files || []).map(f => Number(f.index))
+        : [...cloudDl.selected];
+      await api("/api/litepan/offline/torrent", {
+        account_id: cloudDlAccountId(),
+        preparation_id: prep.preparation_id,
+        wanted,
+        target_parent_id: cloudDl.targetParentId,
+        target_display_path: cloudDl.targetPath
+      });
+      $("cloudDlStatus").textContent = "BT 离线下载任务已提交。";
+      toast("BT 离线下载任务已提交");
+      cloudDlResetTorrent();
+      switchCloudDlTab("active");
+      setTimeout(() => loadOfflineTasks("active"), 700);
+    } else {
+      const r = await api("/api/litepan/offline", {
+        account_id: cloudDlAccountId(),
+        provider_kind: cloudDl.providerKind,
+        target_path: cloudDl.targetPath,
+        target_display_path: cloudDl.targetPath,
+        target_parent_id: cloudDl.targetParentId,
+        urls,
+        create_dirs: true
+      });
+      if (!r.id) throw new Error(r.error || "未返回任务 ID");
+      $("cloudDlStatus").textContent = "已提交任务 " + r.id + "，等待处理…";
+      toast("云下载任务已提交");
+      switchCloudDlTab("active");
+      setTimeout(() => loadOfflineTasks("active"), 700);
+      pollCloudJob(r.id);
+    }
   }catch(e){
     $("cloudDlStatus").textContent = "提交失败：" + e.message;
     toast("云下载提交失败:" + e.message, true);
   }finally{
-    btn.disabled = false; btn.textContent = "开始云下载";
+    cloudDl.submitting = false;
+    cloudDlRender();
   }
 }
+$("cloudDlAcc").addEventListener("change", async () => {
+  cloudDl.prepareSeq++;
+  cloudDlResetTorrent();
+  cloudDlResetTarget();
+  cloudDl.sourceMode = "url";
+  await cloudDlLoadCapabilities();
+});
+$("cloudDlUrls").addEventListener("input", cloudDlRender);
+$("cloudDlProviderTabs").addEventListener("click", e => {
+  const btn = e.target.closest("[data-cloud-provider]");
+  if (!btn || btn.disabled) return;
+  cloudDl.providerKind = btn.dataset.cloudProvider === "builtin" ? "builtin" : "native";
+  cloudDl.sourceMode = "url";
+  cloudDlResetTorrent();
+  cloudDlRender();
+});
+$("cloudDlModeRail").addEventListener("click", e => {
+  const btn = e.target.closest("[data-cloud-mode]");
+  if (!btn || btn.disabled) return;
+  cloudDl.sourceMode = btn.dataset.cloudMode === "bt" ? "bt" : "url";
+  cloudDlRender();
+});
+$("cloudDlTorrentDrop").addEventListener("click", () => {
+  if (!$("cloudDlTorrentDrop").classList.contains("loading")) $("cloudDlTorrentFile").click();
+});
+$("cloudDlTorrentDrop").addEventListener("dragover", e => {
+  e.preventDefault();
+  $("cloudDlTorrentDrop").classList.add("drag");
+});
+$("cloudDlTorrentDrop").addEventListener("dragleave", () => {
+  $("cloudDlTorrentDrop").classList.remove("drag");
+});
+$("cloudDlTorrentDrop").addEventListener("drop", e => {
+  e.preventDefault();
+  $("cloudDlTorrentDrop").classList.remove("drag");
+  const file = e.dataTransfer && e.dataTransfer.files ? e.dataTransfer.files[0] : null;
+  cloudDlPrepareTorrent(file);
+});
+$("cloudDlTorrentFile").addEventListener("change", e => {
+  const file = e.target.files && e.target.files[0];
+  cloudDlPrepareTorrent(file);
+});
+$("cloudDlTorrentReset").addEventListener("click", () => {
+  cloudDl.prepareSeq++;
+  cloudDlResetTorrent();
+  cloudDlRender();
+});
+$("cloudDlPickDir").addEventListener("click", () => openNetdiskPicker("cloud_dl"));
 $("btnCloudDownload").addEventListener("click", openCloudDownload);
 $("cloudDlTabNew").addEventListener("click", () => switchCloudDlTab("new"));
+$("cloudDlTabActive").addEventListener("click", () => switchCloudDlTab("active"));
 $("cloudDlTabRecords").addEventListener("click", () => switchCloudDlTab("records"));
 $("cloudDlRecordsClose").addEventListener("click", () => switchCloudDlTab("new"));
-$("cloudDlClose").addEventListener("click", () => $("cloudDlOv").classList.remove("show"));
-$("cloudDlCancel").addEventListener("click", () => $("cloudDlOv").classList.remove("show"));
-$("cloudDlOv").addEventListener("click", e => { if (e.target === $("cloudDlOv")) $("cloudDlOv").classList.remove("show"); });
-$("cloudDlUseCurrent").addEventListener("click", () => { $("cloudDlPath").value = currentPath(); });
+$("cloudDlActiveBack").addEventListener("click", () => switchCloudDlTab("new"));
+$("otaskActiveRefresh").addEventListener("click", () => loadOfflineTasks("active"));
+$("cloudDlClose").addEventListener("click", cloudDlClose);
+$("cloudDlCancel").addEventListener("click", cloudDlClose);
+$("cloudDlOv").addEventListener("click", e => { if (e.target === $("cloudDlOv")) cloudDlClose(); });
 $("cloudDlStart").addEventListener("click", startCloudDownload);
 
 let recycleItems = [];
@@ -3433,9 +3755,6 @@ $("recycleDelete").addEventListener("click", () => {
 });
 $("recycleClear").addEventListener("click", () => deleteRecycleTids(recycleItems.map(it => it.tid).filter(Boolean)));
 $("dpickRoot").addEventListener("click", () => dpickNav("", "", []));
-$("btnAddNd").addEventListener("click", () => openNetdiskPicker("nd"));
-$("btnAddActor").addEventListener("click", () => openNetdiskPicker("actor"));
-$("btnAddCacheRoot").addEventListener("click", () => openNetdiskPicker("cache"));
 $("dpickCancel").addEventListener("click", () => $("dpickOv").classList.remove("show"));
 $("dpickOv").addEventListener("mousedown", e => { if (e.target === $("dpickOv")) $("dpickOv").classList.remove("show"); });
 function dpickAccName(){
@@ -3465,25 +3784,15 @@ $("dpickOk").addEventListener("click", async () => {
     } catch(err){ toast(verb + "失败:" + err.message, true); }
     return;
   }
+  if (dpick.target === "cloud_dl"){
+    cloudDlSetTarget(dpick.path || "", dpick.parentId || "0");
+    $("dpickOv").classList.remove("show");
+    toast("保存位置已更新为:" + (dpick.path || "根目录"));
+    return;
+  }
   if (!dpick.path){ toast("请先进入要选择的目录(根目录不能直接选)", true); return; }
   const hit = { path: dpick.path, account_id: Number(dpick.accountId) || 0 };
-  if (dpick.target === "quick"){
-    quickScanRoot = hit;
-    renderQuickScanRoot();
-    toast("已选择媒体总目录:" + hit.path);
-  } else if (dpick.target === "nd"){
-    if (!ndRoots.some(r => r.path === hit.path)) ndRoots.push(hit);
-    renderChips($("ndRootList"), ndRoots, "nd");
-    toast("已添加:" + hit.path + "(记得点「保存」生效)");
-  } else if (dpick.target === "actor"){
-    if (!actorRoots.some(r => r.path === hit.path)) actorRoots.push(hit);
-    renderChips($("actorRootList"), actorRoots, "actor");
-    toast("已添加:" + hit.path + "(记得点「保存」生效)");
-  } else if (dpick.target === "cache"){
-    if (!cacheRoots.some(r => r.path === hit.path)) cacheRoots.push(hit);
-    renderChips($("cacheRootList"), cacheRoots, "cache");
-    toast("已添加:" + hit.path + "(记得点「保存扫描配置」生效)");
-  } else if (dpick.target === "poster_scan"){
+  if (dpick.target === "poster_scan"){
     pfPending.scan = dpick.path;
     pfPending.scanAcc = Number(dpick.accountId) || 0;
     pfPending.scanAccName = dpickAccName();
@@ -3603,19 +3912,17 @@ const NAV_TITLES = {
   dashboard: ["仪表盘", "运行概况 · 存储 / 索引 / 任务 / 反代"],
   actors: ["演员", "作品与资料自动补全"],
   actrank: ["演员排行榜", "下载 · 匹配热度排名"],
-  actcache: ["缓存扫描", "演员目录与影片定位缓存"],
   browse: ["存储管理", "网盘浏览"],
   pending: ["待生成", "离线下载登记簿"],
   poster: ["海报生成", "strm 抽帧 · 2:3 海报"],
   plugins: ["插件中心", "安装 · 启用 · 配置插件"],
   pluginhost: ["插件", "沙箱 iframe · 能力调用经宿主鉴权"],
-  enhance: ["增强功能", "STRM · 索引与扫描 · 匹配服务 · Emby / 飞牛反代"],
+  enhance: ["增强功能", "STRM · 匹配服务 · Emby / 飞牛反代"],
   accounts: ["存储账号", "多平台网盘账号 / 115 网页 Cookie / 本地存储"],
   settings: ["设置", ""]
 };
 const SETTINGS_TITLES = {
   extra: "其他设置 · 多平台引擎保活 / 115 直连令牌 / 播放策略",
-  index: "索引与扫描 · 目录与缓存规则",
   auth: "登录账号 · 密码与会话",
   backup: "配置备份与恢复",
   about: "说明与工作原理"
@@ -3623,14 +3930,12 @@ const SETTINGS_TITLES = {
 let curSGroup = "extra";
 function showSettingsGroup(g){
   if (g === "match"){ switchView("enhance"); enhShowTab("match"); return; }
-  if (g === "index"){ switchView("enhance"); enhShowTab("index"); return; }
   if (g === "conn" || g === "native" || g === "accounts"){ switchView("accounts"); return; }
   curSGroup = g;
   document.querySelectorAll(".snav").forEach(x => x.classList.toggle("on", x.dataset.g === g));
   document.querySelectorAll(".sgroup").forEach(x => x.classList.toggle("hidden", x.dataset.g !== g));
   $("pageTitle").textContent = "设置";
   $("pageSub").textContent = SETTINGS_TITLES[g] || "";
-  if (g === "index") loadScanSettings();
   if (g === "about") loadStorage();
   if (g === "extra"){ loadEngineSettings(); loadNativeSettings(); }
 }
@@ -3673,7 +3978,7 @@ function switchView(v){
   if (v !== "pluginhost"){
     try { localStorage.setItem("lps.view", v); } catch(e){}
   }
-  ["dashboard","actors","actrank","actcache","pending","browse","plugins","pluginhost","enhance","accounts","settings"]
+  ["dashboard","actors","actrank","pending","browse","plugins","pluginhost","enhance","accounts","settings"]
     .forEach(n => $("view-" + n).classList.toggle("hidden", n !== v));
   document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === v));
   if (v !== "pluginhost"){ closePluginHost(); markPluginTab(""); }
@@ -3691,7 +3996,6 @@ function switchView(v){
   if (v === "settings") loadSettings();
   if (v === "actors") loadActors();
   if (v === "actrank") loadActorRanking();
-  if (v === "actcache") loadActorCache();
   if (v === "enhance") loadEnhance();
   if (v === "plugins"){ loadPlugins(); loadFfmpeg(); }
   if (v === "pluginhost" && !phState.id) switchView("plugins");
@@ -3953,7 +4257,6 @@ $("actorFilter").addEventListener("input", e => {
 $("btnActorsRefresh").addEventListener("click", () => {
   loadActors(true);
 });
-$("btnActorsScanCfg").addEventListener("click", () => { switchView("enhance"); enhShowTab("index"); });
 
 // ---------------- 演员排行榜 ----------------
 let rankItems = [];
@@ -4023,8 +4326,6 @@ function renderRanking(){
 $("rankSort").addEventListener("change", renderRanking);
 $("btnRankRefresh").addEventListener("click", loadActorRanking);
 
-// ---------------- 演员缓存扫描(块①目录树快照 + 块②番号定位索引) ----------------
-let acPollTimer = null;
 function fmtDur(ms){
   if (!ms || ms < 0) return "—";
   if (ms < 1000) return ms + "ms";
@@ -4047,238 +4348,6 @@ function staleServerMsg(err, fallback){
     ? "检测到服务端是旧版本(缺少该接口):请重启 Ark 服务(docker compose restart 或重建镜像)后刷新本页"
     : fallback;
 }
-
-async function loadActorCache(){
-  try {
-    const d = await api("/api/actor-cache/config");
-    $("acMeta").textContent =
-      "缓存 " + (d.movies_total || 0) + " 部影片 · " + (d.actors_total || 0) + " 位演员 · "
-      + Object.keys(d.roots || {}).length + " 个缓存根 · 目录 " + (d.cache_dir || "—");
-    $("acCfgHint").classList.toggle("hidden", (d.cache_roots || []).length > 0);
-  } catch(e){
-    $("acMeta").textContent = staleServerMsg(e, "缓存配置加载失败:" + e.message);
-    if (/重启 Ark 服务/.test($("acMeta").textContent)){
-      $("acCfgHint").classList.remove("hidden");
-      $("acCfgHint").querySelector(".grow").textContent = $("acMeta").textContent;
-    }
-  }
-  await pollAcStatus(true);
-  loadAcRoots();
-}
-$("btnAcCfgGo").addEventListener("click", () => { switchView("settings"); showSettingsGroup("index"); });
-/* 增强功能 → 索引与扫描:配置 + 立即扫描 */
-async function loadScanSettings(){
-  try {
-    const d = await api("/api/actor-cache/config");
-    cacheRoots = (d.cache_roots || []).map(r => ({ path: r.path, account_id: r.account_id || 0 }));
-    renderChips($("cacheRootList"), cacheRoots, "cache");
-    renderQuickScanRoot();
-    $("acTtl").value = d.ttl_hours || 24;
-    $("acAuto").checked = d.cache_auto !== false;
-    $("acInterval").value = d.interval_days || 10;
-  } catch(e){ $("actorScanHint").textContent = staleServerMsg(e, "扫描配置加载失败:" + e.message); }
-  pollScanSettingsStatus();
-}
-let setScanTimer = null;
-function pollScanSettingsStatus(){
-  api("/api/actor-cache/status").then(d => {
-    const st = d.status || {};
-    quickScanLastStatus = st;
-    renderQuickScanLive(st);
-    const errs = st.errors || [];
-    if (st.error || errs.length){
-      $("actorScanErr").classList.remove("hidden");
-      $("actorScanErrText").textContent = (st.error || "") + " " + errs.slice(0, 3).join(" · ");
-    } else {
-      $("actorScanErr").classList.add("hidden");
-    }
-    if (st.scanning){
-      $("actorScanHint").innerHTML = '<b style="color:#7fb069">● 扫描中</b> · 进度 '
-        + (st.root_index || 0) + "/" + (st.root_total || 0) + " 个目录 · 当前 "
-        + esc(st.current_root || "—") + " · 已扫 " + (st.dirs_scanned || 0) + " 目录 · 新增 "
-        + (st.added || 0) + " / 失效 " + (st.invalidated || 0);
-      if (!setScanTimer) setScanTimer = setInterval(pollScanSettingsStatus, 2000);
-    } else {
-      if (setScanTimer){ clearInterval(setScanTimer); setScanTimer = null; }
-      const last = st.last_scan || {};
-      $("actorScanHint").textContent = st.state === "idle" && !last.finished_at
-        ? "还没有扫描过;添加目录后点「增量扫描」开始建缓存"
-        : "上次扫描:" + fmtAgo(last.finished_at) + " · " + (last.trigger === "auto" ? "定时自动" : "手动")
-          + (last.full ? " · 全量" : " · 增量") + " · 目录 " + (last.dirs_seen || 0)
-          + "(扫 " + (last.dirs_scanned || 0) + ",跳过 " + (last.skipped || 0) + ") · 新增 "
-          + (last.added || 0) + " / 更新 " + (last.updated || 0) + " / 失效 "
-          + (last.invalidated || 0) + " · 演员 " + (last.actors_total || 0)
-          + " · 影片 " + (last.movies_total || 0) + " · 耗时 " + fmtDur(last.duration_ms);
-    }
-  }).catch(e => { $("actorScanHint").textContent = staleServerMsg(e, "状态获取失败:" + e.message); });
-}
-async function actorScanStart(full){
-  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
-  if (!(cacheRoots.length || (await api("/api/actor-cache/config")).cache_roots?.length)){
-    toast("先在上方添加扫描目录", true); return;
-  }
-  try{
-    await api("/api/actor-cache/scan", { full });
-    toast((full ? "全量重建" : "增量扫描") + "已启动,进行中会显示进度");
-    pollScanSettingsStatus();
-  }catch(e){
-    toast((/进行中/.test(e.message || "") ? "" : "启动失败:") + e.message, /进行中/.test(e.message || ""));
-  }
-}
-$("btnActorScanNow").addEventListener("click", () => actorScanStart(false));
-/* 刷新目录缓存:用户主动,单次重建匹配目录树(新建文件夹后匹配不到时用) */
-$("btnTreeRefresh").addEventListener("click", async () => {
-  const btn = $("btnTreeRefresh");
-  btn.disabled = true; btn.textContent = "刷新中…";
-  $("actorScanHint").textContent = "正在重建目录树(可能需要 10~40 秒)…";
-  try {
-    const d = await api("/api/actor-cache/tree-refresh", {});
-    const parts = (d.results || []).map(r =>
-      r.root + ":" + (r.scanned || 0) + " 个目录" + (r.error ? "(失败:" + r.error + ")" : ""));
-    toast("目录缓存已刷新:" + (parts.join(" · ") || "无目录"));
-    $("actorScanHint").textContent = "目录树已刷新 · " + parts.join(" · ");
-  } catch(e){ toast("刷新失败:" + e.message, true); }
-  finally { btn.disabled = false; btn.textContent = "刷新目录缓存"; }
-});
-$("btnActorScanFull").addEventListener("click", () => actorScanStart(true));
-/* 缓存目录使用状态:最近/高频使用 + 更新状态 + 匹配目录入口 */
-async function loadAcRoots(){
-  try {
-    const d = await api("/api/actor-cache/roots");
-    const rootRows = (d.roots || []).map(r => {
-      const state = r.error ? ["有错误", "var(--err)"]
-        : r.complete ? ["已缓存", "#7fb069"]
-        : r.scanned_at ? ["未完成", "#d8b45a"] : ["未扫描", "var(--muted)"];
-      return '<div class="li"><div class="ic">📁</div>'
-        + '<div><b>' + esc(r.path) + '</b>'
-        + '<div class="sub">' + esc(r.account_id ? "账号 " + r.account_id : "默认账号")
-        + ' · 目录 ' + (r.dir_count || 0) + " · 使用 " + (r.used_count || 0) + " 次"
-        + (r.last_scan ? " · 上次更新 " + fmtAgo(r.last_scan) : "")
-        + (r.last_added ? " · +" + r.last_added : "") + (r.last_removed ? " · -" + r.last_removed : "")
-        + (r.last_duration_ms ? " · " + fmtDur(r.last_duration_ms) : "") + '</div></div>'
-        + '<div style="text-align:right"><span class="badge" style="color:' + state[1] + '">' + state[0] + '</span>'
-        + (r.last_state === "ok" ? '<div class="sub">' + (r.last_trigger === "auto" ? "自动" : "手动")
-          + (r.last_full ? " · 全量" : " · 增量") + '</div>' : '')
-        + '</div></div>';
-    });
-    const matchRows = (d.actor_roots || [])
-      .filter(ar => !(d.roots || []).some(r => r.path === ar.path))
-      .map(ar =>
-        '<div class="li"><div class="ic">🎯</div>'
-        + '<div><b>' + esc(ar.path) + '</b><div class="sub">匹配目录入口(来自「设置 → 索引与匹配」,未加入缓存)</div></div>'
-        + '<div><span class="badge">仅匹配</span></div></div>');
-    const all = rootRows.concat(matchRows);
-    $("acRootsList").innerHTML = all.length ? all.join("")
-      : '<div class="empty">还没有缓存目录;在上方添加并扫描一次</div>';
-  } catch(e){
-    $("acRootsList").innerHTML = '<div class="empty">' + esc(staleServerMsg(e, "使用状态加载失败:" + e.message)) + '</div>';
-  }
-}
-function acTile(v, label, color){
-  return '<div class="tile"><b style="' + (color ? "color:" + color : "") + '">' + v + '</b><span>' + label + '</span></div>';
-}
-function renderAcStatus(st){
-  const scanning = !!st.scanning;
-  const stateMap = { idle: ["空闲", "var(--muted)"], scanning: ["扫描中", "#7fb069"],
-    done: ["已完成", "#7fb069"], error: ["有错误", "var(--err)"] };
-  const sm = stateMap[st.state] || [st.state, ""];
-  $("acState").innerHTML = '<b style="color:' + sm[1] + '">● ' + sm[0] + '</b>'
-    + (st.full ? " · 全量重建" : " · 增量扫描")
-    + ' · 缓存目录 <code>' + esc(st.cache_dir || "—") + '</code>';
-  const last = st.last_scan || {};
-  $("acTiles").innerHTML =
-    acTile(st.actors_total || 0, "演员数", "#d8b45a")
-    + acTile(st.movies_total || 0, "影片数", "#d8b45a")
-    + acTile(st.dirs_seen || 0, "目录数")
-    + acTile(st.files_seen || 0, "视频文件")
-    + acTile("+" + (st.added || 0), "新增", "#7fb069")
-    + acTile("~" + (st.updated || 0), "更新", "#7fb069")
-    + acTile("-" + (st.invalidated || 0), "失效", "var(--err)")
-    + acTile(scanning ? "…" : fmtDur(st.duration_ms), "耗时");
-  if (scanning){
-    const pct = st.root_total ? Math.round((st.root_index / st.root_total) * 100) : 0;
-    $("acProgress").textContent = "进度:" + st.root_index + "/" + st.root_total + " 个缓存根("
-      + pct + "%) · 当前:" + (st.current_root || "—") + " · 已扫 " + st.dirs_scanned + " 目录";
-  } else {
-    $("acProgress").textContent = st.state === "idle" ? "还没有扫描过;点「手动扫描」开始建缓存" : "";
-  }
-  const errs = st.errors || [];
-  if (st.error || errs.length){
-    $("acErrBox").classList.remove("hidden");
-    $("acErrText").textContent = (st.error ? st.error + " " : "") + errs.slice(0, 5).join(" · ");
-  } else {
-    $("acErrBox").classList.add("hidden");
-  }
-  $("acLastScan").textContent = last.finished_at
-    ? ("上次扫描:" + fmtAgo(last.finished_at) + " · " + (last.full ? "全量" : "增量")
-      + " · 目录 " + (last.dirs_seen || 0) + "(扫 " + (last.dirs_scanned || 0) + ") · 影片 "
-      + (last.movies_total || 0) + " · 演员 " + (last.actors_total || 0)
-      + " · 新增 " + (last.added || 0) + " / 更新 " + (last.updated || 0)
-      + " / 失效 " + (last.invalidated || 0) + " · 耗时 " + fmtDur(last.duration_ms))
-    : "";
-  // 扫描中每 2s 轮询,结束后拉一次结果统计
-  if (scanning && !acPollTimer) acPollTimer = setInterval(() => pollAcStatus(), 2000);
-  if (!scanning && acPollTimer){ clearInterval(acPollTimer); acPollTimer = null; }
-}
-async function pollAcStatus(quiet){
-  try {
-    const d = await api("/api/actor-cache/status");
-    renderAcStatus(d.status || {});
-    if (!d.status || !d.status.scanning){
-      if (!quiet) await loadAcActors();
-      else loadAcActors();
-    }
-  } catch(e){
-    if (!quiet) $("acState").textContent = "状态获取失败:" + e.message;
-  }
-}
-async function loadAcActors(){
-  try {
-    const d = await api("/api/actor-cache/actors?limit=100");
-    const items = d.items || [];
-    if (!items.length){
-      $("acActorList").innerHTML = '<div class="empty">缓存里还没有演员;先扫描一次</div>';
-      return;
-    }
-    $("acActorList").innerHTML = items.map(a =>
-      '<div class="li"><div class="ic">👤</div>'
-      + '<div><b>' + esc(a.name) + '</b>'
-      + '<div class="sub">' + esc((a.folders || []).slice(0, 2).join(" · ") || "—") + '</div></div>'
-      + '<div style="text-align:right"><span class="badge">' + (a.count || 0) + ' 部</span>'
-      + '<div class="sub" title="' + esc((a.codes || []).join(", ")) + '">'
-      + esc((a.codes || []).slice(0, 6).join(", ") + ((a.codes || []).length > 6 ? " …" : ""))
-      + '</div></div></div>'
-    ).join("")
-    + (d.total > items.length
-        ? '<div class="sub" style="margin-top:8px">共 ' + d.total + ' 位演员,只显示前 ' + items.length + ' 位</div>' : "");
-  } catch(e){ $("acActorList").innerHTML = '<div class="empty">演员缓存读取失败:' + esc(e.message) + '</div>'; }
-}
-$("btnAcSave").addEventListener("click", async () => {
-  try{
-    const d = await api("/api/actor-cache/config", {
-      cache_roots: cacheRoots,
-      ttl_hours: Number($("acTtl").value) || 24,
-      refresh: $("acAuto").checked ? "auto" : "manual",
-      cache_auto: $("acAuto").checked,
-      interval_days: Number($("acInterval").value) || 10,
-    });
-    toast("扫描配置已保存(" + (d.cache_roots || []).length + " 个目录 · 有效期 " + d.ttl_hours + " 小时 · "
-      + (d.refresh === "auto" && d.cache_auto !== false
-        ? "每 " + d.interval_days + " 天定时扫描" : "仅手动扫描(首次仍自动建缓存)") + ")");
-    loadScanSettings();
-  }catch(e){ toast("保存失败:" + e.message, true); }
-});
-async function acScan(full){
-  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
-  try{
-    const d = await api("/api/actor-cache/scan", { full });
-    toast((full ? "全量重建" : "增量扫描") + "已启动:" + d.roots + " 个目录,完成后可在下方看统计");
-    await pollAcStatus(true);
-  }catch(e){ toast("扫描启动失败:" + e.message, true); }
-}
-$("btnAcScan").addEventListener("click", () => acScan(false));
-$("btnAcFull").addEventListener("click", () => acScan(true));
-$("btnAcRefresh").addEventListener("click", () => { loadActorCache(); loadAcActors(); });
 
 // ---------------- 演员二级悬浮菜单 ----------------
 let popActor = "";
@@ -6765,25 +6834,13 @@ function scanModeLabel(mode){
 function scheduleLabel(t){
   return t.schedule_mode === "custom" ? ("每天 " + (t.schedule_start || "00:00") + " - " + (t.schedule_end || "23:59")) : "全天";
 }
-(function moveIndexScanIntoEnhance(){
-  const panel = document.querySelector('#view-settings .sgroup[data-g="index"]');
-  if (!panel) return;
-  panel.classList.remove("sgroup", "hidden");
-  panel.classList.add("enh-panel", "hidden");
-  panel.removeAttribute("data-g");
-  panel.id = "enh-panel-index";
-  const anchor = $("enh-panel-match");
-  if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(panel, anchor);
-})();
 function enhShowTab(name){
   enhTab = name;
   document.querySelectorAll("#enhTabs [data-enh]").forEach(b => b.classList.toggle("on", b.dataset.enh === name));
   $("enh-panel-strm").classList.toggle("hidden", name !== "strm");
-  $("enh-panel-index").classList.toggle("hidden", name !== "index");
   $("enh-panel-match").classList.toggle("hidden", name !== "match");
   $("enh-panel-proxy").classList.toggle("hidden", name !== "proxy");
   $("enh-panel-poster").classList.toggle("hidden", name !== "poster");
-  if (name === "index") loadScanSettings();
   if (name === "match"){
     if (!settings.match) loadSettings();
     else renderSvcCard();
@@ -7754,7 +7811,7 @@ document.addEventListener("click", e => {
   const go = target.dataset.dashGo;
   if (go === "accounts"){ switchView("accounts"); return; }
   if (go === "search"){ openSearch(); return; }
-  if (go === "actors"){ switchView("actcache"); return; }
+  if (go === "actors"){ switchView("actors"); return; }
   if (go === "strm"){ switchView("enhance"); enhShowTab("strm"); return; }
   if (go === "poster"){ switchView("enhance"); enhShowTab("poster"); return; }
   if (go === "pending"){ switchView("pending"); return; }
@@ -8830,7 +8887,7 @@ async function start115Login(){
   if (!hadArkHash){
     let last = "";
     try { last = localStorage.getItem("lps.view") || ""; } catch(e){}
-    const allowed = ["dashboard", "actors", "actcache", "pending", "browse", "plugins", "enhance", "accounts", "settings"];
+    const allowed = ["dashboard", "actors", "pending", "browse", "plugins", "enhance", "accounts", "settings"];
     if (last && allowed.includes(last)) switchView(last);
   }
   window.addEventListener("hashchange", () => { handleArkHash(); });
