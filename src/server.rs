@@ -2089,50 +2089,203 @@ async fn push_chain_native(
     }))
 }
 
+async fn native_download_signature(
+    st: &AppState,
+    parent_id: &str,
+    code: &str,
+) -> Option<String> {
+    let code_up = code.trim().to_uppercase();
+    if parent_id.is_empty() || code_up.is_empty() {
+        return None;
+    }
+    let items = st.pan115.list_files(parent_id).await.ok()?;
+    for it in &items {
+        let name = it.get("name").and_then(Value::as_str).unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let hit = detect_code(name)
+            .map(|c| c.to_uppercase() == code_up)
+            .unwrap_or(false)
+            || name.to_uppercase().contains(&code_up);
+        if !hit {
+            continue;
+        }
+        if it.get("is_dir").and_then(Value::as_bool).unwrap_or(false) {
+            let id = it.get("id").and_then(Value::as_str).unwrap_or("");
+            if id.is_empty() {
+                continue;
+            }
+            let rows = st.pan115.list_files(id).await.ok()?;
+            let mut videos = 0usize;
+            let mut sig = String::new();
+            for r in &rows {
+                let n = r.get("name").and_then(Value::as_str).unwrap_or("");
+                if n.is_empty() {
+                    continue;
+                }
+                let size = r.get("size").and_then(Value::as_i64).unwrap_or(0);
+                if !r.get("is_dir").and_then(Value::as_bool).unwrap_or(false)
+                    && crate::indexer::is_video(n)
+                    && size > 0
+                {
+                    videos += 1;
+                }
+                sig.push_str(&format!("{n}:{size};"));
+            }
+            if videos == 0 {
+                return None;
+            }
+            return Some(format!("dir:{name}:{sig}"));
+        }
+        let size = it.get("size").and_then(Value::as_i64).unwrap_or(0);
+        if size > 0 {
+            return Some(format!("file:{name}:{size}"));
+        }
+    }
+    None
+}
+
 async fn watch_native_auto(
     st: Arc<AppState>,
     job_id: String,
     task_ids: Vec<String>,
     pending_ids: Vec<i64>,
 ) {
-    let wanted: HashSet<String> = task_ids.iter().map(|s| s.to_lowercase()).collect();
-    let mut done = wanted.is_empty();
-    for _ in 0..120 {
-        tokio::time::sleep(Duration::from_secs(60)).await;
-        let tasks = st.pan115.offline_tasks_cached(false).await.unwrap_or(Value::Null);
-        let rows = tasks
-            .get("tasks")
-            .and_then(Value::as_array)
-            .cloned()
-            .or_else(|| tasks.as_array().cloned())
-            .unwrap_or_default();
-        let mut all_done = !wanted.is_empty();
-        for row in rows {
-            let hash = row
-                .get("info_hash")
+    let wanted: HashSet<String> = task_ids
+        .iter()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut target_path = String::new();
+    let mut expect_code = String::new();
+    if let Some(id) = pending_ids.first() {
+        if let Some(entry) = st.pending.get(*id) {
+            target_path = entry
+                .get("path")
                 .and_then(Value::as_str)
                 .unwrap_or("")
-                .to_lowercase();
-            if !wanted.contains(&hash) {
-                continue;
-            }
-            let status = row.get("status").and_then(Value::as_i64).unwrap_or(-1);
-            let percent = row
-                .get("percentDone")
-                .or_else(|| row.get("percent_done"))
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            if status != 2 && percent < 100.0 {
-                all_done = false;
-            }
-        }
-        if all_done {
-            done = true;
-            break;
+                .trim_matches('/')
+                .to_string();
+            let name = entry.get("file_name").and_then(Value::as_str).unwrap_or("");
+            expect_code = detect_code(name).unwrap_or_else(|| name.to_string());
         }
     }
-    if !done {
-        st.jobs.step(&job_id, "auto", "warn", "等待 115 离线超时，仍尝试生成 STRM");
+    let mut target_pid: Option<String> = None;
+    let mut stable_sig: Option<String> = None;
+    let mut stable_rounds = 0u32;
+    let mut done_rounds = 0u32;
+    let mut finished = false;
+    // 30 秒一轮，最多等待 2 小时；目录落盘签名每 60 秒检查一次，离线任务列表按 60 秒缓存刷新。
+    for round in 1..=240u32 {
+        if !expect_code.is_empty() && round % 2 == 1 {
+            if target_pid.is_none() && !target_path.is_empty() {
+                if let Ok(resolved) = st.pan115.resolve_dir(&target_path, false).await {
+                    let pid = resolved
+                        .get("parent_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    if !pid.is_empty() {
+                        target_pid = Some(pid);
+                    }
+                }
+            }
+            if let Some(pid) = target_pid.as_deref() {
+                if let Some(sig) = native_download_signature(&st, pid, &expect_code).await {
+                    if stable_sig.as_deref() == Some(sig.as_str()) {
+                        stable_rounds += 1;
+                    } else {
+                        stable_sig = Some(sig);
+                        stable_rounds = 0;
+                    }
+                    if stable_rounds >= 1 {
+                        finished = true;
+                    }
+                } else {
+                    stable_sig = None;
+                    stable_rounds = 0;
+                }
+            }
+        }
+        if !finished && round % 4 == 1 {
+            let tasks = st
+                .pan115
+                .offline_tasks_cached(false)
+                .await
+                .unwrap_or(Value::Null);
+            let rows = tasks
+                .get("tasks")
+                .and_then(Value::as_array)
+                .cloned()
+                .or_else(|| tasks.as_array().cloned())
+                .unwrap_or_default();
+            let code_up = expect_code.to_uppercase();
+            let mut matched = 0usize;
+            let mut all_done = true;
+            for row in rows {
+                let hash = row
+                    .get("info_hash")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_lowercase();
+                let name = row
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_uppercase();
+                let hit = if !wanted.is_empty() {
+                    wanted.contains(&hash)
+                } else if !code_up.is_empty() {
+                    name.contains(&code_up)
+                } else {
+                    false
+                };
+                if !hit {
+                    continue;
+                }
+                matched += 1;
+                let status = row
+                    .get("status")
+                    .and_then(Value::as_i64)
+                    .or_else(|| {
+                        row.get("status")
+                            .and_then(Value::as_str)
+                            .and_then(|s| s.parse::<i64>().ok())
+                    })
+                    .unwrap_or(-1);
+                let percent = row
+                    .get("percentDone")
+                    .or_else(|| row.get("percent_done"))
+                    .and_then(|v| {
+                        v.as_f64()
+                            .or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
+                    })
+                    .unwrap_or(0.0);
+                if status != 2 && percent < 100.0 {
+                    all_done = false;
+                }
+            }
+            if matched > 0 && all_done {
+                done_rounds += 1;
+                if done_rounds >= 2 {
+                    finished = true;
+                }
+            } else {
+                done_rounds = 0;
+            }
+        }
+        if finished {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+    if !finished {
+        st.jobs
+            .step(&job_id, "auto", "warn", "等待 115 离线超时，仍尝试生成 STRM");
+    } else {
+        st.jobs
+            .step(&job_id, "auto", "ok", "离线完成，开始自动整理+生成 STRM");
     }
     match generate_pending_native(&st, &pending_ids).await {
         Ok(rep) => {
@@ -2217,10 +2370,23 @@ async fn generate_pending_native(st: &AppState, ids: &[i64]) -> Result<Value, St
             &json_str(&resolved, "parent_id"),
             &items,
         );
-        let output = target.rsplit('/').next().unwrap_or("STRM");
+        let matched = strm_matching_task(st, NATIVE_ACCOUNT_ID, &target);
+        let output = matched
+            .as_ref()
+            .map(|(task, _)| task.output_folder.clone())
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| {
+                target
+                    .trim_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("STRM")
+                    .replace("..", "_")
+            });
+        let (_, rel_dir) = strm_output_root(st, &target, matched.as_ref().map(|(task, _)| task));
         let result = st
             .strm
-            .generate_items(NATIVE_ACCOUNT_ID, &target, output, &items, false)
+            .generate_items_at(NATIVE_ACCOUNT_ID, &target, &rel_dir, &output, &items, false)
             .await;
         for entry in &group {
             if let Some(id) = entry.get("id").and_then(Value::as_i64) {
@@ -2231,9 +2397,19 @@ async fn generate_pending_native(st: &AppState, ids: &[i64]) -> Result<Value, St
                         .unwrap_or(""),
                 )
                 .to_uppercase();
+                let want_code = detect_code(&want).unwrap_or_default().to_uppercase();
                 let hit = items.iter().any(|it| {
                     let n = stem(json_str(it, "name").as_str()).to_uppercase();
-                    !want.is_empty() && (want == n || (want.len() >= 4 && n.contains(&want)))
+                    if !want.is_empty() && (want == n || (want.len() >= 4 && n.contains(&want))) {
+                        return true;
+                    }
+                    if want_code.is_empty() {
+                        return false;
+                    }
+                    detect_code(&n)
+                        .map(|c| c.to_uppercase() == want_code)
+                        .unwrap_or(false)
+                        || n.contains(&want_code)
                 });
                 match (&result, hit) {
                     (Ok(_), true) => {
@@ -2262,7 +2438,7 @@ async fn generate_pending_native(st: &AppState, ids: &[i64]) -> Result<Value, St
         }));
     }
     let index = indexer::run_strm_sync(&st.cfg.strm_root, &st.search, &st.state, false).await;
-    Ok(json!({"ok": true, "reports": reports, "index": index, "summary": st.pending.summary()}))
+    Ok(json!({"ok": true, "reports": reports, "index": index}))
 }
 
 fn task_ids_from(v: &Value) -> Vec<String> {
@@ -2342,15 +2518,13 @@ async fn reuse_existing_offline(
 async fn fs_download_signature(
     client: &crate::litepan::LitePanClient,
     account_id: i64,
-    target_path: &str,
+    parent_id: &str,
     code: &str,
 ) -> Option<String> {
-    let resolved = client.resolve_dir(account_id, target_path, false).await.ok()?;
-    let pid = resolved.get("parent_id").and_then(Value::as_str).unwrap_or("");
-    if pid.is_empty() {
+    if parent_id.is_empty() {
         return None;
     }
-    let listed = client.list_dir(account_id, pid, "", None).await.ok()?;
+    let listed = client.list_dir(account_id, parent_id, "", None).await.ok()?;
     let items = listed.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
     let code_up = code.to_uppercase();
     for it in items {
@@ -2418,13 +2592,14 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
     let mut stable_sig: Option<String> = None;
     let mut stable_rounds = 0u32;
     let mut poll_round = 0u32;
+    let mut target_pid: Option<String> = None;
 
     while tokio::time::Instant::now() < deadline {
         let mut finished = false;
         let mut note = String::new();
         if let Ok(client) = st.pool.client_for(&creds).await {
-            // 不强制刷新网盘任务状态；只读本地记录，最多每 30 分钟向网盘刷新一次。
-            if poll_round % 30 == 0 {
+            // 本地任务记录每 15 秒可读；最多约每 2 分钟向网盘刷新一次离线任务状态。
+            if poll_round % 8 == 0 {
                 let _ = client.refresh_offline_tasks().await;
             }
             poll_round = poll_round.saturating_add(1);
@@ -2462,25 +2637,35 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
                     finished = done == sel.len();
                 }
             }
-            if !finished && !expect_code.is_empty() && account_id > 0 && poll_round % 5 == 1 {
-                match fs_download_signature(&client, account_id, &target_path, &expect_code).await {
-                    Some(sig) => {
-                        if stable_sig.as_deref() == Some(sig.as_str()) {
-                            stable_rounds += 1;
-                        } else {
-                            stable_sig = Some(sig);
-                            stable_rounds = 0;
-                        }
-                        if stable_rounds >= 2 {
-                            finished = true;
-                            note = format!("检测到 {expect_code} 已落盘且大小稳定,按下载完成处理");
-                        } else {
-                            note = format!("目标目录已出现 {expect_code},等待文件稳定({stable_rounds}/2)");
+            if !finished && !expect_code.is_empty() && account_id > 0 && poll_round % 4 == 1 {
+                if target_pid.is_none() {
+                    if let Ok(resolved) = client.resolve_dir(account_id, &target_path, false).await {
+                        let pid = json_str(&resolved, "parent_id");
+                        if !pid.is_empty() {
+                            target_pid = Some(pid);
                         }
                     }
-                    None => {
-                        stable_sig = None;
-                        stable_rounds = 0;
+                }
+                if let Some(pid) = target_pid.as_deref() {
+                    match fs_download_signature(&client, account_id, pid, &expect_code).await {
+                        Some(sig) => {
+                            if stable_sig.as_deref() == Some(sig.as_str()) {
+                                stable_rounds += 1;
+                            } else {
+                                stable_sig = Some(sig);
+                                stable_rounds = 0;
+                            }
+                            if stable_rounds >= 1 {
+                                finished = true;
+                                note = format!("检测到 {expect_code} 已落盘且大小稳定,按下载完成处理");
+                            } else {
+                                note = format!("目标目录已出现 {expect_code},等待文件稳定(1/2)");
+                            }
+                        }
+                        None => {
+                            stable_sig = None;
+                            stable_rounds = 0;
+                        }
                     }
                 }
             }
@@ -2500,7 +2685,7 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
             }
             return;
         }
-        tokio::time::sleep(Duration::from_secs(60)).await;
+        tokio::time::sleep(Duration::from_secs(15)).await;
     }
     st.jobs.step(&job_id, "auto", "warn", "等待离线完成超时(3小时),登记保留,可手动点「生成」");
 }
@@ -2773,16 +2958,43 @@ async fn generate_pending(st: &AppState, ids: &[i64], creds: &Value) -> Result<V
             &items,
         );
         let _ = code;
-        let use_native = native_active_for(st, account_id);
-        let result: Result<Value, String> = if use_native {
-            let output = target
-                .trim_matches('/')
-                .rsplit('/')
-                .next()
-                .unwrap_or("STRM");
-            st.strm
-                .generate_items(NATIVE_ACCOUNT_ID, &target, output, &items, false)
-                .await
+        // 嵌入式引擎(以及原生 115 账号)在 Ark 本地生成 STRM；
+        // 只有未启用嵌入式引擎时才转交 LitePan 的 STRM 任务，避免目录不在 LitePan 任务范围时整项报错。
+        let embedded = st.cfg.embedded_engine || account_id == LOCAL_ACCOUNT_ID;
+        let use_local_strm = native_active_for(st, account_id) || embedded;
+        let result: Result<Value, String> = if use_local_strm {
+            let strm_account = if native_active_for(st, account_id) {
+                NATIVE_ACCOUNT_ID
+            } else {
+                account_id
+            };
+            let matched = strm_matching_task(st, strm_account, &target);
+            let output = matched
+                .as_ref()
+                .map(|(task, _)| task.output_folder.clone())
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| {
+                    target
+                        .trim_matches('/')
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("STRM")
+                        .replace("..", "_")
+                });
+            let (_, rel_dir) = strm_output_root(st, &target, matched.as_ref().map(|(task, _)| task));
+            let res = st
+                .strm
+                .generate_items_at(strm_account, &target, &rel_dir, &output, &items, false)
+                .await;
+            if res.is_ok() {
+                let svc = st.search.clone();
+                let state = st.state.clone();
+                let root = st.cfg.strm_root.clone();
+                tokio::spawn(async move {
+                    let _ = indexer::run_strm_sync(&root, &svc, &state, false).await;
+                });
+            }
+            res
         } else {
             client
                 .generate_directory_strm(account_id, &parent_id, &target, &dirs, &items)
@@ -2792,9 +3004,19 @@ async fn generate_pending(st: &AppState, ids: &[i64], creds: &Value) -> Result<V
         for item in &group {
             if let Some(id) = item.get("id").and_then(Value::as_i64) {
                 let want = stem(item.get("file_name").and_then(Value::as_str).unwrap_or("")).to_uppercase();
+                let want_code = detect_code(&want).unwrap_or_default().to_uppercase();
                 let hit = items.iter().any(|it| {
                     let n = stem(json_str(it, "name").as_str()).to_uppercase();
-                    !want.is_empty() && (want == n || (want.len() >= 4 && n.contains(&want)))
+                    if !want.is_empty() && (want == n || (want.len() >= 4 && n.contains(&want))) {
+                        return true;
+                    }
+                    if want_code.is_empty() {
+                        return false;
+                    }
+                    detect_code(&n)
+                        .map(|c| c.to_uppercase() == want_code)
+                        .unwrap_or(false)
+                        || n.contains(&want_code)
                 });
                 if hit && result.is_ok() {
                     let _ = st.pending.set_status(id, "generated", "");
@@ -2807,7 +3029,7 @@ async fn generate_pending(st: &AppState, ids: &[i64], creds: &Value) -> Result<V
         }
         reports.push(json!({"path": path, "items": items.len(), "ok": result.is_ok()}));
     }
-    Ok(json!({"ok": true, "reports": reports, "summary": st.pending.summary()}))
+    Ok(json!({"ok": true, "reports": reports}))
 }
 
 async fn pending_verify(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {

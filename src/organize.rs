@@ -384,11 +384,41 @@ pub async fn organize_dir(
     }
     let mut top = Vec::new();
     walk(backend, account_id, &root_id, 0, 1, &mut top).await;
-    let residue: Vec<Entry> = top
+    let mut residue: Vec<Entry> = top
         .iter()
         .filter(|e| e.is_dir && detect_code(&e.name).map(|c| c.to_uppercase()) == Some(code.clone()))
         .cloned()
         .collect();
+    // 番号文件夹名本身可能不含可识别番号（例如「新建文件夹」「1080P」等）：
+    // 如果目录名没有指向别的番号，且里面直接放着本次番号的文件，也把它当作残留番号文件夹整理。
+    if residue.is_empty() {
+        for d in top
+            .iter()
+            .filter(|e| e.is_dir && detect_code(&e.name).is_none())
+        {
+            let Ok(listed) = backend.list_dir(account_id, &d.id).await else {
+                continue;
+            };
+            let hit = listed
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items.iter().any(|it| {
+                        if it.get("is_dir").and_then(Value::as_bool).unwrap_or(false) {
+                            return false;
+                        }
+                        let name = it.get("name").and_then(Value::as_str).unwrap_or("");
+                        detect_code(name)
+                            .map(|c| c.to_uppercase() == code)
+                            .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false);
+            if hit {
+                residue.push(d.clone());
+            }
+        }
+    }
     let residue_ids: HashSet<String> = residue.iter().map(|e| e.id.clone()).collect();
     let mut entries = Vec::new();
     if residue_ids.is_empty() {
@@ -397,6 +427,16 @@ pub async fn organize_dir(
     } else {
         for d in &residue {
             walk(backend, account_id, &d.id, 0, 4, &mut entries).await;
+        }
+        // 同一批下载可能还有直接落在目标目录、名字带本番号的文件，一起参与改名/清理。
+        for e in &top {
+            if !e.is_dir
+                && detect_code(&e.name)
+                    .map(|c| c.to_uppercase() == code)
+                    .unwrap_or(false)
+            {
+                entries.push(e.clone());
+            }
         }
         // 残留番号文件夹本身也要参与最后的“搬空即删”
         entries.extend(residue.iter().cloned());

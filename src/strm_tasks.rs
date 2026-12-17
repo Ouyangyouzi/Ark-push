@@ -1292,17 +1292,20 @@ async fn walk_and_write(
             );
             continue;
         }
-        let mut dirs = rel_dirs.to_vec();
-        dirs.push(stem_name);
-        let rel = dirs
+        // 与 LitePan 的 LocalRelPath 一致：STRM 与源视频同目录镜像（不额外套一层视频名文件夹）。
+        let dirs: Vec<String> = rel_dirs
             .iter()
             .map(|s| safe_segment(s))
-            .collect::<Vec<_>>()
-            .join("/");
-        let rel = if svc.iso_filename_enabled() && name.to_ascii_lowercase().ends_with(".iso") {
-            format!("{rel}.iso.strm")
+            .collect();
+        let file_seg = if svc.iso_filename_enabled() && name.to_ascii_lowercase().ends_with(".iso") {
+            format!("{}.iso.strm", safe_segment(&stem_name))
         } else {
-            format!("{rel}.strm")
+            format!("{}.strm", safe_segment(&stem_name))
+        };
+        let rel = if dirs.is_empty() {
+            file_seg
+        } else {
+            format!("{}/{}", dirs.join("/"), file_seg)
         };
         let path = output_root.join(&rel);
         let content = svc.play_url(task.account_id, id, name) + "\n";
