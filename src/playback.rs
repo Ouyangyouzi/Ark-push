@@ -17,11 +17,17 @@ struct CachedLink {
     at: Instant,
 }
 
+struct CachedRedirect {
+    url: String,
+    at: Instant,
+}
+
 #[derive(Clone)]
 pub struct PlaybackService {
     pan115: Arc<Pan115Store>,
     pool: Arc<LitePanPool>,
     cache: Arc<RwLock<HashMap<String, CachedLink>>>,
+    redirects: Arc<RwLock<HashMap<String, CachedRedirect>>>,
 }
 
 impl PlaybackService {
@@ -30,6 +36,7 @@ impl PlaybackService {
             pan115,
             pool,
             cache: Arc::new(RwLock::new(HashMap::new())),
+            redirects: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -171,6 +178,12 @@ impl PlaybackService {
         file_id: &str,
         ua: &str,
     ) -> Result<String, String> {
+        let cache_key = format!("{account_id}:{file_id}:{ua}");
+        if let Some(cached) = self.redirects.read().get(&cache_key) {
+            if cached.at.elapsed() < Duration::from_secs(180) {
+                return Ok(cached.url.clone());
+            }
+        }
         if self.use_native_for(account_id) {
             return self
                 .native_link(file_id, ua)
@@ -192,10 +205,26 @@ impl PlaybackService {
                 .get(header::LOCATION)
                 .and_then(|v| v.to_str().ok())
             {
-                return Ok(location.to_string());
+                let location = location.to_string();
+                let mut map = self.redirects.write();
+                if map.len() > 512 {
+                    map.retain(|_, item| item.at.elapsed() < Duration::from_secs(180));
+                }
+                map.insert(
+                    cache_key,
+                    CachedRedirect {
+                        url: location.clone(),
+                        at: Instant::now(),
+                    },
+                );
+                return Ok(location);
             }
         }
         Err("当前播放源需要本机代理".into())
+    }
+
+    pub async fn prewarm_redirect(&self, account_id: i64, file_id: &str, ua: &str) {
+        let _ = self.resolve_redirect_url(account_id, file_id, ua).await;
     }
 
     async fn native_link(&self, file_id: &str, ua: &str) -> Result<Pan115Download, String> {

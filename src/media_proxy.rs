@@ -540,6 +540,9 @@ async fn handle_inner(mut st: ProxyState, req: Request, prefix: Option<String>) 
     if is_playback_info(&path) {
         return handle_playback_info(&st, &method, &path, &query, &headers, body).await;
     }
+    if method == Method::GET && is_base_html_player(&path) {
+        return handle_base_html_player(&st, &method, &path, &query, &headers).await;
+    }
     if is_video_stream(&path, &query) || is_item_file(&path) {
         return handle_stream(&st, &method, &path, &query, &headers).await;
     }
@@ -748,19 +751,23 @@ async fn handle_playback_info(
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            if !is_strm_path(&raw_path) {
+            // Emby 对 .strm 媒体源返回的 Path 可能是文件系统路径，也可能是 .strm 里的播放 URL；
+            // LitePan 也是按 URL 识别，不能只认 .strm 后缀。
+            if !looks_like_strm_source(&raw_path) {
                 continue;
             }
             let url = read_strm_url(st, &raw_path).unwrap_or_default();
+            if url.is_empty() {
+                continue;
+            }
             let id = obj
                 .get("Id")
                 .or_else(|| obj.get("ID"))
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            if !url.is_empty() {
-                remember_source(st, &id, &item_id, &url);
-            }
+            remember_source(st, &id, &item_id, &url);
+            spawn_prewarm_strm(st, &url, headers);
             let direct_id = if item_id.is_empty() {
                 strip_ms(&id).to_string()
             } else {
@@ -768,7 +775,13 @@ async fn handle_playback_info(
             };
             obj.insert(
                 "DirectStreamUrl".into(),
-                Value::String(proxied_video_path(query, &direct_id, &id, &path_prefix)),
+                Value::String(proxied_video_path(
+                    query,
+                    &direct_id,
+                    &id,
+                    &path_prefix,
+                    &st.cfg.api_key,
+                )),
             );
             obj.insert("SupportsDirectStream".into(), Value::Bool(true));
             obj.insert("SupportsDirectPlay".into(), Value::Bool(true));
@@ -788,6 +801,51 @@ async fn handle_playback_info(
         return raw_response(status, "application/json; charset=utf-8", body);
     }
     raw_response(status, &content_type, bytes)
+}
+
+fn is_base_html_player(path: &str) -> bool {
+    path.to_ascii_lowercase()
+        .ends_with("/web/modules/htmlvideoplayer/basehtmlplayer.js")
+}
+
+/// 与 LitePan 一致：去掉 Emby Web 播放器的 crossOrigin=anonymous，否则 302 到网盘直链后会被 CORS 卡住。
+async fn handle_base_html_player(
+    st: &ProxyState,
+    method: &Method,
+    path: &str,
+    query: &str,
+    headers: &HeaderMap,
+) -> Response {
+    let upstream = match upstream_response(st, method, path, query, headers, Bytes::new()).await {
+        Ok(r) => r,
+        Err(e) => return err(StatusCode::BAD_GATEWAY, e),
+    };
+    let status = upstream.status();
+    let content_type = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let bytes = upstream.bytes().await.unwrap_or_default();
+    if !status.is_success() {
+        return raw_response(status, &content_type, bytes);
+    }
+    let mut text = String::from_utf8_lossy(&bytes).to_string();
+    let pattern = "mediaSource.IsRemote&&\"DirectPlay\"===playMethod?null:\"anonymous\"";
+    if text.contains(pattern) {
+        text = text.replace(pattern, "null");
+    }
+    let guard = ";try{(function(){var s=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){if(this&&this.tagName&&/^(VIDEO|AUDIO)$/i.test(this.tagName)&&String(n).toLowerCase()==='crossorigin')return;return s.call(this,n,v)};try{Object.defineProperty(HTMLMediaElement.prototype,'crossOrigin',{get:function(){return null},set:function(){return null},configurable:true})}catch(e){}})()}catch(e){};";
+    if !text.contains("HTMLMediaElement.prototype,'crossOrigin'") {
+        text.insert_str(0, guard);
+    }
+    Response::builder()
+        .status(StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::OK))
+        .header(header::CONTENT_TYPE, "application/javascript; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(text))
+        .unwrap_or_else(|e| err(StatusCode::BAD_GATEWAY, e.to_string()))
 }
 
 async fn handle_stream(
@@ -888,14 +946,7 @@ fn strm_descriptor(url: &str) -> Response {
         .unwrap_or_else(|e| err(StatusCode::BAD_GATEWAY, e.to_string()))
 }
 
-async fn resolve_own_strm_url(
-    st: &ProxyState,
-    url: &str,
-    headers: &HeaderMap,
-) -> Option<String> {
-    if st.playback.mode() != "redirect" {
-        return None;
-    }
+fn own_strm_parts(st: &ProxyState, url: &str) -> Option<(i64, String)> {
     let parsed = url::Url::parse(url).ok()?;
     let rest = parsed.path().strip_prefix("/api/strm/play/")?;
     let (account, file_key) = rest.split_once('/')?;
@@ -926,6 +977,37 @@ async fn resolve_own_strm_url(
     if file_id.is_empty() {
         return None;
     }
+    Some((account_id, file_id))
+}
+
+/// PlaybackInfo 阶段后台预解析一次直链，避免点击播放后首次请求等待网盘解析。
+fn spawn_prewarm_strm(st: &ProxyState, url: &str, headers: &HeaderMap) {
+    if st.playback.mode() != "redirect" {
+        return;
+    }
+    let Some((account_id, file_id)) = own_strm_parts(st, url) else {
+        return;
+    };
+    let playback = st.playback.clone();
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    tokio::spawn(async move {
+        let _ = playback.resolve_redirect_url(account_id, &file_id, &ua).await;
+    });
+}
+
+async fn resolve_own_strm_url(
+    st: &ProxyState,
+    url: &str,
+    headers: &HeaderMap,
+) -> Option<String> {
+    if st.playback.mode() != "redirect" {
+        return None;
+    }
+    let (account_id, file_id) = own_strm_parts(st, url)?;
     let ua = headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
@@ -936,20 +1018,59 @@ async fn resolve_own_strm_url(
         .ok()
 }
 
-async fn fetch_item_strm_url(st: &ProxyState, item_id: &str) -> Option<String> {
-    let path = emby_api_path(st.cfg.kind, &format!("/Items/{item_id}"));
-    let headers = HeaderMap::new();
-    let resp = upstream_response(st, &Method::GET, &path, "", &headers, Bytes::new())
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
+fn collect_item_strm_candidates(payload: &Value, out: &mut Vec<String>) {
+    if let Some(obj) = payload.get("Item").filter(|v| v.is_object()) {
+        collect_item_strm_candidates(obj, out);
     }
-    let bytes = resp.bytes().await.ok()?;
-    let payload: Value = serde_json::from_slice(&bytes).ok()?;
     for key in ["Path", "path"] {
         if let Some(raw) = payload.get(key).and_then(Value::as_str) {
-            if let Some(url) = read_strm_url(st, raw) {
+            if !raw.trim().is_empty() {
+                out.push(raw.trim().to_string());
+            }
+        }
+    }
+    for list_key in ["MediaSources", "mediaSources"] {
+        if let Some(sources) = payload.get(list_key).and_then(Value::as_array) {
+            for source in sources {
+                for key in ["Path", "path", "DirectStreamUrl"] {
+                    if let Some(raw) = source.get(key).and_then(Value::as_str) {
+                        if !raw.trim().is_empty() {
+                            out.push(raw.trim().to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn fetch_item_strm_url(st: &ProxyState, item_id: &str) -> Option<String> {
+    let headers = HeaderMap::new();
+    let encoded_id = urlencoding::encode(item_id);
+    let queries = [
+        (emby_api_path(st.cfg.kind, &format!("/Items/{item_id}")), String::new()),
+        (
+            emby_api_path(st.cfg.kind, "/Items"),
+            format!("Ids={encoded_id}&Limit=1&Recursive=true&Fields=Path,MediaSources"),
+        ),
+    ];
+    for (path, query) in queries {
+        let Ok(resp) = upstream_response(st, &Method::GET, &path, &query, &headers, Bytes::new()).await
+        else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(bytes) = resp.bytes().await else { continue };
+        let Ok(payload) = serde_json::from_slice::<Value>(&bytes) else { continue };
+        let mut raws = Vec::new();
+        collect_item_strm_candidates(&payload, &mut raws);
+        for raw in raws {
+            if !looks_like_strm_source(&raw) {
+                continue;
+            }
+            if let Some(url) = read_strm_url(st, &raw) {
                 remember_source(st, "", item_id, &url);
                 return Some(url);
             }
@@ -992,12 +1113,33 @@ fn remember_source(st: &ProxyState, media_source_id: &str, item_id: &str, url: &
     }
 }
 
+fn normalize_strm_play_url(st: &ProxyState, raw: &str) -> String {
+    let url = st
+        .strm
+        .rewrite_play_url(raw, &st.strm.token(), &st.strm.base_url())
+        .map(|value| value.trim().to_string())
+        .unwrap_or_else(|| raw.to_string());
+    if url.starts_with("http")
+        && url.contains("/api/strm/play/")
+        && !url.contains('?')
+    {
+        url.replacen("&t=", "?t=", 1)
+    } else {
+        url
+    }
+}
+
 fn read_strm_url(st: &ProxyState, raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
     }
     if raw.starts_with("http://") || raw.starts_with("https://") {
+        // Emby 对 STRM 媒体源可能把 .strm 内容里的播放地址直接放在 Path 里；
+        // 旧 LitePan 路径式地址也要重写成 Ark 自己的播放地址。
+        if raw.contains("/api/strm/play/") {
+            return Some(normalize_strm_play_url(st, raw));
+        }
         return Some(raw.to_string());
     }
     if !raw.to_ascii_lowercase().ends_with(".strm") {
@@ -1011,19 +1153,7 @@ fn read_strm_url(st: &ProxyState, raw: &str) -> Option<String> {
             for line in text.lines() {
                 let line = line.trim();
                 if line.starts_with("http://") || line.starts_with("https://") {
-                    let url = st
-                        .strm
-                        .rewrite_play_url(line, &st.strm.token(), &st.strm.base_url())
-                        .map(|value| value.trim().to_string())
-                        .unwrap_or_else(|| line.to_string());
-                    let url = if url.starts_with("http")
-                        && url.contains("/api/strm/play/")
-                        && !url.contains('?')
-                    {
-                        url.replacen("&t=", "?t=", 1)
-                    } else {
-                        url
-                    };
+                    let url = normalize_strm_play_url(st, line);
                     if url.starts_with("http://") || url.starts_with("https://") {
                         return Some(url);
                     }
@@ -1233,6 +1363,18 @@ fn is_strm_path(raw: &str) -> bool {
     raw.trim().to_ascii_lowercase().ends_with(".strm")
 }
 
+fn is_strm_play_url(raw: &str) -> bool {
+    let raw = raw.trim();
+    (raw.starts_with("http://") || raw.starts_with("https://"))
+        && (raw.contains("/api/strm/play/")
+            || raw.contains("/api/strm/path/")
+            || raw.contains("/api/play/stream"))
+}
+
+fn looks_like_strm_source(raw: &str) -> bool {
+    is_strm_path(raw) || is_strm_play_url(raw)
+}
+
 fn emby_api_path(kind: ProxyKind, path: &str) -> String {
     if matches!(kind, ProxyKind::Fnos) {
         let trimmed = path.trim_start_matches('/');
@@ -1248,6 +1390,7 @@ fn proxied_video_path(
     item_id: &str,
     media_source_id: &str,
     prefix: &str,
+    api_key: &str,
 ) -> String {
     let mut pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
         .filter(|(key, _)| {
@@ -1257,6 +1400,15 @@ fn proxied_video_path(
         .collect();
     pairs.push(("MediaSourceId".into(), media_source_id.to_string()));
     pairs.push(("static".into(), "true".into()));
+    // 与 LitePan 一致：把 API Key 也带进 DirectStreamUrl，避免部分客户端播放请求缺少鉴权参数。
+    if !api_key.trim().is_empty() {
+        if !pairs.iter().any(|(k, _)| k.eq_ignore_ascii_case("api_key")) {
+            pairs.push(("api_key".into(), api_key.trim().to_string()));
+        }
+        if !pairs.iter().any(|(k, _)| k.eq_ignore_ascii_case("ApiKey")) {
+            pairs.push(("ApiKey".into(), api_key.trim().to_string()));
+        }
+    }
     let qs = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(pairs.iter().map(|(key, value)| (key.as_str(), value.as_str())))
         .finish();
