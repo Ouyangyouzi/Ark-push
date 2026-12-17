@@ -767,7 +767,6 @@ async fn handle_playback_info(
                 .unwrap_or("")
                 .to_string();
             remember_source(st, &id, &item_id, &url);
-            spawn_prewarm_strm(st, &url, headers);
             let direct_id = if item_id.is_empty() {
                 strip_ms(&id).to_string()
             } else {
@@ -946,6 +945,7 @@ fn strm_descriptor(url: &str) -> Response {
         .unwrap_or_else(|e| err(StatusCode::BAD_GATEWAY, e.to_string()))
 }
 
+/// Parse and validate an Ark STRM play URL into (account_id, file_id).
 fn own_strm_parts(st: &ProxyState, url: &str) -> Option<(i64, String)> {
     let parsed = url::Url::parse(url).ok()?;
     let rest = parsed.path().strip_prefix("/api/strm/play/")?;
@@ -978,25 +978,6 @@ fn own_strm_parts(st: &ProxyState, url: &str) -> Option<(i64, String)> {
         return None;
     }
     Some((account_id, file_id))
-}
-
-/// PlaybackInfo 阶段后台预解析一次直链，避免点击播放后首次请求等待网盘解析。
-fn spawn_prewarm_strm(st: &ProxyState, url: &str, headers: &HeaderMap) {
-    if st.playback.mode() != "redirect" {
-        return;
-    }
-    let Some((account_id, file_id)) = own_strm_parts(st, url) else {
-        return;
-    };
-    let playback = st.playback.clone();
-    let ua = headers
-        .get(header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string();
-    tokio::spawn(async move {
-        let _ = playback.resolve_redirect_url(account_id, &file_id, &ua).await;
-    });
 }
 
 async fn resolve_own_strm_url(

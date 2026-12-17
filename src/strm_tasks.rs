@@ -676,7 +676,9 @@ impl StrmService {
     }
 
     pub fn task_concurrency(&self) -> usize {
-        self.setting_i64("strm_task_concurrency", 3, 1, 10) as usize
+        // 安全默认值：云盘 STRM 任务强制串行，避免多个递归扫描同时触发网盘风控。
+        let _ = self.setting_i64("strm_task_concurrency", 1, 1, 1);
+        1
     }
 
     pub fn allowed_extensions(&self) -> HashSet<String> {
@@ -981,6 +983,15 @@ impl StrmService {
     }
 
     pub fn spawn_scheduler(self: Arc<Self>) {
+        // 云端定时任务默认不自动运行，避免无人值守时周期性扫描网盘触发风控；
+        // 需要定时计划任务时显式设置 STRM_AUTO_SCHEDULE=on。
+        let enabled = std::env::var("STRM_AUTO_SCHEDULE")
+            .map(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+            .unwrap_or(false);
+        if !enabled {
+            tracing::info!("STRM 定时计划任务默认关闭 (安全模式)");
+            return;
+        }
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
             loop {

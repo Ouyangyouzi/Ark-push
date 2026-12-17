@@ -56,6 +56,7 @@ pub struct Pan115Store {
     http: Client,
     auth: Arc<RwLock<Option<Pan115Auth>>>,
     profile_cache: Arc<RwLock<Option<(i64, Value)>>>,
+    offline_cache: Arc<RwLock<Option<(i64, Value)>>>,
     refresh_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -72,6 +73,7 @@ impl Pan115Store {
             http,
             auth: Arc::new(RwLock::new(None)),
             profile_cache: Arc::new(RwLock::new(None)),
+            offline_cache: Arc::new(RwLock::new(None)),
             refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
         };
         *store.auth.write() = store.load_auth();
@@ -287,6 +289,7 @@ impl Pan115Store {
             if let Some(headers) = &extra_headers {
                 req = req.headers(headers.clone());
             }
+            crate::cloud_guard::wait_slot().await;
             let resp = req
                 .send()
                 .await
@@ -691,6 +694,19 @@ impl Pan115Store {
             page += 1;
         }
         Ok(json!({"tasks": all_tasks}))
+    }
+
+    pub async fn offline_tasks_cached(&self, force: bool) -> Pan115Result<Value> {
+        if !force {
+            if let Some((at, value)) = self.offline_cache.read().clone() {
+                if chrono::Utc::now().timestamp() - at < 60 {
+                    return Ok(value);
+                }
+            }
+        }
+        let value = self.offline_tasks().await?;
+        *self.offline_cache.write() = Some((chrono::Utc::now().timestamp(), value.clone()));
+        Ok(value)
     }
 
     pub async fn offline_delete(&self, info_hash: &str) -> Pan115Result<()> {

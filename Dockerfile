@@ -53,7 +53,7 @@ ENV TZ=Asia/Shanghai \
     STRM_ROOT=/app/strm \
     UI_DIR=/app/ui \
     ARK_EMBEDDED_ENGINE=on \
-    LINK_ENABLED=on \
+    LINK_ENABLED=off \
     LOG_LEVEL=info
 EXPOSE 5866
 VOLUME ["/state"]

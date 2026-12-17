@@ -3518,13 +3518,8 @@ function bindOfflineTaskDelete(box, mode, tasks){
     try { await openOfflineTaskFile(task, acc); }
     finally { btn.disabled = false; btn.textContent = old; }
   }));
-  box.querySelectorAll("[data-otask-open]").forEach(btn => btn.addEventListener("pointerenter", () => {
-    const task = (tasks || [])[Number(btn.dataset.otaskOpen)];
-    if (!task || offlineTaskKind(task.name) !== "video") return;
-    prewarmVideoFile({ id: String(task.file_id || ""), name: String(task.name || ""), is_dir: false }, acc, 0);
-  }));
 }
-async function loadOfflineTasks(mode){
+async function loadOfflineTasks(mode, forceRefresh){
   mode = mode === "active" ? "active" : "records";
   const activeMode = mode === "active";
   const box = $(activeMode ? "otaskActiveList" : "otaskList");
@@ -3532,7 +3527,7 @@ async function loadOfflineTasks(mode){
   const acc = cloudDlAccountId();
   box.innerHTML = '<div class="empty" style="padding:20px;text-align:center;color:var(--muted)">加载中…</div>';
   try {
-    const d = await api("/api/litepan/offline/tasks?account_id=" + encodeURIComponent(acc));
+    const d = await api("/api/litepan/offline/tasks?account_id=" + encodeURIComponent(acc) + (forceRefresh ? "&refresh=true" : "&refresh=false"));
     const raw = d.tasks;
     let tasks = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.tasks) ? raw.tasks : []);
     if (activeMode) {
@@ -3568,9 +3563,9 @@ function cloudDlStartTaskTimer(){
     if ($("cloudDlOv").classList.contains("show")
       && !$("cloudDlActivePane").classList.contains("hidden")
       && !document.hidden) {
-      loadOfflineTasks("active");
+      loadOfflineTasks("active", false);
     }
-  }, 4000);
+  }, 10000);
 }
 function cloudDlClose(){
   cloudDlStopTaskTimer();
@@ -3791,7 +3786,7 @@ $("cloudDlTabActive").addEventListener("click", () => switchCloudDlTab("active")
 $("cloudDlTabRecords").addEventListener("click", () => switchCloudDlTab("records"));
 $("cloudDlRecordsClose").addEventListener("click", () => switchCloudDlTab("new"));
 $("cloudDlActiveBack").addEventListener("click", () => switchCloudDlTab("new"));
-$("otaskActiveRefresh").addEventListener("click", () => loadOfflineTasks("active"));
+$("otaskActiveRefresh").addEventListener("click", () => loadOfflineTasks("active", true));
 $("cloudDlClose").addEventListener("click", cloudDlClose);
 $("cloudDlCancel").addEventListener("click", cloudDlClose);
 $("cloudDlOv").addEventListener("click", e => { if (e.target === $("cloudDlOv")) cloudDlClose(); });
@@ -4686,30 +4681,6 @@ function refreshStorageAuthOnce(accountId){
   authRefreshInFlight.set(key, request);
   return request;
 }
-const prewarmDone = new Map();
-function prewarmVideoFile(it, accountId, delayMs){
-  if (!it || it.is_dir || !it.id) return;
-  const acc = Number(accountId || 0);
-  if (!acc || acc === -2) return;
-  const name = String(it.name || "");
-  const ext = name.split(".").pop().toLowerCase();
-  if (ext === "strm" || !VIDEO_EXTS.includes(ext)) return;
-  const key = acc + "|" + it.id + "|" + name;
-  const now = Date.now();
-  const last = prewarmDone.get(key) || 0;
-  if (now - last < 150000) return;
-  prewarmDone.set(key, now);
-  const run = () => api("/api/litepan/play/prewarm", Object.assign({}, creds(), {
-    account_id: acc, file_id: String(it.id), name
-  })).catch(() => {});
-  if (delayMs > 0) setTimeout(run, delayMs); else run();
-}
-function prewarmVisibleVideos(accountId){
-  if (!browse.items || !browse.items.length) return;
-  const files = browse.items.filter(i => !i.is_dir && i.id && isPlayable(i.name)
-    && !String(i.name || "").toLowerCase().endsWith(".strm"));
-  files.slice(0, 12).forEach((it, idx) => prewarmVideoFile(it, accountId, idx * 220));
-}
 async function loadDir(parentId, path, stack, authRetry, fresh){
   browse.editing = null;
   if (!browse.accountId) return;
@@ -4727,7 +4698,6 @@ async function loadDir(parentId, path, stack, authRetry, fresh){
     const selAllBox = $("selAll");
     if (selAllBox){ selAllBox.checked = false; selAllBox.indeterminate = false; }
     renderCrumbs(); renderRows();
-    prewarmVisibleVideos(browse.accountId);
     await checkPending();
     renderFavorites();
   } catch(err){
@@ -5012,12 +4982,6 @@ async function deleteItems(ids, label){
     loadDir(browse.parentId, currentPath(), browse.stack);
   } catch(err){ toast("删除失败:" + err.message, true); }
 }
-$("rows").addEventListener("mouseover", e => {
-  const el = e.target.closest("[data-open], .name[data-idx]");
-  if (!el) return;
-  const it = (browse.sorted || [])[Number(el.dataset.open ?? el.dataset.idx)];
-  if (it && !it.is_dir) prewarmVideoFile(it, browse.accountId, 0);
-});
 $("rows").addEventListener("click", async e => {
   const t = e.target.closest(".op");
   if (!t) return;

@@ -19,7 +19,7 @@ services:
       ARK_EMBEDDED_ENGINE: "off"
       LITEPAN_URL: http://host.docker.internal:5211
       LITEPAN_USERNAME: admin
-      LINK_ENABLED: "on"
+      LINK_ENABLED: "off"
       LOG_LEVEL: info
       CARGO_TARGET_DIR: /app/.target-dev
     volumes:

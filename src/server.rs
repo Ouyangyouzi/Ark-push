@@ -1010,7 +1010,6 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/litepan/create-folder", post(lp_create_folder))
         .route("/api/litepan/create-file", post(lp_create_file))
         .route("/api/litepan/play", post(lp_play))
-        .route("/api/litepan/play/prewarm", post(lp_play_prewarm))
         .route("/api/litepan/open", post(lp_open))
         .route("/api/play/stream", get(play_stream).head(play_stream))
         .route("/api/pan115/status", get(pan115_status))
@@ -2097,9 +2096,9 @@ async fn watch_native_auto(
 ) {
     let wanted: HashSet<String> = task_ids.iter().map(|s| s.to_lowercase()).collect();
     let mut done = wanted.is_empty();
-    for _ in 0..240 {
-        tokio::time::sleep(Duration::from_secs(30)).await;
-        let tasks = st.pan115.offline_tasks().await.unwrap_or(Value::Null);
+    for _ in 0..120 {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let tasks = st.pan115.offline_tasks_cached(false).await.unwrap_or(Value::Null);
         let rows = tasks
             .get("tasks")
             .and_then(Value::as_array)
@@ -2417,13 +2416,18 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
     }
     let mut stable_sig: Option<String> = None;
     let mut stable_rounds = 0u32;
+    let mut poll_round = 0u32;
 
     while tokio::time::Instant::now() < deadline {
         let mut finished = false;
         let mut note = String::new();
         if let Ok(client) = st.pool.client_for(&creds).await {
-            let _ = client.refresh_offline_tasks().await;
-            if let Ok(tasks) = client.offline_tasks().await {
+            // 不强制刷新网盘任务状态；只读本地记录，最多每 30 分钟向网盘刷新一次。
+            if poll_round % 30 == 0 {
+                let _ = client.refresh_offline_tasks().await;
+            }
+            poll_round = poll_round.saturating_add(1);
+            if let Ok(tasks) = client.offline_tasks_for(account_id, false).await {
                 let sel: Vec<&Value> = if !wanted.is_empty() {
                     tasks.iter().filter(|t| {
                         let tid = t.get("task_id").map(|v| v.to_string().trim_matches('"').to_lowercase()).unwrap_or_default();
@@ -2457,7 +2461,7 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
                     finished = done == sel.len();
                 }
             }
-            if !finished && !expect_code.is_empty() && account_id > 0 {
+            if !finished && !expect_code.is_empty() && account_id > 0 && poll_round % 5 == 1 {
                 match fs_download_signature(&client, account_id, &target_path, &expect_code).await {
                     Some(sig) => {
                         if stable_sig.as_deref() == Some(sig.as_str()) {
@@ -2495,7 +2499,7 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
             }
             return;
         }
-        tokio::time::sleep(Duration::from_secs(20)).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
     }
     st.jobs.step(&job_id, "auto", "warn", "等待离线完成超时(3小时),登记保留,可手动点「生成」");
 }
@@ -3745,7 +3749,7 @@ async fn validate_index_hits(
                 (parent, res)
             }
         }))
-        .buffer_unordered(8)
+        .buffer_unordered(1)
         .collect()
         .await;
     buckets.save();
@@ -4395,7 +4399,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                                 }
                             }),
                         )
-                        .buffer_unordered(6)
+                        .buffer_unordered(1)
                         .collect()
                         .await;
                         let mut upsert_rows = Vec::new();
@@ -4957,19 +4961,31 @@ async fn lp_offline_tasks(
         .get("account_id")
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or_else(|| json_i64(&v, "account_id", 0));
+    let refresh = q
+        .get("refresh")
+        .map(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+        .unwrap_or(false)
+        || json_bool(&v, "refresh", false);
     if native_active_for(&st, account_id) {
-        let raw = st.pan115.offline_tasks().await.map_err(|e| bad(e.to_string()))?;
+        let raw = st
+            .pan115
+            .offline_tasks_cached(refresh)
+            .await
+            .map_err(|e| bad(e.to_string()))?;
         let tasks = native_offline_items(&raw);
         return Ok(ok(json!({"ok": true, "tasks": tasks, "native": true})));
     }
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
     let tasks = if account_id > 0 {
         client
-            .offline_tasks_for(account_id, true)
+            .offline_tasks_for(account_id, refresh)
             .await
             .map_err(|e| bad(e.to_string()))?
     } else {
-        client.offline_tasks().await.map_err(|e| bad(e.to_string()))?
+        client
+            .offline_tasks_for(0, refresh)
+            .await
+            .map_err(|e| bad(e.to_string()))?
     };
     Ok(ok(json!({"ok": true, "tasks": tasks})))
 }
@@ -5622,32 +5638,6 @@ async fn lp_play(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         return Ok(ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/play/stream?{qs}"), "name": name})));
     }
     Ok(ok(json!({"ok": false, "error": "不是视频或 strm 文件,无法播放"})))
-}
-
-async fn lp_play_prewarm(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    let account_id = json_i64(&v, "account_id", 0);
-    let file_id = json_str(&v, "file_id");
-    if file_id.is_empty() {
-        return Err(bad("缺少 file_id"));
-    }
-    if account_id == LOCAL_ACCOUNT_ID {
-        return Ok(ok(json!({"ok": true, "started": false})));
-    }
-    let ua = headers
-        .get(header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string();
-    let playback = st.playback.clone();
-    tokio::spawn(async move {
-        playback.prewarm_redirect(account_id, &file_id, &ua).await;
-    });
-    Ok(ok(json!({"ok": true, "started": true})))
 }
 
 async fn lp_open(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
@@ -7244,7 +7234,7 @@ async fn discover_actor_dirs(
     }
     // 展开一层容器：Zpool/movies/mov → mov-A2 / mov-A7…，这些才是演员目录的父目录。
     // 索引为空（新部署/换了服务器）时，这一步是演员匹配能否成功的关键。
-    let expanded: Vec<(String, Vec<Value>)> = futures::stream::iter(expand.into_iter().take(16).map(|(base, id)| {
+    let expanded: Vec<(String, Vec<Value>)> = futures::stream::iter(expand.into_iter().take(3).map(|(base, id)| {
         let store = store.clone();
         async move {
             if id.is_empty() {
@@ -7256,7 +7246,7 @@ async fn discover_actor_dirs(
             }
         }
     }))
-    .buffer_unordered(8)
+    .buffer_unordered(1)
     .collect()
     .await;
     for (base, rows) in expanded {
@@ -7322,7 +7312,7 @@ async fn discover_actor_dirs(
     // 一批探测就会把 /api/actor/dirs 拖成 504。
     let targets: Vec<(String, Option<String>)> = buckets
         .iter()
-        .take(max_targets)
+        .take(max_targets.min(6))
         .map(|b| (b.clone(), bucket_ids.get(b).cloned()))
         .collect();
     tracing::info!(
@@ -7360,7 +7350,7 @@ async fn discover_actor_dirs(
             }
         }
     }))
-    .buffer_unordered(32);
+    .buffer_unordered(2);
 
     let mut upserts = Vec::new();
     while let Some((base, rows)) = stream.next().await {
@@ -8270,6 +8260,15 @@ impl CacheAccount {
 }
 
 pub fn spawn_netcache_sync(st: Arc<AppState>) {
+    // 安全默认值：禁止后台自动轮询所有网盘目录。云盘接口的批量自动遍历容易触发风控；
+    // 仅当显式设置 NETCACHE_AUTO_SYNC=on 时才启用（启用后仍使用全局云盘节流）。
+    let auto_sync = std::env::var("NETCACHE_AUTO_SYNC")
+        .map(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+        .unwrap_or(false);
+    if !auto_sync {
+        tracing::info!("netcache auto sync disabled (risk-control safe mode)");
+        return;
+    }
     tokio::spawn(async move {
         let refresh_sec = std::env::var("NETCACHE_TTL_SEC")
             .ok()
@@ -8279,8 +8278,8 @@ pub fn spawn_netcache_sync(st: Arc<AppState>) {
         let loop_sec = std::env::var("NETCACHE_SYNC_INTERVAL_SEC")
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(30)
-            .clamp(5, 3600);
+            .unwrap_or(300)
+            .clamp(60, 3600);
         loop {
             let started = std::time::Instant::now();
             sync_netcache_cycle(&st, refresh_sec).await;
@@ -8386,7 +8385,7 @@ async fn sync_netcache_account(st: &Arc<AppState>, account: CacheAccount, refres
     let mut scanned = 0usize;
     let mut errors = 0usize;
     let cycle_started = std::time::Instant::now();
-    let max_seconds = 90u64;
+    let max_seconds = 30u64;
 
     if st.fileindex.root_last_scan(cache_id) < stale_before {
         match netcache_list_dir(st, &account, "").await {
@@ -8405,7 +8404,7 @@ async fn sync_netcache_account(st: &Arc<AppState>, account: CacheAccount, refres
         if cycle_started.elapsed().as_secs() >= max_seconds || scanned >= 20_000 {
             break;
         }
-        let pending = st.fileindex.pending_dirs(cache_id, stale_before, 256);
+        let pending = st.fileindex.pending_dirs(cache_id, stale_before, 8);
         if pending.is_empty() {
             break;
         }
@@ -8421,7 +8420,7 @@ async fn sync_netcache_account(st: &Arc<AppState>, account: CacheAccount, refres
                     (path, dir_id, res)
                 }
             }))
-            .buffer_unordered(6)
+            .buffer_unordered(1)
             .collect()
             .await;
         let mut progressed = false;
@@ -8525,7 +8524,7 @@ async fn collect_code_files_in_actor_dirs(
     let store_ref = store.clone();
     let resolved: Vec<(String, String)> = stream::iter(
         dirs.iter()
-            .take(12)
+            .take(4)
             .cloned()
             .map(|dir| {
                 let store = store_ref.clone();
@@ -8541,7 +8540,7 @@ async fn collect_code_files_in_actor_dirs(
                 }
             }),
     )
-    .buffer_unordered(6)
+    .buffer_unordered(1)
     .filter_map(|item| async move { item })
     .collect()
     .await;
@@ -8567,7 +8566,7 @@ async fn collect_code_files_in_actor_dirs(
             }
         }
     }))
-    .buffer_unordered(6)
+    .buffer_unordered(1)
     .collect()
     .await;
     let mut code_dirs: Vec<(String, String)> = Vec::new();
@@ -8630,7 +8629,7 @@ async fn collect_code_files_in_actor_dirs(
             }
         }
     }))
-    .buffer_unordered(6)
+    .buffer_unordered(1)
     .collect()
     .await;
     for (base, rows) in nested {

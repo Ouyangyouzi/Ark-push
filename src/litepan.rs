@@ -412,6 +412,7 @@ impl LitePanClient {
         if let Some(t) = timeout {
             req = req.timeout(Duration::from_secs(t));
         }
+        crate::cloud_guard::wait_slot().await;
         let resp = req
             .send()
             .await
@@ -683,6 +684,7 @@ impl LitePanClient {
         if let Some(t) = timeout {
             req = req.timeout(Duration::from_secs(t));
         }
+        crate::cloud_guard::wait_slot().await;
         let resp = req
             .send()
             .await

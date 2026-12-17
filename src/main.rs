@@ -1,6 +1,7 @@
 mod actors;
 mod auth;
 mod backup;
+mod cloud_guard;
 mod config;
 mod netcache;
 mod indexer;

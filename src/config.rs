@@ -83,7 +83,7 @@ impl Config {
             strm_root: s("STRM_ROOT", "/app/strm"),
             http_port: i("HTTP_PORT", i("SEARCH_PORT", 5866)?)? as u16,
             link_115: true,
-            link_enabled: b("LINK_ENABLED", true),
+            link_enabled: b("LINK_ENABLED", false),
             sync_interval_min: i("SYNC_INTERVAL_MIN", 10)?.max(1) as u64,
             link_interval_min: i("LINK_INTERVAL_MIN", 60)?.max(1) as u64,
             offline_timeout_min: i("OFFLINE_TIMEOUT_MIN", 120)?.max(1) as u64,

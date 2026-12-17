@@ -239,10 +239,6 @@ impl PlaybackService {
         Ok(location)
     }
 
-    pub async fn prewarm_redirect(&self, account_id: i64, file_id: &str, ua: &str) {
-        let _ = self.resolve_redirect_url(account_id, file_id, ua).await;
-    }
-
     async fn native_link(&self, file_id: &str, ua: &str) -> Result<Pan115Download, String> {
         let key = format!("{}:{}:{}", self.mode(), file_id, ua);
         if let Some(cached) = self.cache.read().get(&key) {
