@@ -1316,7 +1316,8 @@ async fn walk_and_write(
         }
         let old = std::fs::read_to_string(&path).ok();
         match old {
-            Some(old) if task.scan_mode != "full" && old.trim() == content.trim() => {
+            Some(old) if old.trim() == content.trim() => {
+                // 全量模式下内容已一致的 STRM 不重复落盘，避免刷新 mtime 导致整库重新索引。
                 *skipped += 1;
             }
             Some(_) => match atomic_write(&path, content.as_bytes(), None) {

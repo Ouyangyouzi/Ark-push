@@ -4,6 +4,7 @@ use crate::search::{
 use parking_lot::Mutex;
 use rusqlite::{params, Connection};
 use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const SCHEMA: &str = r#"
@@ -124,11 +125,45 @@ impl SearchStore {
         tracing::info!("FTS5 index rebuilt: {} docs", docs.len());
     }
 
+    fn load_all_docs_locked(conn: &Connection) -> HashMap<String, SearchDoc> {
+        let mut merged = HashMap::new();
+        if let Ok(mut stmt) = conn.prepare("SELECT doc FROM docs") {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for raw in rows.flatten() {
+                    if let Ok(d) = serde_json::from_str::<SearchDoc>(&raw) {
+                        merged.insert(d.id.clone(), d);
+                    }
+                }
+            }
+        }
+        merged
+    }
+
+    fn rebuild_locked(conn: &mut Connection, docs: &HashMap<String, SearchDoc>) {
+        let Ok(tx) = conn.transaction() else { return };
+        let _ = tx.execute("DELETE FROM docs", []);
+        for d in docs.values() {
+            let _ = insert_doc(&tx, d);
+        }
+        let _ = tx.commit();
+    }
+
     pub fn upsert(&self, docs: Vec<SearchDoc>) {
         if docs.is_empty() {
             return;
         }
         let mut conn = self.conn.lock();
+        // FTS5 的 id 是 UNINDEXED 列，逐条 DELETE WHERE id=? 会全表扫描；
+        // 全量任务后一次变更几万条文档时会退化成 O(N^2)，长时间占满 CPU 并卡死接口。
+        if docs.len() >= 256 {
+            let mut merged = Self::load_all_docs_locked(&conn);
+            for d in docs {
+                merged.insert(d.id.clone(), d);
+            }
+            Self::rebuild_locked(&mut conn, &merged);
+            tracing::info!("FTS5 bulk upsert rebuilt: {} docs", merged.len());
+            return;
+        }
         let Ok(tx) = conn.transaction() else { return };
         for d in &docs {
             let _ = tx.execute("DELETE FROM docs WHERE id=?", params![d.id]);
@@ -142,6 +177,14 @@ impl SearchStore {
             return;
         }
         let mut conn = self.conn.lock();
+        if ids.len() >= 256 {
+            let remove: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            let mut merged = Self::load_all_docs_locked(&conn);
+            merged.retain(|id, _| !remove.contains(id.as_str()));
+            Self::rebuild_locked(&mut conn, &merged);
+            tracing::info!("FTS5 bulk delete rebuilt: {} docs", merged.len());
+            return;
+        }
         let Ok(tx) = conn.transaction() else { return };
         for id in ids {
             let _ = tx.execute("DELETE FROM docs WHERE id=?", params![id]);
