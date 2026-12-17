@@ -418,7 +418,9 @@
   .cloud-tab{padding:7px 14px;border:0;border-radius:7px;background:transparent;color:var(--muted);
     font-size:12px;font-weight:750;cursor:pointer}
   .cloud-tab.on{background:var(--accent);color:#fff}
-  .cloud-dl-modal{width:min(860px,96vw);max-height:90vh}
+  .dpick.cloud-dl-modal{width:min(1160px,96vw);max-height:92vh;height:min(780px,92vh)}
+  .cloud-dl-modal .offline-body{min-height:320px}
+  .cloud-dl-modal .offline-textarea{min-height:230px}
   .cloud-dl-pane{display:flex;flex-direction:column;min-height:0;flex:1}
   .cloud-dl-scroll{padding:16px;display:grid;gap:12px;overflow:auto;min-height:0}
   .cloud-dl-account-row{display:flex;align-items:center;gap:10px}
@@ -483,6 +485,7 @@
   .cloud-dl-task-list{max-height:56vh}
   .cloud-dl-task{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;border-radius:10px}
   .cloud-dl-task:hover{background:var(--btn-hov-bg)}
+  .cloud-dl-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;flex:0 0 auto}
   .cloud-dl-task-main{flex:1;min-width:0}
   .cloud-dl-task-title{font-weight:750;word-break:break-all}
   .cloud-dl-task-meta{margin-top:4px;font-size:12px;color:var(--muted);line-height:1.45;word-break:break-all}
@@ -3384,8 +3387,22 @@ function offlineStatusText(status){
 function offlineTaskId(task){
   return String(task.task_id || task.id || task.info_hash || task.provider_task_id || "");
 }
+const OFFLINE_AUDIO_EXTS = ["mp3","flac","wav","m4a","aac","ogg","opus","wma","ape"];
+function offlineTaskKind(name){
+  const raw = String(name || "").trim();
+  const base = raw.split(/[\\/]/).pop() || "";
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0) return "dir";
+  const ext = base.slice(dot + 1).toLowerCase();
+  if (ext === "strm" || VIDEO_EXTS.includes(ext)) return "video";
+  if (OFFLINE_AUDIO_EXTS.includes(ext)) return "audio";
+  return "file";
+}
+function offlineTaskDirPath(t){
+  return String((t && t.target_display_path) || "").replace(/^\/+|\/+$/g, "");
+}
 function offlineTaskRowsHtml(tasks){
-  return tasks.map(t => {
+  return tasks.map((t, idx) => {
     const st = String(t.status || "").toLowerCase();
     const bad = /fail|error/.test(st);
     const done = /success|completed/.test(st);
@@ -3399,6 +3416,16 @@ function offlineTaskRowsHtml(tasks){
       t.target_display_path || "",
       t.message || t.error || ""
     ].filter(Boolean).join(" · ");
+    const dirPath = offlineTaskDirPath(t);
+    const hasDir = done && String(t.target_display_path || "").trim() !== "";
+    const kind = offlineTaskKind(t.name);
+    const canOpenFile = done && !!String(t.file_id || "").trim() && !!String(t.name || "").trim();
+    const actionLabel = (kind === "video" || kind === "audio") ? "播放" : "查看";
+    const actions = '<div class="cloud-dl-actions">'
+      + (hasDir ? '<button class="btn sm ghost" data-otask-dir="' + idx + '">打开目录</button>' : "")
+      + (canOpenFile ? '<button class="btn sm primary" data-otask-open="' + idx + '">' + actionLabel + '</button>' : "")
+      + (id ? '<button class="btn sm ghost" data-otask="' + esc(id) + '">删除记录</button>' : "")
+      + '</div>';
     return '<div class="cloud-dl-task">'
       + '<span class="ic">' + icon + '</span>'
       + '<div class="cloud-dl-task-main">'
@@ -3407,11 +3434,53 @@ function offlineTaskRowsHtml(tasks){
       + ((st === "running" || st === "pending" || st === "retrying")
         ? '<div class="cloud-dl-progress"><span style="width:' + progress + '%"></span></div>' : "")
       + '</div>'
-      + (id ? '<button class="btn sm ghost" data-otask="' + esc(id) + '">删除记录</button>' : "")
+      + actions
       + '</div>';
   }).join("");
 }
-function bindOfflineTaskDelete(box, mode){
+async function openOfflineTaskDir(task, accountId){
+  const dir = offlineTaskDirPath(task);
+  cloudDlClose();
+  try {
+    await openPath(accountId, dir || "");
+  } catch(err) {
+    toast("打开目录失败:" + (err.message || err), true);
+  }
+}
+async function openOfflineTaskFile(task, accountId){
+  const acc = Number(accountId || 0) || 0;
+  const kind = offlineTaskKind(task.name);
+  const dir = offlineTaskDirPath(task);
+  const fileName = String(task.name || "");
+  cloudDlClose();
+  if (kind === "dir"){
+    try {
+      await openPath(acc, [dir, fileName].filter(Boolean).join("/"));
+    } catch(err) {
+      if (dir) { try { await openPath(acc, dir); return; } catch(e){} }
+      toast("打开失败:" + (err.message || err), true);
+    }
+    return;
+  }
+  const item = { id: String(task.file_id || ""), name: fileName, is_dir: false, size: Number(task.size || 0), account_id: acc };
+  if (kind === "video"){
+    await playItem(item, acc);
+    return;
+  }
+  if (kind === "audio"){
+    toast("正在打开音频…");
+    try {
+      const d = await api("/api/litepan/open", Object.assign({}, creds(), {
+        account_id: acc, file_id: item.id, name: fileName
+      }));
+      if (!d.ok) throw new Error(d.error || "无法打开");
+      openPlayer(d.url, fileName, item, acc);
+    } catch(err){ toast("打开失败:" + (err.message || err), true); }
+    return;
+  }
+  await openFile(item, acc);
+}
+function bindOfflineTaskDelete(box, mode, tasks){
   box.querySelectorAll("[data-otask]").forEach(btn => btn.addEventListener("click", async () => {
     const id = btn.dataset.otask;
     if (!id) return;
@@ -3430,6 +3499,29 @@ function bindOfflineTaskDelete(box, mode){
       btn.disabled = false;
       btn.textContent = "删除记录";
     }
+  }));
+  const acc = cloudDlAccountId();
+  box.querySelectorAll("[data-otask-dir]").forEach(btn => btn.addEventListener("click", async () => {
+    const task = (tasks || [])[Number(btn.dataset.otaskDir)];
+    if (!task) return;
+    btn.disabled = true;
+    btn.textContent = "打开中…";
+    try { await openOfflineTaskDir(task, acc); }
+    finally { btn.disabled = false; btn.textContent = "打开目录"; }
+  }));
+  box.querySelectorAll("[data-otask-open]").forEach(btn => btn.addEventListener("click", async () => {
+    const task = (tasks || [])[Number(btn.dataset.otaskOpen)];
+    if (!task) return;
+    btn.disabled = true;
+    const old = btn.textContent;
+    btn.textContent = "打开中…";
+    try { await openOfflineTaskFile(task, acc); }
+    finally { btn.disabled = false; btn.textContent = old; }
+  }));
+  box.querySelectorAll("[data-otask-open]").forEach(btn => btn.addEventListener("pointerenter", () => {
+    const task = (tasks || [])[Number(btn.dataset.otaskOpen)];
+    if (!task || offlineTaskKind(task.name) !== "video") return;
+    prewarmVideoFile({ id: String(task.file_id || ""), name: String(task.name || ""), is_dir: false }, acc, 0);
   }));
 }
 async function loadOfflineTasks(mode){
@@ -3458,7 +3550,7 @@ async function loadOfflineTasks(mode){
       return;
     }
     box.innerHTML = offlineTaskRowsHtml(tasks);
-    bindOfflineTaskDelete(box, mode);
+    bindOfflineTaskDelete(box, mode, tasks);
   } catch (err) {
     box.innerHTML = '<div class="empty" style="padding:20px;text-align:center;color:var(--muted)">加载失败:'
       + esc(err.message || err) + '</div>';
@@ -4594,6 +4686,30 @@ function refreshStorageAuthOnce(accountId){
   authRefreshInFlight.set(key, request);
   return request;
 }
+const prewarmDone = new Map();
+function prewarmVideoFile(it, accountId, delayMs){
+  if (!it || it.is_dir || !it.id) return;
+  const acc = Number(accountId || 0);
+  if (!acc || acc === -2) return;
+  const name = String(it.name || "");
+  const ext = name.split(".").pop().toLowerCase();
+  if (ext === "strm" || !VIDEO_EXTS.includes(ext)) return;
+  const key = acc + "|" + it.id + "|" + name;
+  const now = Date.now();
+  const last = prewarmDone.get(key) || 0;
+  if (now - last < 150000) return;
+  prewarmDone.set(key, now);
+  const run = () => api("/api/litepan/play/prewarm", Object.assign({}, creds(), {
+    account_id: acc, file_id: String(it.id), name
+  })).catch(() => {});
+  if (delayMs > 0) setTimeout(run, delayMs); else run();
+}
+function prewarmVisibleVideos(accountId){
+  if (!browse.items || !browse.items.length) return;
+  const files = browse.items.filter(i => !i.is_dir && i.id && isPlayable(i.name)
+    && !String(i.name || "").toLowerCase().endsWith(".strm"));
+  files.slice(0, 12).forEach((it, idx) => prewarmVideoFile(it, accountId, idx * 220));
+}
 async function loadDir(parentId, path, stack, authRetry, fresh){
   browse.editing = null;
   if (!browse.accountId) return;
@@ -4611,6 +4727,7 @@ async function loadDir(parentId, path, stack, authRetry, fresh){
     const selAllBox = $("selAll");
     if (selAllBox){ selAllBox.checked = false; selAllBox.indeterminate = false; }
     renderCrumbs(); renderRows();
+    prewarmVisibleVideos(browse.accountId);
     await checkPending();
     renderFavorites();
   } catch(err){
@@ -4895,6 +5012,12 @@ async function deleteItems(ids, label){
     loadDir(browse.parentId, currentPath(), browse.stack);
   } catch(err){ toast("删除失败:" + err.message, true); }
 }
+$("rows").addEventListener("mouseover", e => {
+  const el = e.target.closest("[data-open], .name[data-idx]");
+  if (!el) return;
+  const it = (browse.sorted || [])[Number(el.dataset.open ?? el.dataset.idx)];
+  if (it && !it.is_dir) prewarmVideoFile(it, browse.accountId, 0);
+});
 $("rows").addEventListener("click", async e => {
   const t = e.target.closest(".op");
   if (!t) return;

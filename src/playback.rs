@@ -76,6 +76,34 @@ impl PlaybackService {
             .await
     }
 
+    fn redirect_key(account_id: i64, file_id: &str, ua: &str) -> String {
+        format!("{account_id}:{file_id}:{ua}")
+    }
+
+    fn cached_redirect(&self, account_id: i64, file_id: &str, ua: &str) -> Option<String> {
+        let key = Self::redirect_key(account_id, file_id, ua);
+        self.redirects
+            .read()
+            .get(&key)
+            .filter(|item| item.at.elapsed() < Duration::from_secs(180))
+            .map(|item| item.url.clone())
+    }
+
+    fn remember_redirect(&self, account_id: i64, file_id: &str, ua: &str, url: String) {
+        let key = Self::redirect_key(account_id, file_id, ua);
+        let mut map = self.redirects.write();
+        if map.len() > 512 {
+            map.retain(|_, item| item.at.elapsed() < Duration::from_secs(180));
+        }
+        map.insert(
+            key,
+            CachedRedirect {
+                url,
+                at: Instant::now(),
+            },
+        );
+    }
+
     pub async fn serve_with_client(
         &self,
         client: Arc<LitePanClient>,
@@ -87,6 +115,9 @@ impl PlaybackService {
     ) -> Response {
         let ua = request_user_agent(headers);
         let range = request_range(headers);
+        if let Some(location) = self.cached_redirect(account_id, file_id, ua) {
+            return redirect_response(&location);
+        }
         let upstream = match client
             .open_stream(account_id, file_id, file_name, &range, ua)
             .await
@@ -100,6 +131,7 @@ impl PlaybackService {
                 .get(header::LOCATION)
                 .and_then(|v| v.to_str().ok())
             {
+                self.remember_redirect(account_id, file_id, ua, location.to_string());
                 return redirect_response(location);
             }
             return error_response(
@@ -178,49 +210,33 @@ impl PlaybackService {
         file_id: &str,
         ua: &str,
     ) -> Result<String, String> {
-        let cache_key = format!("{account_id}:{file_id}:{ua}");
-        if let Some(cached) = self.redirects.read().get(&cache_key) {
-            if cached.at.elapsed() < Duration::from_secs(180) {
-                return Ok(cached.url.clone());
-            }
+        if let Some(location) = self.cached_redirect(account_id, file_id, ua) {
+            return Ok(location);
         }
-        if self.use_native_for(account_id) {
-            return self
-                .native_link(file_id, ua)
+        let location = if self.use_native_for(account_id) {
+            self.native_link(file_id, ua).await.map(|link| link.url)?
+        } else {
+            let client = self
+                .pool
+                .client_for(&Value::Null)
                 .await
-                .map(|link| link.url);
-        }
-        let client = self
-            .pool
-            .client_for(&Value::Null)
-            .await
-            .map_err(|e| e.to_string())?;
-        let resp = client
-            .open_stream(account_id, file_id, "", "", ua)
-            .await
-            .map_err(|e| e.to_string())?;
-        if resp.status().is_redirection() {
-            if let Some(location) = resp
-                .headers()
-                .get(header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-            {
-                let location = location.to_string();
-                let mut map = self.redirects.write();
-                if map.len() > 512 {
-                    map.retain(|_, item| item.at.elapsed() < Duration::from_secs(180));
-                }
-                map.insert(
-                    cache_key,
-                    CachedRedirect {
-                        url: location.clone(),
-                        at: Instant::now(),
-                    },
-                );
-                return Ok(location);
+                .map_err(|e| e.to_string())?;
+            let resp = client
+                .open_stream(account_id, file_id, "", "", ua)
+                .await
+                .map_err(|e| e.to_string())?;
+            if resp.status().is_redirection() {
+                resp.headers()
+                    .get(header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string)
+                    .ok_or_else(|| "当前播放源需要本机代理".to_string())?
+            } else {
+                return Err("当前播放源需要本机代理".into());
             }
-        }
-        Err("当前播放源需要本机代理".into())
+        };
+        self.remember_redirect(account_id, file_id, ua, location.clone());
+        Ok(location)
     }
 
     pub async fn prewarm_redirect(&self, account_id: i64, file_id: &str, ua: &str) {

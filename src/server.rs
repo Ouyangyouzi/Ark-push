@@ -1010,6 +1010,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/litepan/create-folder", post(lp_create_folder))
         .route("/api/litepan/create-file", post(lp_create_file))
         .route("/api/litepan/play", post(lp_play))
+        .route("/api/litepan/play/prewarm", post(lp_play_prewarm))
         .route("/api/litepan/open", post(lp_open))
         .route("/api/play/stream", get(play_stream).head(play_stream))
         .route("/api/pan115/status", get(pan115_status))
@@ -5621,6 +5622,32 @@ async fn lp_play(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         return Ok(ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/play/stream?{qs}"), "name": name})));
     }
     Ok(ok(json!({"ok": false, "error": "不是视频或 strm 文件,无法播放"})))
+}
+
+async fn lp_play_prewarm(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    let account_id = json_i64(&v, "account_id", 0);
+    let file_id = json_str(&v, "file_id");
+    if file_id.is_empty() {
+        return Err(bad("缺少 file_id"));
+    }
+    if account_id == LOCAL_ACCOUNT_ID {
+        return Ok(ok(json!({"ok": true, "started": false})));
+    }
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let playback = st.playback.clone();
+    tokio::spawn(async move {
+        playback.prewarm_redirect(account_id, &file_id, &ua).await;
+    });
+    Ok(ok(json!({"ok": true, "started": true})))
 }
 
 async fn lp_open(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
