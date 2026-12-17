@@ -532,6 +532,28 @@ $keyReplace = Post-Json "/api/strm/keys/system/replace" @{}
 Check ($keyReplace.ok -eq $true -and $keyReplace.replaced_files -ge 1) "STRM 密钥一键替换并重写文件"
 $replacedLine = (Get-Content -LiteralPath $strmFile -Raw).Trim()
 Check ($replacedLine.Contains($keyReplace.key)) "STRM 文件已使用新密钥"
+Check ($replacedLine -match '/api/strm/play/[^?\s]+\?t=') "STRM 密钥替换后查询字符串使用 ?"
+Check ($replacedLine -match '(&|\?)n=ABC-001\.mp4$') "STRM 密钥替换后保留源文件名"
+$replacedPlay = Post-Json "/api/strm/read" @{ path = "integration-mock/ABC-001.strm" }
+Check ($replacedPlay.ok -eq $true -and $replacedPlay.url -like "*t=$($keyReplace.key)*") "密钥替换后的 STRM 仍可解析播放地址"
+$fullOutDir = Join-Path $root "data/native-test/strm/integration-full-replace"
+$fullStaleDir = Join-Path $fullOutDir "old-folder"
+New-Item -ItemType Directory -Force -Path $fullStaleDir | Out-Null
+$fullStaleFile = Join-Path $fullStaleDir "OLD-001.strm"
+[IO.File]::WriteAllText($fullStaleFile, "http://127.0.0.1:17702/api/strm/play/1/MTIz/t/lpk_strm_old/n/OLD-001.mp4`n", (New-Object Text.UTF8Encoding($false)))
+$fullTask = Post-Json "/api/strm/generate" @{
+    name = "integration-full-replace"
+    path = "mock"
+    output_folder = "integration-full-replace"
+    scan_mode = "full"
+    account_id = -1
+    interval_min = 360
+    enabled = $false
+    recursive = $true
+}
+Check ($fullTask.ok -eq $true -and [int]$fullTask.report.removed -ge 1) "STRM 全量模式清理旧密钥生成的文件"
+Check (-not (Test-Path -LiteralPath $fullStaleFile)) "STRM 全量模式旧文件已删除"
+Check ((Get-Content -LiteralPath (Join-Path $fullOutDir "ABC-001.strm") -Raw).Contains($keyReplace.key)) "STRM 全量模式重建当前密钥文件"
 $replacementBase = "http://127.0.0.1:19999"
 $baseReplace = Post-Json "/api/strm/base/replace" @{ base_url = $replacementBase }
 Check ($baseReplace.ok -eq $true -and $baseReplace.replaced_files -ge 1) "STRM 外部地址一键替换并重写文件"

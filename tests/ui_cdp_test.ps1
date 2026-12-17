@@ -328,7 +328,7 @@ if (@($layout.cleanupIds).Count -lt 1 -or @($layout.cleanupIds) -notcontains -1)
 if (-not $layout.cleanupReloadGone) { $failures += "cleanup-reload-duplicate" }
 $versionMatch = [regex]::Match([string]$layout.version, 'Ark-push\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s|·|$)')
 if (-not $versionMatch.Success) { $failures += "standard-version-format" }
-if ($layout.version -notlike "*0.1.88*") { $failures += "version-footer" }
+if ($layout.version -notlike "*0.1.89*") { $failures += "version-footer" }
 
 $actorPopEval = Send-Cdp "Runtime.evaluate" @{
     expression = "(() => { actors = [{name:'测试演员',path:'错误/目录',folders:['正确/测试演员','错误/别人','正确/测试演员'],folderItems:[{path:'Zpool/正确/测试演员',account_id:-1,driver_label:'115网盘'},{path:'正确/测试演员',account_id:7,driver_label:'本地存储'},{path:'正确/测试演员',account_id:7,driver_label:'本地存储'}]}]; openActorPop('测试演员', 200, 200); const buttons=[...document.querySelectorAll('#actorPop button[data-act=dir]')]; const result={count:buttons.length,paths:buttons.map(b=>b.dataset.path||''),accounts:buttons.map(b=>b.dataset.accountId||''),text:document.getElementById('actorPop').innerText}; closeActorPop(); actors=[]; return result; })()"

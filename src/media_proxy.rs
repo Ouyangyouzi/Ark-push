@@ -1004,15 +1004,19 @@ fn read_strm_url(st: &ProxyState, raw: &str) -> Option<String> {
             for line in text.lines() {
                 let line = line.trim();
                 if line.starts_with("http://") || line.starts_with("https://") {
-                    let url = st.strm.rewrite_play_url(line, &st.strm.token(), &st.strm.base_url())
-                        .unwrap_or_else(|| {
-                            line.to_string()
-                        });
-                let url = if url.starts_with("http") && url.contains("/api/strm/play/") && !url.contains("?") {
-                    url.replacen("&t=", "?t=", 1)
-                } else {
-                    url
-                };
+                    let url = st
+                        .strm
+                        .rewrite_play_url(line, &st.strm.token(), &st.strm.base_url())
+                        .map(|value| value.trim().to_string())
+                        .unwrap_or_else(|| line.to_string());
+                    let url = if url.starts_with("http")
+                        && url.contains("/api/strm/play/")
+                        && !url.contains('?')
+                    {
+                        url.replacen("&t=", "?t=", 1)
+                    } else {
+                        url
+                    };
                     if url.starts_with("http://") || url.starts_with("https://") {
                         return Some(url);
                     }

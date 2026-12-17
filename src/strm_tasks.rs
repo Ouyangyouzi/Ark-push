@@ -471,12 +471,11 @@ impl StrmService {
 
     pub fn token(&self) -> String {
         let existing = self.state.get_str("strm_token", "");
-        if !existing.trim().is_empty() {
-            return existing;
+        let existing = existing.trim();
+        if !existing.is_empty() {
+            return existing.to_string();
         }
-        let mut bytes = [0u8; 32];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut bytes);
-        let token = format!("lpk_strm_{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes));
+        let token = generate_key();
         self.state.set_setting("strm_token", Value::String(token.clone()));
         token
     }
@@ -741,45 +740,12 @@ impl StrmService {
             return false;
         };
         let unsigned = self.unsigned_play_path(account_id, encoded_file_key, file_name, token);
-        let expected = Self::signature_for_path(&unsigned, &self.token());
+        let expected = Self::signature_for_path(&unsigned, token);
         expected.as_bytes().ct_eq(signature.as_bytes()).into()
     }
 
     pub fn rewrite_play_url(&self, text: &str, new_key: &str, base_url: &str) -> Option<String> {
-        let marker = "/api/strm/play/";
-        let pos = text.find(marker)?;
-        let suffix = text[pos + marker.len()..].trim();
-        let (file_path, query) = suffix.split_once('?').unwrap_or((suffix, ""));
-        let file_path = file_path
-            .split('&')
-            .next()
-            .unwrap_or(file_path)
-            .trim_end_matches(['?', '&']);
-        if file_path.is_empty() {
-            return None;
-        }
-        let mut name = String::new();
-        for pair in query.split('&') {
-            if let Some((key, value)) = pair.split_once('=') {
-                if key == "n" || key == "name" {
-                    name = url::form_urlencoded::parse(format!("{key}={value}").as_bytes())
-                        .next()
-                        .map(|(decoded, _)| decoded.to_string())
-                        .unwrap_or_else(|| value.to_string());
-                }
-            }
-        }
-        let path = format!("/api/strm/play/{file_path}");
-        let mut qs = url::form_urlencoded::Serializer::new(String::new());
-        qs.append_pair("t", new_key);
-        qs.append_pair("n", &name);
-        let unsigned = format!("{path}&{}", qs.finish());
-        let signed = if self.signature_enabled() {
-            format!("{}&sig={}", unsigned, Self::signature_for_path(&unsigned, &self.token()))
-        } else {
-            unsigned
-        };
-        Some(format!("{}{}\n", base_url.trim_end_matches('/'), signed))
+        rewrite_play_target(text, new_key, base_url, self.signature_enabled())
     }
 
     async fn acquire_slot(&self) {
@@ -929,10 +895,11 @@ impl StrmService {
             }),
             false,
         );
-        let removed = if task.scan_mode == "missing" {
+        let removed = if task.scan_mode == "missing" || !errors.is_empty() {
             0
         } else {
-            let (removed, cleanup_errors) = cleanup_stale_strm(&base, &expected, &self.token());
+            let (removed, cleanup_errors) =
+                cleanup_stale_strm(&base, &expected, &self.token(), task.scan_mode == "full");
             errors.extend(cleanup_errors);
             removed
         };
@@ -1422,7 +1389,7 @@ impl StrmService {
 }
 
 fn generate_key() -> String {
-    let mut bytes = [0u8; 24];
+    let mut bytes = [0u8; 32];
     rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut bytes);
     format!(
         "lpk_strm_{}",
@@ -1480,6 +1447,7 @@ fn cleanup_stale_strm(
     base: &Path,
     expected: &HashSet<String>,
     token: &str,
+    full_sync: bool,
 ) -> (usize, Vec<String>) {
     let mut removed = 0usize;
     let mut errors = Vec::new();
@@ -1519,7 +1487,12 @@ fn cleanup_stale_strm(
                 continue;
             }
             let owned = std::fs::read_to_string(&path)
-                .map(|text| text.contains("/api/strm/play/") && (token.is_empty() || text.contains(token)))
+                .map(|text| {
+                    let current_token = !token.is_empty() && text.contains(token);
+                    let legacy_owned =
+                        (full_sync || token.is_empty()) && is_owned_strm_content(&text);
+                    current_token || legacy_owned
+                })
                 .unwrap_or(false);
             if !owned {
                 continue;
@@ -1543,6 +1516,119 @@ fn cleanup_stale_strm(
         }
     }
     (removed, errors)
+}
+
+fn is_owned_strm_content(text: &str) -> bool {
+    let text = text.trim();
+    text.contains("/api/strm/play/")
+        || text.contains("/api/strm/path/")
+        || text.contains("/api/play/stream")
+}
+
+fn rewrite_play_target(
+    text: &str,
+    new_key: &str,
+    base_url: &str,
+    signature_enabled: bool,
+) -> Option<String> {
+    let marker = "/api/strm/play/";
+    let pos = text.find(marker)?;
+    let suffix = text[pos + marker.len()..].trim();
+    let suffix = suffix.lines().next().unwrap_or("").trim();
+    let (account, file_key, name) = parse_play_target(suffix)?;
+    let path = format!("/api/strm/play/{account}/{file_key}");
+    let mut qs = url::form_urlencoded::Serializer::new(String::new());
+    qs.append_pair("t", new_key);
+    qs.append_pair("n", &name);
+    let unsigned = format!("{path}?{}", qs.finish());
+    let signed = if signature_enabled {
+        format!(
+            "{}&sig={}",
+            unsigned,
+            StrmService::signature_for_path(&unsigned, new_key)
+        )
+    } else {
+        unsigned
+    };
+    Some(format!("{}{}\n", base_url.trim_end_matches('/'), signed))
+}
+
+fn parse_play_target(suffix: &str) -> Option<(String, String, String)> {
+    let suffix = suffix.trim();
+    let path_end = suffix.find(['?', '&']).unwrap_or(suffix.len());
+    let path_part = suffix[..path_end].trim_end_matches('/');
+    let segments: Vec<&str> = path_part
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    if segments.len() < 2 {
+        return None;
+    }
+    let account = segments[0].trim();
+    let file_key = segments[1].trim();
+    if account.parse::<i64>().is_err() || file_key.is_empty() {
+        return None;
+    }
+    let mut name = String::new();
+    if segments.len() >= 6
+        && segments[2].eq_ignore_ascii_case("t")
+        && segments[4].eq_ignore_ascii_case("n")
+    {
+        name = decode_path_component(segments[5]);
+    }
+    if path_end < suffix.len() {
+        let raw_query = &suffix[path_end + 1..];
+        let raw_query = raw_query.split('#').next().unwrap_or(raw_query);
+        for (key, value) in url::form_urlencoded::parse(raw_query.as_bytes()) {
+            if (key.eq_ignore_ascii_case("n") || key.eq_ignore_ascii_case("name"))
+                && !value.is_empty()
+            {
+                name = value.into_owned();
+                break;
+            }
+        }
+    }
+    Some((account.to_string(), file_key.to_string(), name))
+}
+
+fn decode_path_component(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    if raw.as_bytes().windows(2).any(|bytes| bytes == b"%E") {
+        if let Some(decoded) = percent_decode_path(raw) {
+            return decoded;
+        }
+    }
+    url::Url::parse(&format!("http://local/{raw}"))
+        .ok()
+        .and_then(|url| {
+            url.path_segments()
+                .and_then(|mut segments| segments.next().map(str::to_string))
+        })
+        .unwrap_or_else(|| raw.to_string())
+}
+
+fn percent_decode_path(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && bytes[index + 1].is_ascii_hexdigit()
+            && bytes[index + 2].is_ascii_hexdigit()
+        {
+            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok().filter(|value| !value.is_empty())
 }
 
 fn safe_segments(raw: &str) -> Vec<String> {
@@ -1687,6 +1773,64 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("/api/strm/play/0/"));
         assert!(text.contains("t="));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rewrites_legacy_litepan_style_play_url() {
+        let new_key = "lpk_strm_newkey";
+        let legacy = "https://old.example/api/strm/play/1/MTIz/t/lpk_strm_old/n/%E6%BC%94%E5%91%98.mp4/s/abcdef\n";
+        let rewritten = rewrite_play_target(legacy, new_key, "https://ark.example", false).unwrap();
+        assert_eq!(
+            rewritten,
+            "https://ark.example/api/strm/play/1/MTIz?t=lpk_strm_newkey&n=%E6%BC%94%E5%91%98.mp4\n"
+        );
+        let parsed = url::Url::parse(rewritten.trim()).unwrap();
+        assert_eq!(
+            parsed
+                .query_pairs()
+                .find(|(key, _)| key == "n")
+                .unwrap()
+                .1,
+            "演员.mp4"
+        );
+    }
+
+    #[test]
+    fn rewrites_broken_query_style_play_url() {
+        let rewritten = rewrite_play_target(
+            "http://127.0.0.1:5866/api/strm/play/-1/MTIz&t=lpk_strm_old&n=n\n",
+            "lpk_strm_new",
+            "http://127.0.0.1:5866",
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            rewritten,
+            "http://127.0.0.1:5866/api/strm/play/-1/MTIz?t=lpk_strm_new&n=n\n"
+        );
+    }
+
+    #[test]
+    fn full_sync_removes_legacy_owned_strm() {
+        let base = std::env::temp_dir().join(format!(
+            "ark-push-strm-cleanup-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let stale = base.join("old/OLD-001.strm");
+        std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        std::fs::write(
+            &stale,
+            "http://old/api/strm/play/1/MTIz/t/lpk_strm_old/n/OLD-001.mp4\n",
+        )
+        .unwrap();
+        let (removed, errors) =
+            cleanup_stale_strm(&base, &HashSet::new(), "lpk_strm_current", true);
+        assert_eq!(removed, 1);
+        assert!(errors.is_empty());
+        assert!(!stale.exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 }
