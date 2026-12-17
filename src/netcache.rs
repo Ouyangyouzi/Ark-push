@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS items (
     file_id TEXT NOT NULL DEFAULT '',
     parent_path TEXT NOT NULL DEFAULT '',
     updated_at INTEGER NOT NULL DEFAULT 0,
+    modified TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (account_id, path)
 );
 CREATE INDEX IF NOT EXISTS idx_items_parent ON items(account_id, parent_path);
@@ -134,6 +135,8 @@ impl NetCache {
              PRAGMA busy_timeout=8000;",
         );
         conn.execute_batch(SCHEMA).expect("create netcache schema");
+        // 兼容旧库：补上缓存目录列表需要的修改时间列。
+        let _ = conn.execute("ALTER TABLE items ADD COLUMN modified TEXT NOT NULL DEFAULT ''", []);
         let cache = Self {
             path,
             conn: Mutex::new(conn),
@@ -297,15 +300,17 @@ impl NetCache {
         file_id: &str,
         parent_path: &str,
         now: i64,
+        modified: &str,
     ) -> rusqlite::Result<()> {
         tx.execute(
-            "INSERT INTO items(account_id,path,name,name_low,name_norm,is_dir,size,file_id,parent_path,updated_at)
-             VALUES(?,?,?,?,?,?,?,?,?,?)
+            "INSERT INTO items(account_id,path,name,name_low,name_norm,is_dir,size,file_id,parent_path,updated_at,modified)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?)
              ON CONFLICT(account_id,path) DO UPDATE SET
                 name=excluded.name, name_low=excluded.name_low, name_norm=excluded.name_norm,
                 is_dir=excluded.is_dir, size=excluded.size,
                 file_id=CASE WHEN excluded.file_id<>'' THEN excluded.file_id ELSE items.file_id END,
-                parent_path=excluded.parent_path, updated_at=excluded.updated_at",
+                parent_path=excluded.parent_path, updated_at=excluded.updated_at,
+                modified=CASE WHEN excluded.modified<>'' THEN excluded.modified ELSE items.modified END",
             params![
                 account_id,
                 path,
@@ -317,6 +322,7 @@ impl NetCache {
                 file_id,
                 parent_path,
                 now,
+                modified,
             ],
         )?;
         Ok(())
@@ -356,6 +362,7 @@ impl NetCache {
                 parent_id,
                 &grand_parent,
                 now,
+                "",
             );
         }
         let old_paths: Vec<String> = {
@@ -398,6 +405,7 @@ impl NetCache {
                 &id,
                 &parent_path,
                 now,
+                &json_str(it, "modified"),
             );
         }
         for old in old_paths {
@@ -448,6 +456,7 @@ impl NetCache {
                 &json_str(it, "id"),
                 &parent_path,
                 now,
+                &json_str(it, "modified"),
             )
             .is_ok()
             {
@@ -600,6 +609,7 @@ impl NetCache {
             file_id,
             &parent,
             now,
+            "",
         );
         if is_dir {
             let old_prefix = format!("{old_path}/");
@@ -641,6 +651,7 @@ impl NetCache {
                     &fid,
                     &np_parent,
                     now,
+                    "",
                 );
             }
             let _ = tx.execute(
@@ -733,6 +744,46 @@ impl NetCache {
             |r| r.get::<_, i64>(0),
         )
         .unwrap_or(0)
+    }
+
+    /// 返回目录缓存（首次打开/后台同步写入的 items），用于让再次进入目录立即返回。
+    pub fn children(&self, account_id: i64, parent_path: &str) -> Option<(Vec<Value>, i64)> {
+        let parent_path = clean_path(parent_path);
+        let conn = self.conn.lock();
+        let last_scan: i64 = conn
+            .query_row(
+                "SELECT last_scan FROM dir_sync WHERE account_id=? AND path=?",
+                params![account_id, parent_path],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if last_scan <= 0 {
+            return None;
+        }
+        let mut stmt = conn
+            .prepare(
+                "SELECT name, is_dir, size, file_id, modified FROM items
+                 WHERE account_id=? AND parent_path=?
+                 ORDER BY is_dir DESC, name_low ASC",
+            )
+            .ok()?;
+        let rows = stmt
+            .query_map(params![account_id, parent_path], |r| {
+                let name: String = r.get(0)?;
+                let is_dir: i64 = r.get(1)?;
+                let size: i64 = r.get(2)?;
+                let id: String = r.get(3)?;
+                let modified: String = r.get(4)?;
+                Ok(json!({
+                    "id": id,
+                    "name": name,
+                    "is_dir": is_dir != 0,
+                    "size": size,
+                    "modified": modified,
+                }))
+            })
+            .ok()?;
+        Some((rows.flatten().collect(), last_scan))
     }
 
     pub fn path_for_file_id(&self, account_id: i64, file_id: &str) -> Option<String> {

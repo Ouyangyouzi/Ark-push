@@ -4594,7 +4594,7 @@ function refreshStorageAuthOnce(accountId){
   authRefreshInFlight.set(key, request);
   return request;
 }
-async function loadDir(parentId, path, stack, authRetry){
+async function loadDir(parentId, path, stack, authRetry, fresh){
   browse.editing = null;
   if (!browse.accountId) return;
   resetBrowseSearch();
@@ -4602,7 +4602,7 @@ async function loadDir(parentId, path, stack, authRetry){
   $("banner").classList.add("hidden");
   try {
     const d = await api("/api/litepan/list", Object.assign({}, creds(), {
-      account_id: Number(browse.accountId), parent_id: parentId || "", path: path || ""
+      account_id: Number(browse.accountId), parent_id: parentId || "", path: path || "", fresh: !!fresh
     }));
     browse.parentId = d.parent_id || parentId || "";
     browse.stack = stack || [];
@@ -4623,7 +4623,7 @@ async function loadDir(parentId, path, stack, authRetry){
         await refreshStorageAuthOnce(accountId);
         await loadStorageAccounts().catch(() => {});
         toast("账号令牌已刷新，正在重新加载目录");
-        return loadDir(parentId, path, stack, true);
+        return loadDir(parentId, path, stack, true, !!fresh);
       } catch(refreshErr){
         msg = String(refreshErr.message || refreshErr);
       }
@@ -5525,15 +5525,20 @@ function resetBrowseSearch(){
 async function checkPending(){
   $("banner").classList.add("hidden");
   const items = browse.items.map(i => ({ id: i.id, name: i.name, size: i.size, is_dir: i.is_dir }));
+  const dirs = items.filter(i => i.is_dir).length;
+  const files = items.length - dirs;
+  const plainHint = () => {
+    if (files === 0) $("browseHint").textContent = dirs > 0
+      ? ("当前目录只有 " + dirs + " 个文件夹，点击文件夹进入查看内部文件")
+      : "这个文件夹是空的";
+    else $("browseHint").textContent = "当前目录 " + files + " 个文件 · " + dirs + " 个文件夹";
+  };
   if (strmAutoDetectEnabled === false){
-    $("browseHint").textContent = "自动检测 STRM 变化已关闭；如需生成请手动点击“生成 STRM”。";
+    plainHint();
     return;
   }
   if (!items.some(i => !i.is_dir)){
-    const dirs = items.filter(i => i.is_dir).length;
-    $("browseHint").textContent = dirs > 0
-      ? ("当前目录只有 " + dirs + " 个文件夹，点击文件夹进入查看内部文件")
-      : "这个文件夹是空的";
+    plainHint();
     return;
   }
   try {
@@ -5544,18 +5549,23 @@ async function checkPending(){
     const st = d.status || {};
     const pendingStrm = Number(st.pending_strm || 0);
     const pendingMeta = Number(st.pending_metadata || 0);
-    if (pendingStrm > 0 && st.matched_task_id){
+    // matched_task_id 为 -1 表示当前目录没有绑定任何 STRM 任务源目录，不显示缺少 STRM 提示。
+    const taskId = Number(st.matched_task_id);
+    const hasTask = Number.isFinite(taskId) && taskId > 0;
+    if (!hasTask){
+      plainHint();
+      return;
+    }
+    if (pendingStrm > 0){
       $("bannerText").textContent = "发现 " + pendingStrm + " 个视频缺少 STRM,是否现在生成?";
       $("banner").classList.remove("hidden");
-      const taskLabel = st.one_off ? "当前目录（临时任务）" : "STRM 任务 #" + st.matched_task_id;
+      const taskLabel = st.matched_task_name ? ("STRM 任务「" + st.matched_task_name + "」") : ("STRM 任务 #" + taskId);
       $("browseHint").textContent = "匹配到 " + taskLabel
         + " · 缺少 " + pendingStrm + " 个 STRM" + (pendingMeta > 0 ? " · 另有 " + pendingMeta + " 个元数据待补" : "");
     } else {
-      $("browseHint").textContent = st.matched_task_id && !st.one_off
-        ? "此目录已完整,没有缺少 STRM(任务 #" + st.matched_task_id + ")"
-        : "此目录已完整,没有缺少 STRM";
+      $("browseHint").textContent = "此目录已完整,没有缺少 STRM(" + (st.matched_task_name ? "任务「" + st.matched_task_name + "」" : "任务 #" + taskId) + ")";
     }
-  } catch(err){ $("browseHint").textContent = "待处理检测失败:" + err.message; }
+  } catch(err){ plainHint(); }
 }
 async function doGenerate(){
   const btns = [$("btnGenerate")];
@@ -5577,7 +5587,7 @@ async function doGenerate(){
 }
 $("btnGenerate").addEventListener("click", doGenerate);
 $("btnDismiss").addEventListener("click", () => $("banner").classList.add("hidden"));
-$("btnRefresh").addEventListener("click", () => loadDir(browse.parentId, currentPath(), browse.stack));
+$("btnRefresh").addEventListener("click", () => loadDir(browse.parentId, currentPath(), browse.stack, false, true));
 document.querySelectorAll(".sort-h").forEach(h => h.addEventListener("click", () => {
   const k = h.dataset.sort;
   if (browse.sortKey === k) browse.sortDir = -browse.sortDir;

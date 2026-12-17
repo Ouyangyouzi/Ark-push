@@ -3476,7 +3476,11 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
     if native_active_for(&st, requested_account) {
         let parent_id = v.get("parent_id").and_then(Value::as_str).unwrap_or("");
         let path = v.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/');
-        let data = if !path.is_empty() {
+        // 点击子目录时前端已带 parent_id，直接按 parent_id 列目录，避免从根逐级 resolve 造成每次打开都等很久。
+        let data = if !parent_id.is_empty() {
+            let items = st.pan115.list_files(parent_id).await.map_err(|e| bad(e.to_string()))?;
+            json!({"parent_id": parent_id, "items": items})
+        } else if !path.is_empty() {
             st.pan115.resolve_dir(path, false).await.map_err(|e| bad(e.to_string()))?
         } else {
             let items = st.pan115.list_files(parent_id).await.map_err(|e| bad(e.to_string()))?;
@@ -3508,16 +3512,59 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
     if account_id == 0 {
         account_id = client.pick_account(None).await.map_err(|e| bad(e.to_string()))?.get("id").and_then(Value::as_i64).unwrap_or(0);
     }
+    let fresh = json_bool(&v, "fresh", false);
     let parent_id = v.get("parent_id").and_then(Value::as_str).unwrap_or("");
     let path = v.get("path").and_then(Value::as_str).unwrap_or("");
-    let data = client.list_dir(account_id, parent_id, path, None).await.map_err(|e| bad(e.to_string()))?;
+    let mut base = path.trim_matches('/').to_string();
+    if base.is_empty() && !parent_id.is_empty() {
+        base = st.fileindex.path_for_file_id(account_id, parent_id).unwrap_or_default();
+    }
+    let cache_allowed = !base.is_empty() || parent_id.is_empty();
+    // 目录缓存优先：曾经打开/后台同步过的目录立即返回，不再等网盘接口冷加载。
+    if !fresh && cache_allowed {
+        if let Some((items, last_scan)) = st.fileindex.children(account_id, &base) {
+            let stale = chrono::Utc::now().timestamp() - last_scan > 300;
+            if stale {
+                let st2 = st.clone();
+                let client2 = client.clone();
+                let base2 = base.clone();
+                let parent2 = parent_id.to_string();
+                tokio::spawn(async move {
+                    if let Ok(data) = client2.list_dir(account_id, &parent2, "", Some(25)).await {
+                        if let Some(items) = data.get("items").and_then(Value::as_array) {
+                            let pid = data
+                                .get("parent_id")
+                                .and_then(Value::as_str)
+                                .unwrap_or(&parent2)
+                                .to_string();
+                            st2.fileindex.replace_dir(account_id, &base2, &pid, items);
+                        }
+                    }
+                });
+            }
+            return Ok(ok(json!({
+                "ok": true,
+                "account_id": account_id,
+                "parent_id": parent_id,
+                "items": items,
+                "cached": true,
+            })));
+        }
+    }
+    let list_path = if parent_id.is_empty() { path } else { "" };
+    let data = if fresh {
+        client.list_dir_fresh(account_id, parent_id, list_path, Some(25)).await
+    } else {
+        client.list_dir(account_id, parent_id, list_path, Some(25)).await
+    }
+    .map_err(|e| bad(e.to_string()))?;
     if let Some(items) = data.get("items").and_then(Value::as_array) {
         let pid = data
             .get("parent_id")
             .and_then(Value::as_str)
             .unwrap_or(parent_id)
             .to_string();
-        let mut base = path.trim_matches('/').to_string();
+        let mut base = base;
         if base.is_empty() && !pid.is_empty() {
             base = st.fileindex.path_for_file_id(account_id, &pid).unwrap_or_default();
         }
@@ -3525,7 +3572,7 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
             st.fileindex.replace_dir(account_id, &base, &pid, items);
         }
     }
-    Ok(ok(json!({"ok": true, "account_id": account_id, "parent_id": data.get("parent_id").cloned().unwrap_or(json!("")), "items": data.get("items").cloned().unwrap_or(json!([]))})))
+    Ok(ok(json!({"ok": true, "account_id": account_id, "parent_id": data.get("parent_id").cloned().unwrap_or(json!(parent_id)), "items": data.get("items").cloned().unwrap_or(json!([]))})))
 }
 
 async fn lp_resolve(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
@@ -5021,7 +5068,10 @@ fn strm_account_match(task_account: i64, request_account: i64) -> bool {
     if task_account == LOCAL_ACCOUNT_ID || request_account == LOCAL_ACCOUNT_ID {
         return false;
     }
-    task_account < 0 && request_account < 0
+    // 0 是旧任务默认值，-1 是原生 115 账号；两者指向同一个来源，需要互相匹配。
+    let task_native = task_account == 0 || task_account == NATIVE_ACCOUNT_ID;
+    let request_native = request_account == 0 || request_account == NATIVE_ACCOUNT_ID;
+    (task_account < 0 || task_account == 0) && (request_account < 0 || request_account == 0) && task_native && request_native
 }
 
 fn strm_normalize_path(value: &str) -> String {
@@ -5104,6 +5154,20 @@ fn strm_directory_status(st: &AppState, account_id: i64, v: &Value) -> Value {
         .unwrap_or_default();
     let matched = strm_matching_task(st, account_id, &path);
     let (base, rel_dir) = strm_output_root(st, &path, matched.as_ref().map(|(task, _)| task));
+    // 与 LitePan 一致：缺少 STRM 的检测只在目录命中了 STRM 任务源目录（或其子目录）时生效。
+    if matched.is_none() {
+        return json!({
+            "matched_task_id": -1,
+            "matched_task_name": "",
+            "one_off": true,
+            "pending_strm": 0,
+            "pending_metadata": 0,
+            "pending_files": [],
+            "output": "",
+            "relative_dir": "",
+            "scanned": items_len_for_status(v),
+        });
+    }
     let allowed = st.strm.allowed_extensions();
     let min_size_mb = st
         .state
@@ -7756,7 +7820,7 @@ async fn emby_auth(v: &Value) -> Result<EmbyAuth, String> {
     if use_key {
         for p in prefixes {
             let url = format!("{base}{p}/System/Info?api_key={}", urlencoding::encode(&key));
-            if let Ok(resp) = client.get(&url).header("X-Emby-Token", &key).send().await {
+            if let Ok(resp) = client.get(&url).header("X-MediaBrowser-Token", &key).send().await {
                 if resp.status().is_success() {
                     let info: Value = resp.json().await.unwrap_or_else(|_| json!({}));
                     return Ok(EmbyAuth {
@@ -7806,7 +7870,7 @@ async fn emby_auth(v: &Value) -> Result<EmbyAuth, String> {
         let info_url = format!("{base}{p}/System/Info?api_key={}", urlencoding::encode(&token));
         let info: Value = match client
             .get(&info_url)
-            .header("X-Emby-Token", &token)
+            .header("X-MediaBrowser-Token", &token)
             .send()
             .await
         {
@@ -7845,7 +7909,7 @@ async fn emby_find_person_item(auth: &EmbyAuth, name: &str) -> Result<(Value, St
     );
     let resp = client
         .get(&url)
-        .header("X-Emby-Token", &auth.token)
+        .header("X-MediaBrowser-Token", &auth.token)
         .send()
         .await
         .map_err(|e| format!("查询演员失败:{e}"))?;
@@ -7896,7 +7960,7 @@ async fn emby_person_library_count(auth: &EmbyAuth, id: &str) -> i64 {
         urlencoding::encode(id),
         urlencoding::encode(&auth.token)
     );
-    match client.get(&url).header("X-Emby-Token", &auth.token).send().await {
+    match client.get(&url).header("X-MediaBrowser-Token", &auth.token).send().await {
         Ok(resp) if resp.status().is_success() => {
             let val: Value = resp.json().await.unwrap_or_else(|_| json!({}));
             val.get("TotalRecordCount").and_then(Value::as_i64).unwrap_or(0)
@@ -8005,7 +8069,7 @@ async fn media_actor_item(auth: &EmbyAuth, name: &str, service: &str) -> (String
         );
         if let Ok(resp) = emby_client()
             .get(&url)
-            .header("X-Emby-Token", &auth.token)
+            .header("X-MediaBrowser-Token", &auth.token)
             .send()
             .await
         {

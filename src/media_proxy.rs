@@ -614,14 +614,21 @@ async fn ws_bridge(
             key.as_str(),
             "host" | "connection" | "upgrade" | "sec-websocket-key" | "sec-websocket-version"
                 | "sec-websocket-extensions" | "sec-websocket-protocol"
+                | "x-emby-token" | "x-mediabrowser-token" | "authorization"
         ) {
             continue;
         }
         request.headers_mut().insert(key.clone(), value.clone());
     }
     if !st.cfg.api_key.is_empty() {
-        if let Ok(value) = axum::http::HeaderValue::from_str(&st.cfg.api_key) {
-            request.headers_mut().insert("X-Emby-Token", value);
+        if let Ok(value) = axum::http::HeaderValue::from_str(st.cfg.api_key.trim()) {
+            request.headers_mut().insert("X-MediaBrowser-Token", value);
+            // Emby 4.8+ 不认 X-Emby-Token；Jellyfin 不一定认 X-MediaBrowser-Token，
+            // 同时带 Authorization: MediaBrowser Token="..." 兼容两边。
+            let auth = format!("MediaBrowser Token=\"{}\"", st.cfg.api_key.trim().replace('"', ""));
+            if let Ok(value) = axum::http::HeaderValue::from_str(&auth) {
+                request.headers_mut().insert("Authorization", value);
+            }
         }
     }
     let upstream = match tokio_tungstenite::connect_async(request).await {
@@ -1139,17 +1146,23 @@ async fn upstream_response(
         let Ok(value) = reqwest::header::HeaderValue::from_bytes(value.as_bytes()) else {
             continue;
         };
+        // Emby 4.8+ 不再识别 X-Emby-Token（带这个头会直接 401）；丢弃客户端旧/新 token 头，
+        // 统一注入 X-MediaBrowser-Token，并同时带 Authorization: MediaBrowser Token="..." 兼容 Jellyfin。
+        let key_name = key.as_str().to_ascii_lowercase();
         if matches!(
-            key.as_str(),
+            key_name.as_str(),
             "host" | "content-length" | "connection" | "transfer-encoding"
             | "x-forwarded-for" | "x-forwarded-proto" | "x-forwarded-host" | "forwarded"
+            | "x-emby-token" | "x-mediabrowser-token" | "authorization"
         ) {
             continue;
         }
         req = req.header(key.as_str(), value);
     }
     if !st.cfg.api_key.is_empty() {
-        req = req.header("X-Emby-Token", &st.cfg.api_key);
+        req = req.header("X-MediaBrowser-Token", &st.cfg.api_key);
+        let auth = format!("MediaBrowser Token=\"{}\"", st.cfg.api_key.trim().replace('"', ""));
+        req = req.header(reqwest::header::AUTHORIZATION, auth);
     }
     if !body.is_empty() {
         req = req.body(body);
@@ -1340,7 +1353,7 @@ fn apply_media_auth(
         req = req.header(reqwest::header::AUTHORIZATION, value);
     }
     if let Ok(value) = reqwest::header::HeaderValue::from_str(api_key.trim()) {
-        req = req.header("X-Emby-Token", value);
+        req = req.header("X-MediaBrowser-Token", value);
     }
     req
 }

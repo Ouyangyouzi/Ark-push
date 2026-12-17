@@ -745,7 +745,10 @@ const Nas=(()=>{
   }
   function hdrs(token){
     const h={Accept:"application/json"};
-    if(token)h["X-Emby-Token"]=token;
+    if(token){
+      h["X-MediaBrowser-Token"]=token;
+      h["Authorization"]='MediaBrowser Token="'+String(token).replace(/"/g,"")+'"';
+    }
     return h;
   }
 const _nasNet=(function(){
