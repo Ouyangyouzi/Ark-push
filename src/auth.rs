@@ -35,12 +35,16 @@ const EXACT_ALLOW: &[&str] = &[
     "/api/play/stream",
     "/userscript",
     "/userscript/latest.user.js",
+    "/emby-proxy",
+    "/fnos-proxy",
 ];
 
 const PREFIX_ALLOW: &[&str] = &[
     "/api/auth/",
     "/api/ark/",
     "/api/strm/play/",
+    "/emby-proxy/",
+    "/fnos-proxy/",
     "/avatar/",
     "/plugins/sdk.js",
 ];

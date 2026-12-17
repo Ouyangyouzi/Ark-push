@@ -126,6 +126,9 @@ add(folder("16", "mov-A2"), "12");
 add(folder("14", "彩月七緒"), "13");
 add(folder("17", "桃園怜奈"), "16");
 add(file("123", "ABC-001.mp4", 6), "1");
+// 超长文件名回归：Linux 单段上限 255 字节，直接写 .strm 会 ENAMETOOLONG，必须截断。
+add(folder("30", "longnames"), "0");
+add(file("31", "LONGTEST-" + "A".repeat(260) + ".mp4", 1048576), "30");
 
 // 演员目录内的「残留番号文件夹」，用于验证原生 115 的整理、清理、改名和 STRM。
 add(folder("20", "ABC-001"), "14");

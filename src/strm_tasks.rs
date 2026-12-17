@@ -20,6 +20,40 @@ use std::time::Duration;
 const DEFAULT_EXTENSIONS: &str = "mp4;mkv;avi;mov;wmv;flv;ts;m2ts;mpg;mpeg;webm;m4v;iso;rmvb;mp3;flac;aac;wav;m4a";
 const NATIVE_ACCOUNT_ID: i64 = -1;
 const LOCAL_ACCOUNT_ID: i64 = -2;
+/// 单个路径段的最大字节数：Linux NAME_MAX 为 255，给 `.strm` / `.iso.strm`
+/// 和 `atomic_write` 的 `.tmp<pid>` 临时后缀留出余量。
+const MAX_SEGMENT_BYTES: usize = 200;
+/// 任务报告里最多保留的错误样本条数，避免大库全量失败时报告膨胀到数 MB。
+const MAX_REPORT_ERRORS: usize = 20;
+
+#[derive(Default)]
+struct ErrorLog {
+    total: usize,
+    samples: Vec<String>,
+}
+
+impl ErrorLog {
+    fn push(&mut self, message: impl Into<String>) {
+        self.total += 1;
+        if self.samples.len() < MAX_REPORT_ERRORS {
+            self.samples.push(message.into());
+        }
+    }
+
+    fn extend(&mut self, messages: Vec<String>) {
+        for message in messages {
+            self.push(message);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+
+    fn first(&self) -> Option<&String> {
+        self.samples.first()
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StrmTask {
@@ -853,7 +887,7 @@ impl StrmService {
         let mut created = 0i64;
         let mut updated = 0i64;
         let mut skipped = 0i64;
-        let mut errors: Vec<String> = Vec::new();
+        let mut errors = ErrorLog::default();
         let mut processed = 0u64;
         let mut pending = items.len() as u64;
         let exclude_dirs = split_keywords(&task.exclude_dir_keywords);
@@ -891,7 +925,7 @@ impl StrmService {
                 "removed": 0,
                 "files": expected.len(),
                 "written": created.saturating_add(updated).max(0),
-                "error_count": errors.len(),
+                "error_count": errors.total,
             }),
             false,
         );
@@ -906,7 +940,7 @@ impl StrmService {
         report["updated"] = json!(updated);
         report["skipped"] = json!(skipped);
         report["removed"] = json!(removed);
-        report["errors"] = json!(errors);
+        report["errors"] = json!(errors.samples);
         report["files"] = json!(expected.len());
         report["phase"] = json!("done");
         report["processed"] = json!(processed);
@@ -914,7 +948,7 @@ impl StrmService {
         report["total"] = json!(processed);
         report["progress"] = json!(100);
         report["written"] = json!(created.saturating_add(updated).max(0));
-        report["error_count"] = json!(errors.len());
+        report["error_count"] = json!(errors.total);
         {
             let mut list = self.tasks.write();
             if let Some(t) = list.iter_mut().find(|t| t.id == task.id) {
@@ -1092,7 +1126,7 @@ impl StrmService {
         let mut created = 0i64;
         let mut updated = 0i64;
         let mut skipped = 0i64;
-        let mut errors = Vec::new();
+        let mut errors = ErrorLog::default();
         let mut processed = 0u64;
         let mut pending = items.len() as u64;
         let exclude_dirs: Vec<String> = Vec::new();
@@ -1126,7 +1160,8 @@ impl StrmService {
             "processed": processed,
             "progress": 100,
             "written": created.saturating_add(updated).max(0),
-            "errors": errors,
+            "error_count": errors.total,
+            "errors": errors.samples,
         }))
     }
 }
@@ -1147,7 +1182,7 @@ async fn walk_and_write(
     created: &mut i64,
     updated: &mut i64,
     skipped: &mut i64,
-    errors: &mut Vec<String>,
+    errors: &mut ErrorLog,
 ) {
     let allowed = svc.allowed_extensions();
     let min_size = svc.min_file_size_bytes();
@@ -1158,7 +1193,7 @@ async fn walk_and_write(
         if name.is_empty() || id.is_empty() {
             tick_strm_progress(
                 svc, task.id, processed, pending, *created, *updated, *skipped,
-                errors.len(), expected.len(),
+                errors.total, expected.len(),
             );
             continue;
         }
@@ -1167,7 +1202,7 @@ async fn walk_and_write(
             if !task.recursive {
                 tick_strm_progress(
                     svc, task.id, processed, pending, *created, *updated, *skipped,
-                    errors.len(), expected.len(),
+                    errors.total, expected.len(),
                 );
                 continue;
             }
@@ -1175,7 +1210,7 @@ async fn walk_and_write(
                 *skipped += 1;
                 tick_strm_progress(
                     svc, task.id, processed, pending, *created, *updated, *skipped,
-                    errors.len(), expected.len(),
+                    errors.total, expected.len(),
                 );
                 continue;
             }
@@ -1188,7 +1223,7 @@ async fn walk_and_write(
                     errors.push(e);
                     tick_strm_progress(
                         svc, task.id, processed, pending, *created, *updated, *skipped,
-                        errors.len(), expected.len(),
+                        errors.total, expected.len(),
                     );
                     continue;
                 }
@@ -1205,7 +1240,7 @@ async fn walk_and_write(
                 *created,
                 *updated,
                 *skipped,
-                errors.len(),
+                errors.total,
                 expected.len(),
             );
             Box::pin(walk_and_write(
@@ -1219,7 +1254,7 @@ async fn walk_and_write(
             *skipped += 1;
             tick_strm_progress(
                 svc, task.id, processed, pending, *created, *updated, *skipped,
-                errors.len(), expected.len(),
+                errors.total, expected.len(),
             );
             continue;
         }
@@ -1231,7 +1266,7 @@ async fn walk_and_write(
         if !allowed.contains(&extension) {
             tick_strm_progress(
                 svc, task.id, processed, pending, *created, *updated, *skipped,
-                errors.len(), expected.len(),
+                errors.total, expected.len(),
             );
             continue;
         }
@@ -1240,7 +1275,7 @@ async fn walk_and_write(
             *skipped += 1;
             tick_strm_progress(
                 svc, task.id, processed, pending, *created, *updated, *skipped,
-                errors.len(), expected.len(),
+                errors.total, expected.len(),
             );
             continue;
         }
@@ -1275,7 +1310,7 @@ async fn walk_and_write(
             *skipped += 1;
             tick_strm_progress(
                 svc, task.id, processed, pending, *created, *updated, *skipped,
-                errors.len(), expected.len(),
+                errors.total, expected.len(),
             );
             continue;
         }
@@ -1295,10 +1330,10 @@ async fn walk_and_write(
         let content = svc.play_url(task.account_id, id, name) + "\n";
         if let Some(parent) = path.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
-                errors.push(format!("{rel}: {e}"));
+                errors.push(format!("创建目录失败: {e}（{rel}）"));
                 tick_strm_progress(
                     svc, task.id, processed, pending, *created, *updated, *skipped,
-                    errors.len(), expected.len(),
+                    errors.total, expected.len(),
                 );
                 continue;
             }
@@ -1308,7 +1343,7 @@ async fn walk_and_write(
             expected.insert(rel);
             tick_strm_progress(
                 svc, task.id, processed, pending, *created, *updated, *skipped,
-                errors.len(), expected.len(),
+                errors.total, expected.len(),
             );
             continue;
         }
@@ -1319,17 +1354,17 @@ async fn walk_and_write(
             }
             Some(_) => match atomic_write(&path, content.as_bytes(), None) {
                 Ok(_) => *updated += 1,
-                Err(e) => errors.push(format!("{rel}: {e}")),
+                Err(e) => errors.push(format!("写入失败: {e}（{rel}）")),
             },
             None => match atomic_write(&path, content.as_bytes(), None) {
                 Ok(_) => *created += 1,
-                Err(e) => errors.push(format!("{rel}: {e}")),
+                Err(e) => errors.push(format!("写入失败: {e}（{rel}）")),
             },
         }
         expected.insert(rel);
         tick_strm_progress(
             svc, task.id, processed, pending, *created, *updated, *skipped,
-            errors.len(), expected.len(),
+            errors.total, expected.len(),
         );
     }
     let _ = parent_id;
@@ -1382,7 +1417,7 @@ impl StrmService {
         self.pan115
             .list_files(parent_id)
             .await
-            .map_err(|e| format!("{name}: {}", err(e)))
+            .map_err(|e| format!("读取目录失败: {}（{name}）", err(e)))
     }
 }
 
@@ -1457,7 +1492,7 @@ fn cleanup_stale_strm(
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(e) => {
-                errors.push(format!("{}: {e}", dir.display()));
+                errors.push(format!("清理目录失败: {e}（{}）", dir.display()));
                 continue;
             }
         };
@@ -1491,7 +1526,7 @@ fn cleanup_stale_strm(
             }
             match std::fs::remove_file(&path) {
                 Ok(_) => removed += 1,
-                Err(e) => errors.push(format!("{rel}: {e}")),
+                Err(e) => errors.push(format!("删除旧 STRM 失败: {e}（{rel}）")),
             }
         }
     }
@@ -1523,11 +1558,27 @@ fn safe_segment(raw: &str) -> String {
     let s = raw
         .trim()
         .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
-    if s.is_empty() || s == "." || s == ".." {
+    let s = if s.is_empty() || s == "." || s == ".." {
         "_".to_string()
     } else {
         s
+    };
+    truncate_segment(&s, MAX_SEGMENT_BYTES)
+}
+
+/// 文件名超过文件系统单段上限（Linux 255 字节）会导致整批写入报 ENAMETOOLONG。
+/// 这里按字符边界截断并追加稳定短哈希，既保留可读前缀，也避免不同长标题撞名。
+fn truncate_segment(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
     }
+    let hash = crate::util::short_hash(s, 8);
+    let budget = max_bytes.saturating_sub(hash.len() + 1);
+    let mut cut = budget.min(s.len());
+    while cut > 0 && !s.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}~{}", &s[..cut], hash)
 }
 
 fn err(e: Pan115Error) -> String {
@@ -1589,6 +1640,18 @@ mod tests {
         assert_eq!(tasks[0].id, 1);
         assert_eq!(tasks[0].last_run, 20);
         assert!(tasks[0].enabled);
+    }
+
+    #[test]
+    fn safe_segment_truncates_long_names_on_char_boundary() {
+        let long = "FC2-PPV-4807414 在线观看,【無馬賽克-限時】".repeat(6);
+        let seg = safe_segment(&long);
+        assert!(seg.len() <= MAX_SEGMENT_BYTES);
+        assert!(seg.contains('~'));
+        assert!(std::str::from_utf8(seg.as_bytes()).is_ok());
+        let other = format!("{long}2");
+        assert_ne!(seg, safe_segment(&other));
+        assert_eq!(safe_segment("普通目录"), "普通目录");
     }
 
     #[tokio::test]

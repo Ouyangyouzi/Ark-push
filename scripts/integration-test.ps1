@@ -469,6 +469,23 @@ Check ($strmAgain.ok -eq $true) "STRM 任务重复执行"
 Check ($strmAgain.index.mode -eq "incremental" -and [int]$strmAgain.index.added -eq 0 -and [int]$strmAgain.index.changed -eq 0 -and [int]$strmAgain.index.removed -eq 0) "STRM 重复执行仅增量更新索引"
 $strmCount = @(Get-ChildItem -LiteralPath (Split-Path $strmFile -Parent) -Filter "*.strm").Count
 Check ($strmCount -eq 1) "STRM 重复执行不产生重复文件"
+# 超长文件名（>255 字节）在 Linux 上会触发 ENAMETOOLONG：STRM 输出必须截断后仍能落盘。
+$longTask = @{
+    name = "integration-longname"
+    path = "longnames"
+    output_folder = "integration-longname"
+    scan_mode = "full"
+    account_id = -1
+    interval_min = 360
+    enabled = $false
+    recursive = $true
+}
+$longRun = Post-Json "/api/strm/generate" $longTask
+$longWritten = [int]$longRun.report.created + [int]$longRun.report.updated
+Check ($longRun.ok -eq $true -and $longWritten -ge 1 -and [int]$longRun.report.error_count -eq 0) "STRM 超长文件名截断后正常生成"
+$longOutDir = Join-Path $root "data/native-test/strm/integration-longname"
+$longFiles = @(Get-ChildItem -LiteralPath $longOutDir -Filter "*.strm" -ErrorAction SilentlyContinue)
+Check ($longFiles.Count -eq 1 -and [System.Text.Encoding]::UTF8.GetByteCount($longFiles[0].Name) -le 255) "STRM 超长文件名落盘且单段不超过 255 字节"
 $strmTasks = Get-Json "/api/strm/tasks"
 $strmMatches = @($strmTasks.tasks | Where-Object { $_.name -eq "integration-mock" })
 Check ($strmMatches.Count -eq 1) "STRM 重复执行复用同名任务"
@@ -733,6 +750,29 @@ Check ($savedFnos.fnos.name -eq "飞牛影视" -and $savedFnos.fnos.strm_path_ma
 $restoreFnos = Invoke-Json "Put" "/api/media-proxy/fnos" @{ enabled = $true; name = "飞牛影视"; fnos_url = "http://host.docker.internal:19090"; proxy_port = "18098"; direct_strm_clients = "Infuse"; strm_path_maps = "" }
 Check ($restoreFnos.fnos.running -eq $true) "飞牛反代配置恢复"
 
+# 主端口路径反代：容器只暴露主端口 / Lucky 二次反代时也能用，且无需登录。
+$pathInfo = Invoke-WebRequest -Uri "$base/emby-proxy/System/Info" -UseBasicParsing -TimeoutSec 10
+Check ($pathInfo.StatusCode -eq 200) "Emby 主端口路径反代可匿名访问"
+$pathPi = Invoke-RestMethod -Uri "$base/emby-proxy/Items/123/PlaybackInfo" -Method Post `
+    -ContentType "application/json" -Body "{}" -TimeoutSec 10
+Check ([string]$pathPi.MediaSources[0].DirectStreamUrl -like "/emby-proxy/Videos/123/stream*") "Emby 主端口路径 PlaybackInfo 带路径前缀"
+$pathHeadersFile = Join-Path $env:TEMP "ark-path-proxy-headers.txt"
+& curl.exe -s -D $pathHeadersFile -o NUL "$base$([string]$pathPi.MediaSources[0].DirectStreamUrl)"
+$pathHeaders = Get-Content -LiteralPath $pathHeadersFile -Raw
+Check ($pathHeaders -match "302") "Emby 主端口路径流返回 302"
+Check ($pathHeaders -match "video\.mp4|/api/strm/play/") "Emby 主端口路径流指向有效播放地址"
+$fnosPathInfo = Invoke-WebRequest -Uri "$base/fnos-proxy/System/Info" -UseBasicParsing -TimeoutSec 10
+Check ($fnosPathInfo.StatusCode -eq 200) "飞牛主端口路径反代可匿名访问"
+$fnosPathPi = Invoke-RestMethod -Uri "$base/fnos-proxy/Items/123/PlaybackInfo" -Method Post `
+    -ContentType "application/json" -Body "{}" -TimeoutSec 10
+Check ([string]$fnosPathPi.MediaSources[0].DirectStreamUrl -like "/fnos-proxy/Videos/123/stream*") "飞牛主端口路径 PlaybackInfo 带路径前缀"
+& curl.exe -s -D $pathHeadersFile -o NUL "$base$([string]$fnosPathPi.MediaSources[0].DirectStreamUrl)"
+$fnosPathHeaders = Get-Content -LiteralPath $pathHeadersFile -Raw
+Check ($fnosPathHeaders -match "302") "飞牛主端口路径流返回 302"
+Check ($fnosPathHeaders -match "video\.mp4|/api/strm/play/") "飞牛主端口路径流指向有效播放地址"
+$proxyCfgList = Get-Json "/api/media-proxy/configs"
+Check ([string]$proxyCfgList.emby.items[0].path_proxy_url -like "*/emby-proxy" -and [string]$proxyCfgList.fnos.path_proxy_url -like "*/fnos-proxy") "反代配置返回主端口路径入口"
+
 $fourBase = Join-Path $root "data/native-test/state/strm-four-src"
 $fourRoot = Join-Path $fourBase "strm-four"
 if (Test-Path -LiteralPath $fourRoot) {
@@ -775,6 +815,7 @@ $fourStatusAfter = Post-Json "/api/litepan/strm-status" @{
     items = $fourItems
 }
 Check ([int]$fourStatusAfter.status.pending_strm -eq 0) "STRM 四文件生成后待处理归零"
+
 Invoke-Json "Delete" "/api/local/config" $null | Out-Null
 
 $localSaved = Post-Json "/api/local/config" @{

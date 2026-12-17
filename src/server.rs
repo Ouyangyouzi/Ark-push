@@ -6,7 +6,7 @@ use crate::netcache::NetCache;
 use crate::indexer;
 use crate::jobs::JobStore;
 use crate::litepan::{name_from_url, provider_from_caps, LitePanClient, LitePanPool};
-use crate::media_proxy::{EmbyProxyConfig, FnosProxyConfig};
+use crate::media_proxy::{EmbyProxyConfig, FnosProxyConfig, ProxyKind};
 use crate::organize::{options_from, organize_dir, organize_summary, OrganizeBackend};
 use crate::pending::PendingStore;
 use crate::indexer::detect_code;
@@ -23,7 +23,7 @@ use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{any, delete, get, post, put};
 use axum::{Json, Router};
 use base64::Engine as _;
 use futures::{stream, StreamExt};
@@ -1058,6 +1058,11 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         )
         .route("/api/media-proxy/test", post(media_proxy_test))
         .route("/api/media-proxy/refresh", post(media_proxy_refresh))
+        // 主端口路径反代：容器只暴露主端口时，Lucky / 手机端也能访问反代。
+        .route("/emby-proxy", any(emby_path_proxy))
+        .route("/emby-proxy/{*path}", any(emby_path_proxy))
+        .route("/fnos-proxy", any(fnos_path_proxy))
+        .route("/fnos-proxy/{*path}", any(fnos_path_proxy))
         .route("/api/ark/search", post(ark_search))
         .route("/api/ark/play", post(ark_play))
         .route("/api/ark/find-by-code", post(ark_find_by_code))
@@ -6260,6 +6265,41 @@ fn proxy_public_base(headers: &HeaderMap, port: &str) -> String {
     format!("{scheme}://{hostname}:{port}")
 }
 
+/// 主端口路径反代的对外基址：优先使用反代透传的 Host/Proto。
+fn main_port_base(headers: &HeaderMap, main_port: u16) -> String {
+    let scheme = {
+        let value = header_first(headers, "x-forwarded-proto");
+        if value.is_empty() { "http".to_string() } else { value }
+    };
+    let forwarded_host = header_first(headers, "x-forwarded-host");
+    if !forwarded_host.trim().is_empty() {
+        return format!("{scheme}://{forwarded_host}");
+    }
+    let host = header_first(headers, "host");
+    if host.trim().is_empty() {
+        return format!("{scheme}://127.0.0.1:{main_port}");
+    }
+    // 访问主界面时 Host 里带的端口就是用户实际映射/访问主服务的端口，优先保留，
+    // 这样 `ports: 7701:5866` 这类映射也能得到正确的主端口路径入口。
+    let host_has_port = if host.starts_with('[') {
+        host.contains("]:")
+    } else {
+        host.contains(':')
+    };
+    if host_has_port {
+        return format!("{scheme}://{host}");
+    }
+    let hostname = if host.starts_with('[') {
+        host.split(']')
+            .next()
+            .map(|value| format!("{value}]"))
+            .unwrap_or_else(|| host.clone())
+    } else {
+        host.split(':').next().unwrap_or(&host).to_string()
+    };
+    format!("{scheme}://{hostname}:{main_port}")
+}
+
 fn emby_state_json(st: &AppState, headers: &HeaderMap) -> Value {
     let (enabled, items) = st.media_proxy.emby_snapshot();
     let list: Vec<Value> = items
@@ -6276,6 +6316,7 @@ fn emby_state_json(st: &AppState, headers: &HeaderMap) -> Value {
                 "running": running,
                 "last_error": last_error,
                 "proxy_url": proxy_public_base(headers, &cfg.proxy_port),
+                "path_proxy_url": format!("{}/emby-proxy", main_port_base(headers, st.cfg.http_port)),
             })
         })
         .collect();
@@ -6296,6 +6337,7 @@ fn fnos_state_json(st: &AppState, headers: &HeaderMap) -> Value {
         "running": running,
         "last_error": last_error,
         "proxy_url": proxy_public_base(headers, &cfg.proxy_port),
+        "path_proxy_url": format!("{}/fnos-proxy", main_port_base(headers, st.cfg.http_port)),
     })
 }
 
@@ -6680,6 +6722,32 @@ async fn media_proxy_refresh(State(st): State<Arc<AppState>>, body: Bytes) -> Ap
         "config_name": cfg.name.clone(),
         "result": result,
     })))
+}
+
+async fn emby_path_proxy(State(st): State<Arc<AppState>>, req: Request) -> Response {
+    match st.media_proxy.proxy_state_for(ProxyKind::Emby) {
+        Some(proxy) => {
+            crate::media_proxy::handle_prefixed(proxy, req, "/emby-proxy".to_string()).await
+        }
+        None => ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "Emby/Jellyfin 反代未启用，请先在「增强功能 → 反代配置」启用",
+        )
+        .into_response(),
+    }
+}
+
+async fn fnos_path_proxy(State(st): State<Arc<AppState>>, req: Request) -> Response {
+    match st.media_proxy.proxy_state_for(ProxyKind::Fnos) {
+        Some(proxy) => {
+            crate::media_proxy::handle_prefixed(proxy, req, "/fnos-proxy".to_string()).await
+        }
+        None => ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "飞牛影视反代未启用，请先在「增强功能 → 反代配置」启用",
+        )
+        .into_response(),
+    }
 }
 
 // ---------------------------------------------------------------- match / actors
@@ -9306,7 +9374,3 @@ async fn plugin_config(State(_st): State<Arc<AppState>>, Path(id): Path<String>)
 pub fn detect_search_doc_id(path: &str) -> String {
     doc_id(path)
 }
-
-
-
-

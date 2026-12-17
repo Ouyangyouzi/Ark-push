@@ -2,7 +2,7 @@
 // @name         JAV老司机-魔改pro
 // @name:zh-CN   JAV老司机-魔改pro
 // @namespace    https://greasyfork.org/zh-CN/users/1424712
-// @version      v3.0.3.64
+// @version      v3.0.3.65
 // @description  【魔改 pro】基于 ZiPenOk《JAV老司机-新》魔改而来。致谢：ZiPenOk（原版作者）、Hobby（原始作者）、JAV-JHS（思路参考）。魔改新增：115手动离线（点按钮即弹推送窗口，粘贴 magnet/ed2k 一键识别番号与演员）、JAV智能演员、115按模板整理增强（优先级排序/指定目录/strip 移除番号夹）、修复 115 新版界面老司机移动失效、输入框两行可拖拽。原版功能：JavBus/JavDB/JavLibrary 番号识别与详情页增强、磁力聚合、115 匹配播放与离线整理、正片与多画质预告片、三源预览图、2K 封面、跨站搜索、标题翻译、卡片布局、移动端适配、剧照瀑布流、资源管理中心、NAS 匹配等。
 // @author       欧阳宇宇（魔改）
 // @author       ZiPenOk（原版作者）
@@ -3684,9 +3684,39 @@ const LitePanPush=(()=>{
     return m;
   }
 
+  /* 目录规范化与账号元数据(与桌面版 1.0.30 一致) */
+  function normalizeDirPath(value){
+    const parts=[];
+    String(value||"").replace(/\\/g,"/").split("/").forEach(raw=>{
+      const seg=String(raw||"").trim();
+      if(!seg||seg===".")return;
+      if(parts.length&&parts[parts.length-1].toLowerCase()===seg.toLowerCase())return;
+      parts.push(seg);
+    });
+    return parts.join("/");
+  }
+  n2(normalizeDirPath,"lpNormalizeDirPath");
+  function actorDirKey(value){
+    const parts=normalizeDirPath(value).split("/").filter(Boolean);
+    let i=0;
+    while(i<parts.length&&parts[i].toLowerCase()==="zpool")i+=1;
+    const rest=i<parts.length?parts.slice(i):parts;
+    return rest.join("/").toLowerCase();
+  }
+  n2(actorDirKey,"lpActorDirKey");
+  function dirDisplayRank(path){
+    const parts=normalizeDirPath(path).split("/").filter(Boolean);
+    if(parts.length<2)return 0;
+    const root=parts[0].toLowerCase()==="zpool"?3:1;
+    return root*100+Math.min(parts.length,50);
+  }
+  function candidateLabel(c){
+    if(!c)return "";
+    return String(c.driverLabel||c.driver_label||c.accountLabel||c.account_label||"").trim();
+  }
+
   /* 单链接推送:识别番号 → POST /api/litepan/offline(Ark助手代提交云下载 + 自动登记待生成) → 轮询作业确认 */
-  async function pushOne(link,o,hint){
-    const c=getCfg();
+  async function pushOne(link,o,hint){    const c=getCfg();
     const code=linkCodeOf(link)||String(o.code||"").trim();
     const title=String(o.title||"").trim();
     let meta=null;
@@ -3695,6 +3725,7 @@ const LitePanPush=(()=>{
     const vars={
       code:code||"",
       actor:actors[0]||"",
+      actorsList:actors.slice(),
       actors:actors.slice(0,6).join(","),
       title:(meta&&meta.title)||title||"",
       year:((meta&&meta.date)||"").slice(0,4)
@@ -3714,7 +3745,8 @@ const LitePanPush=(()=>{
         min_size:Math.max(0,Number(K.pan115OfflineMinSize)||0)
       },
       username:c.user,
-      password:c.pass
+      password:c.pass,
+      ...(function(){const aid=Number(o.accountId);return (Number.isFinite(aid)&&(aid===-1||aid>0))?{account_id:aid}:{};})()
     },90000);
     if(!r.ok)return {ok:!1,code:code,target:target,message:(r.data&&r.data.error)||("HTTP "+r.status)};
     /* 轮询作业进度:确认「解析目录 + 提交 Ark 云下载 + 自动登记」都完成 */
@@ -3757,13 +3789,22 @@ const LitePanPush=(()=>{
   n2(pushOne,"lpPushOne");
 
   /* Ark 演员匹配:番号 → Ark 索引里的演员目录(不碰 115,不用全盒搜索) */
-  async function matchDir(code){
+  async function matchDir(code,force){
     const c=getCfg();
     const k=String(code||"").trim();
     if(!c.url||!k)return null;
-    const r=await gmJson("POST",c.url+"/api/match",{code:k,root:String(K.litepanActorRoot||"").trim()},20000);
+    const r=await gmJson("POST",c.url+"/api/match",{code:k,root:String(K.litepanActorRoot||"").trim(),refresh:!!force},20000);
     if(r.ok&&r.data&&r.data.matched&&r.data.dir){
-      return {dir:String(r.data.dir||""),actor:String(r.data.actor||""),dirs:Array.isArray(r.data.dirs)?r.data.dirs:[]};
+      return {
+        dir:String(r.data.dir||""),
+        actor:String(r.data.actor||""),
+        dirs:Array.isArray(r.data.dirs)?r.data.dirs:[],
+        dir_items:Array.isArray(r.data.dir_items)?r.data.dir_items:[],
+        actors:Array.isArray(r.data.actors)?r.data.actors:[],
+        account_id:r.data.account_id,
+        account_label:r.data.account_label||"",
+        driver_label:r.data.driver_label||r.data.account_label||""
+      };
     }
     return null;
   }
@@ -3772,7 +3813,7 @@ const LitePanPush=(()=>{
   /* 115 同款演员匹配:目录树从 Ark助手拿(/api/litepan/dirs),评分完全复用 115 的原生函数
      searchVariants(首片段→汉字段→全名) + namesFor(别名展开) + scoreOf(精确/前缀/包含打分)
      ≥88 强命中即返回;<88 收集为弱命中兜底 */
-  async function matchActorDirs(code,actors,root){
+  async function matchActorDirs(code,actors,root,force){
     const c=getCfg();
     const AF=typeof ActorFolders<"u"&&ActorFolders&&ActorFolders._test||null;
     if(!c.url)return {ok:!1,error:c.reason||"未设置 Ark助手地址"};
@@ -3781,12 +3822,13 @@ const LitePanPush=(()=>{
     if(!list.length)return {ok:!0,folders:[],weak:!1,tried:[],scanned:0,error:""};
     const alias=(AF&&typeof AF.aliasMap==="function")?AF.aliasMap():{};
     const variantsOf=a=>(AF&&typeof AF.searchVariants==="function")?AF.searchVariants(a):[a];
+    const refresh=!!force;
     /* 首选:Ark 索引按演员名直接解析目录(毫秒级;库里没有该演员目录就返回空,宁缺勿错) */
     try{
       const names=[];
       list.forEach(a=>variantsOf(a).forEach(v=>{if(names.indexOf(v)<0)names.push(v)}));
       if(names.length){
-        const body={names:names.slice(0,16),root:String(K.litepanActorRoot||"").trim()};
+        const body={names:names.slice(0,16),root:String(K.litepanActorRoot||"").trim(),refresh:refresh};
         let r=await gmJson("POST",c.url+"/api/actor/dirs",body,15000);
         /* Ark 目录树首次构建中(约 30-60s):轮询等它建好(最多 3 轮),别急着落到慢速全量扫描 */
         for(let w=0;w<3&&r.ok&&r.data&&r.data.ok&&r.data.tree&&r.data.tree.building&&!Object.keys(r.data.map||{}).length;w++){
@@ -3798,17 +3840,35 @@ const LitePanPush=(()=>{
           return {ok:!0,folders:[],weak:!1,tried:list,scanned:0,error:"Ark 目录树正在后台构建（首次约 30-60 秒），请稍后重试；也可点「📂 手动选择文件夹」直接指定"};
         }
         if(r.ok&&r.data&&r.data.ok){
-          const folders=[];const seen=new Set;
+          const metaByKey=new Map();
+          if(Array.isArray(r.data.candidates)){
+            r.data.candidates.forEach(it=>{
+              if(!it)return;
+              const p=normalizeDirPath(it.path||it.dir||"");
+              if(!p)return;
+              const k=actorDirKey(p);
+              if(!metaByKey.has(k))metaByKey.set(k,[]);
+              metaByKey.get(k).push({accountId:it.account_id,accountLabel:it.account_label||"",driverLabel:it.driver_label||it.account_label||""});
+            });
+          }
+          const folders=[];
           list.forEach(a=>{
             const dirs=[];
             variantsOf(a).forEach(k=>{const m=(r.data.map&&r.data.map[k])||[];m.forEach(d=>{if(dirs.indexOf(d)<0)dirs.push(d)})});
             dirs.forEach(d=>{
-              if(seen.has(d))return;seen.add(d);
-              folders.push({dir:d,name:String(d).split("/").pop()||d,actor:a,key:a,score:100});
+              const nd=normalizeDirPath(d);
+              if(!nd)return;
+              const dk=actorDirKey(nd);
+              const metas=metaByKey.get(dk);
+              const base={dir:nd,name:String(nd).split("/").pop()||nd,actor:a,key:a,score:100};
+              if(metas&&metas.length)metas.forEach(m=>folders.push(Object.assign({},base,m)));
+              else folders.push(Object.assign({},base,{accountId:r.data.account_id,accountLabel:r.data.account_label||"",driverLabel:r.data.driver_label||r.data.account_label||""}));
             });
           });
+          const dedup=[];const seen=new Set();
+          folders.forEach(f=>{const k=String(f.accountId===undefined||f.accountId===null?"?":f.accountId)+"|"+actorDirKey(f.dir);if(seen.has(k))return;seen.add(k);dedup.push(f);});
           /* 精确匹配有命中 → 直接返回;无命中 fallthrough 到 115 同款评分回退 */
-          if(folders.length)return {ok:!0,folders:folders.slice(0,max),weak:!1,tried:list,scanned:folders.length,error:""};
+          if(dedup.length)return {ok:!0,folders:dedup.slice(0,max),weak:!1,tried:list,scanned:dedup.length,error:"",candidates:dedup.slice(0,max),account_id:r.data.account_id,account_label:r.data.account_label||"",driver_label:r.data.driver_label||""};
         }
       }
     }catch(e){}
@@ -3823,7 +3883,7 @@ const LitePanPush=(()=>{
   n2(matchActorDirs,"lpMatchActorDirs");
 
   /* 汇总候选:① Ark 索引番号匹配 ② 115 同款演员名匹配(强/弱);结果按番号缓存 10min */
-  const LP_CAND_LS="laosiji_lp_cand_v2";
+  const LP_CAND_LS="laosiji_lp_cand_v3";
   let lpCandMem=null;
   function lpCandLoad(){
     if(lpCandMem)return lpCandMem;
@@ -3833,23 +3893,31 @@ const LitePanPush=(()=>{
   function lpCandSave(cache){
     try{GM_setValue(LP_CAND_LS,JSON.stringify(cache))}catch(e){}
   }
-  async function gatherCandidates(code,actors,meta){
+  async function gatherCandidates(code,actors,meta,force){
     const key=String(code||"").trim().toUpperCase();
-    const cache=key?lpCandLoad():null;
+    const refresh=!!force;
+    const cache=key&&!refresh?lpCandLoad():null;
     if(cache&&cache[key]&&Date.now()-(cache[key].t||0)<10*60e3)return cache[key].d;
-    const out=[];const seen=new Set;
-    const push=(dir,tag,actor,score)=>{
-      const d=String(dir||"").trim();
-      if(!d||seen.has(d))return;
-      seen.add(d);
-      out.push({dir:d,tag:tag||"",actor:actor||"",score:score||0});
+    const raw=[];
+    const addRaw=(dir,tag,actor,score,accountId,accountLabel,driverLabel)=>{
+      const d=normalizeDirPath(dir);
+      if(!d)return;
+      let aid=accountId;
+      if(aid===undefined||aid===null||aid===""||Number(aid)===0||!Number.isFinite(Number(aid)))aid=null;
+      else aid=Number(aid);
+      raw.push({dir:d,tag:tag||"",actor:actor||"",score:Number(score)||0,accountId:aid,accountLabel:String(accountLabel||"").trim(),driverLabel:String(driverLabel||accountLabel||"").trim()});
     };
     /* ① 索引番号匹配(番号已入库过 → 最准);页面没演员时用索引演员兜底 */
     const idxActors=[];
     try{
-      const m=await matchDir(code);
-      if(m&&m.dir)push(m.dir,"索引",m.actor||"",100);
-      if(m&&Array.isArray(m.dirs))m.dirs.forEach(d=>push(d,"索引","",90));
+      const m=await matchDir(code,refresh);
+      const idxMeta=m?{accountId:m.account_id,accountLabel:m.account_label||"",driverLabel:m.driver_label||m.account_label||""}:null;
+      if(m&&m.dir)addRaw(m.dir,"索引",m.actor||"",100,idxMeta&&idxMeta.accountId,idxMeta&&idxMeta.accountLabel,idxMeta&&idxMeta.driverLabel);
+      if(m&&Array.isArray(m.dir_items)&&m.dir_items.length){
+        m.dir_items.forEach(it=>addRaw(it.path||it.dir,"索引","",90,it.account_id,it.account_label||"",it.driver_label||it.account_label||""));
+      }else if(m&&Array.isArray(m.dirs)){
+        m.dirs.forEach(d=>addRaw(d,"索引","",90,idxMeta&&idxMeta.accountId,idxMeta&&idxMeta.accountLabel,idxMeta&&idxMeta.driverLabel));
+      }
       if(m&&Array.isArray(m.actors))m.actors.forEach(a=>{const t=String(a||"").trim();if(t&&idxActors.indexOf(t)<0)idxActors.push(t)});
     }catch(e){}
     /* ② 演员名匹配:页面演员优先 → 索引演员兜底 → 服务端按番号抓 JavBus 补演员名 */
@@ -3864,13 +3932,41 @@ const LitePanPush=(()=>{
       }catch(e){}
     }
     let match={ok:!1,folders:[],weak:!1,tried:[],error:""};
-    try{match=await matchActorDirs(code,effActors)||match}catch(e){match={ok:!1,error:String(e&&e.message||e)}}
+    try{match=await matchActorDirs(code,effActors,undefined,refresh)||match}catch(e){match={ok:!1,error:String(e&&e.message||e)}}
     if(match.ok){
       const list=Array.isArray(match.folders)?match.folders:[];
-      list.forEach(f=>push(f.dir,(match.weak?"弱匹配":"演员")+(f.score?" "+f.score:""),f.actor||"",f.score||0));
+      list.forEach(f=>addRaw(f.dir,(match.weak?"弱匹配":"演员")+(f.score?" "+f.score:""),f.actor||"",f.score||0,
+        f.accountId!==undefined?f.accountId:match.account_id,
+        f.accountLabel||match.account_label||"",
+        f.driverLabel||match.driver_label||""));
     }
-    const d={cands:out,weak:!!match.weak,tried:Array.isArray(match.tried)?match.tried:[],actorMatch:match,error:match.error||""};
-    if(key){
+    /* 同一目录按 actorDirKey 折叠(Zpool/Zpool 重复路径视为同一目录),再按账号拆分候选 */
+    const groups=new Map();
+    raw.forEach(item=>{
+      const k=actorDirKey(item.dir);
+      if(!k)return;
+      if(!groups.has(k))groups.set(k,[]);
+      groups.get(k).push(item);
+    });
+    const buildCandidate=(items,dir,accountId)=>{
+      const sorted=items.slice().sort((a,b)=>(Number(b.score)-Number(a.score))||((b.driverLabel?1:0)-(a.driverLabel?1:0))||((b.actor?1:0)-(a.actor?1:0)));
+      const best=sorted[0]||{};
+      let actor="",accountLabel="",driverLabel="";
+      items.forEach(x=>{if(!actor&&x.actor)actor=x.actor;if(!accountLabel&&x.accountLabel)accountLabel=x.accountLabel;if(!driverLabel&&x.driverLabel)driverLabel=x.driverLabel;});
+      return {dir:dir,actor:actor||best.actor||"",score:Number(best.score)||0,tag:best.tag||"匹配",accountId:accountId,accountLabel:accountLabel||best.accountLabel||"",driverLabel:driverLabel||best.driverLabel||""};
+    };
+    const candidates=[];
+    groups.forEach(items=>{
+      const dir=items.slice().sort((a,b)=>dirDisplayRank(b.dir)-dirDisplayRank(a.dir)||String(a.dir).localeCompare(String(b.dir)))[0].dir;
+      const byAid=new Map();const unknown=[];
+      items.forEach(item=>{if(item.accountId===null)unknown.push(item);else{const k=String(item.accountId);if(!byAid.has(k))byAid.set(k,[]);byAid.get(k).push(item);}});
+      if(!byAid.size)candidates.push(buildCandidate(unknown,dir,null));
+      else if(byAid.size===1){const entry=byAid.entries().next().value;candidates.push(buildCandidate(entry[1].concat(unknown),dir,Number(entry[0])));}
+      else byAid.forEach((arr,k)=>candidates.push(buildCandidate(arr,dir,Number(k))));
+    });
+    candidates.sort((a,b)=>Number(b.score)-Number(a.score)||((b.driverLabel?1:0)-(a.driverLabel?1:0)));
+    const d={cands:candidates,weak:!!match.weak,tried:Array.isArray(match.tried)?match.tried:[],actorMatch:match,error:match.error||""};
+    if(key&&!refresh){
       cache[key]={d:d,t:Date.now()};
       const ks=Object.keys(cache);
       if(ks.length>100)ks.sort((a,b)=>(cache[a].t||0)-(cache[b].t||0)).slice(0,ks.length-100).forEach(k=>delete cache[k]);
@@ -3879,6 +3975,7 @@ const LitePanPush=(()=>{
     return d;
   }
   n2(gatherCandidates,"lpGatherCandidates");
+
 
   /* Ark 目录选择器:手动选保存位置(走 /api/litepan/list,不依赖 115 登录) */
   function pickDir(c){
@@ -3990,7 +4087,7 @@ const LitePanPush=(()=>{
         +(vars&&vars.actor?'<span class="jav-lp-chip jav-lp-chip-actor">演员 <b>'+escHTML(vars.actor)+'</b></span>':'')
         +'</div>'
         +'<div class="jav-lp-card">'
-        +'<div class="jav-lp-sec-title">① 自动匹配文件夹 <span style="color:#64748b;font-weight:400">索引番号 + 演员名 · 115 同款评分</span></div>'
+        +'<div class="jav-lp-sec-title">① 自动匹配文件夹 <span style="color:#64748b;font-weight:400">索引番号 + 演员名 · 115 同款评分</span><button type="button" class="jav-lp-btn" data-lpm-refresh style="margin-left:auto;padding:2px 8px;font-size:11px" title="清缓存并重新扫描，刚新建/删除的演员目录点这里">🔄 刷新匹配</button></div>'
         +'<div data-lpm-notes></div>'
         +'<div data-lpm-actors style="display:flex;flex-direction:column;gap:5px"></div>'
         +'</div>'
@@ -4030,39 +4127,56 @@ const LitePanPush=(()=>{
       wrap.querySelector("[data-lpm-cancel]").addEventListener("click",()=>finish(null));
       wrap.addEventListener("click",e=>{if(e.target===wrap)finish(null)},!0);
       /* soft=true 表示「预填」而非用户主动选择:候选到位后仍会自动切到首个匹配目录 */
-      const setPick=(dir,m,soft)=>{
+      let selectedAid=null;
+      const setPick=(dir,m,soft,aid)=>{
         picked=String(dir||"").trim();
         if(picked&&!soft)userPicked=!0;
         mode=m||mode;
+        if(aid!==undefined){
+          const n=Number(aid);
+          selectedAid=Number.isFinite(n)&&n!==0?n:null;
+        }else if(m!=="actor"&&m!=="actor-driven")selectedAid=null;
         okBtn.disabled=!picked;
         hintEl.textContent=picked?"将推送到:"+picked:"请选择保存位置";
         pickedEl.textContent=picked||"未选择";
         pickedEl.classList.toggle("is-empty",!picked);
         actorsEl.querySelectorAll("[data-lpm-dir]").forEach(el=>{
-          const on=el.getAttribute("data-lpm-dir")===picked;
+          const elAid=(function(){const raw=el.getAttribute("data-account-id")||"";return raw===""?null:Number(raw);})();
+          const on=el.getAttribute("data-lpm-dir")===picked&&(selectedAid===null||elAid===null||elAid===selectedAid);
           el.classList.toggle("is-on",on);
           const mk=el.querySelector("[data-lpm-mark]");
           if(mk)mk.textContent=on?"✅":"○";
         });
       };
+      updateGather=g=>{if(!closed)renderCands(g)};
       const renderCands=g=>{
-        const cands=(g&&Array.isArray(g.cands)?g.cands:[]).slice(0,8);
+        const cands=(g&&Array.isArray(g.cands)?g.cands:[]).slice(0,12);
         notesEl.innerHTML=((g&&g.weak)?'<div class="jav-lp-note" style="color:#fbbf24">⚠ 只有弱命中候选，建议核对目录名后再推送</div>':"")
           +((g&&g.error)?'<div class="jav-lp-note" style="color:#fca5a5">演员匹配失败：'+escHTML(g.error)+'</div>':"")
           +((!cands.length&&!(g&&g.error)&&!(g&&g.manual))?'<div class="jav-lp-note" style="color:#fbbf24">没找到演员文件夹：可直接点「📂 手动选择文件夹」指定保存位置（也可先确认番号是否正确）</div>':"");
         actorsEl.innerHTML=cands.length
-          ?cands.map((d,i)=>'<div class="jav-lp-cand'+(i===0?" is-on":"")+'" data-lpm-dir="'+escHTML(d.dir)+'">'
-            +'<span class="jav-lp-cand-mark" data-lpm-mark>'+(i===0?"✅":"○")+'</span>'
-            +'<span style="flex:1 1 auto;min-width:0">'+escHTML(d.dir)
-            +(d.actor?' <span style="color:#86efac;font-size:11px">'+escHTML(d.actor)+'</span>':"")
-            +(d.tag?'<span class="jav-lp-tag">'+escHTML(d.tag)+'</span>':"")
-            +'</span></div>').join("")
+          ?cands.map((d,i)=>{
+            const driver=candidateLabel(d);
+            const aidAttr=(d.accountId===null||d.accountId===undefined||Number(d.accountId)===0)?"":String(d.accountId);
+            return '<div class="jav-lp-cand" data-lpm-dir="'+escHTML(d.dir)+'" data-account-id="'+escHTML(aidAttr)+'">'
+              +'<span class="jav-lp-cand-mark" data-lpm-mark>○</span>'
+              +'<span style="flex:1 1 auto;min-width:0">'
+              +(driver?'<b style="color:#93c5fd;font-weight:600">'+escHTML(driver)+'</b> · ':"")
+              +escHTML(d.dir)
+              +(d.actor?' <span style="color:#86efac;font-size:11px">'+escHTML(d.actor)+'</span>':"")
+              +(d.tag?'<span class="jav-lp-tag">'+escHTML(d.tag)+'</span>':"")
+              +'</span></div>';
+          }).join("")
           :'<div style="color:#94a3b8;font-size:12px;padding:4px 0">'+(g
             ?(g.manual?'已关闭自动演员匹配，请在下方「② 保存位置」手动选择或直接填写目录'
               :'没匹配到候选目录'+(g.tried&&g.tried.length?"（检索过："+escHTML(g.tried.join(" / "))+"）":"（可在下方手动选择）"))
             :'⏳ 正在匹配演员文件夹（Ark 索引 + 目录树扫描）…匹配结果出来会自动填在这里')+'</div>';
         actorsEl.querySelectorAll("[data-lpm-dir]").forEach(el=>{
-          el.addEventListener("click",()=>{customInput.value="";setPick(el.getAttribute("data-lpm-dir"),"actor")},!0);
+          el.addEventListener("click",()=>{
+            customInput.value="";
+            const raw=el.getAttribute("data-account-id")||"";
+            setPick(el.getAttribute("data-lpm-dir"),"actor",false,raw===""?null:Number(raw));
+          },!0);
         });
         /* 用户没手动选过才自动预选：优先选与页面演员名共享公共前缀最长的「演员」候选；无则取首个演员候选；再退番号目录 */
         if(!userPicked&&cands.length){
@@ -4074,11 +4188,10 @@ const LitePanPush=(()=>{
             const pl=a=>{let i=0;const A=buf(a),B=actorName,n=Math.min(A.length,B.length);while(i<n&&A[i]===B[i])i++;return i};
             ac=acs.reduce((best,c)=>pl(c)>pl(best)?c:best,acs[0]);
           }
-          setPick(ac.dir,"actor");
+          setPick(ac.dir,"actor",false,ac.accountId===undefined?null:ac.accountId);
+          if(ac.driverLabel||ac.accountLabel)hintEl.textContent="将推送到:"+(candidateLabel(ac)?candidateLabel(ac)+" · ":"")+ac.dir;
         }
       };
-      /* 后台候选就绪后由 pushSelected 调 update() 回填 */
-      updateGather=g=>{if(!closed)renderCands(g)};
       wrap.querySelector("[data-lpm-browse]").addEventListener("click",async()=>{
         const old=picked;
         pickedEl.textContent="浏览中…";
@@ -4089,8 +4202,8 @@ const LitePanPush=(()=>{
       },!0);
       customInput.addEventListener("input",()=>{
         const v=String(customInput.value||"").trim();
-        if(v)setPick(v,"custom");
-        else{picked="";okBtn.disabled=!0;hintEl.textContent="请选择保存位置";pickedEl.textContent="未选择";pickedEl.classList.add("is-empty")}
+        if(v)setPick(v,"custom",false,null);
+        else{picked="";selectedAid=null;okBtn.disabled=!0;hintEl.textContent="请选择保存位置";pickedEl.textContent="未选择";pickedEl.classList.add("is-empty")}
       },!0);
       okBtn.addEventListener("click",()=>{
         let dir=picked;
@@ -4101,12 +4214,37 @@ const LitePanPush=(()=>{
         }
         finish({
           dir:dir,
+          accountId:selectedAid,
           organize:!!wrap.querySelector("[data-lpm-org]").checked,
           cleanup:!!wrap.querySelector("[data-lpm-clean]").checked,
           keepCodeFolder:!!wrap.querySelector("[data-lpm-keep]").checked,
           autoGenerate:!!wrap.querySelector("[data-lpm-auto]").checked
         });
       },!0);
+      const refreshBtn=wrap.querySelector("[data-lpm-refresh]");
+      if(refreshBtn){
+        refreshBtn.addEventListener("click",async()=>{
+          if(refreshBtn.disabled)return;
+          refreshBtn.disabled=!0;
+          const old=refreshBtn.textContent;
+          refreshBtn.textContent="刷新中…";
+          hintEl.textContent="正在清缓存并重新匹配…";
+          try{
+            const hasCode=String(code||"").trim();
+            const c2=getCfg();
+            let g=null;
+            if(hasCode&&c2&&c2.url){
+              const m=await metaByCode(hasCode);
+              const names=Array.isArray(vars&&vars.actorsList)?vars.actorsList.slice():((vars&&vars.actor)?[vars.actor]:[]);
+              if(Array.isArray(m&&m.actors))m.actors.forEach(a=>{const t=String(a||"").trim();if(t&&names.indexOf(t)<0&&t.length<=60)names.push(t);});
+              g=await gatherCandidates(hasCode,names,m,true);
+            }
+            if(g){userPicked=!1;renderCands(g);}
+            else hintEl.textContent="没有可刷新的番号";
+          }catch(e){hintEl.textContent="刷新失败:"+String(e&&e.message||e);}
+          finally{refreshBtn.disabled=!1;refreshBtn.textContent=old;}
+        },!0);
+      }
       renderCands(gather);
       /* 没有候选时先用模板目录兜底(soft:候选到位后仍会自动切到首个匹配目录) */
       if(vars&&vars.tpl&&!picked){customInput.value=String(vars.tpl);setPick(String(vars.tpl),"custom",!0);}
@@ -4150,6 +4288,7 @@ const LitePanPush=(()=>{
     const vars={
       code:code||"",
       actor:actors[0]||"",
+      actorsList:actors.slice(),
       actors:actors.slice(0,6).join(","),
       title:String(opts.title||"").trim(),
       year:"",
@@ -4163,7 +4302,7 @@ const LitePanPush=(()=>{
         if(Array.isArray(meta&&meta.actors))meta.actors.forEach(addActor);
         if(meta&&meta.title&&!vars.title)vars.title=String(meta.title).trim();
         if(meta&&meta.date)vars.year=String(meta.date).slice(0,4);
-        return gatherCandidates(code,actors,meta);
+        return gatherCandidates(code,actors,meta,opts.refresh);
       }).catch(e=>({cands:[],weak:!1,tried:[],error:String(e&&e.message||e)}));
       try{menu.update(await gather)}catch(e){}
     }
@@ -4171,7 +4310,7 @@ const LitePanPush=(()=>{
     if(!pick||!pick.dir)return {ok:!1,cancelled:!0,messages:["已取消推送"]};
     if(typeof de<"u"&&de&&de.showToast)de.showToast("Ark离线","推送到 "+pick.dir+"，提交云下载…",3000);
     /* Ark 提交云下载 + 自动登记待生成;organize_opts 决定下载完成后 Ark助手做什么 */
-    const r=await pushOne(link,{code:code,target:pick.dir,fileName:code||"",title:String(opts.title||"").trim(),
+    const r=await pushOne(link,{code:code,target:pick.dir,accountId:pick.accountId,fileName:code||"",title:String(opts.title||"").trim(),
       organize:pick.organize!==!1,cleanup:pick.cleanup,keepCodeFolder:pick.keepCodeFolder,autoGenerate:pick.autoGenerate});
     return {ok:r.ok?1:0,fail:r.ok?0:1,results:[r],messages:[(code||"链接")+"："+r.message]};
   }

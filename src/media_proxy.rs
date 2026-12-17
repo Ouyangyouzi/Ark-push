@@ -80,12 +80,14 @@ where
 }
 
 #[derive(Clone)]
-struct ProxyState {
+pub struct ProxyState {
     cfg: ProxyConfig,
     strm: Arc<StrmService>,
     playback: Arc<PlaybackService>,
     http: reqwest::Client,
     sources: Arc<RwLock<HashMap<String, SourceEntry>>>,
+    /// 主端口路径反代时的路径前缀（例如 `/emby-proxy`），独立端口监听时为空。
+    prefix: String,
 }
 
 #[derive(Clone)]
@@ -98,6 +100,9 @@ pub struct MediaProxyManager {
     state: Arc<StateStore>,
     playback: Arc<PlaybackService>,
     strm: Arc<StrmService>,
+    http: reqwest::Client,
+    path_emby_sources: Arc<RwLock<HashMap<String, SourceEntry>>>,
+    path_fnos_sources: Arc<RwLock<HashMap<String, SourceEntry>>>,
     handles: Arc<RwLock<HashMap<String, tokio::task::JoinHandle<()>>>>,
     last_errors: Arc<RwLock<HashMap<String, String>>>,
 }
@@ -112,9 +117,33 @@ impl MediaProxyManager {
             state,
             playback,
             strm,
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(60))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
+            path_emby_sources: Arc::new(RwLock::new(HashMap::new())),
+            path_fnos_sources: Arc::new(RwLock::new(HashMap::new())),
             handles: Arc::new(RwLock::new(HashMap::new())),
             last_errors: Arc::new(RwLock::new(HashMap::new())),
         }
+    }
+
+    /// 主端口路径反代用：取当前已启用的第一个对应类型配置。
+    pub fn proxy_state_for(&self, kind: ProxyKind) -> Option<ProxyState> {
+        let cfg = self.configs().into_iter().find(|cfg| cfg.kind == kind)?;
+        let sources = match kind {
+            ProxyKind::Emby => self.path_emby_sources.clone(),
+            ProxyKind::Fnos => self.path_fnos_sources.clone(),
+        };
+        Some(ProxyState {
+            cfg,
+            strm: self.strm.clone(),
+            playback: self.playback.clone(),
+            http: self.http.clone(),
+            sources,
+            prefix: String::new(),
+        })
     }
 
     pub fn spawn_all(self: Arc<Self>) {
@@ -357,11 +386,9 @@ impl MediaProxyManager {
             cfg: cfg.clone(),
             strm: self.strm.clone(),
             playback: self.playback.clone(),
-            http: reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(60))
-                .build()?,
+            http: self.http.clone(),
             sources: Arc::new(RwLock::new(HashMap::new())),
+            prefix: String::new(),
         };
         let app = Router::new().fallback(handle).with_state(state);
         let addr = format!("0.0.0.0:{}", cfg.port);
@@ -475,8 +502,26 @@ fn proxy_from_fnos(cfg: &FnosProxyConfig) -> Option<ProxyConfig> {
 }
 
 async fn handle(State(st): State<ProxyState>, req: Request) -> Response {
+    handle_inner(st, req, None).await
+}
+
+/// 主端口路径反代入口：`/emby-proxy/...`、`/fnos-proxy/...`。
+/// 这样即使容器只暴露了主端口（未映射独立反代端口），
+/// Lucky / 手机端也能通过主端口路径访问反代。
+pub async fn handle_prefixed(st: ProxyState, req: Request, prefix: String) -> Response {
+    handle_inner(st, req, Some(prefix)).await
+}
+
+async fn handle_inner(mut st: ProxyState, req: Request, prefix: Option<String>) -> Response {
+    if let Some(p) = prefix {
+        let p = p.trim().trim_end_matches('/').to_string();
+        if !p.is_empty() && p.starts_with('/') {
+            st.prefix = p;
+        }
+    }
+    let raw_path = req.uri().path().to_string();
+    let path = strip_route_prefix(&raw_path, &st.prefix);
     if is_websocket(req.headers()) {
-        let path = req.uri().path().to_string();
         let query = req.uri().query().unwrap_or("").to_string();
         let headers = req.headers().clone();
         let (mut parts, _) = req.into_parts();
@@ -485,7 +530,6 @@ async fn handle(State(st): State<ProxyState>, req: Request) -> Response {
             Err(e) => err(StatusCode::BAD_REQUEST, e.to_string()),
         };
     }
-    let path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or("").to_string();
     let method = req.method().clone();
     let headers = req.headers().clone();
@@ -500,6 +544,36 @@ async fn handle(State(st): State<ProxyState>, req: Request) -> Response {
         return handle_stream(&st, &method, &path, &query, &headers).await;
     }
     proxy_upstream(&st, &method, &path, &query, &headers, body).await
+}
+
+fn strip_route_prefix(path: &str, prefix: &str) -> String {
+    if prefix.is_empty() {
+        return path.to_string();
+    }
+    match path.strip_prefix(prefix) {
+        Some("") => "/".to_string(),
+        Some(rest) if rest.starts_with('/') => rest.to_string(),
+        _ => path.to_string(),
+    }
+}
+
+fn url_prefix(st: &ProxyState, headers: &HeaderMap) -> String {
+    if !st.prefix.is_empty() {
+        return st.prefix.clone();
+    }
+    let raw = headers
+        .get("x-forwarded-prefix")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches('/');
+    if raw.is_empty() {
+        String::new()
+    } else if raw.starts_with('/') {
+        raw.to_string()
+    } else {
+        format!("/{raw}")
+    }
 }
 
 fn is_websocket(headers: &HeaderMap) -> bool {
@@ -644,6 +718,7 @@ async fn handle_playback_info(
         Ok(v) => v,
         Err(_) => return raw_response(status, &content_type, bytes),
     };
+    let path_prefix = url_prefix(st, headers);
     let mut changed = false;
     let mut item_id = item_id_from_path(path).unwrap_or_default();
     if item_id.is_empty() {
@@ -686,7 +761,7 @@ async fn handle_playback_info(
             };
             obj.insert(
                 "DirectStreamUrl".into(),
-                Value::String(proxied_video_path(query, &direct_id, &id)),
+                Value::String(proxied_video_path(query, &direct_id, &id, &path_prefix)),
             );
             obj.insert("SupportsDirectStream".into(), Value::Bool(true));
             obj.insert("SupportsDirectPlay".into(), Value::Bool(true));
@@ -1042,7 +1117,7 @@ async fn upstream_response(
     headers: &HeaderMap,
     body: Bytes,
 ) -> Result<reqwest::Response, String> {
-    let mut api_path = path.to_string();
+    let mut api_path = emby_api_path(st.cfg.kind, path);
     if st.cfg.upstream.to_ascii_lowercase().ends_with("/emby")
         && api_path.to_ascii_lowercase().starts_with("/emby/")
     {
@@ -1151,7 +1226,12 @@ fn emby_api_path(kind: ProxyKind, path: &str) -> String {
     path.to_string()
 }
 
-fn proxied_video_path(query: &str, item_id: &str, media_source_id: &str) -> String {
+fn proxied_video_path(
+    query: &str,
+    item_id: &str,
+    media_source_id: &str,
+    prefix: &str,
+) -> String {
     let mut pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
         .filter(|(key, _)| {
             !key.eq_ignore_ascii_case("MediaSourceId") && !key.eq_ignore_ascii_case("Static")
@@ -1168,7 +1248,12 @@ fn proxied_video_path(query: &str, item_id: &str, media_source_id: &str) -> Stri
     } else {
         item_id.trim()
     };
-    format!("/Videos/{id}/stream?{qs}")
+    let path = format!("/Videos/{id}/stream?{qs}");
+    if prefix.is_empty() {
+        path
+    } else {
+        format!("{}{}", prefix.trim_end_matches('/'), path)
+    }
 }
 
 fn normalize_media_streams(source: &mut Value) -> bool {

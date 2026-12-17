@@ -1930,6 +1930,15 @@
                   <button class="btn sm" id="btnProxyEmbyCopy" type="button" disabled>复制</button>
                 </div>
               </div>
+              <div class="proxy-ws-entry">
+                <div class="proxy-ws-label">主端口路径入口
+                  <span class="proxy-help" data-tip="走 Ark 主端口的 /emby-proxy 路径，不需要额外映射反代端口。容器只映射了主端口、或要通过 Lucky 等二次反代给手机/外网使用时，填这个地址（也可在 Lucky 里把 /emby-proxy 路径反代到主端口）。">?</span>
+                </div>
+                <div class="proxy-ws-entry-row">
+                  <span class="proxy-ws-entry-url muted" id="proxyEmbyPathUrl">启用后生成入口</span>
+                  <button class="btn sm" id="btnProxyEmbyPathCopy" type="button" disabled>复制</button>
+                </div>
+              </div>
               <div class="proxy-ws-err hidden" id="proxyEmbyErr"></div>
               <div class="proxy-ws-foot">
                 <button class="btn sm" id="btnProxyEmbyTest" type="button">测试连接</button>
@@ -2005,6 +2014,15 @@
                 <div class="proxy-ws-entry-row">
                   <span class="proxy-ws-entry-url muted" id="proxyFnosEntryUrl">启动后生成入口</span>
                   <button class="btn sm" id="btnProxyFnosCopy" type="button" disabled>复制</button>
+                </div>
+              </div>
+              <div class="proxy-ws-entry">
+                <div class="proxy-ws-label">主端口路径入口
+                  <span class="proxy-help" data-tip="走 Ark 主端口的 /fnos-proxy 路径，不需要额外映射反代端口。容器只映射了主端口、或要通过 Lucky 等二次反代给手机/外网使用时，填这个地址。">?</span>
+                </div>
+                <div class="proxy-ws-entry-row">
+                  <span class="proxy-ws-entry-url muted" id="proxyFnosPathUrl">启用后生成入口</span>
+                  <button class="btn sm" id="btnProxyFnosPathCopy" type="button" disabled>复制</button>
                 </div>
               </div>
               <div class="proxy-ws-err hidden" id="proxyFnosErr"></div>
@@ -6974,6 +6992,9 @@ function renderStrmTasks(){
     const progress = Math.max(0, Math.min(100, Number(rep.progress || 0)));
     const written = Number(rep.written != null ? rep.written : (Number(rep.created || 0) + Number(rep.updated || 0)));
     const files = Number(rep.files || 0);
+    const errSamples = Array.isArray(rep.errors) ? rep.errors : [];
+    const errCount = Number(rep.error_count || errSamples.length || 0);
+    const errTitle = errSamples.length ? errSamples.join("\n") : (t.last_error || "");
     const status = t.last_status === "running"
         ? '<span class="badge play">运行中</span>'
         : t.last_status === "queued"
@@ -6991,7 +7012,9 @@ function renderStrmTasks(){
       ? '<div class="task-sub">已处理 ' + fmtTaskNum(processed) + ' 项 · 已生成 ' + fmtTaskNum(written) + ' 个' + (total ? ' · ' + progress + '%' : '') + '</div>'
         + '<div class="task-progress' + (total ? '' : ' indeterminate') + '"><span style="width:' + (total ? progress : 38) + '%"></span></div>'
       : t.last_error
-      ? '<div class="task-sub" style="color:var(--err)" title="' + esc(t.last_error) + '">' + esc(t.last_error.length > 42 ? t.last_error.slice(0, 42) + "…" : t.last_error) + '</div>'
+      ? '<div class="task-sub" style="color:var(--err);white-space:normal;word-break:break-word;line-height:1.45" title="' + esc(errTitle) + '">'
+        + (errCount > 1 ? ('共 ' + fmtTaskNum(errCount) + ' 项失败：') : '')
+        + esc(t.last_error) + '</div>'
         + (files || written ? '<div class="task-sub">生成 ' + fmtTaskNum(written) + ' 个 · 共 ' + fmtTaskNum(files) + ' 个</div>' : '')
       : (files || written
         ? '<div class="task-sub">生成 ' + fmtTaskNum(written) + ' 个 · 共 ' + fmtTaskNum(files) + ' 个</div>'
@@ -7266,7 +7289,7 @@ let proxyEmbySelectedId = "";
 let proxyFnosState = {
   enabled: false, name: "飞牛影视", fnos_url: "", proxy_port: "",
   direct_strm_clients: "", strm_path_maps: "", api_key_set: false,
-  running: false, last_error: "", proxy_url: ""
+  running: false, last_error: "", proxy_url: "", path_proxy_url: ""
 };
 
 function proxyEntryURL(cfg, portOverride){
@@ -7339,6 +7362,19 @@ function updateProxyEmbyMeta(){
     entryEl.classList.add("muted");
   }
   $("btnProxyEmbyCopy").disabled = !running;
+  const pathEl = $("proxyEmbyPathUrl");
+  if (pathEl){
+    const pathUrl = (cfg && proxyEmbyState.enabled && cfg.path_proxy_url) ? cfg.path_proxy_url : "";
+    if (pathUrl){
+      pathEl.textContent = pathUrl;
+      pathEl.classList.remove("muted");
+    } else {
+      pathEl.textContent = "启用后生成入口";
+      pathEl.classList.add("muted");
+    }
+    const pathCopy = $("btnProxyEmbyPathCopy");
+    if (pathCopy) pathCopy.disabled = !pathUrl;
+  }
   $("btnProxyEmbyDelete").classList.toggle("hidden", !cfg);
   $("btnProxyEmbyRefresh").disabled = !cfg;
 }
@@ -7395,7 +7431,8 @@ function applyProxyFnosState(state){
     api_key_set: !!s.api_key_set,
     running: !!s.running,
     last_error: s.last_error || "",
-    proxy_url: s.proxy_url || ""
+    proxy_url: s.proxy_url || "",
+    path_proxy_url: s.path_proxy_url || ""
   };
   $("proxyFnosSwitch").classList.toggle("on", proxyFnosState.enabled);
   $("proxyFnosName").value = proxyFnosState.name;
@@ -7422,6 +7459,19 @@ function updateProxyFnosStatus(){
     entryEl.classList.add("muted");
   }
   $("btnProxyFnosCopy").disabled = !(running && port);
+  const pathEl = $("proxyFnosPathUrl");
+  if (pathEl){
+    const pathUrl = (proxyFnosState.enabled && proxyFnosState.path_proxy_url) ? proxyFnosState.path_proxy_url : "";
+    if (pathUrl){
+      pathEl.textContent = pathUrl;
+      pathEl.classList.remove("muted");
+    } else {
+      pathEl.textContent = "启用后生成入口";
+      pathEl.classList.add("muted");
+    }
+    const pathCopy = $("btnProxyFnosPathCopy");
+    if (pathCopy) pathCopy.disabled = !pathUrl;
+  }
   const errEl = $("proxyFnosErr");
   if (proxyFnosState.last_error){
     errEl.textContent = proxyFnosState.last_error;
@@ -7575,6 +7625,13 @@ $("btnProxyEmbyCopy").addEventListener("click", () => {
   copyText(url);
 });
 
+$("btnProxyEmbyPathCopy").addEventListener("click", () => {
+  const cfg = proxyEmbyCurrent();
+  const url = (cfg && proxyEmbyState.enabled && cfg.path_proxy_url) ? cfg.path_proxy_url : "";
+  if (!url){ toast("反代尚未启用", true); return; }
+  copyText(url);
+});
+
 $("proxyFnosName").addEventListener("input", updateProxyFnosStatus);
 
 async function persistProxyFnos(enabled, message){
@@ -7637,6 +7694,12 @@ $("btnProxyFnosCopy").addEventListener("click", () => {
     ? proxyEntryURL(proxyFnosState, proxyFnosState.proxy_port)
     : "";
   if (!url){ toast("反代尚未运行", true); return; }
+  copyText(url);
+});
+
+$("btnProxyFnosPathCopy").addEventListener("click", () => {
+  const url = (proxyFnosState.enabled && proxyFnosState.path_proxy_url) ? proxyFnosState.path_proxy_url : "";
+  if (!url){ toast("反代尚未启用", true); return; }
   copyText(url);
 });
 
