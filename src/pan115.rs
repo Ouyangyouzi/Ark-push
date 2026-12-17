@@ -640,7 +640,12 @@ impl Pan115Store {
         Ok(())
     }
 
+    pub fn invalidate_offline_cache(&self) {
+        *self.offline_cache.write() = None;
+    }
+
     pub async fn offline_add(&self, urls: &[String], parent_id: &str) -> Pan115Result<Value> {
+        self.invalidate_offline_cache();
         let urls: Vec<&str> = urls.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
         if urls.is_empty() {
             return Err(Pan115Error::Message("离线链接不能为空".into()));
@@ -704,12 +709,14 @@ impl Pan115Store {
                 }
             }
         }
+        self.invalidate_offline_cache();
         let value = self.offline_tasks().await?;
         *self.offline_cache.write() = Some((chrono::Utc::now().timestamp(), value.clone()));
         Ok(value)
     }
 
     pub async fn offline_delete(&self, info_hash: &str) -> Pan115Result<()> {
+        self.invalidate_offline_cache();
         self.api_call(
             Method::POST,
             "/open/offline/del_task",

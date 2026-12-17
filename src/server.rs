@@ -763,6 +763,7 @@ fn invalidate_actor_caches(st: &AppState, cache_account_id: i64) {
     st.dir_cache.clear();
     st.actor_paths.clear_account(cache_account_id);
     st.bucket_cache.clear_account(cache_account_id);
+    st.playback.invalidate_account(cache_account_id);
 }
 
 fn invalidate_actor_caches_for_payload(st: &AppState, payload: &Value) {
@@ -3528,7 +3529,7 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
     // 目录缓存优先：曾经打开/后台同步过的目录立即返回，不再等网盘接口冷加载。
     if !fresh && cache_allowed {
         if let Some((items, last_scan)) = st.fileindex.children(account_id, &base) {
-            let stale = chrono::Utc::now().timestamp() - last_scan > 300;
+            let stale = chrono::Utc::now().timestamp() - last_scan > 60;
             if stale {
                 let st2 = st.clone();
                 let client2 = client.clone();

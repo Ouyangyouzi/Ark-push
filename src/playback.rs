@@ -76,6 +76,22 @@ impl PlaybackService {
             .await
     }
 
+    pub fn invalidate_account(&self, account_id: i64) {
+        {
+            let mut redirects = self.redirects.write();
+            if account_id <= 0 {
+                redirects.clear();
+            } else {
+                let prefix = format!("{account_id}:");
+                redirects.retain(|key, _| !key.starts_with(&prefix));
+            }
+        }
+        // 原生 115 直链缓存没有账号前缀；文件发生删除/移动/重命名时直接清空。
+        if account_id <= 0 {
+            self.cache.write().clear();
+        }
+    }
+
     fn redirect_key(account_id: i64, file_id: &str, ua: &str) -> String {
         format!("{account_id}:{file_id}:{ua}")
     }
