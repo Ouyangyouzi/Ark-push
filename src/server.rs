@@ -2808,7 +2808,12 @@ async fn trigger_link(State(st): State<Arc<AppState>>) -> Response {
         if let Ok(client) = st2.pool.client_for(&Value::Null).await {
             let _ = run_link(&client).await;
         }
-        let tasks: Vec<_> = st2.strm.list().into_iter().filter(|t| t.enabled).collect();
+        let tasks: Vec<_> = st2
+            .strm
+            .list()
+            .into_iter()
+            .filter(|t| t.enabled && t.schedule_mode.as_str() == "manual")
+            .collect();
         for task in tasks {
             let svc = st2.strm.clone();
             tokio::spawn(async move {

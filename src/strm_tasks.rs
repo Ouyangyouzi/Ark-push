@@ -4,7 +4,7 @@ use crate::pan115::{Pan115Error, Pan115Store};
 use crate::state::StateStore;
 use crate::util::{atomic_write, read_json};
 use base64::Engine;
-use chrono::Timelike;
+use chrono::{Datelike, Timelike};
 use hmac::{Hmac, Mac};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -116,15 +116,15 @@ fn default_api_interval() -> u64 {
 }
 
 fn default_schedule_mode() -> String {
-    "always".into()
+    "manual".into()
 }
 
 fn default_schedule_start() -> String {
-    "00:00".into()
+    "03:00".into()
 }
 
 fn default_schedule_end() -> String {
-    "23:59".into()
+    "03:30".into()
 }
 
 fn task_identity(task: &StrmTask) -> (String, String, String, i64) {
@@ -393,16 +393,29 @@ impl StrmService {
         }
         .to_string();
         task.api_interval_ms = task.api_interval_ms.min(5000);
-        task.schedule_mode = if task.schedule_mode == "custom" {
-            "custom"
-        } else {
-            "always"
-        }
-        .to_string();
-        if !valid_hhmm(&task.schedule_start) {
+        task.schedule_mode = match task.schedule_mode.as_str() {
+            "daily" | "interval" | "cron" => task.schedule_mode.clone(),
+            "custom" => "daily".to_string(),
+            _ => "manual".to_string(),
+        };
+        if task.schedule_mode == "cron" {
+            let parts: Vec<&str> = task.schedule_start.split_whitespace().collect();
+            if parts.len() != 5 {
+                task.schedule_start = "0 3 * * *".to_string();
+            }
+        } else if task.schedule_mode == "interval" {
+            task.interval_min = task.interval_min.max(1);
             task.schedule_start = default_schedule_start();
-        }
-        if !valid_hhmm(&task.schedule_end) {
+            task.schedule_end = default_schedule_end();
+        } else if task.schedule_mode == "daily" {
+            if !valid_hhmm(&task.schedule_start) {
+                task.schedule_start = default_schedule_start();
+            }
+            if !valid_hhmm(&task.schedule_end) {
+                task.schedule_end = default_schedule_end();
+            }
+        } else {
+            task.schedule_start = default_schedule_start();
             task.schedule_end = default_schedule_end();
         }
         let mut folder = safe_segments(&task.output_folder);
@@ -983,15 +996,8 @@ impl StrmService {
     }
 
     pub fn spawn_scheduler(self: Arc<Self>) {
-        // 云端定时任务默认不自动运行，避免无人值守时周期性扫描网盘触发风控；
-        // 需要定时计划任务时显式设置 STRM_AUTO_SCHEDULE=on。
-        let enabled = std::env::var("STRM_AUTO_SCHEDULE")
-            .map(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
-            .unwrap_or(false);
-        if !enabled {
-            tracing::info!("STRM 定时计划任务默认关闭 (安全模式)");
-            return;
-        }
+        // 只支持手动或明确计划的 STRM 任务，不再提供全天自动扫描；
+        // 未配置有效计划的旧任务不会在后台自动触发，避免无人值守周期扫描触发网盘风控。
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
             loop {
@@ -1004,6 +1010,7 @@ impl StrmService {
                         .filter(|t| {
                             t.enabled
                                 && !t.path.trim().is_empty()
+                                && has_explicit_plan(t)
                                 && schedule_allows(t)
                                 && (t.last_run <= 0
                                     || now - t.last_run >= t.interval_min.max(1) as i64 * 60)
@@ -1442,20 +1449,79 @@ fn excluded(name: &str, keywords: &[String]) -> bool {
     keywords.iter().any(|keyword| lower.contains(keyword))
 }
 
+fn has_explicit_plan(task: &StrmTask) -> bool {
+    matches!(task.schedule_mode.as_str(), "daily" | "interval" | "weekly" | "cron")
+}
+
+fn hhmm_minutes(value: &str) -> Option<u32> {
+    if !valid_hhmm(value) {
+        return None;
+    }
+    let mut parts = value.split(':');
+    let hour = parts.next()?.parse::<u32>().ok()?;
+    let minute = parts.next()?.parse::<u32>().ok()?;
+    Some(hour * 60 + minute)
+}
+
 fn schedule_allows(task: &StrmTask) -> bool {
-    if task.schedule_mode != "custom" {
-        return true;
+    if !has_explicit_plan(task) {
+        return false;
     }
-    let now = chrono::Local::now();
-    let current = format!("{:02}:{:02}", now.hour(), now.minute());
-    let start = task.schedule_start.as_str();
-    let end = task.schedule_end.as_str();
-    let current = current.as_str();
-    if start <= end {
-        current >= start && current <= end
-    } else {
-        current >= start || current <= end
+    match task.schedule_mode.as_str() {
+        "daily" => {
+            let now = chrono::Local::now();
+            let current = format!("{:02}:{:02}", now.hour(), now.minute());
+            let run_at = task.schedule_start.as_str();
+            let start = hhmm_minutes(run_at).unwrap_or(0);
+            let end = hhmm_minutes(&task.schedule_end).unwrap_or(start);
+            let current_min = hhmm_minutes(&current).unwrap_or(0);
+            if start <= end {
+                current_min >= start && current_min <= end
+            } else {
+                current_min >= start || current_min <= end
+            }
+        }
+        "interval" => {
+            let now = now_secs();
+            let interval = task.interval_min.max(1) as i64;
+            task.last_run <= 0 || now - task.last_run >= interval * 60
+        }
+        "cron" => {
+            let expr = task.schedule_start.trim();
+            let parts: Vec<&str> = expr.split_whitespace().collect();
+            if parts.len() != 5 {
+                return false;
+            }
+            let now = chrono::Local::now();
+            cron_field_matches(parts[0], now.minute() as u32, 0, 59)
+                && cron_field_matches(parts[1], now.hour() as u32, 0, 23)
+                && cron_field_matches(parts[2], now.day(), 1, 31)
+                && cron_field_matches(parts[3], now.month(), 1, 12)
+                && cron_field_matches(parts[4], now.weekday().num_days_from_sunday(), 0, 6)
+        }
+        _ => false,
     }
+}
+
+fn cron_field_matches(field: &str, value: u32, min: u32, max: u32) -> bool {
+    field.split(',').any(|part| {
+        let part = part.trim();
+        if part == "*" {
+            return true;
+        }
+        if let Some((a, b)) = part.split_once('-') {
+            let Ok(a) = a.parse::<u32>() else { return false };
+            let Ok(b) = b.parse::<u32>() else { return false };
+            return (min..=max).contains(&value) && a <= value && value <= b;
+        }
+        if let Some((a, b)) = part.split_once('/') {
+            let Ok(a) = a.parse::<u32>() else { return false };
+            let Ok(b) = b.parse::<u32>() else { return false };
+            let Ok(v) = value.to_string().parse::<u32>() else { return false };
+            return b > 0 && (v >= a) && ((v - a) % b == 0);
+        }
+        part.parse::<u32>().map(|v| v == value).unwrap_or(false)
+    })
 }
 
 fn cleanup_stale_strm(

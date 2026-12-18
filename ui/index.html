@@ -317,6 +317,13 @@
   .ico.k-audio svg{width:32px;height:32px}.ico.k-sub svg{width:32px;height:32px}
   .ico.k-strm svg{width:32px;height:32px}.ico.k-doc svg{width:32px;height:32px}
   .ico.k-archive svg{width:32px;height:32px}.ico.k-other svg{width:32px;height:32px}
+  .new-folder-row .name{gap:10px}
+  .new-folder-row .new-folder-ico{width:40px;height:40px;flex:0 0 40px;display:inline-flex;align-items:center;justify-content:center}
+  .new-folder-row .new-folder-ico svg{width:36px;height:36px;display:block}
+  .new-folder-row .folder-name-input{flex:0 1 280px;min-width:120px;width:100%;height:30px;padding:3px 10px;border-radius:7px;
+    border:1px solid var(--accent);background:var(--glass-2);color:var(--text);font-size:13.5px;outline:none;
+    box-shadow:0 0 0 2px var(--focus-ring)}
+  .new-folder-row .rename-ok,.new-folder-row .rename-cancel{width:24px;height:24px;flex:0 0 24px;font-size:13px}
   .lh .pcheck{margin:0}
   .ops{display:flex;gap:6px;justify-content:flex-end;flex-wrap:nowrap}
   .op{width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid transparent;
@@ -2126,20 +2133,31 @@
               <input id="stApiInterval" type="number" min="0" max="5000" value="200">
             </div>
             <div class="field">
-              <label>执行计划</label>
+              <label>执行方式</label>
               <select id="stScheduleMode">
-                <option value="always">全天</option>
-                <option value="custom">自定义时间段</option>
+                <option value="manual">仅手动</option>
+                <option value="daily">每日定时</option>
+                <option value="interval">间隔计划</option>
+                <option value="cron">Cron 表达式</option>
               </select>
-              <div class="hint">自定义时间段只影响定时任务，手动「运行」不受限制。</div>
+              <div class="hint">只有保存为计划并启用的任务才会按计划生成，手动运行始终可用。</div>
+            </div>
+            <div class="field hidden" id="stIntervalBox" style="grid-column:1/-1">
+              <label>间隔（分钟）</label>
+              <input id="stIntervalMin" type="number" min="1" max="10080" value="360">
             </div>
             <div class="field hidden" id="stTimeBox" style="grid-column:1/-1">
-              <label>时间段</label>
+              <label>执行时间</label>
               <div class="time-row">
-                <input id="stStart" type="time" value="00:00">
+                <input id="stStart" type="time" value="03:00">
                 <span style="color:var(--muted-2)">—</span>
-                <input id="stEnd" type="time" value="23:59">
+                <input id="stEnd" type="time" value="03:30">
               </div>
+            </div>
+            <div class="field hidden" id="stCronBox" style="grid-column:1/-1">
+              <label>Cron 表达式</label>
+              <input id="stCron" type="text" placeholder="例如：0 3 * * *">
+              <div class="hint">5 段格式：分 时 日 月 周。</div>
             </div>
           </div>
           <button class="adv-toggle" id="stAdvancedToggle" type="button">
@@ -4864,8 +4882,8 @@ function renderRows(){
   if (badge) badge.textContent = "文件 " + allFiles.length + " · 文件夹 " + allDirs.length + (filterActive() ? " · 显示 " + visibleFiles.length : "");
   const creatingRow = browse.creating
     ? '<div class="li new-folder-row"><div class="row-check-cell"></div>'
-      + '<div class="name">' + ICO_HTML.dir
-      + '<input id="newFolderInput" class="rename-input" placeholder="输入文件夹名称" autocomplete="off">'
+      + '<div class="name"><i class="ico k-dir new-folder-ico">' + ICO_HTML.dir + '</i>'
+      + '<input id="newFolderInput" class="folder-name-input" placeholder="输入文件夹名称" autocomplete="off">'
       + '<button class="rename-ok" type="button" title="确认">✓</button>'
       + '<button class="rename-cancel" type="button" title="取消">×</button></div>'
       + '<div class="dim"></div><div class="dim"></div><div class="ops"></div></div>'
@@ -7264,7 +7282,11 @@ function scanModeLabel(mode){
   return mode === "full" ? "全量" : mode === "missing" ? "仅缺失" : "更新";
 }
 function scheduleLabel(t){
-  return t.schedule_mode === "custom" ? ("每天 " + (t.schedule_start || "00:00") + " - " + (t.schedule_end || "23:59")) : "全天";
+  const mode = t && t.schedule_mode;
+  if (mode === "daily") return "每日 " + (t.schedule_start || "03:00") + " - " + (t.schedule_end || "03:30");
+  if (mode === "interval") return "每 " + (t.interval_min || 360) + " 分钟";
+  if (mode === "cron") return "Cron " + (t.schedule_start || "0 3 * * *");
+  return "仅手动";
 }
 function enhShowTab(name){
   enhTab = name;
@@ -7409,7 +7431,7 @@ function renderStrmTasks(){
         ? '<div class="task-sub">生成 ' + fmtTaskNum(written) + ' 个 · 共 ' + fmtTaskNum(files) + ' 个</div>'
         : '<div class="task-sub">' + esc(fmtRunTime(t.last_run)) + '</div>');
     return '<tr>'
-      + '<td><div class="task-title">' + esc(t.name || t.path) + '</div><div class="task-sub">' + (t.enabled ? "定时开启" : "定时关闭") + '</div></td>'
+      + '<td><div class="task-title">' + esc(t.name || t.path) + '</div><div class="task-sub">' + (t.enabled && t.schedule_mode !== "manual" ? "定时开启" : "定时关闭") + '</div></td>'
       + '<td><span class="key-mono" title="' + esc(t.path) + '">' + esc(t.path) + '</span></td>'
       + '<td><span class="key-mono">' + esc(t.output_folder) + '</span></td>'
       + '<td><span class="badge ' + (t.scan_mode === "full" ? "warn" : "play") + '">' + scanModeLabel(t.scan_mode) + '</span></td>'
@@ -7485,16 +7507,24 @@ function openStrmTask(task){
   $("stGroup").value = group;
   $("stScanMode").value = task.scan_mode || "update";
   $("stApiInterval").value = task.api_interval_ms == null ? 200 : task.api_interval_ms;
-  $("stScheduleMode").value = task.schedule_mode || "always";
-  $("stStart").value = task.schedule_start || "00:00";
-  $("stEnd").value = task.schedule_end || "23:59";
+  const scheduleMode = task.schedule_mode === "custom" ? "daily" : (task.schedule_mode || "manual");
+  $("stScheduleMode").value = scheduleMode;
+  $("stStart").value = task.schedule_start || "03:00";
+  $("stEnd").value = task.schedule_end || "03:30";
+  $("stIntervalMin").value = task.interval_min || 360;
+  $("stCron").value = task.schedule_mode === "cron" ? (task.schedule_start || "") : "";
   $("stRecursive").checked = task.recursive !== false;
   $("stEnabled").checked = task.enabled !== false;
   $("stExcludeDirs").value = task.exclude_dir_keywords || "";
   $("stExcludeFiles").value = task.exclude_file_keywords || "";
-  $("stTimeBox").classList.toggle("hidden", (task.schedule_mode || "always") !== "custom");
+  syncStrmScheduleFields(scheduleMode);
   $("stAdvanced").classList.add("hidden");
   $("stAdvancedChev").textContent = "⌄";
+}
+function syncStrmScheduleFields(mode){
+  $("stIntervalBox").classList.toggle("hidden", mode !== "interval");
+  $("stTimeBox").classList.toggle("hidden", mode !== "daily");
+  $("stCronBox").classList.toggle("hidden", mode !== "cron");
 }
 function closeStrmTask(){ $("strmTaskOv").classList.remove("show"); }
 $("btnStrmAdd").addEventListener("click", () => openStrmTask(null));
@@ -7504,7 +7534,7 @@ $("stCancel").addEventListener("click", closeStrmTask);
 $("strmTaskOv").addEventListener("mousedown", e => { if (e.target === $("strmTaskOv")) closeStrmTask(); });
 $("stBrowse").addEventListener("click", () => openNetdiskPicker("strm_source"));
 $("stScheduleMode").addEventListener("change", () => {
-  $("stTimeBox").classList.toggle("hidden", $("stScheduleMode").value !== "custom");
+  syncStrmScheduleFields($("stScheduleMode").value);
 });
 $("stAdvancedToggle").addEventListener("click", () => {
   const open = $("stAdvanced").classList.toggle("hidden");
@@ -7517,6 +7547,15 @@ $("stSave").addEventListener("click", async () => {
   if (!path){ toast("请选择账号及目录", true); return; }
   const id = Number($("stTaskId").value) || 0;
   const old = strmTasksCache.find(t => t.id === id);
+  const mode = $("stScheduleMode").value || "manual";
+  const cron = $("stCron").value.trim();
+  const interval = Math.max(1, Number($("stIntervalMin").value) || 360);
+  if (mode === "cron" && cron.split(/\s+/).length !== 5){
+    toast("Cron 表达式需要 5 段，例如：0 3 * * *", true); return;
+  }
+  if (mode === "cron" && !/^[0-9*\-,/ ]+$/.test(cron)){
+    toast("Cron 表达式格式不正确", true); return;
+  }
   const body = {
     name,
     path,
@@ -7525,14 +7564,14 @@ $("stSave").addEventListener("click", async () => {
     group_dir: $("stGroup").value.trim(),
     scan_mode: $("stScanMode").value,
     api_interval_ms: Number($("stApiInterval").value) || 0,
-    schedule_mode: $("stScheduleMode").value,
-    schedule_start: $("stStart").value || "00:00",
-    schedule_end: $("stEnd").value || "23:59",
+    schedule_mode: mode,
+    schedule_start: mode === "cron" ? cron : ($("stStart").value || "03:00"),
+    schedule_end: $("stEnd").value || "03:30",
     exclude_dir_keywords: $("stExcludeDirs").value.trim(),
     exclude_file_keywords: $("stExcludeFiles").value.trim(),
     recursive: $("stRecursive").checked,
     enabled: $("stEnabled").checked,
-    interval_min: old ? (old.interval_min || 360) : 360
+    interval_min: interval
   };
   if (id) body.id = id;
   try{
