@@ -680,47 +680,65 @@ impl LitePanClient {
                 pairs.append_pair(k, v);
             }
         }
-        let mut req = self.http.get(url);
-        if let Some(t) = timeout {
-            req = req.timeout(Duration::from_secs(t));
-        }
-        crate::cloud_guard::wait_slot().await;
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| LitePanError::Message(format!("?{e}")))?;
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        if !status.is_success() {
-            return Err(LitePanError::Message(format!(
-                "?HTTP {}:{}",
-                status.as_u16(),
-                text.chars().take(200).collect::<String>()
-            )));
-        }
-        let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        let data = payload.get("data").cloned().unwrap_or(payload);
-        let items = data
-            .get("items")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let normalized: Vec<Value> = items
-            .into_iter()
-            .map(|it| {
-                json!({
-                    "id": it.get("id").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default(),
-                    "name": it.get("name").and_then(Value::as_str).unwrap_or(""),
-                    "size": it.get("size").and_then(Value::as_i64).unwrap_or(0),
-                    "is_dir": it.get("is_dir").and_then(Value::as_bool).unwrap_or(false),
-                    "modified": it.get("mod_time").or_else(|| it.get("modified")).or_else(|| it.get("mtime")).cloned().unwrap_or(Value::String(String::new())),
+        let req_timeout = Duration::from_secs(timeout.unwrap_or(30));
+        let mut last_error = String::new();
+        for attempt in 0..3u32 {
+            let mut req = self.http.get(url.clone()).timeout(req_timeout);
+            crate::cloud_guard::wait_slot().await;
+            let resp = match req.send().await {
+                Ok(resp) => resp,
+                Err(e) => {
+                    last_error = format!("{e}");
+                    if attempt < 2 {
+                        tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
+                        continue;
+                    }
+                    return Err(LitePanError::Message(format!(
+                        "GET /api/files/list 网络错误（已重试 3 次）: {last_error}"
+                    )));
+                }
+            };
+            let status = resp.status();
+            if (status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS) && attempt < 2 {
+                last_error = format!("HTTP {}", status.as_u16());
+                tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
+                continue;
+            }
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                return Err(LitePanError::Message(format!(
+                    "HTTP {}:{}",
+                    status.as_u16(),
+                    text.chars().take(200).collect::<String>()
+                )));
+            }
+            let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            let data = payload.get("data").cloned().unwrap_or(payload);
+            let items = data
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let normalized: Vec<Value> = items
+                .into_iter()
+                .map(|it| {
+                    json!({
+                        "id": it.get("id").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default(),
+                        "name": it.get("name").and_then(Value::as_str).unwrap_or(""),
+                        "size": it.get("size").and_then(Value::as_i64).unwrap_or(0),
+                        "is_dir": it.get("is_dir").and_then(Value::as_bool).unwrap_or(false),
+                        "modified": it.get("mod_time").or_else(|| it.get("modified")).or_else(|| it.get("mtime")).cloned().unwrap_or(Value::String(String::new())),
+                    })
                 })
-            })
-            .collect();
-        Ok(json!({
-            "parent_id": data.get("parent_id").cloned().unwrap_or(Value::String(parent_id.to_string())),
-            "items": normalized,
-        }))
+                .collect();
+            return Ok(json!({
+                "parent_id": data.get("parent_id").cloned().unwrap_or(Value::String(parent_id.to_string())),
+                "items": normalized,
+            }));
+        }
+        Err(LitePanError::Message(format!(
+            "GET /api/files/list 请求失败（已重试 3 次）: {last_error}"
+        )))
     }
 
     pub async fn directory_strm_status(
@@ -1013,22 +1031,122 @@ impl LitePanClient {
         filename: &str,
         data: Vec<u8>,
     ) -> LpResult<Value> {
+        self.upload_file_with_meta(account_id, path, filename, data, None, None, None, None, None, None, None)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upload_file_with_meta(
+        &self,
+        account_id: i64,
+        path: &str,
+        filename: &str,
+        data: Vec<u8>,
+        target_display_path: Option<&str>,
+        rel_path: Option<&str>,
+        rel_dir: Option<&str>,
+        batch_id: Option<&str>,
+        batch_name: Option<&str>,
+        batch_root_id: Option<&str>,
+        batch_root_parent_id: Option<&str>,
+    ) -> LpResult<Value> {
         let part = reqwest::multipart::Part::bytes(data)
             .file_name(filename.to_string())
             .mime_str("application/octet-stream")
             .map_err(|e| LitePanError::Message(format!(":{e}")))?;
-        let form = reqwest::multipart::Form::new()
+        let mut form = reqwest::multipart::Form::new()
             .text("account_id", account_id.to_string())
             .text("path", path.to_string())
             .text("conflict_policy", "overwrite")
             .text("client_task_id", format!("ark-push-{}", uuid::Uuid::new_v4().simple()))
             .text("display_name", filename.to_string())
             .part("file", part);
+        for (key, value) in [
+            ("target_display_path", target_display_path),
+            ("rel_path", rel_path),
+            ("rel_dir", rel_dir),
+            ("batch_id", batch_id),
+            ("batch_name", batch_name),
+            ("batch_root_id", batch_root_id),
+            ("batch_root_parent_id", batch_root_parent_id),
+        ] {
+            if let Some(v) = value {
+                form = form.text(key, v.to_string());
+            }
+        }
+        if batch_root_id.is_some() {
+            form = form.text("batch_root_owned", "false");
+        }
         let resp = self
             .http
             .post(format!("{}/api/files/upload-task", self.base))
             .multipart(form)
             .timeout(Duration::from_secs(120))
+            .send()
+            .await
+            .map_err(|e| LitePanError::Message(format!(" {filename} :{e}")))?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(LitePanError::Message(format!(
+                " {filename}  HTTP {}:{}",
+                status.as_u16(),
+                text.chars().take(200).collect::<String>()
+            )));
+        }
+        let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        Ok(payload.get("data").cloned().unwrap_or(Value::Null))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upload_file_path(
+        &self,
+        account_id: i64,
+        path: &str,
+        filename: &str,
+        file_path: &std::path::Path,
+        display_name: Option<&str>,
+        target_display_path: Option<&str>,
+        rel_path: Option<&str>,
+        rel_dir: Option<&str>,
+        batch_id: Option<&str>,
+        batch_name: Option<&str>,
+        batch_root_id: Option<&str>,
+        batch_root_parent_id: Option<&str>,
+        batch_root_owned: Option<&str>,
+    ) -> LpResult<Value> {
+        let part = reqwest::multipart::Part::file(file_path)
+            .await
+            .map_err(|e| LitePanError::Message(format!("读取上传文件失败: {e}")))?
+            .file_name(filename.to_string())
+            .mime_str("application/octet-stream")
+            .map_err(|e| LitePanError::Message(format!(":{e}")))?;
+        let mut form = reqwest::multipart::Form::new()
+            .text("account_id", account_id.to_string())
+            .text("path", path.to_string())
+            .text("conflict_policy", "overwrite")
+            .text("client_task_id", format!("ark-push-{}", uuid::Uuid::new_v4().simple()))
+            .text("display_name", display_name.unwrap_or(filename).to_string())
+            .part("file", part);
+        for (key, value) in [
+            ("target_display_path", target_display_path),
+            ("rel_path", rel_path),
+            ("rel_dir", rel_dir),
+            ("batch_id", batch_id),
+            ("batch_name", batch_name),
+            ("batch_root_id", batch_root_id),
+            ("batch_root_parent_id", batch_root_parent_id),
+            ("batch_root_owned", batch_root_owned),
+        ] {
+            if let Some(v) = value {
+                form = form.text(key, v.to_string());
+            }
+        }
+        let resp = self
+            .http
+            .post(format!("{}/api/files/upload-task", self.base))
+            .multipart(form)
+            .timeout(Duration::from_secs(600))
             .send()
             .await
             .map_err(|e| LitePanError::Message(format!(" {filename} :{e}")))?;

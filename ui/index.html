@@ -332,6 +332,8 @@
 .file-filter-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:40;min-width:200px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--top-bg);box-shadow:var(--shadow-lg);backdrop-filter:blur(18px) saturate(1.4)}
 .file-filter-menu label{display:flex;align-items:center;gap:8px;padding:6px 7px;border-radius:7px;font-size:12px;color:var(--text);cursor:pointer;user-select:none}
 .file-filter-menu label:hover{background:var(--btn-hov-bg)}
+.file-filter-menu button{display:block;width:100%;text-align:left;padding:7px 8px;border:0;border-radius:7px;background:transparent;color:var(--text);font-size:12px;cursor:pointer;white-space:nowrap}
+.file-filter-menu button:hover{background:var(--btn-hov-bg);color:var(--accent)}
 .file-filter-menu input{accent-color:var(--accent)}
 .file-filter-foot{display:flex;gap:6px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
 .file-filter-foot button{flex:1;height:26px;border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--muted);font-size:11.5px;font-weight:700;cursor:pointer}
@@ -1489,7 +1491,16 @@
       <div class="toolbar browse-toolbar">
         <select id="accountSel" style="max-width:200px"></select>
         <button class="btn sm primary" id="btnCloudDownload" type="button">云下载</button>
-        <button class="btn sm" id="btnBrowseNewFolder" type="button" title="在当前目录新建文件夹">新建文件夹</button>
+        <div class="file-filter">
+          <button class="btn sm" id="btnNewMenu" type="button" aria-haspopup="true" aria-expanded="false">新建 ▾</button>
+          <div class="file-filter-menu hidden" id="newMenu">
+            <button type="button" data-new="folder">📁 新建文件夹</button>
+            <button type="button" data-new="file">⬆ 上传文件</button>
+            <button type="button" data-new="dir">📁 上传文件夹</button>
+          </div>
+        </div>
+        <input id="browseUploadFile" type="file" multiple hidden>
+        <input id="browseUploadDir" type="file" webkitdirectory directory multiple hidden>
         <div class="crumbs" id="crumbs"></div>
         <div class="file-filter">
           <button class="btn sm ghost" id="btnFileFilter" aria-haspopup="true" aria-expanded="false">文件筛选 ▾</button>
@@ -2647,7 +2658,7 @@ let native115Online = false;
 let currentStorageDriver = "litepan";
 let activeType = "";
 let searchTimer = null;
-let browse = { accountId:"", parentId:"", stack:[], items:[], sortKey:"name", sortDir:1, sel:new Set() };
+let browse = { accountId:"", parentId:"", stack:[], items:[], sortKey:"name", sortDir:1, sel:new Set(), creating:false, creatingCommitting:false };
 let pendingBrowseTarget = null;
 const authRefreshInFlight = new Map();
 let actors = [];
@@ -3874,7 +3885,29 @@ async function deleteRecycleTids(tids){
     await loadRecycleItems();
   }catch(e){ toast("删除失败:" + e.message, true); }
 }
-$("btnBrowseNewFolder").addEventListener("click", createFolderHere);
+$("btnNewMenu").addEventListener("click", e => {
+  e.stopPropagation();
+  const menu = $("newMenu");
+  menu.classList.toggle("hidden");
+  $("btnNewMenu").setAttribute("aria-expanded", String(!menu.classList.contains("hidden")));
+});
+$("newMenu").addEventListener("click", e => {
+  e.stopPropagation();
+  const act = e.target.closest("button[data-new]")?.dataset.new;
+  $("newMenu").classList.add("hidden");
+  $("btnNewMenu").setAttribute("aria-expanded", "false");
+  if (act === "folder") startNewFolder();
+  if (act === "file") $("browseUploadFile").click();
+  if (act === "dir") $("browseUploadDir").click();
+});
+$("browseUploadFile").addEventListener("change", e => {
+  uploadFilesToBrowse(e.target.files, false);
+  e.target.value = "";
+});
+$("browseUploadDir").addEventListener("change", e => {
+  uploadFilesToBrowse(e.target.files, true);
+  e.target.value = "";
+});
 $("recycleClose").addEventListener("click", () => $("recycleOv").classList.remove("show"));
 $("recycleOv").addEventListener("click", e => { if (e.target === $("recycleOv")) $("recycleOv").classList.remove("show"); });
 $("recycleRefresh").addEventListener("click", loadRecycleItems);
@@ -4829,9 +4862,18 @@ function renderRows(){
   const visibleFiles = allFiles.filter(it => !filterActive() || fileFilter.has(filterKindOf(fileKind(it.name, false))));
   const badge = $("browseCount");
   if (badge) badge.textContent = "文件 " + allFiles.length + " · 文件夹 " + allDirs.length + (filterActive() ? " · 显示 " + visibleFiles.length : "");
+  const creatingRow = browse.creating
+    ? '<div class="li new-folder-row"><div class="row-check-cell"></div>'
+      + '<div class="name">' + ICO_HTML.dir
+      + '<input id="newFolderInput" class="rename-input" placeholder="输入文件夹名称" autocomplete="off">'
+      + '<button class="rename-ok" type="button" title="确认">✓</button>'
+      + '<button class="rename-cancel" type="button" title="取消">×</button></div>'
+      + '<div class="dim"></div><div class="dim"></div><div class="ops"></div></div>'
+    : '';
   if (!allDirs.length && !visibleFiles.length){
-    $("rows").innerHTML = '<div class="empty">' + (browse.items.length ? "当前筛选没有匹配文件" : "这个目录是空的 · 右键可新建文件夹") + '</div>';
+    $("rows").innerHTML = creatingRow + '<div class="empty">' + (browse.items.length ? "当前筛选没有匹配文件" : "这个目录是空的 · 右键可新建文件夹") + '</div>';
     const sa0 = $("selAll"); if (sa0) sa0.checked = false;
+    bindNewFolderInput();
     return;
   }
   const dirs = allDirs;
@@ -4849,7 +4891,7 @@ function renderRows(){
     h.querySelector(".sort-i").textContent = h.dataset.sort === key ? (dir > 0 ? "▲" : "▼") : "";
     h.style.color = h.dataset.sort === key ? "var(--text)" : "";
   });
-  $("rows").innerHTML = all.map((it, idx) => {
+  $("rows").innerHTML = creatingRow + all.map((it, idx) => {
     const k = fileKind(it.name, it.is_dir);
     const checked = browse.sel.has(String(it.id)) ? " checked" : "";
     const editing = browse.editing && String(browse.editing.id) === String(it.id);
@@ -4874,7 +4916,7 @@ function renderRows(){
       + '<div class="ops">' + ops + '</div></div>';
   }).join("");
   $("rows").querySelectorAll(".name").forEach(el => el.addEventListener("click", () => {
-    if (browse.editing) return;
+    if (browse.editing || browse.creating) return;
     const it = all[Number(el.dataset.idx)];
     if (!it) return;
     if (!it.is_dir){ openFile(it); return; }
@@ -4895,6 +4937,7 @@ function renderRows(){
     document.querySelectorAll("#rows .rename-cancel").forEach(b =>
       b.addEventListener("click", ev => { ev.stopPropagation(); cancelRename(); }));
   }
+  bindNewFolderInput();
   const sa = $("selAll");
   if (sa) sa.checked = all.length > 0 && all.every(i => browse.sel.has(String(i.id)));
 }
@@ -5030,20 +5073,142 @@ document.addEventListener("keydown", e => {
     settleConfirm(false);
   }
 }, true);
-async function createFolderHere(){
+function startNewFolder(){
   if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); return; }
-  const name = String(prompt("新建文件夹名称") || "").trim();
-  if (!name) return;
-  if (/[\\/:*?"<>|]/.test(name)){ toast("文件夹名不能包含 \\ / : * ? \" < > |", true); return; }
+  browse.creating = true;
+  browse.creatingCommitting = false;
+  renderRows();
+  const inp = $("newFolderInput");
+  if (inp) inp.focus();
+}
+function cancelNewFolder(){
+  browse.creating = false;
+  browse.creatingCommitting = false;
+  renderRows();
+}
+async function commitNewFolder(){
+  if (browse.creatingCommitting) return;
+  const inp = $("newFolderInput");
+  if (!inp) return;
+  const name = String(inp.value || "").trim();
+  if (!name){ cancelNewFolder(); return; }
+  if (/[\\/:*?"<>|]/.test(name)){ toast("文件夹名不能包含 \\ / : * ? \" < > |", true); inp.focus(); return; }
+  browse.creatingCommitting = true;
   try{
     await api("/api/litepan/create-folder", Object.assign({}, creds(), {
       account_id: Number(browse.accountId) || 0,
       parent_id: String(browse.parentId || ""),
       name: name
     }));
+    browse.creating = false;
+    browse.creatingCommitting = false;
     toast("已新建文件夹：" + name);
-    loadDir(browse.parentId, currentPath(), browse.stack);
-  }catch(err){ toast("新建文件夹失败：" + err.message, true); }
+    loadDir(browse.parentId, currentPath(), browse.stack, false, true);
+  }catch(err){ browse.creatingCommitting = false; toast("新建文件夹失败：" + err.message, true); }
+}
+function bindNewFolderInput(){
+  const inp = $("newFolderInput");
+  if (!inp) return;
+  inp.focus();
+  inp.addEventListener("keydown", ev => {
+    if (ev.key === "Enter"){ ev.preventDefault(); commitNewFolder(); }
+    else if (ev.key === "Escape"){ ev.preventDefault(); cancelNewFolder(); }
+  });
+  inp.addEventListener("blur", () => {
+    if (browse.creatingCommitting) return;
+    if (!String(inp.value || "").trim()) cancelNewFolder();
+  });
+  const ok = $("rows").querySelector(".new-folder-row .rename-ok");
+  const cancel = $("rows").querySelector(".new-folder-row .rename-cancel");
+  if (ok) ok.addEventListener("click", ev => { ev.stopPropagation(); commitNewFolder(); });
+  if (cancel) cancel.addEventListener("click", ev => { ev.stopPropagation(); cancelNewFolder(); });
+}
+async function createFolderHere(){ startNewFolder(); }
+async function uploadFilesToBrowse(files, folderMode){
+  const list = Array.from(files || []).filter(f => f && f.name);
+  if (!list.length) return;
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); return; }
+  const accountId = Number(browse.accountId) || 0;
+  if (accountId < 0 && accountId !== -2){ toast("原生 115 直连暂不支持上传，请在 Ark 里添加 LitePan 网盘账号后再上传", true); return; }
+  const baseRel = String(browse.parentId || "");
+  const displayBase = currentPath() || "根目录";
+  const junk = /^\.ds_store$|^\.localized$|^thumbs\.db$|^desktop\.ini$/i;
+  const relOf = f => (folderMode ? String(f.webkitRelativePath || f.name) : f.name).replace(/\\/g, "/");
+  const usable = list.filter(f => !junk.test(f.name) && !String(f.name).startsWith("."));
+  if (!usable.length){ toast("所选文件夹里没有可上传的文件", true); return; }
+  const batchId = "folder-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+  let batchName = "";
+  let batchRootId = "";
+  let batchRootOwned = "false";
+  let dirMap = new Map([["", baseRel]]);
+  if (folderMode && accountId > 0){
+    const dirs = new Set();
+    for (const f of usable){
+      const parts = relOf(f).split("/").filter(Boolean);
+      parts.pop();
+      if (!batchName) batchName = parts[0] || "";
+      for (let i = 1; i <= parts.length; i++) dirs.add(parts.slice(0, i).join("/"));
+    }
+    const ordered = [...dirs].sort((a, b) => a.split("/").length - b.split("/").length);
+    for (const rel of ordered){
+      const parts = rel.split("/");
+      const name = parts.pop();
+      const parentRel = parts.join("/");
+      const parentId = dirMap.get(parentRel);
+      if (!parentId){ toast("准备目录失败：找不到 " + parentRel, true); return; }
+      try{
+        const listed = await api("/api/litepan/list", Object.assign({}, creds(), {
+          account_id: accountId, parent_id: parentId, fresh: true
+        }));
+        const hit = (listed.items || []).find(it => it.is_dir && it.name === name);
+        if (hit) dirMap.set(rel, String(hit.id));
+        else {
+          const made = await api("/api/litepan/create-folder", Object.assign({}, creds(), {
+            account_id: accountId, parent_id: parentId, name: name
+          }));
+          const id = made.result?.folder_id || made.result?.id;
+          if (!id) throw new Error("创建接口未返回目录 ID");
+          dirMap.set(rel, String(id));
+          if (rel === batchName) batchRootOwned = "true";
+        }
+      }catch(err){ toast("创建目录失败：" + rel + "：" + err.message, true); return; }
+    }
+    batchRootId = dirMap.get(batchName) || "";
+  }
+  let ok = 0;
+  const fails = [];
+  for (let i = 0; i < usable.length; i++){
+    const f = usable[i];
+    const rel = relOf(f);
+    const parts = rel.split("/").filter(Boolean);
+    const fileName = parts.pop() || f.name;
+    const relDir = folderMode ? (accountId === -2 ? parts.join("/") : parts.slice(1).join("/")) : "";
+    const parentId = folderMode ? (accountId === -2 ? baseRel : (dirMap.get(parts.join("/")) || baseRel)) : baseRel;
+    try{
+      const form = new FormData();
+      form.append("account_id", String(accountId));
+      form.append("parent_id", parentId);
+      form.append("target_display_path", relDir ? (displayBase + "/" + relDir) : displayBase);
+      form.append("rel_path", rel);
+      form.append("rel_dir", relDir);
+      form.append("display_name", rel);
+      form.append("batch_id", batchId);
+      form.append("batch_name", batchName);
+      form.append("batch_root_id", batchRootId);
+      form.append("batch_root_parent_id", baseRel);
+      form.append("batch_root_owned", batchRootOwned);
+      form.append("file", f, fileName);
+      const resp = await fetch("/api/litepan/upload", { method: "POST", body: form });
+      let data = {};
+      try { data = await resp.json(); } catch(e){}
+      if (!resp.ok || data.ok === false) throw new Error(data.error || ("HTTP " + resp.status));
+      ok++;
+    }catch(err){ fails.push((f.name || "文件") + "：" + err.message); }
+    if (usable.length > 1) await new Promise(r => setTimeout(r, 250));
+  }
+  if (ok) toast("已提交上传任务 " + ok + " 个" + (fails.length ? "，失败 " + fails.length + " 个" : ""));
+  if (fails.length) toast("上传失败：" + fails.slice(0, 2).join("；"), true);
+  loadDir(browse.parentId, currentPath(), browse.stack);
 }
 async function downloadItems(items){
   const files = (items || []).filter(it => it && !it.is_dir);
@@ -5697,6 +5862,8 @@ $("fileFilterMenu").addEventListener("click", e => e.stopPropagation());
 document.addEventListener("click", () => {
   $("fileFilterMenu").classList.add("hidden");
   $("btnFileFilter").setAttribute("aria-expanded", "false");
+  $("newMenu").classList.add("hidden");
+  $("btnNewMenu").setAttribute("aria-expanded", "false");
 });
 document.querySelectorAll("#fileFilterMenu input[data-fkind]").forEach(cb => {
   cb.addEventListener("change", () => {

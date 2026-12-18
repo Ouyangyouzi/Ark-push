@@ -1,12 +1,12 @@
 [package]
 name = "ark-push"
-version = "0.1.98"
+version = "0.1.99"
 edition = "2021"
 description = "Ark-push: a Rust sidecar for LitePan (no Meilisearch required)"
 license = "MIT"
 
 [dependencies]
-axum = { version = "0.8", features = ["macros", "ws"] }
+axum = { version = "0.8", features = ["macros", "ws", "multipart"] }
 tokio = { version = "1", features = ["full"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["cors", "trace", "limit"] }

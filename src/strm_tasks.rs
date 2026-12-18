@@ -1387,7 +1387,7 @@ impl StrmService {
         if account_id > 0 {
             let client = self.pool.client_for_account(account_id).await.map_err(lp_err)?;
             let data = client
-                .list_dir(account_id, parent_id, "", None)
+                .list_dir(account_id, parent_id, "", Some(90))
                 .await
                 .map_err(lp_err)?;
             return Ok(data

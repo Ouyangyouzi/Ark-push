@@ -18,7 +18,7 @@ use crate::util::{
     json_str, nfkc, norm_actor_name, read_json, safe_join, sha1_hex, stem,
 };
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{Multipart, Path, Query, Request, State};
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -30,6 +30,7 @@ use futures::{stream, StreamExt};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::SeekFrom;
+use tokio::io::AsyncWriteExt;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1010,6 +1011,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/litepan/rename", post(lp_rename))
         .route("/api/litepan/create-folder", post(lp_create_folder))
         .route("/api/litepan/create-file", post(lp_create_file))
+        .route("/api/litepan/upload", post(lp_upload))
         .route("/api/litepan/play", post(lp_play))
         .route("/api/litepan/open", post(lp_open))
         .route("/api/play/stream", get(play_stream).head(play_stream))
@@ -5811,6 +5813,112 @@ async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
     Ok(ok(json!({"ok": true, "result": res, "name": name})))
 }
 
+async fn lp_upload(
+    State(st): State<Arc<AppState>>,
+    mut multipart: Multipart,
+) -> ApiResult {
+    let mut account_id = 0i64;
+    let mut parent_id = String::new();
+    let mut target_display_path = String::new();
+    let mut rel_path = String::new();
+    let mut rel_dir = String::new();
+    let mut batch_id = String::new();
+    let mut batch_name = String::new();
+    let mut batch_root_id = String::new();
+    let mut batch_root_parent_id = String::new();
+    let mut batch_root_owned = String::new();
+    let mut file_name = String::new();
+    let mut display_name = String::new();
+    let tmp_dir = FsPath::new(&st.cfg.state_dir).join("upload_tmp");
+    std::fs::create_dir_all(&tmp_dir).map_err(|e| bad(e.to_string()))?;
+    let tmp_path = tmp_dir.join(format!("{}.part", uuid::Uuid::new_v4().simple()));
+    let mut wrote_file = false;
+    while let Some(field) = multipart.next_field().await.map_err(|e| bad(e.to_string()))? {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "file" {
+            file_name = field
+                .file_name()
+                .map(|s| FsPath::new(s).file_name().and_then(|v| v.to_str()).unwrap_or(s).to_string())
+                .unwrap_or_default();
+            let mut file = tokio::fs::File::create(&tmp_path)
+                .await
+                .map_err(|e| bad(e.to_string()))?;
+            let mut stream = field;
+            while let Some(chunk) = stream.chunk().await.map_err(|e| bad(e.to_string()))? {
+                file.write_all(&chunk).await.map_err(|e| bad(e.to_string()))?;
+            }
+            file.flush().await.map_err(|e| bad(e.to_string()))?;
+            wrote_file = true;
+        } else {
+            let value = field.text().await.map_err(|e| bad(e.to_string()))?;
+            match name.as_str() {
+                "account_id" => account_id = value.trim().parse::<i64>().unwrap_or(0),
+                "parent_id" => parent_id = value.trim().to_string(),
+                "target_display_path" => target_display_path = value.trim().to_string(),
+                "rel_path" => rel_path = value.trim().to_string(),
+                "rel_dir" => rel_dir = value.trim().to_string(),
+                "display_name" => display_name = value.trim().to_string(),
+                "batch_id" => batch_id = value.trim().to_string(),
+                "batch_name" => batch_name = value.trim().to_string(),
+                "batch_root_id" => batch_root_id = value.trim().to_string(),
+                "batch_root_parent_id" => batch_root_parent_id = value.trim().to_string(),
+                "batch_root_owned" => batch_root_owned = value.trim().to_string(),
+                _ => {}
+            }
+        }
+    }
+    let cleanup = |path: &FsPath| { let _ = std::fs::remove_file(path); };
+    if !wrote_file || file_name.is_empty() {
+        cleanup(&tmp_path);
+        return Err(bad("缺少上传文件"));
+    }
+    if account_id == LOCAL_ACCOUNT_ID {
+        let root = local_root_path(&st).map_err(bad)?;
+        let base = if rel_dir.is_empty() {
+            parent_id.clone()
+        } else {
+            format!("{}/{}", parent_id.trim_matches('/'), rel_dir.trim_matches('/'))
+        };
+        let dir = local_relative_path(&st, &base).map_err(bad)?;
+        std::fs::create_dir_all(&dir).map_err(|e| bad(e.to_string()))?;
+        let target = safe_join(&dir, &file_name).ok_or_else(|| bad("非法文件名"))?;
+        std::fs::copy(&tmp_path, &target).map_err(|e| bad(e.to_string()))?;
+        cleanup(&tmp_path);
+        let rel = target.strip_prefix(&root).unwrap_or(&target).to_string_lossy().replace('\\', "/");
+        st.fileindex.invalidate_dir(account_id, base.trim_matches('/'));
+        wake_netcache(&st);
+        return Ok(ok(json!({"ok": true, "name": file_name, "path": rel, "native_local": true})));
+    }
+    if account_id < 0 {
+        cleanup(&tmp_path);
+        return Err(bad("原生 115 直连暂不支持上传，请使用 LitePan 网盘账号"));
+    }
+    let client = st.pool.client_for(&json!({})).await.map_err(|e| bad(e.to_string()))?;
+    let res = client
+        .upload_file_path(
+            account_id,
+            &parent_id,
+            &file_name,
+            &tmp_path,
+            if display_name.is_empty() { None } else { Some(&display_name) },
+            if target_display_path.is_empty() { None } else { Some(&target_display_path) },
+            if rel_path.is_empty() { None } else { Some(&rel_path) },
+            if rel_dir.is_empty() { None } else { Some(&rel_dir) },
+            if batch_id.is_empty() { None } else { Some(&batch_id) },
+            if batch_name.is_empty() { None } else { Some(&batch_name) },
+            if batch_root_id.is_empty() { None } else { Some(&batch_root_id) },
+            if batch_root_parent_id.is_empty() { None } else { Some(&batch_root_parent_id) },
+            if batch_root_owned.is_empty() { None } else { Some(&batch_root_owned) },
+        )
+        .await;
+    cleanup(&tmp_path);
+    let res = res.map_err(|e| bad(e.to_string()))?;
+    invalidate_actor_caches_for_payload(&st, &json!({"account_id": account_id}));
+    st.fileindex.invalidate_dir(account_id, parent_id.trim_matches('/'));
+    wake_netcache(&st);
+    Ok(ok(with_ok(res)))
+}
+
 async fn lp_create_file(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let name = json_str(&v, "name");
@@ -9483,7 +9591,9 @@ fn local_create_folder(st: &AppState, parent_rel: &str, name: &str) -> Result<Va
     let name = local_safe_name(name)?;
     let target = parent.join(name);
     std::fs::create_dir(&target).map_err(|e| e.to_string())?;
-    Ok(json!({"id": target.to_string_lossy(), "name": name, "is_dir": true}))
+    let root = local_root_path(st)?;
+    let rel = target.strip_prefix(&root).unwrap_or(&target).to_string_lossy().replace('\\', "/");
+    Ok(json!({"id": rel, "name": name, "is_dir": true}))
 }
 
 fn local_file_media_type(name: &str) -> &'static str {
