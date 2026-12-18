@@ -2176,7 +2176,8 @@ async fn watch_native_auto(
     let mut stable_rounds = 0u32;
     let mut done_rounds = 0u32;
     let mut finished = false;
-    // 30 秒一轮，最多等待 2 小时；目录落盘签名每 60 秒检查一次，离线任务列表按 60 秒缓存刷新。
+    let mut no_record_rounds = 0u32;
+
     for round in 1..=240u32 {
         if !expect_code.is_empty() && round % 2 == 1 {
             if target_pid.is_none() && !target_path.is_empty() {
@@ -2268,11 +2269,25 @@ async fn watch_native_auto(
             }
             if matched > 0 && all_done {
                 done_rounds += 1;
+                no_record_rounds = 0;
                 if done_rounds >= 2 {
                     finished = true;
                 }
             } else {
                 done_rounds = 0;
+                if matched == 0 {
+                    no_record_rounds += 1;
+                }
+            }
+            // 原生 115 的离线任务列表在长下载后可能被网盘清掉任务记录；
+            // 此时不能一直等任务列表，改由上面的目录落盘签名兜底，这里仅记录状态。
+            if no_record_rounds >= 4 {
+                st.jobs.step(
+                    &job_id,
+                    "auto",
+                    "running",
+                    "115 离线任务列表暂未见本次任务，继续按目录落盘检测",
+                );
             }
         }
         if finished {
@@ -2524,21 +2539,48 @@ async fn fs_download_signature(
     if parent_id.is_empty() {
         return None;
     }
-    let listed = client.list_dir(account_id, parent_id, "", None).await.ok()?;
-    let items = listed.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut listed = client.list_dir(account_id, parent_id, "", None).await.ok()?;
+    let mut items = listed
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let code_up = code.to_uppercase();
-    for it in items {
-        let name = json_str(&it, "name");
+    let has_code_file = |rows: &[Value]| {
+        rows.iter().any(|it| {
+            let name = json_str(it, "name");
+            !name.is_empty()
+                && (detect_code(&name)
+                    .map(|c| c.to_uppercase() == code_up)
+                    .unwrap_or(false)
+                    || name.to_uppercase().contains(&code_up))
+        })
+    };
+    if !has_code_file(&items) {
+        // 长下载期间 LitePan 可能有目录缓存，未见匹配文件时强制刷新一次目录。
+        if let Ok(fresh) = client.list_dir_fresh(account_id, parent_id, "", None).await {
+            listed = fresh;
+            items = listed
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+        }
+    }
+    for it in &items {
+        let name = json_str(it, "name");
         if name.is_empty() {
             continue;
         }
-        let hit = detect_code(&name).map(|c| c.to_uppercase() == code_up).unwrap_or(false)
+        let hit = detect_code(&name)
+            .map(|c| c.to_uppercase() == code_up)
+            .unwrap_or(false)
             || name.to_uppercase().contains(&code_up);
         if !hit {
             continue;
         }
-        if json_bool(&it, "is_dir", false) {
-            let id = json_str(&it, "id");
+        if json_bool(it, "is_dir", false) {
+            let id = json_str(it, "id");
             if id.is_empty() {
                 continue;
             }
@@ -2554,13 +2596,12 @@ async fn fs_download_signature(
                 }
                 sig.push_str(&format!("{n}:{size};"));
             }
-            // 目录里还没有完整视频，说明还在下载中
             if videos == 0 {
                 return None;
             }
             return Some(format!("dir:{name}:{sig}"));
         }
-        let size = json_i64(&it, "size", 0);
+        let size = json_i64(it, "size", 0);
         if size <= 0 {
             return None;
         }
@@ -2598,11 +2639,10 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
         let mut finished = false;
         let mut note = String::new();
         if let Ok(client) = st.pool.client_for(&creds).await {
-            // 本地任务记录每 15 秒可读；最多约每 2 分钟向网盘刷新一次离线任务状态。
-            if poll_round % 8 == 0 {
+            poll_round = poll_round.saturating_add(1);
+            if poll_round == 1 || poll_round % 40 == 0 {
                 let _ = client.refresh_offline_tasks().await;
             }
-            poll_round = poll_round.saturating_add(1);
             if let Ok(tasks) = client.offline_tasks_for(account_id, false).await {
                 let sel: Vec<&Value> = if !wanted.is_empty() {
                     tasks.iter().filter(|t| {
@@ -2611,8 +2651,6 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
                         wanted.contains(&tid) || wanted.contains(&ih)
                     }).collect()
                 } else {
-                    // 重启后可能拿不到任务 ID：只认“同目标目录 + 本片番号”的任务，
-                    // 不能把同一演员目录下几十个旧任务都算成本次推送。
                     let code_up = expect_code.to_uppercase();
                     tasks.iter().filter(|t| {
                         let same_target = t.get("target_display_path").and_then(Value::as_str).map(|p| p.trim_end_matches('/')) == Some(target_path.trim_end_matches('/'));
@@ -2627,6 +2665,10 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
                         name.contains(&code_up) || src.contains(&code_up)
                     }).collect()
                 };
+                if sel.is_empty() && !expect_code.is_empty() {
+                    // 任务记录可能在很长一段时间后被清理/重新加载；改由目录落盘检测兜底。
+                    note = "离线任务记录暂未见本次任务，继续检查目标目录".to_string();
+                }
                 if !sel.is_empty() {
                     let done = sel.iter().filter(|t| {
                         let s = t.get("status").and_then(Value::as_str).unwrap_or("").to_lowercase();
@@ -2644,6 +2686,10 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
                         if !pid.is_empty() {
                             target_pid = Some(pid);
                         }
+                    }
+                    if target_pid.is_none() {
+                        // 长下载期间目录可能被重命名/重建，解析失败时稍后重试，不能直接放弃落盘检测。
+                        note = "目标目录暂未解析到，稍后重试".to_string();
                     }
                 }
                 if let Some(pid) = target_pid.as_deref() {
