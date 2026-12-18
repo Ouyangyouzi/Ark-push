@@ -1035,6 +1035,21 @@ impl LitePanClient {
             .await
     }
 
+    pub async fn upload_tasks(&self, account_id: i64) -> LpResult<Value> {
+        let query = if account_id > 0 {
+            vec![("account_id".to_string(), account_id.to_string())]
+        } else {
+            Vec::new()
+        };
+        self.request(
+            Method::GET,
+            "/api/files/upload/tasks",
+            if query.is_empty() { None } else { Some(query.as_slice()) },
+            None,
+        )
+        .await
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn upload_file_with_meta(
         &self,

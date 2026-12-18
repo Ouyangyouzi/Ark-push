@@ -5142,6 +5142,59 @@ function bindNewFolderInput(){
   if (cancel) cancel.addEventListener("click", ev => { ev.stopPropagation(); cancelNewFolder(); });
 }
 async function createFolderHere(){ startNewFolder(); }
+const cloudUploadWatch = new Map();
+async function pollCloudUploadWatch(accountId, key, watch){
+  watch.busy = true;
+  const started = Date.now();
+  try {
+    while (watch.ids.size && Date.now() - started < 30 * 60 * 1000){
+      await new Promise(r => setTimeout(r, 1500));
+      let d;
+      try {
+        d = await api("/api/litepan/upload/tasks?account_id=" + encodeURIComponent(accountId));
+      } catch(e) {
+        await new Promise(r => setTimeout(r, 2500));
+        continue;
+      }
+      const tasks = Array.isArray(d.tasks) ? d.tasks : [];
+      let completed = 0;
+      for (const t of tasks){
+        const id = String(t.task_id || "");
+        if (!watch.ids.has(id)) continue;
+        const status = String(t.status || "").toLowerCase();
+        if (status === "success" || status === "skipped"){
+          watch.ids.delete(id);
+          completed++;
+        } else if (status === "failed" || status === "canceled" || status === "cancelled"){
+          watch.ids.delete(id);
+          const msg = t.error || t.message || "上传失败";
+          toast("上传失败：" + (t.file_name || "") + " " + msg, true);
+        }
+      }
+      if (completed){
+        if (!watch.ids.size) toast("云端上传完成");
+        if (String(browse.accountId) === String(accountId) && String(browse.parentId) === String(watch.parentId)){
+          loadDir(watch.parentId, currentPath(), browse.stack, false, true);
+        }
+      }
+    }
+    if (watch.ids.size) toast("云端上传仍在进行，稍后刷新目录查看");
+  } finally {
+    if (!watch.ids.size) cloudUploadWatch.delete(key);
+    else watch.busy = false;
+  }
+}
+function watchCloudUploadTasks(accountId, taskIds, parentId){
+  if (accountId <= 0 || !taskIds.length) return;
+  const key = String(accountId) + "|" + String(parentId || "");
+  let watch = cloudUploadWatch.get(key);
+  if (!watch){
+    watch = { ids:new Set(), busy:false, parentId:String(parentId || "") };
+    cloudUploadWatch.set(key, watch);
+  }
+  taskIds.forEach(id => watch.ids.add(String(id)));
+  if (!watch.busy) pollCloudUploadWatch(accountId, key, watch);
+}
 async function uploadFilesToBrowse(files, folderMode){
   const list = Array.from(files || []).filter(f => f && f.name);
   if (!list.length) return;
@@ -5195,6 +5248,7 @@ async function uploadFilesToBrowse(files, folderMode){
   }
   let ok = 0;
   const fails = [];
+  const uploadedTaskIds = [];
   for (let i = 0; i < usable.length; i++){
     const f = usable[i];
     const rel = relOf(f);
@@ -5220,13 +5274,17 @@ async function uploadFilesToBrowse(files, folderMode){
       let data = {};
       try { data = await resp.json(); } catch(e){}
       if (!resp.ok || data.ok === false) throw new Error(data.error || ("HTTP " + resp.status));
+      if (accountId > 0 && (data.task_id || data.result?.task_id)) uploadedTaskIds.push(String(data.task_id || data.result.task_id));
       ok++;
     }catch(err){ fails.push((f.name || "文件") + "：" + err.message); }
     if (usable.length > 1) await new Promise(r => setTimeout(r, 250));
   }
-  if (ok) toast("已提交上传任务 " + ok + " 个" + (fails.length ? "，失败 " + fails.length + " 个" : ""));
+  if (ok) toast(accountId > 0
+    ? "已提交上传任务 " + ok + " 个，云端后台上传中…" + (fails.length ? "，失败 " + fails.length + " 个" : "")
+    : "已上传 " + ok + " 个文件" + (fails.length ? "，失败 " + fails.length + " 个" : ""));
   if (fails.length) toast("上传失败：" + fails.slice(0, 2).join("；"), true);
-  loadDir(browse.parentId, currentPath(), browse.stack);
+  if (accountId > 0 && uploadedTaskIds.length) watchCloudUploadTasks(accountId, uploadedTaskIds, baseRel);
+  loadDir(browse.parentId, currentPath(), browse.stack, false, true);
 }
 async function downloadItems(items){
   const files = (items || []).filter(it => it && !it.is_dir);

@@ -18,7 +18,7 @@ use crate::util::{
     json_str, nfkc, norm_actor_name, read_json, safe_join, sha1_hex, stem,
 };
 use axum::body::{Body, Bytes};
-use axum::extract::{Multipart, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State};
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -1011,7 +1011,8 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/litepan/rename", post(lp_rename))
         .route("/api/litepan/create-folder", post(lp_create_folder))
         .route("/api/litepan/create-file", post(lp_create_file))
-        .route("/api/litepan/upload", post(lp_upload))
+        .route("/api/litepan/upload", post(lp_upload).layer(DefaultBodyLimit::disable()))
+        .route("/api/litepan/upload/tasks", get(lp_upload_tasks))
         .route("/api/litepan/play", post(lp_play))
         .route("/api/litepan/open", post(lp_open))
         .route("/api/play/stream", get(play_stream).head(play_stream))
@@ -5919,9 +5920,31 @@ async fn lp_upload(
     cleanup(&tmp_path);
     let res = res.map_err(|e| bad(e.to_string()))?;
     invalidate_actor_caches_for_payload(&st, &json!({"account_id": account_id}));
-    st.fileindex.invalidate_dir(account_id, parent_id.trim_matches('/'));
+    st.fileindex.invalidate_dir_by_file_id(account_id, parent_id.trim_matches('/'));
     wake_netcache(&st);
     Ok(ok(with_ok(res)))
+}
+
+async fn lp_upload_tasks(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let account_id = q
+        .get("account_id")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    if account_id == LOCAL_ACCOUNT_ID {
+        return Ok(ok(json!({"ok": true, "tasks": [], "native_local": true})));
+    }
+    if account_id < 0 {
+        return Err(bad("原生 115 直连暂不支持上传任务查询，请使用 LitePan 网盘账号"));
+    }
+    let client = st.pool.client_for(&json!({})).await.map_err(|e| bad(e.to_string()))?;
+    let tasks = client
+        .upload_tasks(account_id)
+        .await
+        .map_err(|e| bad(e.to_string()))?;
+    Ok(ok(json!({"ok": true, "tasks": tasks})))
 }
 
 async fn lp_create_file(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
