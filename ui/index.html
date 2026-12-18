@@ -347,6 +347,15 @@
     border:1px solid var(--banner-line);background:var(--banner-bg);backdrop-filter:blur(10px);
     margin-bottom:14px;font-size:13.5px}
   .banner .grow{flex:1}
+  .banner .sel-act{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:4px;min-width:62px;padding:6px 10px;line-height:1.1}
+  .banner .sel-act svg.bic{width:18px;height:18px;margin:0;vertical-align:0}
+  .banner .sel-act .sel-lbl{font-size:10.5px;font-weight:500;line-height:1;color:var(--muted);white-space:nowrap}
+  .banner .sel-act:hover .sel-lbl{color:var(--text)}
+  .banner .sel-act.danger .sel-lbl{color:var(--err)}
+  .confirm-danger{background:rgba(248,113,113,.18)!important;border-color:rgba(248,113,113,.6)!important;
+    color:var(--err)!important;font-weight:600}
+  .confirm-danger:hover{background:rgba(248,113,113,.28)!important}
   .open-dir{cursor:pointer}
   .open-dir:hover{color:var(--accent)}
 
@@ -1480,7 +1489,7 @@
       <div class="toolbar browse-toolbar">
         <select id="accountSel" style="max-width:200px"></select>
         <button class="btn sm primary" id="btnCloudDownload" type="button">云下载</button>
-        <button class="btn sm" id="btnRecycleBin" type="button">回收站</button>
+        <button class="btn sm" id="btnBrowseNewFolder" type="button" title="在当前目录新建文件夹">新建文件夹</button>
         <div class="crumbs" id="crumbs"></div>
         <div class="file-filter">
           <button class="btn sm ghost" id="btnFileFilter" aria-haspopup="true" aria-expanded="false">文件筛选 ▾</button>
@@ -1514,10 +1523,11 @@
       </div>
       <div id="selBar" class="banner hidden">
         <b id="selInfo" class="grow" style="font-size:13px">已选 0 项</b>
-        <button class="btn sm" id="btnSelPoster"><svg class="bic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="9" cy="9" r="1.6"/><path d="m4 17 5-5 3.5 3 2.5-2 5 4"/></svg></button>
-        <button class="btn sm" id="btnSelMove"><svg class="bic" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16"/></svg></button>
-        <button class="btn sm" id="btnSelCopy"><svg class="bic" viewBox="0 0 24 24"><path d="M12 21V9m0 0 4 4m-4-4-4 4M4 3h16"/></svg></button>
-        <button class="btn sm danger" id="btnSelDelete" style="color:var(--err);border-color:rgba(248,113,113,.4)"><svg class="bic" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13a1.5 1.5 0 0 0 1.5 1.3h7A1.5 1.5 0 0 0 17 20L18 7M9 7V4h6v3"/></svg></button>
+        <button class="btn sm sel-act" id="btnSelPoster" type="button" title="生成海报" aria-label="生成海报"><svg class="bic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="9" cy="9" r="1.6"/><path d="m4 17 5-5 3.5 3 2.5-2 5 4"/></svg><span class="sel-lbl">生成海报</span></button>
+        <button class="btn sm sel-act" id="btnSelDownload" type="button" title="下载选中的文件" aria-label="下载"><svg class="bic" viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M4 17v4h16v-4"/></svg><span class="sel-lbl">下载</span></button>
+        <button class="btn sm sel-act" id="btnSelMove" type="button" title="移动选中项到其他目录" aria-label="移动到"><svg class="bic" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16"/></svg><span class="sel-lbl">移动到</span></button>
+        <button class="btn sm sel-act" id="btnSelCopy" type="button" title="复制选中项到其他目录" aria-label="复制到"><svg class="bic" viewBox="0 0 24 24"><path d="M12 21V9m0 0 4 4m-4-4-4 4M4 3h16"/></svg><span class="sel-lbl">复制到</span></button>
+        <button class="btn sm sel-act danger" id="btnSelDelete" type="button" title="删除选中项（会二次确认）" aria-label="删除" style="color:var(--err);border-color:rgba(248,113,113,.4)"><svg class="bic" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13a1.5 1.5 0 0 0 1.5 1.3h7A1.5 1.5 0 0 0 17 20L18 7M9 7V4h6v3"/></svg><span class="sel-lbl">删除</span></button>
         <button class="btn sm ghost" id="btnSelClear">取消选择</button>
       </div>
       <div class="browse-split">
@@ -2328,6 +2338,23 @@
 
 <!-- 存储管理右键菜单 -->
 <div class="pop" id="ctxMenu"></div>
+
+<!-- 通用二次确认弹窗 -->
+<div class="modal-ov" id="confirmOv" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+  <div class="modal-card" style="width:min(440px,92vw)">
+    <div class="modal-head">
+      <b id="confirmTitle">确认操作</b>
+      <button class="modal-x" id="confirmClose" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="confirmMsg" style="color:var(--text);font-size:13.5px;line-height:1.75;word-break:break-word"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="confirmCancel" type="button">取消</button>
+      <button class="btn primary confirm-danger" id="confirmOk" type="button">确认删除</button>
+    </div>
+  </div>
+</div>
 
 <!-- 网盘目录选择悬浮窗 -->
 <div class="dpick-ov" id="dpickOv">
@@ -3847,7 +3874,7 @@ async function deleteRecycleTids(tids){
     await loadRecycleItems();
   }catch(e){ toast("删除失败:" + e.message, true); }
 }
-$("btnRecycleBin").addEventListener("click", openRecycleBin);
+$("btnBrowseNewFolder").addEventListener("click", createFolderHere);
 $("recycleClose").addEventListener("click", () => $("recycleOv").classList.remove("show"));
 $("recycleOv").addEventListener("click", e => { if (e.target === $("recycleOv")) $("recycleOv").classList.remove("show"); });
 $("recycleRefresh").addEventListener("click", loadRecycleItems);
@@ -4829,7 +4856,7 @@ function renderRows(){
     const ops = []
       + (it.is_dir ? "" : '<button class="op" data-open="' + idx + '" title="' + (isPlayable(it.name) ? "播放" : "打开") + '">' + (isPlayable(it.name) ? "▶" : "↗") + '</button>')
       + '<button class="op" data-rename="' + idx + '" title="重命名"><svg viewBox="0 0 24 24"><path d="M4 20h4L18 10l-4-4L4 16z"/><path d="m13 7 4 4"/></svg></button>'
-      + '<button class="op danger" data-del="' + idx + '" title="删除(进回收站)"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6m4-6v6"/></svg></button>';
+      + '<button class="op danger" data-del="' + idx + '" title="删除（需二次确认）"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6m4-6v6"/></svg></button>';
     return '<div class="li' + (checked ? " sel" : "") + '" draggable="true" data-fid="' + esc(String(it.id)) + '">'
       + '<div class="row-check-cell"><input type="checkbox" class="pcheck row-check" data-sel="' + esc(String(it.id)) + '"' + checked + '></div>'
       + '<div class="name" data-idx="' + idx + '">'
@@ -4970,14 +4997,104 @@ async function commitRename(){
     loadDir(browse.parentId, currentPath(), browse.stack);
   } catch(err){ toast("重命名失败:" + err.message, true); }
 }
+/* ---------- 二次确认弹窗 ---------- */
+let confirmPending = null;
+function showConfirmDialog(opts){
+  const o = opts || {};
+  return new Promise(resolve => {
+    if (confirmPending) confirmPending(false);
+    confirmPending = resolve;
+    $("confirmTitle").textContent = o.title || "确认操作";
+    $("confirmTitle").style.color = o.danger ? "var(--err)" : "";
+    $("confirmMsg").textContent = o.message || "";
+    $("confirmOk").textContent = o.okText || "确定";
+    $("confirmOk").classList.toggle("confirm-danger", o.danger !== false);
+    $("confirmCancel").textContent = o.cancelText || "取消";
+    $("confirmOv").classList.add("show");
+  });
+}
+function settleConfirm(ok){
+  const fn = confirmPending;
+  confirmPending = null;
+  $("confirmOv").classList.remove("show");
+  if (fn) fn(!!ok);
+}
+$("confirmCancel").addEventListener("click", () => settleConfirm(false));
+$("confirmClose").addEventListener("click", () => settleConfirm(false));
+$("confirmOk").addEventListener("click", () => settleConfirm(true));
+$("confirmOv").addEventListener("click", e => { if (e.target === $("confirmOv")) settleConfirm(false); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $("confirmOv").classList.contains("show")){
+    e.preventDefault();
+    e.stopPropagation();
+    settleConfirm(false);
+  }
+}, true);
+async function createFolderHere(){
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); return; }
+  const name = String(prompt("新建文件夹名称") || "").trim();
+  if (!name) return;
+  if (/[\\/:*?"<>|]/.test(name)){ toast("文件夹名不能包含 \\ / : * ? \" < > |", true); return; }
+  try{
+    await api("/api/litepan/create-folder", Object.assign({}, creds(), {
+      account_id: Number(browse.accountId) || 0,
+      parent_id: String(browse.parentId || ""),
+      name: name
+    }));
+    toast("已新建文件夹：" + name);
+    loadDir(browse.parentId, currentPath(), browse.stack);
+  }catch(err){ toast("新建文件夹失败：" + err.message, true); }
+}
+async function downloadItems(items){
+  const files = (items || []).filter(it => it && !it.is_dir);
+  if (!files.length){ toast("请选择要下载的文件（文件夹暂不支持直接下载）", true); return; }
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); return; }
+  toast("正在准备下载 " + files.length + " 个文件…");
+  let ok = 0;
+  const fails = [];
+  for (let i = 0; i < files.length; i++){
+    const it = files[i];
+    try{
+      const d = await api("/api/litepan/open", Object.assign({}, creds(), {
+        account_id: Number(browse.accountId), file_id: it.id, name: it.name, download: true
+      }));
+      if (!d.ok || !d.url) throw new Error(d.error || "无法获取下载地址");
+      const a = document.createElement("a");
+      a.href = d.url;
+      a.download = d.name || it.name || "";
+      a.rel = "noopener";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => a.remove(), 1000);
+      ok++;
+      if (files.length > 1) await new Promise(r => setTimeout(r, 350));
+    }catch(err){ fails.push((it.name || "文件") + "：" + err.message); }
+  }
+  if (ok) toast("已开始下载 " + ok + " 个文件" + (fails.length ? "，失败 " + fails.length + " 个" : ""));
+  if (fails.length) toast("下载失败：" + fails.slice(0, 2).join("；"), true);
+}
 async function deleteItems(ids, label){
   if (!ids.length) return;
-  if (!confirm("确定删除「" + (label || ids.length + " 项") + "」吗?(进网盘回收站,可恢复)")) return;
+  const wantedIds = new Set(ids.map(String));
+  const names = browse.items.filter(i => wantedIds.has(String(i.id))).map(i => i.name);
+  let detail = "";
+  if (label) detail = "「" + label + "」";
+  else if (names.length && names.length <= 3) detail = names.map(n => "「" + n + "」").join("、");
+  else if (names.length) detail = "「" + names.slice(0, 3).join("、") + "」等 " + ids.length + " 项";
+  else detail = "已选的 " + ids.length + " 项";
+  const ok = await showConfirmDialog({
+    title: ids.length > 1 ? "确认批量删除" : "确认删除",
+    message: "确定要删除" + detail + " 吗？\n此操作会从网盘中删除所选项目，请确认不是误操作。",
+    okText: ids.length > 1 ? "确认删除 " + ids.length + " 项" : "确认删除",
+    danger: true
+  });
+  if (!ok) return;
   try {
     await api("/api/litepan/delete", Object.assign({}, creds(), {
       account_id: Number(browse.accountId), file_ids: ids, parent_id: browse.parentId
     }));
-    toast("已删除(回收站可恢复)");
+    toast("已删除");
     browse.sel.clear(); updateSelBar();
     loadDir(browse.parentId, currentPath(), browse.stack);
   } catch(err){ toast("删除失败:" + err.message, true); }
@@ -5023,6 +5140,7 @@ $("btnSelClear").addEventListener("click", () => {
 });
 $("btnSelMove").addEventListener("click", () => openNetdiskPicker("move"));
 $("btnSelCopy").addEventListener("click", () => openNetdiskPicker("copy"));
+$("btnSelDownload").addEventListener("click", () => downloadItems(selItems()));
 $("btnSelDelete").addEventListener("click", () => deleteItems([...browse.sel]));
 $("btnSelPoster").addEventListener("click", posterForSelection);
 /* ---------- 右键菜单:文件 / 文件夹 / 空白处 ---------- */
@@ -5042,6 +5160,7 @@ function openCtx(x, y, item, blank){
     edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3zM14 7l3 3"/></svg>',
     info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10.5V16m0-8.5v.2"/></svg>',
     down: '<svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16"/></svg>',
+    dl: '<svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M4 17v4h16v-4"/></svg>',
     up: '<svg viewBox="0 0 24 24"><path d="M12 21V9m0 0 4 4m-4-4-4 4M4 3h16"/></svg>',
     trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13a1.5 1.5 0 0 0 1.5 1.3h7A1.5 1.5 0 0 0 17 20L18 7M9 7V4h6v3"/></svg>',
     star: '<svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>'
@@ -5051,12 +5170,14 @@ function openCtx(x, y, item, blank){
       + '<span class="ic">' + I[ic] + '</span><span>' + esc(label)
       + (small ? '<small>' + esc(small) + '</small>' : '') + '</span></button>');
   if (blank){
+    push("newfolder", "folder", "新建文件夹", "在当前目录创建");
     rows.push('<div class="ctx-sep"></div>');
     push("selall", "check", "全选本页", "");
     push("refresh", "refresh", "刷新", "");
   } else if (item){
     if (!multi){
       push("rename", "edit", "重命名", item.name);
+      if (!item.is_dir) push("download", "dl", "下载", "保存到本地");
       push("move", "down", "移动到…", "");
       push("copy", "up", "复制到…", "");
       if (item.is_dir) push("favorite", "star", "收藏文件夹", "加入左侧收藏夹");
@@ -5067,10 +5188,12 @@ function openCtx(x, y, item, blank){
     } else {
       push("none", "info", "已选 " + browse.sel.size + " 项", "操作将作用于全部选中项");
       rows.push('<div class="ctx-sep"></div>');
+      const fileCount = selItems().filter(it => !it.is_dir).length;
+      if (fileCount) push("download", "dl", "下载选中文件", fileCount + " 个文件");
       push("move", "down", "移动到…", browse.sel.size + " 项");
       push("copy", "up", "复制到…", browse.sel.size + " 项");
     }
-    push("del", "trash", multi ? "批量删除" : "删除", multi ? browse.sel.size + " 项" : "进回收站,可恢复", true);
+    push("del", "trash", multi ? "批量删除" : "删除", multi ? browse.sel.size + " 项" : "需二次确认", true);
   }
   menu.innerHTML = rows.join("");
   menu.classList.add("show");
@@ -5081,6 +5204,7 @@ function openCtx(x, y, item, blank){
     closeCtx();
     if (act === "none") return;
     if (blank){
+      if (act === "newfolder"){ createFolderHere(); return; }
       if (act === "refresh") $("btnRefresh").click();
       if (act === "selall"){
         browse.sel = new Set(browse.items.map(i => String(i.id)));
@@ -5107,6 +5231,7 @@ function openCtx(x, y, item, blank){
     }
     if (act === "openfile"){ openFile(item); return; }
     if (act === "play"){ playItem(item); return; }
+    if (act === "download"){ downloadItems(multi ? selItems() : [item]); return; }
     if (act === "rename"){ renameItem(item); return; }
     if (act === "poster"){ posterForSelection(); return; }
     if (act === "move"){ openNetdiskPicker("move"); return; }

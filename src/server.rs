@@ -5868,37 +5868,44 @@ async fn lp_open(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let account_id = json_i64(&v, "account_id", 0);
     let file_id = json_str(&v, "file_id");
     let name = json_str(&v, "name");
+    let download = json_bool(&v, "download", false);
     if file_id.is_empty() {
         return Err(bad("缺少 file_id"));
     }
     if account_id == LOCAL_ACCOUNT_ID {
-        let qs = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("path", file_id.trim_matches('/'))
-            .finish();
-        return Ok(ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/local/file?{qs}"), "name": name})));
+        let mut qs = url::form_urlencoded::Serializer::new(String::new());
+        qs.append_pair("path", file_id.trim_matches('/'));
+        if download {
+            qs.append_pair("download", "1");
+        }
+        return Ok(ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/local/file?{}", qs.finish()), "name": name})));
     }
     if native_active_for(&st, account_id) {
-        let qs = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("account_id", &account_id.to_string())
-            .append_pair("file_id", &file_id)
-            .append_pair("file_name", &name)
-            .finish();
+        let mut qs = url::form_urlencoded::Serializer::new(String::new());
+        qs.append_pair("account_id", &account_id.to_string());
+        qs.append_pair("file_id", &file_id);
+        qs.append_pair("file_name", &name);
+        if download {
+            qs.append_pair("download", "1");
+        }
         return Ok(ok(json!({
             "ok": true, "kind": "proxy",
-            "url": format!("/api/play/stream?{qs}"),
+            "url": format!("/api/play/stream?{}", qs.finish()),
             "name": name,
         })));
     }
     st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
-    let qs = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("account_id", &account_id.to_string())
-        .append_pair("file_id", &file_id)
-        .append_pair("file_name", &name)
-        .append_pair("litepan_url", v.get("litepan_url").and_then(Value::as_str).unwrap_or(""))
-        .append_pair("username", v.get("username").and_then(Value::as_str).unwrap_or(""))
-        .append_pair("password", v.get("password").and_then(Value::as_str).unwrap_or(""))
-        .finish();
-    Ok(ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/play/stream?{qs}"), "name": name})))
+    let mut qs = url::form_urlencoded::Serializer::new(String::new());
+    qs.append_pair("account_id", &account_id.to_string());
+    qs.append_pair("file_id", &file_id);
+    qs.append_pair("file_name", &name);
+    qs.append_pair("litepan_url", v.get("litepan_url").and_then(Value::as_str).unwrap_or(""));
+    qs.append_pair("username", v.get("username").and_then(Value::as_str).unwrap_or(""));
+    qs.append_pair("password", v.get("password").and_then(Value::as_str).unwrap_or(""));
+    if download {
+        qs.append_pair("download", "1");
+    }
+    Ok(ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/play/stream?{}", qs.finish()), "name": name})))
 }
 
 async fn play_stream(
@@ -5910,10 +5917,20 @@ async fn play_stream(
     let account_id = q.get("account_id").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
     let file_id = q.get("file_id").cloned().unwrap_or_default();
     let file_name = q.get("file_name").cloned().unwrap_or_default();
+    let download = q
+        .get("download")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+        .unwrap_or(false);
     if file_id.is_empty() {
         return ApiError::new(StatusCode::BAD_REQUEST, "缺少 file_id").into_response();
     }
     if native_active_for(&st, account_id) {
+        if download {
+            return st
+                .playback
+                .serve_download(account_id, &file_id, &file_name, &headers, method)
+                .await;
+        }
         return st
             .playback
             .serve(account_id, &file_id, &file_name, &headers, method)
@@ -5928,6 +5945,12 @@ async fn play_stream(
         Ok(c) => c,
         Err(e) => return ApiError::new(StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
     };
+    if download {
+        return st
+            .playback
+            .serve_with_client_download(client, account_id, &file_id, &file_name, &headers, method)
+            .await;
+    }
     st.playback
         .serve_with_client(client, account_id, &file_id, &file_name, &headers, method)
         .await
@@ -9460,6 +9483,10 @@ async fn local_file(
     };
     let total = meta.len();
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let download = q
+        .get("download")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+        .unwrap_or(false);
     let range = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
@@ -9494,6 +9521,11 @@ async fn local_file(
             header::CONTENT_RANGE,
             format!("bytes {start}-{end}/{total}"),
         );
+    }
+    if download {
+        if let Ok(cd) = axum::http::HeaderValue::from_str(&crate::playback::content_disposition_attachment(name)) {
+            builder = builder.header(header::CONTENT_DISPOSITION, cd);
+        }
     }
     builder.body(body).unwrap_or_else(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())
 }

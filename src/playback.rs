@@ -76,6 +76,32 @@ impl PlaybackService {
             .await
     }
 
+    /// 下载模式：始终以附件形式返回，强制浏览器保存为文件而不是在线打开。
+    pub async fn serve_download(
+        &self,
+        account_id: i64,
+        file_id: &str,
+        file_name: &str,
+        headers: &HeaderMap,
+        method: Method,
+    ) -> Response {
+        let ua = request_user_agent(headers);
+        if self.use_native_for(account_id) {
+            let range = request_range(headers);
+            let link = match self.native_link(file_id, ua).await {
+                Ok(link) => link,
+                Err(e) => return error_response(StatusCode::BAD_GATEWAY, e),
+            };
+            return proxy_download_url(&link.url, ua, &range, method, file_name).await;
+        }
+        let client = match self.pool.client_for(&Value::Null).await {
+            Ok(c) => c,
+            Err(e) => return error_response(StatusCode::BAD_GATEWAY, e.to_string()),
+        };
+        self.serve_with_client_opts(client, account_id, file_id, file_name, headers, method, true)
+            .await
+    }
+
     pub fn invalidate_account(&self, account_id: i64) {
         {
             let mut redirects = self.redirects.write();
@@ -129,10 +155,39 @@ impl PlaybackService {
         headers: &HeaderMap,
         method: Method,
     ) -> Response {
+        self.serve_with_client_opts(client, account_id, file_id, file_name, headers, method, false)
+            .await
+    }
+
+    pub async fn serve_with_client_download(
+        &self,
+        client: Arc<LitePanClient>,
+        account_id: i64,
+        file_id: &str,
+        file_name: &str,
+        headers: &HeaderMap,
+        method: Method,
+    ) -> Response {
+        self.serve_with_client_opts(client, account_id, file_id, file_name, headers, method, true)
+            .await
+    }
+
+    async fn serve_with_client_opts(
+        &self,
+        client: Arc<LitePanClient>,
+        account_id: i64,
+        file_id: &str,
+        file_name: &str,
+        headers: &HeaderMap,
+        method: Method,
+        download: bool,
+    ) -> Response {
         let ua = request_user_agent(headers);
         let range = request_range(headers);
-        if let Some(location) = self.cached_redirect(account_id, file_id, ua) {
-            return redirect_response(&location);
+        if !download {
+            if let Some(location) = self.cached_redirect(account_id, file_id, ua) {
+                return redirect_response(&location);
+            }
         }
         let upstream = match client
             .open_stream(account_id, file_id, file_name, &range, ua)
@@ -147,6 +202,9 @@ impl PlaybackService {
                 .get(header::LOCATION)
                 .and_then(|v| v.to_str().ok())
             {
+                if download {
+                    return proxy_download_url(location, ua, &range, method, file_name).await;
+                }
                 self.remember_redirect(account_id, file_id, ua, location.to_string());
                 return redirect_response(location);
             }
@@ -186,7 +244,11 @@ impl PlaybackService {
                 }
             }
         }
-        if let Some(v) = upstream.headers().get(header::CONTENT_DISPOSITION) {
+        if download {
+            if let Ok(cd) = HeaderValue::from_str(&content_disposition_attachment(file_name)) {
+                builder = builder.header(header::CONTENT_DISPOSITION, cd);
+            }
+        } else if let Some(v) = upstream.headers().get(header::CONTENT_DISPOSITION) {
             if let Ok(s) = v.to_str() {
                 builder = builder.header(header::CONTENT_DISPOSITION, s);
             }
@@ -333,6 +395,87 @@ impl PlaybackService {
             .body(Body::from_stream(stream))
             .unwrap_or_else(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
     }
+}
+
+pub fn content_disposition_attachment(file_name: &str) -> String {
+    let clean: String = file_name
+        .chars()
+        .filter(|c| !matches!(c, '\r' | '\n' | '\0'))
+        .collect();
+    let clean = clean.trim().trim_matches('"');
+    let name = if clean.is_empty() { "download" } else { clean };
+    let fallback: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii() && c != '\\' && c != '"' && c != ';' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let encoded =
+        percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC).to_string();
+    format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+}
+
+async fn proxy_download_url(
+    url: &str,
+    ua: &str,
+    range: &str,
+    method: Method,
+    file_name: &str,
+) -> Response {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(6 * 3600))
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    let mut req = client.request(method.clone(), url);
+    if !ua.trim().is_empty() {
+        req = req.header(reqwest::header::USER_AGENT, ua);
+    }
+    req = req
+        .header(reqwest::header::REFERER, "https://115.com/")
+        .header(reqwest::header::ACCEPT, "*/*")
+        .header(reqwest::header::ACCEPT_ENCODING, "identity");
+    if !range.is_empty() && method != Method::HEAD {
+        req = req.header(reqwest::header::RANGE, range);
+    }
+    let upstream = match req.send().await {
+        Ok(r) => r,
+        Err(e) => return error_response(StatusCode::BAD_GATEWAY, e.to_string()),
+    };
+    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
+    let mut builder = Response::builder().status(status);
+    for key in [
+        reqwest::header::CONTENT_TYPE,
+        reqwest::header::CONTENT_LENGTH,
+        reqwest::header::CONTENT_RANGE,
+        reqwest::header::ACCEPT_RANGES,
+        reqwest::header::ETAG,
+        reqwest::header::LAST_MODIFIED,
+    ] {
+        if let Some(v) = upstream.headers().get(&key) {
+            if let Ok(s) = v.to_str() {
+                builder = builder.header(key.as_str(), s);
+            }
+        }
+    }
+    if let Ok(cd) = HeaderValue::from_str(&content_disposition_attachment(file_name)) {
+        builder = builder.header(header::CONTENT_DISPOSITION, cd);
+    }
+    if method == Method::HEAD {
+        return builder
+            .body(Body::empty())
+            .unwrap_or_else(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
+    }
+    let stream = upstream
+        .bytes_stream()
+        .map(|r| r.map_err(|e| std::io::Error::other(e.to_string())));
+    builder
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 fn redirect_response(url: &str) -> Response {
