@@ -66,10 +66,10 @@ fn install_url() -> Result<String, String> {
     }
     let url = match std::env::consts::ARCH {
         "x86_64" => {
-            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.zip"
+            "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz"
         }
         "aarch64" => {
-            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linuxarm64-gpl.zip"
+            "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linuxarm64-gpl.tar.xz"
         }
         other => {
             return Err(format!(
@@ -216,33 +216,70 @@ async fn install_worker(state_dir: &str, runtime: Arc<FfmpegRuntime>) -> Result<
     let tmp_for_extract = tmp.clone();
     let dest_for_extract = dest.clone();
     let extracted = tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let file = std::fs::File::open(&tmp_for_extract).map_err(|e| e.to_string())?;
-        match zip::ZipArchive::new(file) {
-            Ok(mut archive) => {
-                let mut found = false;
-                for i in 0..archive.len() {
-                    let Ok(mut entry) = archive.by_index(i) else {
-                        continue;
-                    };
-                    let name = entry.name().replace('\\', "/");
-                    if name == "ffmpeg" || name.ends_with("/bin/ffmpeg") || name.ends_with("/ffmpeg") {
-                        let mut out =
-                            std::fs::File::create(&dest_for_extract).map_err(|e| e.to_string())?;
-                        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
-                        found = true;
-                        break;
-                    }
-                }
-                if found {
-                    Ok(())
-                } else {
-                    Err("压缩包内未找到 ffmpeg 可执行文件".to_string())
+        use std::io::{BufReader, Read};
+        let mut magic = [0u8; 6];
+        {
+            let mut probe = std::fs::File::open(&tmp_for_extract).map_err(|e| e.to_string())?;
+            let _ = probe.read(&mut magic);
+        }
+        let is_xz = magic[0] == 0xFD && &magic[1..6] == b"7zXZ\x00";
+        let is_zip = &magic[0..2] == b"PK";
+        if is_xz {
+            let file = std::fs::File::open(&tmp_for_extract).map_err(|e| e.to_string())?;
+            let decoder = xz2::read::XzDecoder::new(BufReader::new(file));
+            let mut archive = tar::Archive::new(decoder);
+            let entries = archive
+                .entries()
+                .map_err(|e| format!("读取 FFmpeg 压缩包失败: {e}"))?;
+            let mut found = false;
+            for entry in entries {
+                let mut entry = match entry {
+                    Ok(e) => e,
+                    Err(_) => continue,
+                };
+                let path = entry
+                    .path()
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default();
+                if path == "ffmpeg" || path.ends_with("/bin/ffmpeg") || path.ends_with("/ffmpeg") {
+                    let mut out =
+                        std::fs::File::create(&dest_for_extract).map_err(|e| e.to_string())?;
+                    std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+                    found = true;
+                    break;
                 }
             }
-            Err(_) => {
-                // 自定义 FFMPEG_INSTALL_URL 指向裸二进制时直接使用。
-                std::fs::rename(&tmp_for_extract, &dest_for_extract).map_err(|e| e.to_string())
+            if found {
+                Ok(())
+            } else {
+                Err("压缩包内未找到 ffmpeg 可执行文件".to_string())
             }
+        } else if is_zip {
+            let file = std::fs::File::open(&tmp_for_extract).map_err(|e| e.to_string())?;
+            let mut archive =
+                zip::ZipArchive::new(file).map_err(|e| format!("读取 FFmpeg zip 失败: {e}"))?;
+            let mut found = false;
+            for i in 0..archive.len() {
+                let Ok(mut entry) = archive.by_index(i) else {
+                    continue;
+                };
+                let name = entry.name().replace('\\', "/");
+                if name == "ffmpeg" || name.ends_with("/bin/ffmpeg") || name.ends_with("/ffmpeg") {
+                    let mut out =
+                        std::fs::File::create(&dest_for_extract).map_err(|e| e.to_string())?;
+                    std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+                    found = true;
+                    break;
+                }
+            }
+            if found {
+                Ok(())
+            } else {
+                Err("压缩包内未找到 ffmpeg 可执行文件".to_string())
+            }
+        } else {
+            // 自定义 FFMPEG_INSTALL_URL 指向裸二进制时直接使用。
+            std::fs::rename(&tmp_for_extract, &dest_for_extract).map_err(|e| e.to_string())
         }
     })
     .await

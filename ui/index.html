@@ -2140,14 +2140,21 @@
             <div class="field" style="grid-column:1/-1">
               <label>下载保存文件夹</label>
               <div class="input-btn">
-                <input id="dlSaveDir" type="text" placeholder="/state/downloads" autocomplete="off">
-                <button class="btn sm primary" type="button" id="dlSaveDirBrowse">浏览…</button>
+                <input id="dlSaveDir" type="text" readonly placeholder="点击右侧按钮选择存储账号与文件夹">
+                <button class="btn sm primary" type="button" id="dlSaveDirBrowse">选择文件夹…</button>
               </div>
-              <div class="hint" id="dlSaveDirHint">点「浏览…」可先选择驱动器/挂载点，再逐级进入子文件夹；也可以直接手动输入绝对路径。</div>
+              <div class="hint" id="dlSaveDirHint">驱动器与「存储账号」一致（如 115网盘、本地硬盘），进入文件夹后点「保存到当前目录」即生效。</div>
+            </div>
+            <div class="field" style="grid-column:1/-1">
+              <label>同时下载任务数（1-8）</label>
+              <div class="input-btn">
+                <input id="dlConcurrency" type="number" min="1" max="8" step="1" value="2" style="width:110px">
+                <button class="btn sm primary" type="button" id="btnDlSaveConcurrency">保存并发数</button>
+              </div>
+              <div class="hint">同时执行的 M3U8 下载任务数量；保存后立即生效，无需重启容器，超出数量的任务会排队等待。</div>
             </div>
           </div>
           <div class="row" style="margin-top:12px">
-            <button class="btn primary" type="button" id="btnDlSaveSettings">保存设置</button>
             <span class="sub" id="dlSettingsStatus"></span>
           </div>
         </div>
@@ -3087,6 +3094,40 @@ $("btnArkScopeSave").addEventListener("click", async () => {
 
 /* ---------- 网盘目录选择悬浮窗 ---------- */
 const dpick = { target: null, accountId: 0, parentId: "", path: "", stack: [], items: [], filter: "" };
+async function loadPickerAccounts(kind){
+  if (kind !== "dl_save"){
+    const d = await api("/api/litepan/accounts", creds());
+    return d.accounts || [];
+  }
+  // M3U8 下载保存目录：驱动器与「存储账号」页面保持一致（115网盘 / 本地硬盘 等）
+  const [lp, sa, localStatus] = await Promise.all([
+    api("/api/litepan/accounts", creds()).catch(() => ({ accounts: [] })),
+    api("/api/storage/accounts").catch(() => ({ data: [] })),
+    api("/api/local/status").catch(() => null)
+  ]);
+  const out = [];
+  const seen = new Set();
+  const add = raw => {
+    if (!raw) return;
+    const id = raw.native_local ? -2
+      : ((raw.native === true || String(raw.id) === "native115") ? -1 : Number(raw.id));
+    if (!Number.isFinite(id) || id === 0 || seen.has(String(id))) return;
+    seen.add(String(id));
+    out.push({
+      id,
+      name: String(raw.name || raw.driver_type || raw.driver || ("账号 " + id)),
+      driver: String(raw.driver_type || raw.driver || ""),
+      native: raw.native === true || id === -1,
+      native_local: raw.native_local === true || id === -2
+    });
+  };
+  (lp.accounts || []).forEach(add);
+  ((sa && sa.data) || []).forEach(a => { if (a && a.is_active !== false) add(a); });
+  if (localStatus && localStatus.configured){
+    add({ id: -2, name: localStatus.name || (localStatus.account && localStatus.account.name) || "本地存储", native_local: true, driver: "localfs" });
+  }
+  return out;
+}
 function dpickCrumbsHtml(){
   const parts = ['<span class="crumb" data-i="-1">根目录</span>'];
   dpick.stack.forEach((s, i) => {
@@ -3155,11 +3196,12 @@ async function openNetdiskPicker(kind){
     strm_source: "选择 STRM 任务源目录",
     arkscope: "选择 ARK 离线演员匹配范围目录",
     cloud_dl: "选择离线下载保存目录",
+    dl_save: "选择下载保存文件夹",
     move: "移动到…(选择目标目录)", copy: "复制到…(选择目标目录)" };
   $("dpickTitle").textContent = titles[kind] || "选择网盘目录";
   $("dpickOk").textContent = kind === "move" ? "移动到此处目录"
     : kind === "copy" ? "复制到此处目录"
-    : kind === "cloud_dl" ? "保存到当前目录" : "选择此目录";
+    : (kind === "cloud_dl" || kind === "dl_save") ? "保存到当前目录" : "选择此目录";
   $("dpickOv").classList.add("show");
   $("dpickList").innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">加载中…</div>';
   dpick.stack = []; dpick.path = ""; dpick.parentId = ""; dpick.items = []; dpick.filter = "";
@@ -3167,26 +3209,22 @@ async function openNetdiskPicker(kind){
   $("dpickCrumbs").innerHTML = dpickCrumbsHtml();
   $("dpickCur").textContent = "当前:根目录";
   try {
-    const d = await api("/api/litepan/accounts", creds());
-    const accounts = d.accounts || [];
+    const accounts = await loadPickerAccounts(kind);
     dpick.accounts = accounts;   // 记住设备清单,选中后回显设备名
     if (!accounts.length) throw new Error("存储账号里没有可用网盘账号");
     $("dpickAcc").innerHTML = accounts.map(a =>
       '<option value="' + a.id + '">' + esc(a.name || a.driver || ("账号 " + a.id)) + '</option>').join("");
-    if (kind === "cloud_dl") {
-      dpick.accountId = cloudDlAccountId();
-      if (!accounts.some(a => String(a.id) === String(dpick.accountId))) {
-        throw new Error("当前存储账号不支持目录选择");
-      }
-    }
     const keep = accounts.some(a => String(a.id) === String(dpick.accountId));
     dpick.accountId = keep ? dpick.accountId : accounts[0].id;
     if (!keep && settings.accountId && accounts.some(a => String(a.id) === String(settings.accountId))) {
       dpick.accountId = Number(settings.accountId);
     }
-    // 移动/复制:目标必须和当前浏览同一账号,锁定账号选择
+    // 移动/复制:目标必须和当前浏览同一账号,锁定账号选择；云下载锁定所选账号
     if (kind === "cloud_dl"){
       dpick.accountId = cloudDlAccountId();
+      if (!accounts.some(a => String(a.id) === String(dpick.accountId))) {
+        throw new Error("当前存储账号不支持目录选择");
+      }
       $("dpickAcc").disabled = true;
     } else if (kind === "move" || kind === "copy"){
       dpick.accountId = Number(browse.accountId) || dpick.accountId;
@@ -3195,8 +3233,17 @@ async function openNetdiskPicker(kind){
       $("dpickAcc").disabled = false;
     }
     $("dpickAcc").value = String(dpick.accountId);
-    // 移动/复制:默认打开当前所在目录(和 115 的「移动到」一致,可直接点面包屑往上跳)
-    if ((kind === "move" || kind === "copy") && browse.parentId !== "")
+    if (kind === "dl_save"){
+      const saved = dlTargetCache || {};
+      let opened = false;
+      if (saved.path && String(saved.account_id) === String(dpick.accountId)) {
+        try {
+          const r = await resolveFolderPath(dpick.accountId, saved.path);
+          if (r){ dpickNav(r.parentId, saved.path, r.stack); opened = true; }
+        } catch(e){}
+      }
+      if (!opened) dpickNav("", "", []);
+    } else if ((kind === "move" || kind === "copy") && browse.parentId !== "")
       dpickNav(browse.parentId, currentPath(), browse.stack.slice());
     else dpickNav("", "", []);
   } catch(err){
@@ -4048,6 +4095,22 @@ $("dpickOk").addEventListener("click", async () => {
     cloudDlSetTarget(dpick.path || "", dpick.parentId || "0");
     $("dpickOv").classList.remove("show");
     toast("保存位置已更新为:" + (dpick.path || "根目录"));
+    return;
+  }
+  if (dpick.target === "dl_save"){
+    const accountId = Number(dpick.accountId) || 0;
+    const accountName = dpickAccName();
+    try {
+      await api("/api/downloader/settings", {
+        account_id: accountId,
+        account_name: accountName,
+        parent_id: dpick.parentId || "",
+        path: dpick.path || ""
+      });
+      $("dpickOv").classList.remove("show");
+      toast("下载保存位置已保存:" + accountName + " / " + (dpick.path || "根目录"));
+      loadDownloaderSettings();
+    } catch(err){ toast("保存失败:" + err.message, true); }
     return;
   }
   if (!dpick.path){ toast("请先进入要选择的目录(根目录不能直接选)", true); return; }
@@ -7036,6 +7099,7 @@ document.addEventListener("click", async e => {
 /* ---------------- 增强功能：M3U8 推送下载设置 ---------------- */
 let dlPollTimer = null;
 let dlTasksCache = [];
+let dlTargetCache = null;
 function fmtDlSize(n){
   n = Number(n) || 0;
   if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
@@ -7046,9 +7110,12 @@ function fmtDlSize(n){
 async function loadDownloaderSettings(){
   try {
     const d = await api("/api/downloader/settings");
+    dlTargetCache = d.target || null;
     $("dlSaveDir").value = d.save_dir || "";
-    $("dlSaveDirHint").textContent = "默认目录:" + (d.default_dir || "/state/downloads")
-      + " · 当前生效:" + (d.save_dir || "") + " · 同时下载数 " + (d.concurrency || 2);
+    $("dlConcurrency").value = d.concurrency || 2;
+    $("dlSaveDirHint").textContent = "当前保存位置:" + (d.save_dir || d.default_dir || "")
+      + " · 驱动器与「存储账号」一致，点「选择文件夹…」选好后自动保存";
+    $("dlSettingsStatus").textContent = "";
   } catch(e){
     $("dlSaveDirHint").textContent = "读取下载设置失败:" + e.message;
   }
@@ -7074,6 +7141,7 @@ function renderDownloaderTasks(){
     queued: { color: "#f5c04a", text: "排队中" },
     downloading: { color: "#38bdf8", text: "下载中" },
     merging: { color: "#818cf8", text: "处理中" },
+    uploading: { color: "#818cf8", text: "上传中" },
     completed: { color: "#3ddc97", text: "已完成" },
     error: { color: "#ff7a7a", text: "失败" },
     cancelled: { color: "#94a3b8", text: "已取消" }
@@ -7083,26 +7151,35 @@ function renderDownloaderTasks(){
     $("dlTaskHint").textContent = "";
     return;
   }
-  const active = tasks.filter(t => ["queued", "downloading", "merging"].includes(t.status)).length;
+  const active = tasks.filter(t => ["queued", "downloading", "merging", "uploading"].includes(t.status)).length;
   $("dlTaskHint").textContent = "共 " + tasks.length + " 个任务 · 进行中 " + active + " 个 · 每 2 秒自动刷新";
   box.innerHTML = tasks.slice(0, 30).map(t => {
     const st = statusMap[t.status] || statusMap.queued;
     const pct = Math.max(0, Math.min(100, Number(t.progress) || 0));
-    const isActive = ["queued", "downloading", "merging"].includes(t.status);
+    const isActive = ["queued", "downloading", "merging", "uploading"].includes(t.status);
     const sizeText = Number(t.size) > 0 ? fmtDlSize(t.size) : "";
     const speedText = t.status === "downloading" && Number(t.speed) > 0 ? " · " + fmtDlSize(t.speed) + "/s" : "";
+    const targetLabel = t.target_account_name
+      ? (t.target_account_name + (t.target_path ? " / " + t.target_path : ""))
+      : "";
+    const targetText = targetLabel && !t.uploaded && t.status !== "completed"
+      ? ' · 保存到 ' + esc(targetLabel)
+      : "";
     const err = t.status === "error" && t.error ? '<div class="hint" style="color:var(--err);margin-top:4px">' + esc(t.error) + "</div>" : "";
-    const fileLink = t.status === "completed"
-      ? '<a class="btn sm" href="' + esc(t.file_url || ("/api/downloader/tasks/" + encodeURIComponent(t.id) + "/file")) + '" target="_blank" rel="noopener">下载文件</a>'
+    const remoteText = t.uploaded && t.remote_path
+      ? '<div class="hint" style="color:var(--ok);margin-top:4px">已上传到 ' + esc((t.target_account_name || "") + " / " + t.remote_path) + "</div>"
+      : "";
+    const fileLink = t.status === "completed" && !t.uploaded && t.file_url
+      ? '<a class="btn sm" href="' + esc(t.file_url) + '" target="_blank" rel="noopener">下载文件</a>'
       : "";
     return '<div class="ptask" data-dl-id="' + esc(t.id) + '"><div class="pt-main">'
       + '<div class="pt-name">' + esc(t.file_name || t.title || "未命名") + '</div>'
       + '<div class="pt-path"><span style="color:' + st.color + '">● ' + st.text + (t.status === "downloading" ? " " + pct.toFixed(1) + "%" : "")
-      + '</span>' + (sizeText ? " · " + sizeText : "") + speedText + "</div>"
-      + (t.status === "downloading" || t.status === "queued"
+      + '</span>' + (sizeText ? " · " + sizeText : "") + speedText + targetText + "</div>"
+      + (t.status === "downloading" || t.status === "queued" || t.status === "uploading"
           ? '<div style="margin-top:6px;height:6px;border-radius:4px;background:var(--line-soft);overflow:hidden"><div style="height:100%;width:' + pct + '%;background:var(--accent);transition:width .3s"></div></div>'
           : "")
-      + err
+      + err + remoteText
       + '</div><div class="pt-acts">'
       + (isActive ? '<button class="btn sm" type="button" data-dl-cancel="' + esc(t.id) + '">取消</button>' : "")
       + '<button class="btn sm ghost" type="button" data-dl-del="' + esc(t.id) + '">删除</button>'
@@ -7110,31 +7187,24 @@ function renderDownloaderTasks(){
       + "</div></div>";
   }).join("");
 }
-$("btnDlSaveSettings").addEventListener("click", async () => {
-  const saveDir = String($("dlSaveDir").value || "").trim();
-  if (!saveDir){ toast("请填写下载保存文件夹", true); return; }
-  const btn = $("btnDlSaveSettings");
+$("dlSaveDirBrowse").addEventListener("click", () => {
+  const t = dlTargetCache || {};
+  dpick.accountId = Number(t.account_id) || 0;
+  openNetdiskPicker("dl_save");
+});
+$("btnDlSaveConcurrency").addEventListener("click", async () => {
+  const n = parseInt($("dlConcurrency").value, 10);
+  if (!Number.isFinite(n) || n < 1 || n > 8){ toast("同时下载任务数需在 1 ~ 8 之间", true); return; }
+  const btn = $("btnDlSaveConcurrency");
   btn.disabled = true;
   try {
-    const d = await api("/api/downloader/settings", { save_dir: saveDir });
-    $("dlSaveDir").value = d.save_dir || saveDir;
-    $("dlSettingsStatus").textContent = "已保存:" + ($("dlSaveDir").value || saveDir);
-    toast("下载保存目录已保存");
-    loadDownloaderSettings();
+    const d = await api("/api/downloader/settings", { concurrency: n });
+    $("dlConcurrency").value = d.concurrency || n;
+    $("dlSettingsStatus").textContent = "同时下载任务数已保存:" + (d.concurrency || n);
+    toast("同时下载任务数已保存并生效:" + (d.concurrency || n));
   } catch(e){
     toast("保存失败:" + e.message, true);
   } finally { btn.disabled = false; }
-});
-$("dlSaveDirBrowse").addEventListener("click", () => {
-  openFolderPicker({
-    title: "选择下载保存文件夹",
-    initial: String($("dlSaveDir").value || "").trim(),
-    onPick: (path) => {
-      $("dlSaveDir").value = path;
-      $("dlSettingsStatus").textContent = "已选择:" + path + "（记得点「保存设置」）";
-      toast("已选择文件夹:" + path);
-    }
-  });
 });
 $("btnDlRefresh").addEventListener("click", () => { loadDownloaderTasks(); loadFfmpegRuntime(); });
 $("btnDlPush").addEventListener("click", async () => {

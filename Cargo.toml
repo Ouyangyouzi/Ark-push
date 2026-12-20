@@ -1,6 +1,6 @@
 ﻿[package]
 name = "ark-push"
-version = "0.1.103"
+version = "0.1.104"
 edition = "2021"
 description = "Ark-push: a Rust sidecar for LitePan (no Meilisearch required)"
 license = "MIT"
@@ -33,6 +33,8 @@ unicode-normalization = "0.1"
 pinyin = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+tar = "0.4"
+xz2 = "0.1"
 mime_guess = "2"
 url = "2"
 urlencoding = "2"

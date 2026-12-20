@@ -99,7 +99,18 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
     let pending = Arc::new(pending::PendingStore::new(&cfg.state_dir)?);
     let jobs = Arc::new(jobs::JobStore::new());
     let ffmpeg = Arc::new(ffmpeg::FfmpegRuntime::new());
-    let downloader = Arc::new(downloader::DownloadStore::new(cfg.clone())?);
+    let initial_concurrency = state
+        .get_str("downloader_concurrency", "")
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|n| (1..=8).contains(n))
+        .unwrap_or(cfg.download_concurrency);
+    let downloader = Arc::new(downloader::DownloadStore::new(
+        cfg.clone(),
+        pool.clone(),
+        initial_concurrency,
+    )?);
     let actors = Arc::new(actors::ActorService::new(
         state.clone(),
         search.clone(),
