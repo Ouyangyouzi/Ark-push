@@ -1260,21 +1260,51 @@
     background:var(--accent-soft);font-size:12.5px;word-break:break-all}
   .key-created code{font-family:monospace}
 
-  /* ========== 记录页:云盘推送记录 / 云盘上传记录 ========== */
-  .records-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px;padding:4px;border:1px solid var(--line);
-    border-radius:14px;background:var(--glass-2);width:fit-content;max-width:100%}
-  .records-tab{display:inline-flex;align-items:center;gap:7px;padding:8px 18px;border:1px solid transparent;
-    border-radius:10px;background:transparent;color:var(--muted);font-size:13.5px;font-weight:600;cursor:pointer;
-    white-space:nowrap;transition:all var(--dur-1) var(--ease)}
+  /* ========== 记录页:二级「云盘记录」+ 三级 推送 / 上传 / 下载 ========== */
+  .records-layout{display:grid;grid-template-columns:224px minmax(0,1fr);gap:18px;align-items:start}
+  .records-nav{position:sticky;top:12px;padding:10px;border:1px solid var(--line);border-radius:14px;
+    background:var(--glass-2);box-shadow:inset 0 1px 0 var(--glass-hi)}
+  .records-nav-title{display:flex;align-items:center;gap:9px;padding:8px 10px;font-size:13.5px;font-weight:700;
+    color:var(--text);letter-spacing:.2px}
+  .records-nav-title .card-ic{width:28px;height:28px;flex:0 0 28px;border-radius:8px}
+  .records-nav-title small{display:block;margin-top:2px;font-size:10.5px;font-weight:500;color:var(--muted-2)}
+  .records-subnav{display:flex;flex-direction:column;gap:3px;margin:6px 0 2px 16px;padding-left:12px;
+    border-left:2px solid var(--line-soft)}
+  .records-tab{display:inline-flex;align-items:center;gap:7px;padding:8px 12px;border:1px solid transparent;
+    border-radius:9px;background:transparent;color:var(--muted);font-size:13px;font-weight:600;cursor:pointer;
+    white-space:nowrap;transition:all var(--dur-1) var(--ease);text-align:left;width:100%}
   .records-tab:hover{color:var(--text);background:var(--btn-hov-bg)}
   .records-tab.on{color:var(--chip-on-text);background:var(--chip-on-bg);border-color:var(--chip-on-line);
     box-shadow:inset 0 1px 0 var(--glass-hi)}
-  .records-tab .cnt{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;
+  .records-tab .cnt{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;margin-left:auto;
     background:var(--accent-soft);color:var(--accent);min-width:18px;text-align:center}
   .records-tab .cnt:empty{display:none}
+  .records-content{min-width:0}
   .records-panel.hidden{display:none}
-  .upload-records-filters{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+  @media(max-width:900px){
+    .records-layout{grid-template-columns:1fr;gap:12px}
+    .records-nav{position:static;padding:8px}
+    .records-subnav{flex-direction:row;flex-wrap:wrap;margin:6px 0 0;padding-left:0;border-left:0}
+    .records-tab{width:auto;padding:7px 13px}
+    .records-tab .cnt{margin-left:0}
+  }
+  .upload-records-filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}
   .upload-records-filters .chip{padding:5px 13px;font-size:12.5px}
+  .upload-records-filters select{max-width:210px;padding:6px 10px;font-size:12.5px}
+  .records-toolbar-right{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+  .download-task-name{display:flex;flex-direction:column;gap:3px;min-width:190px;max-width:360px}
+  .download-task-name b{font-weight:650;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .download-task-name small{color:var(--muted-2);font-size:11px}
+  .download-target{display:inline-flex;align-items:center;gap:5px;max-width:230px;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap;border:0;background:transparent;color:var(--accent);font-size:12.5px;
+    cursor:pointer;padding:0;text-align:left}
+  .download-target:hover{text-decoration:underline}
+  .download-target.plain{color:var(--muted-2);cursor:default}
+  .download-target.plain:hover{text-decoration:none}
+  .upload-records-note{margin-top:10px;line-height:1.7;word-break:break-word}
+  .badge.err{color:var(--err);border-color:rgba(255,122,122,.45);background:rgba(255,122,122,.10)}
+  .badge.run{color:#6aa6ff;border-color:rgba(106,166,255,.45);background:rgba(106,166,255,.12)}
+  .badge.warn{color:#d8b45a;border-color:rgba(216,180,90,.45);background:rgba(216,180,90,.12)}
   .upload-table-wrap{overflow-x:auto;border:1px solid var(--line-soft);border-radius:12px;background:var(--glass)}
   .upload-table{width:100%;border-collapse:collapse;font-size:12.5px;min-width:960px}
   .upload-table th,.upload-table td{padding:11px 12px;text-align:left;border-bottom:1px solid var(--line-soft);vertical-align:middle}
@@ -1297,9 +1327,6 @@
   .upload-progress .pct{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
   .upload-time{white-space:nowrap;color:var(--muted-2);font-size:11.5px}
   .upload-err{display:block;max-width:260px;color:var(--err);font-size:11.5px;word-break:break-word;margin-top:2px}
-  .upload-records-note{margin-top:10px;line-height:1.7;word-break:break-word}
-  .badge.err{color:var(--err);border-color:rgba(255,122,122,.45);background:rgba(255,122,122,.10)}
-  .badge.run{color:#6aa6ff;border-color:rgba(106,166,255,.45);background:rgba(106,166,255,.12)}
   /* API Key 设置 */
   .api-key-box{margin-top:12px}
   .api-key-box .field{margin-bottom:12px}
@@ -1513,7 +1540,7 @@
             </div>
             <div class="dash-quick-grid">
               <button class="dash-quick" type="button" data-dash-go="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.2-4.2"/></svg><span>搜索媒体</span></button>
-              <button class="dash-quick" type="button" data-dash-go="pending"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>云盘推送记录</span></button>
+              <button class="dash-quick" type="button" data-dash-go="pending"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>云盘记录</span></button>
               <button class="dash-quick" type="button" data-dash-go="strm"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></svg><span>STRM 任务</span></button>
               <button class="dash-quick" type="button" data-dash-go="proxy"><svg viewBox="0 0 24 24"><path d="M4 12h16"/><path d="M7 8H5v8h2M17 8h2v8h-2"/><path d="M12 4v16"/></svg><span>媒体反代</span></button>
             </div>
@@ -1548,35 +1575,65 @@
     </section>
 
     <section id="view-pending" class="hidden">
-      <div class="records-tabs" id="recordTabs" role="tablist" aria-label="记录类型">
-        <button class="records-tab on" type="button" data-record-tab="push" role="tab" aria-selected="true">云盘推送记录</button>
-        <button class="records-tab" type="button" data-record-tab="upload" role="tab" aria-selected="false">云盘上传记录 <span class="cnt" id="recordUploadCnt"></span></button>
-      </div>
-      <div class="records-panel" id="record-panel-push">
-        <div class="toolbar">
-          <span class="sub grow">推送离线下载自动登记到这里;勾选番号后点「strm生成」才写入 STRM,全程不扫描网盘。</span>
-          <button class="btn sm" id="btnPendingGenerateAll">全部生成</button>
-          <button class="btn sm" id="btnPendingVerify">核对网盘</button>
-          <button class="btn sm ghost" id="btnPendingRefresh">刷新</button>
+      <div class="records-layout">
+        <aside class="records-nav" aria-label="记录分组">
+          <div class="records-nav-title">
+            <span class="card-ic"><svg viewBox="0 0 24 24"><path d="M4 7.5C4 5.6 7.6 4 12 4s8 1.6 8 3.5S16.4 11 12 11 4 9.4 4 7.5Z"/><path d="M4 7.5v4c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5v-4"/><path d="M4 11.5v4c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5v-4"/></svg></span>
+            <div>云盘记录<small>所有网盘驱动统一记录</small></div>
+          </div>
+          <div class="records-subnav" id="recordTabs" role="tablist" aria-label="云盘记录类型">
+            <button class="records-tab on" type="button" data-record-tab="push" role="tab" aria-selected="true">云盘推送记录</button>
+            <button class="records-tab" type="button" data-record-tab="upload" role="tab" aria-selected="false">云盘上传记录 <span class="cnt" id="recordUploadCnt"></span></button>
+            <button class="records-tab" type="button" data-record-tab="download" role="tab" aria-selected="false">云盘下载记录 <span class="cnt" id="recordDownloadCnt"></span></button>
+          </div>
+        </aside>
+        <div class="records-content">
+          <div class="records-panel" id="record-panel-push">
+            <div class="toolbar">
+              <span class="sub grow">推送离线下载自动登记到这里;勾选番号后点「strm生成」才写入 STRM,全程不扫描网盘。</span>
+              <button class="btn sm" id="btnPendingGenerateAll">全部生成</button>
+              <button class="btn sm" id="btnPendingVerify">核对网盘</button>
+              <button class="btn sm ghost" id="btnPendingRefresh">刷新</button>
+            </div>
+            <div class="tiles" id="pendingTiles"></div>
+            <div id="pendingList"></div>
+          </div>
+          <div class="records-panel hidden" id="record-panel-upload">
+            <div class="toolbar">
+              <span class="sub grow">查看网盘任务队列与本地记录中的上传情况；读取任务队列不会主动扫描网盘，上传中时仅在本页可见时每 5 秒静默刷新。</span>
+              <button class="btn sm ghost" id="btnUploadRecordsRefresh" type="button">刷新</button>
+              <button class="btn sm ghost" id="btnUploadRecordsClearDone" type="button">清除已完成 / 失败</button>
+            </div>
+            <div class="tiles" id="uploadRecordTiles"></div>
+            <div class="upload-records-filters" id="uploadRecordFilters">
+              <button class="chip on" type="button" data-upload-filter="all">全部</button>
+              <button class="chip" type="button" data-upload-filter="active">上传中</button>
+              <button class="chip" type="button" data-upload-filter="success">已完成</button>
+              <button class="chip" type="button" data-upload-filter="failed">失败</button>
+            </div>
+            <div id="uploadRecordsList"><div class="empty">加载中…</div></div>
+            <div class="sub upload-records-note" id="uploadRecordsNote"></div>
+          </div>
+          <div class="records-panel hidden" id="record-panel-download">
+            <div class="toolbar">
+              <span class="sub grow">统一查看所有云盘驱动（115、123、夸克、百度等）的离线下载任务记录；打开本页仅读取本地任务队列与缓存，不会请求网盘，点击「刷新」才会同步。</span>
+              <div class="records-toolbar-right">
+                <button class="btn sm ghost" id="btnDownloadRecordsRefresh" type="button">刷新</button>
+                <button class="btn sm ghost" id="btnDownloadRecordsClearDone" type="button">清除已完成 / 失败</button>
+              </div>
+            </div>
+            <div class="tiles" id="downloadRecordTiles"></div>
+            <div class="upload-records-filters" id="downloadRecordFilters">
+              <button class="chip on" type="button" data-download-filter="all">全部</button>
+              <button class="chip" type="button" data-download-filter="active">下载中</button>
+              <button class="chip" type="button" data-download-filter="success">已完成</button>
+              <button class="chip" type="button" data-download-filter="failed">失败</button>
+              <select id="downloadRecordAccount" title="按云盘账号筛选"><option value="all">全部云盘账号</option></select>
+            </div>
+            <div id="downloadRecordsList"><div class="empty">加载中…</div></div>
+            <div class="sub upload-records-note" id="downloadRecordsNote"></div>
+          </div>
         </div>
-        <div class="tiles" id="pendingTiles"></div>
-        <div id="pendingList"></div>
-      </div>
-      <div class="records-panel hidden" id="record-panel-upload">
-        <div class="toolbar">
-          <span class="sub grow">查看网盘任务队列与本地记录中的上传情况；读取任务队列不会主动扫描网盘，上传中时仅在本页可见时每 5 秒静默刷新。</span>
-          <button class="btn sm ghost" id="btnUploadRecordsRefresh" type="button">刷新</button>
-          <button class="btn sm ghost" id="btnUploadRecordsClearDone" type="button">清除已完成 / 失败</button>
-        </div>
-        <div class="tiles" id="uploadRecordTiles"></div>
-        <div class="upload-records-filters" id="uploadRecordFilters">
-          <button class="chip on" type="button" data-upload-filter="all">全部</button>
-          <button class="chip" type="button" data-upload-filter="active">上传中</button>
-          <button class="chip" type="button" data-upload-filter="success">已完成</button>
-          <button class="chip" type="button" data-upload-filter="failed">失败</button>
-        </div>
-        <div id="uploadRecordsList"><div class="empty">加载中…</div></div>
-        <div class="sub upload-records-note" id="uploadRecordsNote"></div>
       </div>
     </section>
 
@@ -4305,7 +4362,7 @@ const NAV_TITLES = {
   actors: ["演员", "作品与资料自动补全"],
   actrank: ["演员排行榜", "下载 · 匹配热度排名"],
   browse: ["存储管理", "网盘浏览"],
-  pending: ["记录", "云盘推送记录 · 云盘上传记录"],
+  pending: ["记录", "云盘记录 · 推送 / 上传 / 下载"],
   poster: ["海报生成", "strm 抽帧 · 2:3 海报"],
   plugins: ["插件中心", "安装 · 启用 · 配置插件"],
   pluginhost: ["插件", "沙箱 iframe · 能力调用经宿主鉴权"],
@@ -6316,31 +6373,45 @@ $("accountSel").addEventListener("change", e => {
   browse.accountId = e.target.value; settings.accountId = e.target.value; saveSettings(); loadDir("", "", []);
 });
 
-// ---------------- 记录页:云盘推送记录 / 云盘上传记录 双标签 ----------------
+// ---------------- 记录页:二级「云盘记录」+ 三级 推送 / 上传 / 下载 ----------------
 let recordTab = "push";
 let uploadRecords = [];
 let uploadRecordFilter = "all";
 let uploadRecordsTimer = null;
 let uploadRecordsLoading = false;
 let uploadRecordsLast = null;
+let downloadRecords = [];
+let downloadRecordFilter = "all";
+let downloadRecordAccount = "all";
+let downloadRecordsLoading = false;
+let downloadRecordsLast = null;
+const RECORD_TAB_SUBS = {
+  push: "云盘记录 · 云盘推送记录",
+  upload: "云盘记录 · 云盘上传记录",
+  download: "云盘记录 · 云盘下载记录"
+};
 function recordShowTab(tab){
-  if (tab !== "upload") tab = "push";
+  if (!RECORD_TAB_SUBS[tab]) tab = "push";
   recordTab = tab;
   document.querySelectorAll("#recordTabs [data-record-tab]").forEach(b => {
     const on = b.dataset.recordTab === tab;
     b.classList.toggle("on", on);
     b.setAttribute("aria-selected", on ? "true" : "false");
   });
-  const push = $("record-panel-push"), upload = $("record-panel-upload");
-  if (push) push.classList.toggle("hidden", tab !== "push");
-  if (upload) upload.classList.toggle("hidden", tab !== "upload");
+  ["push", "upload", "download"].forEach(k => {
+    const panel = $("record-panel-" + k);
+    if (panel) panel.classList.toggle("hidden", tab !== k);
+  });
   $("pageTitle").textContent = "记录";
-  $("pageSub").textContent = tab === "upload" ? "云盘上传记录" : "云盘推送记录";
+  $("pageSub").textContent = RECORD_TAB_SUBS[tab];
   if (tab === "push"){
     stopUploadRecordsPolling();
     loadPending();
-  } else {
+  } else if (tab === "upload"){
     loadUploadRecords(false);
+  } else {
+    stopUploadRecordsPolling();
+    loadDownloadRecords(false);
   }
 }
 function stopUploadRecordsPolling(){
@@ -6385,8 +6456,8 @@ async function loadUploadRecords(silent){
     const cntEl = $("recordUploadCnt");
     if (cntEl) cntEl.textContent = (c.active || 0) > 0 ? String(c.active) : "";
     renderUploadRecords();
-    if (d.cloud_error && !silent) toast("云端上传任务读取失败：" + d.cloud_error, true);
-    if ((c.active || 0) > 0) startUploadRecordsPolling();
+    if (recordTab === "upload" && d.cloud_error && !silent) toast("云端上传任务读取失败：" + d.cloud_error, true);
+    if (recordTab === "upload" && (c.active || 0) > 0) startUploadRecordsPolling();
     else stopUploadRecordsPolling();
   } catch(err){
     if (!silent){
@@ -6536,6 +6607,291 @@ $("btnUploadRecordsClearDone").addEventListener("click", async () => {
     const errs = d.errors || [];
     toast("已清除 " + (d.deleted || 0) + " 条记录" + (errs.length ? "，" + errs.length + " 条云端记录清除失败" : ""), errs.length > 0);
     loadUploadRecords(false);
+  } catch(err){ toast("清除失败：" + err.message, true); }
+});
+
+// ---------------- 云盘下载记录（跨所有云盘驱动聚合） ----------------
+function downloadDriverLabel(driver){
+  const d = String(driver || "").trim().toLowerCase();
+  if (!d) return "";
+  if (d === "115" || d === "115_open" || d.startsWith("115")) return "115 网盘";
+  if (d === "123" || d === "123_open" || d.startsWith("123")) return "123 云盘";
+  if (d === "quark" || d.includes("quark")) return "夸克网盘";
+  if (d === "baidu" || d === "baidu_open" || d.includes("baidu")) return "百度网盘";
+  if (d === "aliyun" || d === "aliyundrive" || d.includes("ali")) return "阿里云盘";
+  if (d === "onedrive" || d.includes("onedrive")) return "OneDrive";
+  if (d === "uc" || d.includes("uc")) return "UC 网盘";
+  if (d === "xunlei" || d.includes("xunlei")) return "迅雷云盘";
+  if (d === "localfs") return "本地存储";
+  return d;
+}
+function downloadOriginLabel(it){
+  const parts = [];
+  if (String(it.origin || "") === "native115") parts.push("115 网页直连");
+  else if (String(it.provider_kind || "") === "builtin") parts.push("内置下载器");
+  else parts.push("云盘离线任务");
+  const drv = downloadDriverLabel(it.driver_type);
+  if (drv) parts.push(drv);
+  if (it.source_kind === "bt" || it.source_kind === "torrent") parts.push("BT");
+  return parts.join(" · ");
+}
+function downloadStatusInfo(it){
+  const s = String((it && it.status) || "").toLowerCase();
+  if (s === "success" || s === "completed" || s === "done") return ["已完成", "ok"];
+  if (s === "failed" || s === "error") return ["失败", "err"];
+  if (s === "canceled" || s === "cancelled" || s === "removed") return ["已取消", "off"];
+  if (s === "retrying") return ["重试中", "warn"];
+  if (s === "running" || s === "downloading" || s === "processing" || s === "active") return ["下载中", "run"];
+  if (s === "pending" || s === "queued" || s === "waiting" || s === "initializing" || s === "submitting") return ["等待中", "run"];
+  return [it && it.status ? String(it.status) : "未知", "off"];
+}
+function downloadRecordIsDone(it){
+  const s = String((it && it.status) || "").toLowerCase();
+  return s === "success" || s === "completed" || s === "done" || s === "failed" || s === "error"
+    || s === "canceled" || s === "cancelled" || s === "removed";
+}
+function downloadRecordIsActive(it){
+  return !downloadRecordIsDone(it);
+}
+function downloadRecordTime(it){
+  const raw = Number(it && (it.updated_at || it.created_at)) || 0;
+  const ts = raw > 1e12 ? raw / 1000 : raw;
+  if (!ts) return "—";
+  try { return new Date(ts * 1000).toLocaleString(); } catch(e){ return "—"; }
+}
+function downloadRecordAccountKey(it){
+  const origin = String((it && it.origin) || "litepan");
+  return origin + ":" + String((it && it.account_id != null) ? it.account_id : "");
+}
+function downloadRecordAccountLabel(it){
+  const name = String((it && it.account_name) || "").trim();
+  if (name) return name;
+  const aid = Number(it && it.account_id);
+  if (String(it && it.origin) === "native115" || aid === -1) return "115 网页 Cookie";
+  return aid > 0 ? ("账号 #" + aid) : "默认账号";
+}
+async function loadDownloadRecords(forceRefresh){
+  if (downloadRecordsLoading) return;
+  downloadRecordsLoading = true;
+  if (!forceRefresh){
+    const wrap = $("downloadRecordsList");
+    if (wrap && !downloadRecords.length) wrap.innerHTML = '<div class="empty">加载中…</div>';
+  }
+  try {
+    const d = await api("/api/download/records" + (forceRefresh ? "?refresh=true" : ""));
+    downloadRecords = d.items || [];
+    downloadRecordsLast = d;
+    const c = d.counts || {};
+    const cntEl = $("recordDownloadCnt");
+    if (cntEl) cntEl.textContent = (c.active || 0) > 0 ? String(c.active) : "";
+    renderDownloadRecords();
+    if (d.cloud_error && !forceRefresh) {
+      const note = $("downloadRecordsNote");
+      if (note) note.textContent = "部分云盘任务读取失败：" + d.cloud_error;
+    }
+    if (forceRefresh) toast("已刷新云盘下载记录");
+  } catch(err){
+    const wrap = $("downloadRecordsList");
+    if (wrap) wrap.innerHTML = '<div class="empty">加载失败：' + esc(err.message) + '</div>';
+    toast("下载记录加载失败：" + err.message, true);
+  } finally {
+    downloadRecordsLoading = false;
+  }
+}
+function renderDownloadRecords(){
+  const wrap = $("downloadRecordsList");
+  if (!wrap) return;
+  const d = downloadRecordsLast || {};
+  const c = d.counts || {};
+  const tiles = $("downloadRecordTiles");
+  if (tiles){
+    tiles.innerHTML =
+      '<div class="tile"><b style="color:#6aa6ff">' + (c.active || 0) + '</b><span>下载中</span></div>'
+      + '<div class="tile"><b style="color:#4fc48a">' + (c.success || 0) + '</b><span>已完成</span></div>'
+      + '<div class="tile"><b style="color:#e08b8b">' + (c.failed || 0) + '</b><span>失败 / 取消</span></div>'
+      + '<div class="tile"><b>' + (c.total || downloadRecords.length || 0) + '</b><span>记录总数</span></div>';
+  }
+  const accSel = $("downloadRecordAccount");
+  if (accSel){
+    const seen = new Map();
+    downloadRecords.forEach(it => {
+      const k = downloadRecordAccountKey(it);
+      if (!seen.has(k)) seen.set(k, downloadRecordAccountLabel(it) + (downloadDriverLabel(it.driver_type) ? " · " + downloadDriverLabel(it.driver_type) : ""));
+    });
+    const prev = downloadRecordAccount;
+    accSel.innerHTML = '<option value="all">全部云盘账号</option>'
+      + [...seen.entries()].map(([k, label]) => '<option value="' + esc(k) + '">' + esc(label) + '</option>').join("");
+    accSel.value = seen.has(prev) ? prev : "all";
+    downloadRecordAccount = accSel.value;
+  }
+  const f = downloadRecordFilter;
+  const accKey = downloadRecordAccount;
+  const rows = downloadRecords.filter(it => {
+    if (accKey !== "all" && downloadRecordAccountKey(it) !== accKey) return false;
+    if (f === "all") return true;
+    const s = String(it.status || "").toLowerCase();
+    if (f === "active") return downloadRecordIsActive(it);
+    if (f === "success") return s === "success" || s === "completed" || s === "done";
+    if (f === "failed") return s === "failed" || s === "error" || s === "canceled" || s === "cancelled" || s === "removed";
+    return true;
+  });
+  document.querySelectorAll("#downloadRecordFilters [data-download-filter]").forEach(b => {
+    b.classList.toggle("on", b.dataset.downloadFilter === f);
+  });
+  const note = $("downloadRecordsNote");
+  if (note){
+    const bits = [];
+    if (d.updated_at) bits.push("最后刷新：" + new Date(Number(d.updated_at) * 1000).toLocaleString());
+    if (d.cloud_error) bits.push("部分云盘读取失败：" + d.cloud_error);
+    if (d.native_cache_ready === false) bits.push("115 网页 Cookie 任务缓存尚未同步，点击「刷新」才会从 115 同步");
+    if (!bits.length) bits.push("提示：打开本页仅读取 LitePan 本地任务队列与 115 内存缓存，不会请求网盘；点击「刷新」才会重新同步任务状态。");
+    note.textContent = bits.join(" · ");
+  }
+  if (!rows.length){
+    wrap.innerHTML = '<div class="empty">' + (downloadRecords.length ? "当前筛选下没有下载记录" : "暂无云盘下载记录；在「存储管理 → 云下载」提交离线下载后会显示在这里") + '</div>';
+    return;
+  }
+  const html = rows.map(it => {
+    const st = downloadStatusInfo(it);
+    const total = Number(it.size || it.total_bytes || 0);
+    const got = Number(it.downloaded_bytes || 0);
+    const progressVal = Number(it.progress != null ? it.progress : (it.percentDone != null ? it.percentDone : 0));
+    const pct = Math.max(0, Math.min(100, Math.round(Number.isFinite(progressVal) ? progressVal : 0)));
+    const active = downloadRecordIsActive(it);
+    const sizeTxt = total > 0
+      ? ((got > 0 && got < total && active) ? fmtSize(got) + " / " + fmtSize(total) : fmtSize(total))
+      : (got > 0 ? fmtSize(got) : "—");
+    const dir = String(it.target_display_path || it.target_path || "").replace(/^\/+|\/+$/g, "");
+    const dirHtml = dir
+      ? '<button class="download-target" type="button" data-open-download-dir="' + esc(it.origin + "|" + it.task_id) + '" title="打开此目录">📂 ' + esc(dir) + '</button>'
+      : '<span class="download-target plain">—</span>';
+    const kind = offlineTaskKind(it.name || it.file_name || "");
+    const actionLabel = (kind === "video" || kind === "audio") ? "播放" : "查看";
+    const canOpenFile = st[0] === "已完成" && !!String(it.file_id || "").trim() && !!String(it.name || it.file_name || "").trim();
+    const msg = it.error || it.message || "";
+    const sub = downloadOriginLabel(it) + (msg ? " · " + msg : "");
+    const rowKey = esc(it.origin + "|" + it.task_id);
+    const actions = '<div class="key-actions">'
+      + (dir ? '<button class="btn sm ghost" type="button" data-open-download-dir="' + rowKey + '">打开目录</button>' : "")
+      + (canOpenFile ? '<button class="btn sm primary" type="button" data-open-download-file="' + rowKey + '">' + actionLabel + '</button>' : "")
+      + '<button class="btn sm ghost" type="button" data-del-download="' + rowKey + '" style="color:var(--err)">删除</button>'
+      + '</div>';
+    return '<tr>'
+      + '<td><div class="download-task-name"><b title="' + esc(it.name || it.file_name || "") + '">' + esc(it.name || it.file_name || "(未命名任务)") + '</b><small>' + esc(sub) + '</small>'
+      + (it.error ? '<span class="upload-err" title="' + esc(it.error) + '">' + esc(String(it.error).slice(0, 120)) + '</span>' : "")
+      + '</div></td>'
+      + '<td>' + dirHtml + '</td>'
+      + '<td>' + esc(downloadRecordAccountLabel(it)) + '</td>'
+      + '<td class="upload-size">' + esc(sizeTxt) + '</td>'
+      + '<td><div class="upload-progress"><div class="bar"><span style="width:' + pct + '%"></span></div><span class="pct">' + pct + '%</span></div></td>'
+      + '<td><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span></td>'
+      + '<td class="upload-time">' + esc(downloadRecordTime(it)) + '</td>'
+      + '<td>' + actions + '</td>'
+      + '</tr>';
+  }).join("");
+  wrap.innerHTML = '<div class="upload-table-wrap"><table class="upload-table"><thead><tr>'
+    + '<th>任务</th><th>目标目录</th><th>账号</th><th>大小</th><th>进度</th><th>状态</th><th>时间</th><th style="text-align:right">操作</th>'
+    + '</tr></thead><tbody>' + html + '</tbody></table></div>';
+  const findRecord = key => downloadRecords.find(x => (String(x.origin || "") + "|" + String(x.task_id || "")) === key);
+  wrap.querySelectorAll("[data-open-download-dir]").forEach(b => b.addEventListener("click", async () => {
+    const it = findRecord(b.dataset.openDownloadDir);
+    if (!it) return;
+    const old = b.textContent;
+    b.disabled = true;
+    b.textContent = "打开中…";
+    try { await openDownloadRecordDir(it); }
+    finally { b.disabled = false; b.textContent = old; }
+  }));
+  wrap.querySelectorAll("[data-open-download-file]").forEach(b => b.addEventListener("click", async () => {
+    const it = findRecord(b.dataset.openDownloadFile);
+    if (!it) return;
+    const old = b.textContent;
+    b.disabled = true;
+    b.textContent = "打开中…";
+    try { await openDownloadRecordFile(it); }
+    finally { b.disabled = false; b.textContent = old; }
+  }));
+  wrap.querySelectorAll("[data-del-download]").forEach(b => b.addEventListener("click", () => {
+    const it = findRecord(b.dataset.delDownload);
+    if (it) deleteDownloadRecord(it);
+  }));
+}
+async function openDownloadRecordDir(it){
+  const raw = String(it.target_display_path || it.target_path || "").trim();
+  const parts = raw.split("/").map(s => s.trim()).filter(Boolean).filter(s => s !== "根目录");
+  const accId = String(it.account_id != null ? it.account_id : (String(it.origin) === "native115" ? -1 : ""));
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+  toast("正在打开 " + (raw || "根目录") + " …");
+  try {
+    let parentId = "", stack = [];
+    for (const seg of parts){
+      const d = await api("/api/litepan/list", Object.assign({}, creds(), {
+        account_id: Number(accId), parent_id: parentId, path: stack.map(s => s.name).join("/")
+      }));
+      const match = (d.items || []).find(i => i.name === seg && i.is_dir);
+      if (!match){ toast("目录不存在:" + parts.slice(0, stack.length + 1).join("/"), true); return; }
+      parentId = match.id; stack.push({ id: match.id, name: seg });
+    }
+    browse.accountId = accId;
+    pendingBrowseTarget = { accountId: accId, parentId, path: parts.join("/"), stack };
+    $("accountSel").innerHTML = "";
+    switchView("browse");
+  } catch(err){ toast("打开目录失败:" + (err.message || err), true); }
+}
+async function openDownloadRecordFile(it){
+  const acc = Number(it.account_id) || (String(it.origin) === "native115" ? -1 : 0);
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+  const name = it.name || it.file_name || "";
+  if (offlineTaskKind(name) === "dir"){
+    const dir = String(it.target_display_path || it.target_path || "").replace(/^\/+|\/+$/g, "");
+    await openDownloadRecordDir(Object.assign({}, it, { target_display_path: [dir, name].filter(Boolean).join("/") }));
+    return;
+  }
+  const task = Object.assign({}, it, { name });
+  try {
+    await openOfflineTaskFile(task, acc);
+  } catch(err) { toast("打开失败：" + (err.message || err), true); }
+}
+async function deleteDownloadRecord(it){
+  const ok = await showConfirmDialog({
+    title: "删除下载记录",
+    message: "将从云盘任务队列移除这条下载记录（不会删除网盘里已下载好的文件）：" + (it.name || it.task_id || ""),
+    okText: "删除",
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    await api("/api/download/records/delete", {
+      origin: it.origin || "litepan",
+      task_id: it.task_id || it.id || "",
+      account_id: it.account_id != null ? it.account_id : 0
+    });
+    toast("已删除云盘下载记录");
+    loadDownloadRecords(false);
+  } catch(err){ toast("删除失败：" + err.message, true); }
+}
+document.querySelectorAll("#downloadRecordFilters [data-download-filter]").forEach(b => b.addEventListener("click", () => {
+  downloadRecordFilter = b.dataset.downloadFilter;
+  renderDownloadRecords();
+}));
+$("downloadRecordAccount").addEventListener("change", e => {
+  downloadRecordAccount = e.target.value;
+  renderDownloadRecords();
+});
+$("btnDownloadRecordsRefresh").addEventListener("click", () => loadDownloadRecords(true));
+$("btnDownloadRecordsClearDone").addEventListener("click", async () => {
+  const ok = await showConfirmDialog({
+    title: "清除已完成 / 失败下载记录",
+    message: "将清除所有云盘驱动中已完成、失败或已取消的下载记录（不会删除网盘里已下载好的文件，下载中的任务不受影响）。",
+    okText: "清除",
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    const d = await api("/api/download/records/clear", { scope: "done" });
+    const errs = d.errors || [];
+    toast("已清除 " + (d.count ?? (d.deleted || []).length) + " 条下载记录" + (errs.length ? "，" + errs.length + " 条清除失败" : ""), errs.length > 0);
+    loadDownloadRecords(false);
   } catch(err){ toast("清除失败：" + err.message, true); }
 });
 

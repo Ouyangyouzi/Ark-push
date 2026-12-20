@@ -1032,6 +1032,9 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/upload/records", get(upload_records_list))
         .route("/api/upload/records/delete", post(upload_record_delete))
         .route("/api/upload/records/clear", post(upload_records_clear))
+        .route("/api/download/records", get(download_records_list))
+        .route("/api/download/records/delete", post(download_record_delete))
+        .route("/api/download/records/clear", post(download_records_clear))
         .route("/api/litepan/play", post(lp_play))
         .route("/api/litepan/open", post(lp_open))
         .route("/api/play/stream", get(play_stream).head(play_stream))
@@ -4996,6 +4999,112 @@ fn with_ok(mut value: Value) -> Value {
     }
 }
 
+fn download_status_key(task: &Value) -> String {
+    task.get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn download_status_active(status: &str) -> bool {
+    matches!(
+        status,
+        "pending" | "queued" | "waiting" | "initializing" | "submitting"
+            | "running" | "downloading" | "retrying" | "processing" | "active"
+    )
+}
+
+fn download_status_success(status: &str) -> bool {
+    matches!(status, "success" | "completed" | "done")
+}
+
+fn download_status_failed(status: &str) -> bool {
+    matches!(status, "failed" | "error" | "canceled" | "cancelled" | "removed")
+}
+
+fn normalize_download_record(task: &mut Value, origin: &str) {
+    let Some(obj) = task.as_object_mut() else { return };
+    obj.insert("origin".into(), Value::String(origin.to_string()));
+    let task_id = obj
+        .get("task_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            obj.get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            obj.get("info_hash")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    if !task_id.is_empty() {
+        obj.insert("task_id".into(), Value::String(task_id));
+    }
+    if !obj.contains_key("progress") {
+        if let Some(p) = obj.get("percentDone").and_then(Value::as_f64) {
+            obj.insert("progress".into(), json!(p));
+        }
+    }
+    if obj.get("account_name").and_then(Value::as_str).map(str::trim).unwrap_or("").is_empty() {
+        let aid = obj.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+        let name = if origin == "native115" || aid == NATIVE_ACCOUNT_ID {
+            "115 网页 Cookie"
+        } else if aid > 0 {
+            ""
+        } else {
+            "默认账号"
+        };
+        if !name.is_empty() {
+            obj.insert("account_name".into(), Value::String(name.to_string()));
+        }
+    }
+    if obj.get("driver_type").and_then(Value::as_str).map(str::trim).unwrap_or("").is_empty()
+        && (origin == "native115" || obj.get("account_id").and_then(Value::as_i64) == Some(NATIVE_ACCOUNT_ID))
+    {
+        obj.insert("driver_type".into(), Value::String("115_open".to_string()));
+    }
+}
+
+fn download_record_sort_key(task: &Value) -> f64 {
+    let ts = |key: &str| -> f64 {
+        let v = task.get(key);
+        let n = v.and_then(Value::as_f64).or_else(|| {
+            v.and_then(Value::as_str).and_then(|s| s.trim().parse::<f64>().ok())
+        }).unwrap_or(0.0);
+        if n > 1e12 { n / 1000.0 } else { n }
+    };
+    let updated = ts("updated_at");
+    if updated > 0.0 { updated } else { ts("created_at") }
+}
+
+fn download_records_counts(items: &[Value]) -> Value {
+    let mut active = 0i64;
+    let mut success = 0i64;
+    let mut failed = 0i64;
+    for it in items {
+        let s = download_status_key(it);
+        if download_status_active(&s) {
+            active += 1;
+        } else if download_status_success(&s) {
+            success += 1;
+        } else if download_status_failed(&s) {
+            failed += 1;
+        }
+    }
+    json!({
+        "active": active,
+        "success": success,
+        "failed": failed,
+        "total": items.len(),
+    })
+}
+
 fn native_offline_capabilities() -> Value {
     json!({
         "ok": true,
@@ -5322,7 +5431,55 @@ async fn lp_offline_torrent_add(State(st): State<Arc<AppState>>, body: Bytes) ->
         .add_offline_torrent(&payload)
         .await
         .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(with_ok(data)))
+    let target_path = {
+        let p = json_str(&v, "target_display_path");
+        if p.is_empty() { json_str(&v, "target_path") } else { p }
+    };
+    let target_path = target_path.trim_matches('/').to_string();
+    let task_name = {
+        let n = data.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if !n.is_empty() {
+            n
+        } else {
+            let s = data.get("source").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if !s.is_empty() { s } else { "BT 离线下载任务".to_string() }
+        }
+    };
+    let size = data.get("size").and_then(Value::as_i64).unwrap_or(0);
+    let source_url = data
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let organize = v.get("organize").map(|x| bool_from(Some(x), false)).unwrap_or(false);
+    let opts = v.get("organize_opts").cloned().unwrap_or_else(|| json!({}));
+    let opts_json = if opts.as_object().map(|m| !m.is_empty()).unwrap_or(false) {
+        serde_json::to_string(&opts).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let job_id = format!("torrent-{}", uuid::Uuid::new_v4().simple());
+    let pending_id = st
+        .pending
+        .add(
+            aid,
+            &target_path,
+            &task_name,
+            size,
+            &source_url,
+            &job_id,
+            organize,
+            &opts_json,
+        )
+        .map_err(|e| bad(e.to_string()))?;
+    let mut out = with_ok(data);
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert(
+            "registered".into(),
+            json!([{"id": pending_id, "file_name": task_name, "path": target_path}]),
+        );
+    }
+    Ok(ok(out))
 }
 
 async fn lp_offline_tasks(
@@ -5450,6 +5607,210 @@ async fn lp_offline_tasks_delete(State(st): State<Arc<AppState>>, body: Bytes) -
         .await
         .map_err(|e| bad(e.to_string()))?;
     Ok(ok(json!({"ok": true, "deleted": ids, "result": res})))
+}
+
+async fn download_records_list(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let refresh = q
+        .get("refresh")
+        .map(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+        .unwrap_or(false);
+    let mut items: Vec<Value> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+
+    // 读取 LitePan 本地离线任务队列（覆盖所有 LitePan 网盘账号与内置下载器）。
+    // refresh=false 时只读取内存/本地任务记录，不主动请求网盘。
+    let (_, _, pwd) = st.pool.creds();
+    if !pwd.trim().is_empty() {
+        match st.pool.client_for(&Value::Null).await {
+            Ok(client) => match client.offline_tasks_for(0, refresh).await {
+                Ok(tasks) => {
+                    for mut task in tasks {
+                        normalize_download_record(&mut task, "litepan");
+                        items.push(task);
+                    }
+                }
+                Err(e) => errors.push(format!("LitePan: {e}")),
+            },
+            Err(e) => errors.push(format!("LitePan: {e}")),
+        }
+    }
+
+    // 115 网页 Cookie 直连的离线任务与 LitePan 账号任务合并展示。
+    // refresh=false 时只读取内存缓存（绝不请求 115）；用户手动刷新时才同步。
+    let mut native_cache_ready = true;
+    if st.pan115.is_connected() {
+        let raw_res: Result<Value, String> = if refresh {
+            st.pan115
+                .offline_tasks_cached(true)
+                .await
+                .map_err(|e| e.to_string())
+        } else if let Some(cached) = st.pan115.offline_tasks_snapshot() {
+            Ok(cached)
+        } else {
+            native_cache_ready = false;
+            Ok(Value::Null)
+        };
+        match raw_res {
+            Ok(raw) => {
+                if !raw.is_null() {
+                    for mut task in native_offline_items(&raw) {
+                        normalize_download_record(&mut task, "native115");
+                        items.push(task);
+                    }
+                }
+            }
+            Err(e) => errors.push(format!("115: {e}")),
+        }
+    }
+
+    items.sort_by(|a, b| {
+        download_record_sort_key(b)
+            .partial_cmp(&download_record_sort_key(a))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let counts = download_records_counts(&items);
+    let cloud_error = if errors.is_empty() {
+        Value::Null
+    } else {
+        Value::String(errors.join("；"))
+    };
+    Ok(ok(json!({
+        "ok": true,
+        "items": items,
+        "counts": counts,
+        "updated_at": chrono::Utc::now().timestamp(),
+        "cloud_error": cloud_error,
+        "native_cache_ready": native_cache_ready,
+    })))
+}
+
+async fn download_record_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let mut origin = json_str(&v, "origin").to_ascii_lowercase();
+    if origin.is_empty() {
+        origin = json_str(&v, "record_source").to_ascii_lowercase();
+    }
+    let mut task_id = json_str(&v, "task_id");
+    if task_id.is_empty() {
+        task_id = json_str(&v, "id");
+    }
+    if task_id.trim().is_empty() {
+        return Err(bad("缺少 task_id"));
+    }
+    let account_id = json_i64(&v, "account_id", 0);
+    if origin == "native115"
+        || (origin.is_empty() && account_id == NATIVE_ACCOUNT_ID && st.pan115.is_connected())
+    {
+        st.pan115
+            .offline_delete(task_id.trim())
+            .await
+            .map_err(|e| bad(e.to_string()))?;
+        return Ok(ok(json!({
+            "ok": true,
+            "deleted": [task_id],
+            "count": 1,
+        })));
+    }
+    let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
+    let res = client
+        .request(
+            Method::POST,
+            "/api/files/offline-download/tasks/batch-delete",
+            None,
+            Some(json!({"task_ids": [task_id]})),
+        )
+        .await
+        .map_err(|e| bad(e.to_string()))?;
+    Ok(ok(json!({
+        "ok": true,
+        "deleted": [task_id],
+        "count": 1,
+        "result": res,
+    })))
+}
+
+async fn download_records_clear(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let _v = if body.is_empty() { json!({}) } else { parse_body(&body)? };
+    let mut deleted: Vec<String> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+
+    let (_, _, pwd) = st.pool.creds();
+    if !pwd.trim().is_empty() {
+        match st.pool.client_for(&Value::Null).await {
+            Ok(client) => match client.offline_tasks_for(0, false).await {
+                Ok(tasks) => {
+                    let ids: Vec<String> = tasks
+                        .iter()
+                        .filter(|task| {
+                            let s = download_status_key(task);
+                            download_status_success(&s) || download_status_failed(&s)
+                        })
+                        .filter_map(|task| {
+                            task.get("task_id")
+                                .or_else(|| task.get("id"))
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                        })
+                        .filter(|id| !id.is_empty())
+                        .collect();
+                    if !ids.is_empty() {
+                        match client
+                            .request(
+                                Method::POST,
+                                "/api/files/offline-download/tasks/batch-delete",
+                                None,
+                                Some(json!({"task_ids": ids})),
+                            )
+                            .await
+                        {
+                            Ok(_) => deleted.extend(ids),
+                            Err(e) => errors.push(format!("LitePan: {e}")),
+                        }
+                    }
+                }
+                Err(e) => errors.push(format!("LitePan: {e}")),
+            },
+            Err(e) => errors.push(format!("LitePan: {e}")),
+        }
+    }
+
+    if st.pan115.is_connected() {
+        match st.pan115.offline_tasks_snapshot() {
+            Some(raw) => {
+                let ids: Vec<String> = native_offline_items(&raw)
+                    .into_iter()
+                    .filter(|task| {
+                        let s = download_status_key(task);
+                        download_status_success(&s) || download_status_failed(&s)
+                    })
+                    .filter_map(|task| {
+                        task.get("task_id")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+                    .filter(|id| !id.is_empty())
+                    .collect();
+                for id in ids {
+                    match st.pan115.offline_delete(&id).await {
+                        Ok(_) => deleted.push(id),
+                        Err(e) => errors.push(format!("115 {id}: {e}")),
+                    }
+                }
+            }
+            None => errors.push("115: 任务缓存尚未同步，请先刷新云盘下载记录再清除".to_string()),
+        }
+    }
+
+    let count = deleted.len();
+    Ok(ok(json!({
+        "ok": errors.is_empty(),
+        "deleted": deleted,
+        "count": count,
+        "errors": errors,
+    })))
 }
 
 fn strm_account_match(task_account: i64, request_account: i64) -> bool {
@@ -6865,17 +7226,47 @@ async fn pan115_resolve(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResu
 async fn pan115_offline(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let urls = if let Some(arr) = v.get("urls").and_then(Value::as_array) {
-        arr.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()
+        arr.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>()
     } else {
-        json_str(&v, "url").split('\n').filter(|s| !s.trim().is_empty()).map(str::to_string).collect()
+        json_str(&v, "url").split('\n').filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string()).collect()
     };
+    if urls.is_empty() {
+        return Err(bad("离线链接不能为空"));
+    }
     let parent = v.get("parent_id").and_then(Value::as_str).unwrap_or("0");
     let result = st
         .pan115
         .offline_add(&urls, parent)
         .await
         .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "result": result})))
+    let target_path = {
+        let p = json_str(&v, "target_display_path");
+        if p.is_empty() { json_str(&v, "target_path") } else { p }
+    };
+    let target_path = target_path.trim_matches('/').to_string();
+    let file_name = json_str(&v, "file_name");
+    let organize = v.get("organize").map(|x| bool_from(Some(x), false)).unwrap_or(false);
+    let opts = v.get("organize_opts").cloned().unwrap_or_else(|| json!({}));
+    let opts_json = if opts.as_object().map(|m| !m.is_empty()).unwrap_or(false) {
+        serde_json::to_string(&opts).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let job_id = format!("pan115-{}", uuid::Uuid::new_v4().simple());
+    let mut registered = Vec::new();
+    for url in &urls {
+        let name = if urls.len() == 1 && !file_name.is_empty() {
+            file_name.clone()
+        } else {
+            name_from_url(url)
+        };
+        let id = st
+            .pending
+            .add(0, &target_path, &name, 0, url, &job_id, organize, &opts_json)
+            .map_err(|e| bad(e.to_string()))?;
+        registered.push(json!({"id": id, "file_name": name, "path": target_path}));
+    }
+    Ok(ok(json!({"ok": true, "result": result, "registered": registered})))
 }
 
 async fn pan115_offline_tasks(State(st): State<Arc<AppState>>) -> ApiResult {
