@@ -1342,6 +1342,9 @@
   .m3u8-table .m3u8-state .upload-progress .bar{min-width:0}
   .m3u8-table .key-actions{justify-content:flex-end;gap:5px}
   .m3u8-table .key-actions .btn{padding:4px 9px;font-size:12px;line-height:1.4;white-space:nowrap}
+  .m3u8-manual-push{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px;border:1px solid var(--line-soft);border-radius:12px;background:var(--glass);margin-bottom:14px}
+  .m3u8-manual-push input[type="text"]{flex:1;min-width:220px}
+  .m3u8-manual-push input.m3u8-manual-title{flex:0 1 220px;min-width:160px}
   /* API Key 设置 */
   .api-key-box{margin-top:12px}
   .api-key-box .field{margin-bottom:12px}
@@ -1657,10 +1660,16 @@
           </div>
           <div class="records-panel hidden" id="record-panel-m3u8">
             <div class="toolbar">
-              <span class="sub grow">查看通过油猴脚本或「增强功能 → M3U8 推送下载」提交到后端的 M3U8 下载任务；点击任意记录可跳转到保存所在的文件夹，打开本页时每 3 秒静默刷新。</span>
+              <span class="sub grow">查看通过油猴脚本推送或手动粘贴提交到后端的 M3U8 下载任务；点击任意记录可跳转到保存所在的文件夹，打开本页时每 3 秒静默刷新。</span>
               <div class="records-toolbar-right">
                 <button class="btn sm ghost" id="btnM3u8RecordsRefresh" type="button">刷新</button>
               </div>
+            </div>
+            <div class="sub" style="margin-bottom:8px">手动推送：不装油猴脚本也可直接粘贴 m3u8 链接开始下载，保存位置和并发数沿用「增强功能 → M3U8 推送」中的设置。</div>
+            <div class="m3u8-manual-push">
+              <input id="m3u8ManualUrl" type="text" placeholder="m3u8 链接（http:// 或 https://）" autocomplete="off">
+              <input id="m3u8ManualTitle" class="m3u8-manual-title" type="text" placeholder="标题 / 文件名(可选)" autocomplete="off">
+              <button class="btn sm primary" type="button" id="btnM3u8ManualPush">开始下载</button>
             </div>
             <div class="tiles" id="m3u8RecordTiles"></div>
             <div class="upload-records-filters" id="m3u8RecordFilters">
@@ -2330,7 +2339,7 @@
           <div class="svc-head">
             <div style="flex:1;min-width:0">
               <h3>M3U8 推送下载</h3>
-              <div class="desc" style="margin-left:39px">油猴脚本登录后可把网页 m3u8 推送到容器，由 FFmpeg 下载并封装为 mp4；这里设置文件保存位置。</div>
+              <div class="desc" style="margin-left:39px">油猴脚本登录后可把网页 m3u8 推送到容器，由 FFmpeg 下载并封装为 mp4；这里设置文件保存位置、并发数与自动文件夹匹配搜索范围。手动推送与任务记录已统一放到「记录 → M3U8记录」。</div>
             </div>
           </div>
           <div class="form-grid">
@@ -2351,7 +2360,7 @@
               <div class="hint">同时执行的 M3U8 下载任务数量；保存后立即生效，无需重启容器，超出数量的任务会排队等待。</div>
             </div>
             <div class="field" style="grid-column:1/-1">
-              <label>文件夹匹配搜索范围</label>
+              <label>自动文件夹匹配搜索范围</label>
               <div class="input-btn" style="flex-wrap:wrap;gap:8px">
                 <button class="btn sm" type="button" id="dlScopeVolBtn" title="只在选定的存储卷/目录内匹配文件夹">卷搜索</button>
                 <button class="btn sm" type="button" id="dlScopeGlobalBtn" title="跨全部存储账号与本地硬盘匹配文件夹">全局搜索</button>
@@ -2377,22 +2386,6 @@
           </div>
         </div>
 
-        <div class="settings-card" style="margin-top:14px">
-          <div class="svc-head">
-            <div style="flex:1;min-width:0">
-              <h3>手动推送 / 下载任务</h3>
-              <div class="desc" style="margin-left:39px">不装油猴脚本也可以在这里手动粘贴 m3u8 链接，任务保存在容器内。</div>
-            </div>
-            <button class="btn sm" type="button" id="btnDlRefresh">刷新</button>
-          </div>
-          <div class="toolbar">
-            <input id="dlUrl" type="text" placeholder="m3u8 链接" autocomplete="off" style="flex:1;min-width:200px">
-            <input id="dlTitle" type="text" placeholder="标题 / 文件名(可选)" autocomplete="off" style="width:200px">
-            <button class="btn sm primary" type="button" id="btnDlPush">开始下载</button>
-          </div>
-          <div class="ptask-list" id="dlTaskList" style="margin-top:12px"></div>
-          <div class="sub" id="dlTaskHint" style="margin-top:8px"></div>
-        </div>
       </div>
     </section>
 
@@ -7284,7 +7277,7 @@ function renderM3u8Records(){
   if (!rows.length){
     wrap.innerHTML = '<div class="empty">' + (m3u8Records.length
       ? "当前筛选下没有 M3U8 下载记录"
-      : "暂无 M3U8 下载记录；用油猴脚本推送，或在「增强功能 → M3U8 推送下载」里提交任务后会显示在这里") + '</div>';
+      : "暂无 M3U8 下载记录；用油猴脚本推送，或在上方手动粘贴 m3u8 链接提交任务后会显示在这里") + '</div>';
     return;
   }
   const html = rows.map(t => {
@@ -7330,6 +7323,29 @@ document.querySelectorAll("#m3u8RecordFilters [data-m3u8-filter]").forEach(b => 
   renderM3u8Records();
 }));
 $("btnM3u8RecordsRefresh").addEventListener("click", () => loadM3u8Records(false));
+$("btnM3u8ManualPush").addEventListener("click", async () => {
+  const url = String($("m3u8ManualUrl").value || "").trim();
+  if (!url){ toast("请填写 m3u8 链接", true); return; }
+  if (!/^https?:\/\//i.test(url)){ toast("链接需以 http:// 或 https:// 开头", true); return; }
+  const title = String($("m3u8ManualTitle").value || "").trim();
+  const btn = $("btnM3u8ManualPush");
+  btn.disabled = true;
+  try {
+    await api("/api/downloader/tasks", { url, title });
+    $("m3u8ManualUrl").value = "";
+    $("m3u8ManualTitle").value = "";
+    m3u8RecordFilter = "all";
+    toast("已添加下载任务");
+    loadM3u8Records(false);
+  } catch(e){
+    toast("推送失败:" + e.message, true);
+  } finally { btn.disabled = false; }
+});
+["m3u8ManualUrl", "m3u8ManualTitle"].forEach(id => {
+  $(id).addEventListener("keydown", e => {
+    if (e.key === "Enter"){ e.preventDefault(); $("btnM3u8ManualPush").click(); }
+  });
+});
 $("m3u8RecordsList").addEventListener("click", async e => {
   const cancelEl = e.target.closest("[data-m3u8-cancel]");
   if (cancelEl){
@@ -7338,7 +7354,6 @@ $("m3u8RecordsList").addEventListener("click", async e => {
       await api("/api/downloader/tasks/" + encodeURIComponent(id) + "/cancel", {});
       toast("已取消任务");
       loadM3u8Records(false);
-      loadDownloaderTasks();
     } catch(err){ toast("取消失败：" + err.message, true); }
     return;
   }
@@ -7360,7 +7375,6 @@ $("m3u8RecordsList").addEventListener("click", async e => {
       await apiDelete("/api/downloader/tasks/" + encodeURIComponent(id));
       toast("已删除 M3U8 记录");
       loadM3u8Records(false);
-      loadDownloaderTasks();
     } catch(err){ toast("删除失败：" + err.message, true); }
     return;
   }
@@ -8196,8 +8210,6 @@ document.addEventListener("click", async e => {
 });
 
 /* ---------------- 增强功能：M3U8 推送下载设置 ---------------- */
-let dlPollTimer = null;
-let dlTasksCache = [];
 let dlTargetCache = null;
 let dlScopeCache = { mode: "global", volume: null };
 function fmtDlSize(n){
@@ -8222,7 +8234,6 @@ async function loadDownloaderSettings(){
     $("dlSaveDirHint").textContent = "读取下载设置失败:" + e.message;
   }
   loadFfmpegRuntime();
-  loadDownloaderTasks();
 }
 function renderDownloaderScope(){
   const volBtn = $("dlScopeVolBtn"), globalBtn = $("dlScopeGlobalBtn"), pickBtn = $("dlScopePickBtn"), label = $("dlScopeCurrent");
@@ -8253,71 +8264,6 @@ function openDownloaderScopePicker(){
   dpick.accountId = Number(vol.account_id) || 0;
   openNetdiskPicker("dl_scope");
 }
-async function loadDownloaderTasks(){
-  const panel = $("enh-panel-m3u8");
-  if (!panel || panel.classList.contains("hidden")) return;
-  try {
-    const d = await api("/api/downloader/tasks");
-    dlTasksCache = Array.isArray(d.tasks) ? d.tasks : [];
-    renderDownloaderTasks();
-  } catch(e){
-    $("dlTaskHint").textContent = "读取后端任务失败:" + e.message;
-  }
-}
-function renderDownloaderTasks(){
-  const box = $("dlTaskList");
-  if (!box) return;
-  const tasks = dlTasksCache;
-  const statusMap = {
-    queued: { color: "#f5c04a", text: "排队中" },
-    downloading: { color: "#38bdf8", text: "下载中" },
-    merging: { color: "#818cf8", text: "处理中" },
-    uploading: { color: "#818cf8", text: "上传中" },
-    completed: { color: "#3ddc97", text: "已完成" },
-    error: { color: "#ff7a7a", text: "失败" },
-    cancelled: { color: "#94a3b8", text: "已取消" }
-  };
-  if (!tasks.length){
-    box.innerHTML = '<span class="sub">还没有 M3U8 下载任务，可点上方「开始下载」或用油猴脚本推送</span>';
-    $("dlTaskHint").textContent = "";
-    return;
-  }
-  const active = tasks.filter(t => ["queued", "downloading", "merging", "uploading"].includes(t.status)).length;
-  $("dlTaskHint").textContent = "共 " + tasks.length + " 个任务 · 进行中 " + active + " 个 · 每 2 秒自动刷新";
-  box.innerHTML = tasks.slice(0, 30).map(t => {
-    const st = statusMap[t.status] || statusMap.queued;
-    const pct = Math.max(0, Math.min(100, Number(t.progress) || 0));
-    const isActive = ["queued", "downloading", "merging", "uploading"].includes(t.status);
-    const sizeText = Number(t.size) > 0 ? fmtDlSize(t.size) : "";
-    const speedText = t.status === "downloading" && Number(t.speed) > 0 ? " · " + fmtDlSize(t.speed) + "/s" : "";
-    const targetLabel = t.target_account_name
-      ? (t.target_account_name + (t.target_path ? " / " + t.target_path : ""))
-      : "";
-    const targetText = targetLabel && !t.uploaded && t.status !== "completed"
-      ? ' · 保存到 ' + esc(targetLabel)
-      : "";
-    const err = t.status === "error" && t.error ? '<div class="hint" style="color:var(--err);margin-top:4px">' + esc(t.error) + "</div>" : "";
-    const remoteText = t.uploaded && t.remote_path
-      ? '<div class="hint" style="color:var(--ok);margin-top:4px">已上传到 ' + esc((t.target_account_name || "") + " / " + t.remote_path) + "</div>"
-      : "";
-    const fileLink = t.status === "completed" && !t.uploaded && t.file_url
-      ? '<a class="btn sm" href="' + esc(t.file_url) + '" target="_blank" rel="noopener">下载文件</a>'
-      : "";
-    return '<div class="ptask" data-dl-id="' + esc(t.id) + '"><div class="pt-main">'
-      + '<div class="pt-name">' + esc(t.file_name || t.title || "未命名") + '</div>'
-      + '<div class="pt-path"><span style="color:' + st.color + '">● ' + st.text + (t.status === "downloading" ? " " + pct.toFixed(1) + "%" : "")
-      + '</span>' + (sizeText ? " · " + sizeText : "") + speedText + targetText + "</div>"
-      + (t.status === "downloading" || t.status === "queued" || t.status === "uploading"
-          ? '<div style="margin-top:6px;height:6px;border-radius:4px;background:var(--line-soft);overflow:hidden"><div style="height:100%;width:' + pct + '%;background:var(--accent);transition:width .3s"></div></div>'
-          : "")
-      + err + remoteText
-      + '</div><div class="pt-acts">'
-      + (isActive ? '<button class="btn sm" type="button" data-dl-cancel="' + esc(t.id) + '">取消</button>' : "")
-      + '<button class="btn sm ghost" type="button" data-dl-del="' + esc(t.id) + '">删除</button>'
-      + fileLink
-      + "</div></div>";
-  }).join("");
-}
 $("dlSaveDirBrowse").addEventListener("click", () => {
   const t = dlTargetCache || {};
   dpick.accountId = Number(t.account_id) || 0;
@@ -8330,7 +8276,7 @@ $("dlScopeVolBtn").addEventListener("click", async () => {
   btn.disabled = true;
   try {
     await saveDownloaderMatchScope({ mode: "volume", volume: vol });
-    $("dlSettingsStatus").textContent = "文件夹匹配范围已保存:卷搜索（" + (vol.account_name || ("账号 " + vol.account_id)) + " / " + (vol.path || "根目录") + "）";
+    $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:卷搜索（" + (vol.account_name || ("账号 " + vol.account_id)) + " / " + (vol.path || "根目录") + "）";
     toast("已启用卷搜索，只在固定目录下匹配文件夹");
   } catch(e){ toast("保存失败:" + e.message, true); }
   finally { btn.disabled = false; }
@@ -8341,7 +8287,7 @@ $("dlScopeGlobalBtn").addEventListener("click", async () => {
   try {
     const vol = (dlScopeCache && dlScopeCache.volume) || null;
     await saveDownloaderMatchScope({ mode: "global", volume: vol });
-    $("dlSettingsStatus").textContent = "文件夹匹配范围已保存:全局搜索";
+    $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:全局搜索";
     toast("已启用全局搜索，跨全部存储账号与本地硬盘匹配文件夹");
   } catch(e){ toast("保存失败:" + e.message, true); }
   finally { btns.forEach(b => { b.disabled = false; }); }
@@ -8361,38 +8307,6 @@ $("btnDlSaveConcurrency").addEventListener("click", async () => {
     toast("保存失败:" + e.message, true);
   } finally { btn.disabled = false; }
 });
-$("btnDlRefresh").addEventListener("click", () => { loadDownloaderTasks(); loadFfmpegRuntime(); });
-$("btnDlPush").addEventListener("click", async () => {
-  const url = String($("dlUrl").value || "").trim();
-  if (!url){ toast("请填写 m3u8 链接", true); return; }
-  if (!/^https?:\/\//i.test(url)){ toast("链接需以 http:// 或 https:// 开头", true); return; }
-  const title = String($("dlTitle").value || "").trim();
-  const btn = $("btnDlPush");
-  btn.disabled = true;
-  try {
-    await api("/api/downloader/tasks", { url, title });
-    $("dlUrl").value = ""; $("dlTitle").value = "";
-    toast("已添加下载任务");
-    loadDownloaderTasks();
-  } catch(e){
-    toast("推送失败:" + e.message, true);
-  } finally { btn.disabled = false; }
-});
-$("dlTaskList").addEventListener("click", async e => {
-  const cancelId = e.target.closest("[data-dl-cancel]");
-  if (cancelId){
-    try { await api("/api/downloader/tasks/" + encodeURIComponent(cancelId.dataset.dlCancel) + "/cancel", {}); toast("已取消任务"); loadDownloaderTasks(); }
-    catch(err){ toast("取消失败:" + err.message, true); }
-    return;
-  }
-  const delId = e.target.closest("[data-dl-del]");
-  if (delId){
-    try { await apiDelete("/api/downloader/tasks/" + encodeURIComponent(delId.dataset.dlDel)); toast("已删除任务"); loadDownloaderTasks(); }
-    catch(err){ toast("删除失败:" + err.message, true); }
-  }
-});
-if (!dlPollTimer) dlPollTimer = setInterval(() => loadDownloaderTasks(), 2000);
-
 async function loadPlugins(){
   try {
     const d = await plugFetch("/api/plugins");
