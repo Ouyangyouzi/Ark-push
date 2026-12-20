@@ -219,6 +219,11 @@ fn diff_removed(
 }
 
 fn delete_sync_enabled(st: &AppState) -> bool {
+    // 未保存过匹配服务配置时不要反复调用 match_config()，否则状态层会每次都记录
+    // “match.json 不存在”的错误日志。
+    if !st.state.creds_path_for("match.json").is_file() {
+        return false;
+    }
     let cfg = st.state.match_config();
     let Some(svcs) = cfg.get("svcs").and_then(serde_json::Value::as_object) else {
         return false;
