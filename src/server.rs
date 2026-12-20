@@ -484,6 +484,8 @@ pub struct AppState {
     pub bucket_cache: Arc<BucketCache>,
     pub pending: Arc<PendingStore>,
     pub jobs: Arc<JobStore>,
+    pub ffmpeg: Arc<crate::ffmpeg::FfmpegRuntime>,
+    pub downloader: Arc<crate::downloader::DownloadStore>,
     pub actors: Arc<ActorService>,
     pub started_at: String,
 }
@@ -1091,6 +1093,12 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/runtime/ffmpeg", get(runtime_ffmpeg))
         .route("/api/runtime/ffmpeg/install", post(runtime_ffmpeg_install))
         .route("/api/runtime/storage", get(runtime_storage))
+        .route("/api/downloader/tasks", get(downloader_list).post(downloader_create))
+        .route("/api/downloader/settings", get(downloader_settings_get).post(downloader_settings_post))
+        .route("/api/downloader/browse", get(downloader_browse))
+        .route("/api/downloader/tasks/{id}", get(downloader_get).delete(downloader_delete))
+        .route("/api/downloader/tasks/{id}/cancel", post(downloader_cancel))
+        .route("/api/downloader/tasks/{id}/file", get(downloader_file))
         .route("/api/plugins", get(plugins_list))
         .route("/api/plugins/summary", get(plugins_summary))
         .route("/api/plugins/nav", get(plugins_nav))
@@ -1551,7 +1559,7 @@ async fn dashboard(State(st): State<Arc<AppState>>) -> Response {
             "started_at": st.started_at,
             "state_dir": st.cfg.state_dir,
             "state_writable": state_writable,
-            "ffmpeg": which_ffmpeg().is_some(),
+            "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(),
             "playback_mode": st.playback.mode(),
             "search_backend": search_stats.get("backend").cloned().unwrap_or(json!("embedded")),
         },
@@ -9806,31 +9814,188 @@ async fn poster_scan(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
     Ok(ok(json!({"ok": true, "items": items})))
 }
 
-async fn poster_generate(State(_st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn poster_generate(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let _ = parse_body(&body).unwrap_or_else(|_| json!({}));
-    Ok(ok(json!({"ok": false, "error": "当前 Rust 版本未内置 FFmpeg 抽帧;请安装 ffmpeg 后使用原版海报功能,或在后续版本启用。"})))
+    let msg = if crate::ffmpeg::which(&st.cfg.state_dir).is_none() {
+        "尚未安装 FFmpeg，请先在海报生成面板点击「安装 FFmpeg」"
+    } else {
+        "当前 Rust 版本未内置 FFmpeg 抽帧;请安装 ffmpeg 后使用原版海报功能,或在后续版本启用。"
+    };
+    Ok(ok(json!({"ok": false, "error": msg})))
 }
 
-async fn poster_status(State(_st): State<Arc<AppState>>) -> Response {
-    ok(json!({"ok": true, "job": {"state": "idle"}, "ffmpeg": which_ffmpeg().is_some()}))
+async fn poster_status(State(st): State<Arc<AppState>>) -> Response {
+    ok(json!({"ok": true, "job": {"state": "idle"}, "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some()}))
 }
 
-fn which_ffmpeg() -> Option<String> {
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths).find_map(|p| {
-            let c = p.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
-            if c.is_file() { Some(c.to_string_lossy().to_string()) } else { None }
-        })
-    })
+async fn runtime_ffmpeg(State(st): State<Arc<AppState>>) -> Response {
+    ok(st.ffmpeg.status(&st.cfg.state_dir))
 }
 
-async fn runtime_ffmpeg(State(_st): State<Arc<AppState>>) -> Response {
-    let bin = which_ffmpeg();
-    ok(json!({"ok": true, "installed": bin.is_some(), "path": bin.clone().unwrap_or_default(), "local": false, "version": "", "installing": false, "progress": 0, "error": "", "message": ""}))
+async fn runtime_ffmpeg_install(State(st): State<Arc<AppState>>) -> Response {
+    match st.ffmpeg.start_install(&st.cfg.state_dir) {
+        Ok(()) => ok_status(StatusCode::ACCEPTED, json!({"ok": true, "installing": true})),
+        Err(e) => ok_status(StatusCode::CONFLICT, json!({"ok": false, "error": e})),
+    }
 }
 
-async fn runtime_ffmpeg_install(State(_st): State<Arc<AppState>>) -> Response {
-    ok_status(StatusCode::ACCEPTED, json!({"ok": false, "error": "Rust 版本暂未实现 FFmpeg 在线安装;请使用系统 ffmpeg 或原版容器。"}))
+// ---------------------------------------------------------------- downloader (HLS / m3u8)
+async fn downloader_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let payload = parse_body(&body)?;
+    let saved_dir = st.state.get_str("downloader_save_dir", "");
+    let id = st.downloader.submit(&payload, &saved_dir).map_err(bad)?;
+    let task = st.downloader.get(&id).unwrap_or(json!({"id": id}));
+    Ok(ok_status(
+        StatusCode::ACCEPTED,
+        json!({"ok": true, "id": id, "state": "queued", "task": task}),
+    ))
+}
+
+async fn downloader_settings_get(State(st): State<Arc<AppState>>) -> Response {
+    let saved = st.state.get_str("downloader_save_dir", "");
+    let save_dir = if saved.trim().is_empty() {
+        st.cfg.download_dir_resolved()
+    } else {
+        saved
+    };
+    ok(json!({
+        "ok": true,
+        "save_dir": save_dir,
+        "default_dir": st.cfg.download_dir_resolved(),
+        "concurrency": st.cfg.download_concurrency,
+        "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(),
+    }))
+}
+
+async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let raw = v
+        .get("save_dir")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let canonical = crate::downloader::validate_save_dir(&raw).map_err(bad)?;
+    st.state
+        .set_setting("downloader_save_dir", json!(canonical.clone()));
+    Ok(ok(json!({"ok": true, "save_dir": canonical})))
+}
+
+async fn downloader_browse(
+    State(_st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    match crate::downloader::browse_dirs(q.get("path").map(String::as_str)) {
+        Ok(v) => ok(v),
+        Err(e) => ApiError::new(StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+async fn downloader_list(State(st): State<Arc<AppState>>) -> Response {
+    ok(json!({
+        "ok": true,
+        "tasks": st.downloader.list(),
+        "stats": st.downloader.stats(),
+        "download_dir": st.cfg.download_dir_resolved(),
+        "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(),
+    }))
+}
+
+async fn downloader_get(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    match st.downloader.get(&id) {
+        Some(task) => ok(json!({"ok": true, "task": task})),
+        None => ApiError::new(StatusCode::NOT_FOUND, "下载任务不存在").into_response(),
+    }
+}
+
+async fn downloader_cancel(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    if st.downloader.get(&id).is_none() {
+        return ApiError::new(StatusCode::NOT_FOUND, "下载任务不存在").into_response();
+    }
+    let cancelled = st.downloader.cancel(&id);
+    ok(json!({"ok": true, "cancelled": cancelled, "task": st.downloader.get(&id)}))
+}
+
+async fn downloader_delete(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    if st.downloader.get(&id).is_none() {
+        return ApiError::new(StatusCode::NOT_FOUND, "下载任务不存在").into_response();
+    }
+    st.downloader.delete(&id);
+    ok(json!({"ok": true, "deleted": true, "id": id}))
+}
+
+async fn downloader_file(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(task) = st.downloader.get(&id) else {
+        return ApiError::new(StatusCode::NOT_FOUND, "下载任务不存在").into_response();
+    };
+    if task.get("status").and_then(Value::as_str) != Some("completed") {
+        return ApiError::new(StatusCode::CONFLICT, "任务尚未完成").into_response();
+    }
+    let path = PathBuf::from(task.get("output_path").and_then(Value::as_str).unwrap_or(""));
+    let name = task
+        .get("file_name")
+        .and_then(Value::as_str)
+        .unwrap_or("video.mp4")
+        .to_string();
+    serve_local_download(&path, &name, &headers).await
+}
+
+async fn serve_local_download(path: &FsPath, name: &str, headers: &HeaderMap) -> Response {
+    let meta = match tokio::fs::metadata(path).await {
+        Ok(m) if m.is_file() => m,
+        Ok(_) => return ApiError::new(StatusCode::BAD_REQUEST, "不是文件").into_response(),
+        Err(e) => return ApiError::new(StatusCode::NOT_FOUND, e.to_string()).into_response(),
+    };
+    let total = meta.len();
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.strip_prefix("bytes="))
+        .and_then(|raw| raw.split(',').next())
+        .and_then(|raw| {
+            let (a, b) = raw.split_once('-')?;
+            let start = a.parse::<u64>().ok()?;
+            let end = if b.is_empty() {
+                total.saturating_sub(1)
+            } else {
+                b.parse::<u64>().ok()?
+            };
+            (start <= end && start < total).then_some((start, end.min(total.saturating_sub(1))))
+        });
+    let (start, end, status) = match range {
+        Some((start, end)) => (start, end, StatusCode::PARTIAL_CONTENT),
+        None => (0, total.saturating_sub(1), StatusCode::OK),
+    };
+    let len = if total == 0 { 0 } else { end.saturating_sub(start) + 1 };
+    let mut file = match tokio::fs::File::open(path).await {
+        Ok(f) => f,
+        Err(e) => return ApiError::new(StatusCode::NOT_FOUND, e.to_string()).into_response(),
+    };
+    if start > 0 && file.seek(SeekFrom::Start(start)).await.is_err() {
+        return ApiError::new(StatusCode::RANGE_NOT_SATISFIABLE, "Range 无效").into_response();
+    }
+    let body = Body::from_stream(ReaderStream::new(file.take(len)));
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, content_type_for(name))
+        .header(header::CONTENT_LENGTH, len.to_string())
+        .header(header::ACCEPT_RANGES, "bytes");
+    if status == StatusCode::PARTIAL_CONTENT {
+        builder = builder.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{total}"),
+        );
+    }
+    if let Ok(cd) = HeaderValue::from_str(&crate::playback::content_disposition_attachment(name)) {
+        builder = builder.header(header::CONTENT_DISPOSITION, cd);
+    }
+    builder
+        .body(body)
+        .unwrap_or_else(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())
 }
 
 async fn runtime_storage(State(st): State<Arc<AppState>>) -> Response {
@@ -9845,7 +10010,7 @@ async fn runtime_storage(State(st): State<Arc<AppState>>) -> Response {
             items.push(json!({"name": name, "kind": "missing", "exists": false}));
         }
     }
-    ok(json!({"ok": true, "state_dir": st.cfg.state_dir, "state_writable": std::fs::metadata(&st.cfg.state_dir).map(|m| !m.permissions().readonly()).unwrap_or(false), "items": items, "ffmpeg": which_ffmpeg().is_some()}))
+    ok(json!({"ok": true, "state_dir": st.cfg.state_dir, "state_writable": std::fs::metadata(&st.cfg.state_dir).map(|m| !m.permissions().readonly()).unwrap_or(false), "items": items, "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(), "downloader": st.downloader.stats()}))
 }
 
 // ---------------------------------------------------------------- plugins
