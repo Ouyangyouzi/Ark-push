@@ -130,6 +130,7 @@ fn row_to_json(row: &Row<'_>) -> rusqlite::Result<Value> {
         "started_at": row.get::<_, i64>("started_at")?,
         "finished_at": row.get::<_, i64>("finished_at")?,
         "file_url": if remote_path.is_empty() { format!("/api/downloader/tasks/{id}/file") } else { String::new() },
+        "save_dir": row.get::<_, String>("save_dir")?,
         "target_kind": target.get("kind").and_then(Value::as_str).unwrap_or(""),
         "target_account_id": target.get("account_id").and_then(Value::as_i64).unwrap_or(0),
         "target_account_name": target.get("account_name").and_then(Value::as_str).unwrap_or(""),
