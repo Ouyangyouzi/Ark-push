@@ -32,6 +32,8 @@ pub struct Config {
     pub plugin_run_gid: u32,
     pub ui_dir: String,
     pub python_dir: String,
+    pub download_dir: String,
+    pub download_concurrency: usize,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -66,6 +68,14 @@ fn i(key: &str, default: i64) -> Result<i64, ConfigError> {
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         let state_dir = s("STATE_DIR", "/state");
+        let download_dir = {
+            let raw = s("DOWNLOAD_DIR", "");
+            if raw.is_empty() {
+                format!("{}/downloads", state_dir.trim_end_matches('/'))
+            } else {
+                raw
+            }
+        };
         let plugin_dir = env::var("PLUGIN_DIR")
             .unwrap_or_else(|_| format!("{state_dir}/plugins"))
             .trim()
@@ -105,6 +115,8 @@ impl Config {
             plugin_run_gid: i("PLUGIN_RUN_GID", 10001)?.max(1) as u32,
             ui_dir: s("UI_DIR", "/app/ui"),
             python_dir: s("PYTHON_DIR", "/app/python"),
+            download_dir,
+            download_concurrency: i("DOWNLOAD_CONCURRENCY", 2)?.clamp(1, 8) as usize,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -142,6 +154,14 @@ impl Config {
 
     pub fn state_path(&self, name: &str) -> PathBuf {
         PathBuf::from(&self.state_dir).join(name)
+    }
+
+    pub fn download_dir_resolved(&self) -> String {
+        if self.download_dir.is_empty() {
+            format!("{}/downloads", self.state_dir.trim_end_matches('/'))
+        } else {
+            self.download_dir.clone()
+        }
     }
 
     pub fn insecure_tls(&self) -> bool {
