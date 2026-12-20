@@ -784,30 +784,10 @@ fn invalidate_actor_caches_for_payload(st: &AppState, payload: &Value) {
     }
 }
 
-/// 增强功能里的“ARK 离线演员匹配范围”。为空表示沿用旧行为（全库自动探测）。
-fn ark_actor_scope(st: &AppState) -> Vec<(i64, String)> {
-    st.state
-        .get_setting("ark_actor_roots", json!([]))
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|r| {
-                    let path = r
-                        .get("path")
-                        .and_then(Value::as_str)?
-                        .replace('\\', "/")
-                        .trim_matches('/')
-                        .trim()
-                        .to_string();
-                    if path.is_empty() {
-                        return None;
-                    }
-                    let account_id = r.get("account_id").and_then(Value::as_i64).unwrap_or(-1);
-                    Some((account_id, path))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+/// “ARK 离线演员匹配范围”功能已移除：始终按原来的全库自动探测执行。
+/// 保留空实现以兼容旧版本保存过的设置与备份文件。
+fn ark_actor_scope(_st: &AppState) -> Vec<(i64, String)> {
+    Vec::new()
 }
 
 fn path_in_ark_scope(path: &str, scopes: &[(i64, String)]) -> bool {
@@ -6389,6 +6369,52 @@ async fn lp_strm_generate(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
         .await
         .map_err(|e| bad(e.to_string()))?;
     Ok(ok(json!({"ok": true, "result": res, "index_refresh": "queued"})))
+}
+
+/// 供删除联动监听器调用：按 account_id + file_id 删除网盘源文件。
+/// 复用 lp_delete 的完整逻辑（本地索引清理、目录缓存失效、115 原生/ LitePan 分支）。
+pub(crate) async fn delete_cloud_target(
+    st: &Arc<AppState>,
+    account_id: i64,
+    file_id: &str,
+) -> Result<Value, String> {
+    let file_id = file_id.trim();
+    if file_id.is_empty() {
+        return Err("缺少 file_id".into());
+    }
+    if account_id == LOCAL_ACCOUNT_ID {
+        return Err("本地存储文件不执行网盘删除".into());
+    }
+    let body = Bytes::from(
+        json!({"account_id": account_id, "file_ids": [file_id]}).to_string(),
+    );
+    match lp_delete(State(st.clone()), body).await {
+        Ok(resp) => {
+            let status = resp.status();
+            let bytes = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024)
+                .await
+                .unwrap_or_default();
+            let val: Value = serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| json!({"ok": status.is_success()}));
+            if val.get("ok").and_then(Value::as_bool) == Some(false) {
+                return Err(val
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("删除失败")
+                    .to_string());
+            }
+            Ok(val)
+        }
+        Err(e) => {
+            let msg = e
+                .body
+                .get("error")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("HTTP {}", e.status.as_u16()));
+            Err(msg)
+        }
+    }
 }
 
 async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
