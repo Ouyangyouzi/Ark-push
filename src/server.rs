@@ -4308,6 +4308,84 @@ fn local_strm_hits(st: &AppState, keyword: &str, limit: usize) -> Vec<Value> {
     out
 }
 
+fn local_dir_identity(path: &FsPath) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// 计算 STRM_ROOT 相对本地存储根目录的路径。STRM_ROOT 若通过 bind mount
+/// 挂进容器（如 /app/strm ← /mnt/strm/litepan），strip_prefix 得不到相对路径，
+/// 此时按设备号 + inode 在本地根目录里定位同一个目录。
+fn resolve_local_strm_rel_root(root: &FsPath, strm_real: &FsPath) -> Option<String> {
+    if let Ok(rel) = strm_real.strip_prefix(root) {
+        return Some(
+            rel.to_string_lossy()
+                .replace('\\', "/")
+                .trim_matches('/')
+                .to_string(),
+        );
+    }
+    #[cfg(unix)]
+    {
+        let (target_dev, target_ino) = local_dir_identity(strm_real)?;
+        let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
+            std::collections::VecDeque::new();
+        queue.push_back((root.to_path_buf(), String::new(), 0));
+        let mut visited = 0usize;
+        while let Some((dir, rel, depth)) = queue.pop_front() {
+            if visited >= 6000 {
+                break;
+            }
+            visited += 1;
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut children: Vec<(PathBuf, String)> = Vec::new();
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let is_dir = entry
+                    .file_type()
+                    .map(|t| t.is_dir())
+                    .unwrap_or(false);
+                if !is_dir {
+                    continue;
+                }
+                let child_rel = if rel.is_empty() {
+                    name
+                } else {
+                    format!("{rel}/{name}")
+                };
+                if let Some((dev, ino)) = local_dir_identity(&entry.path()) {
+                    if dev == target_dev && ino == target_ino {
+                        return Some(child_rel);
+                    }
+                }
+                if depth < 7 {
+                    children.push((entry.path(), child_rel));
+                }
+            }
+            // 优先进入名称里带 strm 的目录（STRM 输出目录通常如此），减少无谓扫描。
+            children.sort_by_key(|(_, rel)| !rel.to_ascii_lowercase().contains("strm"));
+            for (path, rel) in children {
+                queue.push_back((path, rel, depth + 1));
+            }
+        }
+    }
+    None
+}
+
 /// Derive local folder paths from STRM index docs. STRM_ROOT often lives inside
 /// the local storage root (for example /mnt/strm/litepan), so a folder that only
 /// contains .strm files can be located without scanning the whole disk.
@@ -4323,14 +4401,9 @@ fn local_folder_candidates_from_strm_index(
     }
     let strm_real = std::fs::canonicalize(&st.cfg.strm_root)
         .unwrap_or_else(|_| PathBuf::from(st.cfg.strm_root.trim_end_matches('/')));
-    let Ok(rel_root) = strm_real.strip_prefix(root) else {
+    let Some(rel_root_str) = resolve_local_strm_rel_root(root, &strm_real) else {
         return out;
     };
-    let rel_root_str = rel_root
-        .to_string_lossy()
-        .replace('\\', "/")
-        .trim_matches('/')
-        .to_string();
     let mut seen: HashSet<String> = HashSet::new();
     for kw in keywords {
         let result = st.search.search(&json!({
@@ -4445,93 +4518,114 @@ fn search_item_hit(keyword: &str, name: &str, path: &str, is_dir: bool) -> bool 
     match_keyword(keyword, name) || (is_dir && match_keyword(keyword, path))
 }
 
+/// 本地硬盘搜索：本地文件夹（从 STRM 索引反推 + BFS 扫描）+ 非 STRM 文件 + 本地 STRM。
+/// 同时供“当前卷搜索”（本地盘）与“全局搜索”（本地盘 + 所有网盘账号）复用。
+fn local_search_items(st: &AppState, keyword: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    if keyword.is_empty() {
+        return out;
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    if let Ok(root) = local_root_path(st) {
+        for (rel, name) in
+            local_folder_candidates_from_strm_index(st, &root, &[keyword.to_string()], 120)
+        {
+            if !seen.insert(rel.clone()) {
+                continue;
+            }
+            out.push(json!({
+                "id": rel, "name": name, "path": rel,
+                "is_dir": true, "size": 0,
+                "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
+            }));
+        }
+        if out.len() < 200 {
+            let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
+                std::collections::VecDeque::new();
+            queue.push_back((root.clone(), String::new(), 0));
+            let mut visited = 0usize;
+            // 用广度优先，避免在大目录子树里耗尽访问上限而漏掉浅层目标文件夹。
+            let max_visited = if out.is_empty() { 4000 } else { 1200 };
+            while let Some((dir, rel, depth)) = queue.pop_front() {
+                if visited >= max_visited || out.len() >= 200 {
+                    break;
+                }
+                visited += 1;
+                let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.starts_with('.') {
+                        continue;
+                    }
+                    let is_dir = entry
+                        .file_type()
+                        .map(|t| t.is_dir())
+                        .unwrap_or_else(|_| entry.metadata().map(|m| m.is_dir()).unwrap_or(false));
+                    let child_rel = if rel.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{rel}/{name}")
+                    };
+                    if is_dir && depth < 7 {
+                        queue.push_back((entry.path(), child_rel.clone(), depth + 1));
+                    }
+                    // .strm 文件统一走全局 STRM 索引，避免路径前缀不同导致重复结果。
+                    if !is_dir && name.to_ascii_lowercase().ends_with(".strm") {
+                        continue;
+                    }
+                    if !match_keyword(keyword, &name) {
+                        continue;
+                    }
+                    if !seen.insert(child_rel.clone()) {
+                        continue;
+                    }
+                    out.push(json!({
+                        "id": child_rel, "name": name, "path": child_rel,
+                        "is_dir": is_dir,
+                        "size": if is_dir { 0 } else { entry.metadata().map(|m| m.len()).unwrap_or(0) },
+                        "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
+                    }));
+                    if out.len() >= 200 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    for mut it in local_strm_hits(st, keyword, 50) {
+        if !seen.insert(json_str(&it, "path")) {
+            continue;
+        }
+        it["account_id"] = json!(LOCAL_ACCOUNT_ID);
+        it["account_label"] = json!("本地 STRM");
+        out.push(it);
+    }
+    sort_search_items(&mut out);
+    out
+}
+
 async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let keyword = json_str(&v, "keyword");
-    if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
+    let global_scope = json_bool(&v, "global", false) || json_str(&v, "scope") == "global";
+    let account_id = if global_scope {
+        0
+    } else {
+        json_i64(&v, "account_id", 0)
+    };
+    let mut global_items = if global_scope && !keyword.is_empty() {
+        local_search_items(&st, &keyword)
+    } else {
+        Vec::new()
+    };
+    if !global_scope && account_id == LOCAL_ACCOUNT_ID {
         // 本地硬盘驱动：只搜本地目录与本地 STRM，不混入 115 索引/网盘结果。
-        let mut out = Vec::new();
-        if keyword.is_empty() {
-            sort_search_items(&mut out);
-        return Ok(ok(json!({"ok": true, "keyword": keyword, "items": out, "local": true})));
-        }
-        let mut seen: HashSet<String> = HashSet::new();
-        if let Ok(root) = local_root_path(&st) {
-            for (rel, name) in
-                local_folder_candidates_from_strm_index(&st, &root, &[keyword.clone()], 120)
-            {
-                if !seen.insert(rel.clone()) {
-                    continue;
-                }
-                out.push(json!({
-                    "id": rel, "name": name, "path": rel,
-                    "is_dir": true, "size": 0,
-                    "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
-                }));
-            }
-            if out.len() < 200 {
-                let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
-                    std::collections::VecDeque::new();
-                queue.push_back((root.clone(), String::new(), 0));
-                let mut visited = 0usize;
-                // 用广度优先，避免在大目录子树里耗尽访问上限而漏掉浅层目标文件夹。
-                let max_visited = if out.is_empty() { 4000 } else { 1200 };
-                while let Some((dir, rel, depth)) = queue.pop_front() {
-                    if visited >= max_visited || out.len() >= 200 {
-                        break;
-                    }
-                    visited += 1;
-                    let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-                    for entry in entries.flatten() {
-                        let name = entry.file_name().to_string_lossy().to_string();
-                        if name.starts_with('.') {
-                            continue;
-                        }
-                        let is_dir = entry
-                            .file_type()
-                            .map(|t| t.is_dir())
-                            .unwrap_or_else(|_| entry.metadata().map(|m| m.is_dir()).unwrap_or(false));
-                        let child_rel = if rel.is_empty() {
-                            name.clone()
-                        } else {
-                            format!("{rel}/{name}")
-                        };
-                        if is_dir && depth < 7 {
-                            queue.push_back((entry.path(), child_rel.clone(), depth + 1));
-                        }
-                        // .strm 文件统一走全局 STRM 索引，避免路径前缀不同导致重复结果。
-                        if !is_dir && name.to_ascii_lowercase().ends_with(".strm") {
-                            continue;
-                        }
-                        if !match_keyword(&keyword, &name) {
-                            continue;
-                        }
-                        if !seen.insert(child_rel.clone()) {
-                            continue;
-                        }
-                        out.push(json!({
-                            "id": child_rel, "name": name, "path": child_rel,
-                            "is_dir": is_dir,
-                            "size": if is_dir { 0 } else { entry.metadata().map(|m| m.len()).unwrap_or(0) },
-                            "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
-                        }));
-                        if out.len() >= 200 {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        for mut it in local_strm_hits(&st, &keyword, 50) {
-            if !seen.insert(json_str(&it, "path")) {
-                continue;
-            }
-            it["account_id"] = json!(LOCAL_ACCOUNT_ID);
-            it["account_label"] = json!("本地 STRM");
-            out.push(it);
-        }
-        sort_search_items(&mut out);
-        return Ok(ok(json!({"ok": true, "keyword": keyword, "items": out, "local": true})));
+        return Ok(ok(json!({
+            "ok": true,
+            "keyword": keyword,
+            "items": local_search_items(&st, &keyword),
+            "local": true,
+        })));
     }
     if keyword.is_empty() {
         return Err(bad("请填写搜索关键词"));
@@ -4540,8 +4634,14 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         st.fileindex.ensure_known();
         let anchors = canonical_actor_anchors(&[]);
         let hits = st.fileindex.search(&keyword, 500, -1);
-        let mut out: Vec<Value> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut out: Vec<Value> = std::mem::take(&mut global_items);
+        let mut seen: HashSet<String> = out
+            .iter()
+            .filter_map(|it| {
+                let path = json_str(it, "path");
+                (!path.is_empty()).then(|| actor_path_identity(&path))
+            })
+            .collect();
         for it in hits {
             let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
             if path.is_empty() || !seen.insert(actor_path_identity(&path)) {
@@ -4709,15 +4809,46 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         sort_search_items(&mut out);
         return Ok(ok(json!({"ok": true, "items": out, "native": true})));
     }
-    let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
-    let accounts = client.accounts().await.map_err(|e| bad(e.to_string()))?;
-    let want = v.get("account_id").and_then(Value::as_i64).unwrap_or(0);
-    let mut out = Vec::new();
+    let client = match st.pool.client_for(&v).await {
+        Ok(c) => c,
+        Err(e) if global_scope => {
+            return Ok(ok(json!({
+                "ok": true, "keyword": keyword, "items": global_items,
+                "errors": [e.to_string()],
+            })));
+        }
+        Err(e) => return Err(bad(e.to_string())),
+    };
+    let accounts = match client.accounts().await {
+        Ok(a) => a,
+        Err(e) if global_scope => {
+            return Ok(ok(json!({
+                "ok": true, "keyword": keyword, "items": global_items,
+                "errors": [e.to_string()],
+            })));
+        }
+        Err(e) => return Err(bad(e.to_string())),
+    };
+    let want = account_id;
+    let mut out: Vec<Value> = std::mem::take(&mut global_items);
     let mut errors = Vec::new();
     let mut fallback = Vec::new();
     let cur_path = v.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_string();
     let cur_parent = v.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
-    let mut seen: HashSet<(i64, String)> = HashSet::new();
+    let mut seen: HashSet<(i64, String)> = out
+        .iter()
+        .filter_map(|it| {
+            let path = json_str(it, "path");
+            if path.is_empty() {
+                None
+            } else {
+                Some((
+                    json_i64(it, "account_id", 0),
+                    actor_path_identity(&path),
+                ))
+            }
+        })
+        .collect();
     let anchors = canonical_actor_anchors(&[]);
     for a in &accounts {
         let aid = a.get("id").and_then(Value::as_i64).unwrap_or(0);
