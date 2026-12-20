@@ -119,6 +119,21 @@
   .tnav.on{background:var(--chip-on-bg);color:var(--text);font-weight:650;
     box-shadow:inset 0 0 0 1px var(--chip-on-line),0 2px 10px rgba(124,140,255,.18)}
   .tnav.on svg{stroke:var(--accent)}
+  .tnav-group{display:flex;align-items:center}
+  .tnav .tnav-caret{width:13px;height:13px;flex:0 0 13px;margin-left:-2px;opacity:.7;stroke-width:2.2}
+  .tnav-menu{position:fixed;z-index:70;min-width:190px;padding:8px;border:1px solid var(--line);
+    border-radius:12px;background:var(--top-bg);box-shadow:var(--shadow-lg);
+    backdrop-filter:blur(18px) saturate(1.4)}
+  .tnav-menu-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:9px 11px;
+    border:0;border-radius:8px;background:transparent;color:var(--text);font-size:13px;font-weight:500;
+    cursor:pointer;white-space:nowrap}
+  .tnav-menu-item:hover{background:var(--btn-hov-bg);color:var(--accent)}
+  .tnav-menu-item.on{background:var(--chip-on-bg);color:var(--accent);font-weight:650;
+    box-shadow:inset 0 0 0 1px var(--chip-on-line)}
+  .drawer-subnav{display:flex;flex-direction:column;gap:2px;margin:2px 0 4px 22px;padding-left:10px;
+    border-left:1px solid var(--line)}
+  .drawer-subnav .tnav{padding:9px 12px;font-size:13px}
+  .drawer-subnav .tnav.on{box-shadow:none}
   .top-actions{display:flex;gap:8px;align-items:center;flex:0 0 auto}
   .icon-btn,.theme-btn{width:38px;height:38px;display:flex;align-items:center;justify-content:center;
     border:1px solid var(--line);border-radius:11px;background:var(--glass-2);color:var(--muted);
@@ -1327,7 +1342,12 @@
     <button class="tnav" data-view="dashboard"><svg viewBox="0 0 24 24"><path d="M4 19a8 8 0 1 1 16 0"/><path d="m12 15 4-4"/><path d="M12 19h.01"/></svg><span>仪表盘</span></button>
     <button class="tnav on" data-view="actors"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="16.5" cy="9" r="2.5"/><path d="M16.5 14c2.2.3 3.7 1.8 4.2 4.4"/></svg><span>演员</span></button>
     <button class="tnav" data-view="browse"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>存储</span></button>
-    <button class="tnav" data-view="pending"><svg viewBox="0 0 24 24"><path d="M12 3v10m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>待生成</span></button>
+    <div class="tnav-group">
+      <button class="tnav" type="button" data-nav-group="records" data-nav-toggle="records" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>记录</span><svg class="tnav-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+      <div class="tnav-menu hidden" data-nav-menu="records">
+        <button class="tnav-menu-item" type="button" data-view="pending">云盘推送记录</button>
+      </div>
+    </div>
     <button class="tnav" data-view="plugins"><svg viewBox="0 0 24 24"><path d="M10 3v3m4-3v3M8 6h8v4a4 4 0 0 1-8 0zM12 14v3m-4 4h8v-2a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2z"/></svg><span>插件</span></button>
     <button class="tnav" data-view="enhance"><svg viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/><path d="m5 3 .7 1.8L7.5 5l-1.8.7L5 7.5l-.7-1.8L2.5 5l1.8-.7z"/></svg><span>增强功能</span></button>
     <button class="tnav" data-view="accounts"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c.4-3.5 2.3-5.5 5.5-5.5s5.1 2 5.5 5.5"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 14.5c2.2.5 3.5 2.3 3.8 5"/></svg><span>存储账号</span></button>
@@ -1359,7 +1379,10 @@
     <button class="tnav" data-view="dashboard"><svg viewBox="0 0 24 24"><path d="M4 19a8 8 0 1 1 16 0"/><path d="m12 15 4-4"/><path d="M12 19h.01"/></svg><span>仪表盘</span></button>
     <button class="tnav on" data-view="actors"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="16.5" cy="9" r="2.5"/><path d="M16.5 14c2.2.3 3.7 1.8 4.2 4.4"/></svg><span>演员总览</span></button>
     <button class="tnav" data-view="browse"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>存储管理</span></button>
-    <button class="tnav" data-view="pending"><svg viewBox="0 0 24 24"><path d="M12 3v10m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>待生成</span></button>
+    <button class="tnav" type="button" data-nav-group="records" data-nav-toggle="records-drawer" data-nav-inline="1" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>记录</span><svg class="tnav-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="drawer-subnav hidden" data-nav-menu="records-drawer">
+      <button class="tnav" type="button" data-view="pending"><span>云盘推送记录</span></button>
+    </div>
     <button class="tnav" data-view="plugins"><svg viewBox="0 0 24 24"><path d="M10 3v3m4-3v3M8 6h8v4a4 4 0 0 1-8 0zM12 14v3m-4 4h8v-2a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2z"/></svg><span>插件管理</span></button>
     <button class="tnav" data-view="enhance"><svg viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/><path d="m5 3 .7 1.8L7.5 5l-1.8.7L5 7.5l-.7-1.8L2.5 5l1.8-.7z"/></svg><span>增强功能</span></button>
     <button class="tnav" data-view="accounts"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c.4-3.5 2.3-5.5 5.5-5.5s5.1 2 5.5 5.5"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 14.5c2.2.5 3.5 2.3 3.8 5"/></svg><span>存储账号</span></button>
@@ -1447,7 +1470,7 @@
             </div>
             <div class="dash-quick-grid">
               <button class="dash-quick" type="button" data-dash-go="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.2-4.2"/></svg><span>搜索媒体</span></button>
-              <button class="dash-quick" type="button" data-dash-go="pending"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>待生成</span></button>
+              <button class="dash-quick" type="button" data-dash-go="pending"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>云盘推送记录</span></button>
               <button class="dash-quick" type="button" data-dash-go="strm"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></svg><span>STRM 任务</span></button>
               <button class="dash-quick" type="button" data-dash-go="proxy"><svg viewBox="0 0 24 24"><path d="M4 12h16"/><path d="M7 8H5v8h2M17 8h2v8h-2"/><path d="M12 4v16"/></svg><span>媒体反代</span></button>
             </div>
@@ -4096,7 +4119,7 @@ const NAV_TITLES = {
   actors: ["演员", "作品与资料自动补全"],
   actrank: ["演员排行榜", "下载 · 匹配热度排名"],
   browse: ["存储管理", "网盘浏览"],
-  pending: ["待生成", "离线下载登记簿"],
+  pending: ["云盘推送记录", "离线下载登记簿"],
   poster: ["海报生成", "strm 抽帧 · 2:3 海报"],
   plugins: ["插件中心", "安装 · 启用 · 配置插件"],
   pluginhost: ["插件", "沙箱 iframe · 能力调用经宿主鉴权"],
@@ -4132,6 +4155,49 @@ function loadAccountsView(){
 document.querySelectorAll(".snav").forEach(b => b.addEventListener("click", () => {
   showSettingsGroup(b.dataset.g);
 }));
+function closeNavMenus(except){
+  document.querySelectorAll("[data-nav-menu]").forEach(m => {
+    if (except && m === except) return;
+    m.classList.add("hidden");
+  });
+  document.querySelectorAll("[data-nav-toggle]").forEach(b => {
+    if (except && b.dataset.navToggle === except.dataset.navMenu) return;
+    b.setAttribute("aria-expanded", "false");
+  });
+}
+document.querySelectorAll("[data-nav-toggle]").forEach(btn => {
+  btn.addEventListener("click", e => {
+    e.stopPropagation();
+    const key = btn.dataset.navToggle;
+    const menu = document.querySelector('[data-nav-menu="' + key + '"]');
+    if (!menu) return;
+    const willOpen = menu.classList.contains("hidden");
+    closeNavMenus();
+    if (!willOpen) return;
+    if (btn.dataset.navInline){
+      menu.classList.remove("hidden");
+    } else {
+      menu.classList.remove("hidden");
+      const bar = btn.closest(".topbar");
+      const br = bar ? bar.getBoundingClientRect() : { left:0, top:0 };
+      const r = btn.getBoundingClientRect();
+      const mw = menu.offsetWidth || 190;
+      let left = r.left - br.left;
+      const maxLeft = window.innerWidth - br.left - mw - 12;
+      if (left > maxLeft) left = maxLeft;
+      if (left < 10) left = 10;
+      menu.style.left = left + "px";
+      menu.style.top = (r.bottom - br.top + 8) + "px";
+    }
+    btn.setAttribute("aria-expanded", "true");
+  });
+});
+document.addEventListener("click", e => {
+  if (!e.target.closest("[data-nav-menu]") && !e.target.closest("[data-nav-toggle]")) closeNavMenus();
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeNavMenus(); });
+window.addEventListener("resize", () => closeNavMenus());
+const NAV_GROUP_VIEWS = { records:["pending"] };
 function onNavClick(e){
   const plug = e.target.closest("[data-plugin]");
   if (plug){ openPluginHost(plug.dataset.plugin, plug.dataset.label || plug.dataset.plugin, Number(plug.dataset.height) || undefined); return; }
@@ -4154,6 +4220,7 @@ function closeDrawer(){
   $("sideOv").classList.remove("show");
 }
 function switchView(v){
+  closeNavMenus();
   actorHydrateSeq++;
   actorLoadSeq++;
   cancelActorHydrate();
@@ -4164,6 +4231,10 @@ function switchView(v){
   ["dashboard","actors","actrank","pending","browse","plugins","pluginhost","enhance","accounts","settings"]
     .forEach(n => $("view-" + n).classList.toggle("hidden", n !== v));
   document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === v));
+  document.querySelectorAll("[data-nav-group]").forEach(b => {
+    const views = NAV_GROUP_VIEWS[b.dataset.navGroup] || [];
+    b.classList.toggle("on", views.includes(v));
+  });
   if (v !== "pluginhost"){ closePluginHost(); markPluginTab(""); }
   if (v === "settings") showSettingsGroup(curSGroup);
   const t = v === "pluginhost" && phState.label ? [phState.label, "插件页面 · 沙箱运行"]
@@ -8359,7 +8430,7 @@ async function loadDashboard(){
   $("dashTasks").innerHTML = [
     dashTaskRow("strm", "STRM 任务",
       strmEnabled + " 个已启用 · " + strmOk + " 个正常 · " + strmFiles + " 个播放文件", strmTotal, "strm"),
-    dashTaskRow("pending", "待生成",
+    dashTaskRow("pending", "云盘推送记录",
       pending + " 项待生成 · " + pendingGenerated + " 项已完成", pending, "pending"),
     dashTaskRow("proxy", "媒体反代",
       "Emby " + (embyOn ? ("已开启 · " + embyRunningCount + "/" + embyConfigCount + " 运行") : "未开启")
