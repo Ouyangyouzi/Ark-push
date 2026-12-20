@@ -5971,6 +5971,8 @@ async function browseSearch(){
       path: currentPath(),
     }));
     const items = d.items || [];
+    // 文件夹优先显示（存在文件夹时排在最前面），同类保持后端返回顺序。
+    items.sort((a, b) => Number(!!b.is_dir) - Number(!!a.is_dir));
     $("searchPanel").classList.remove("hidden");
     $("btnBrowseClear").classList.remove("hidden");
     $("searchRows").innerHTML = items.length ? items.map((it, i) => {
