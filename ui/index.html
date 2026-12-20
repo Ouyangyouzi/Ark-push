@@ -1291,7 +1291,40 @@
   .upload-records-filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}
   .upload-records-filters .chip{padding:5px 13px;font-size:12.5px}
   .upload-records-filters select{max-width:210px;padding:6px 10px;font-size:12.5px}
+  .records-selall{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);
+    cursor:pointer;user-select:none;white-space:nowrap;padding:0 4px}
+  .records-selall .pcheck{width:15px;height:15px}
+  .records-selinfo{font-size:12px;color:var(--muted-2);white-space:nowrap}
   .records-toolbar-right{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+  .upload-table th.col-check,.upload-table td.col-check{width:64px;white-space:nowrap}
+  .selall-cell{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted-2);
+    font-weight:600;cursor:pointer;user-select:none;white-space:nowrap}
+  .selall-cell .pcheck{width:15px;height:15px}
+  .record-actor{display:flex;align-items:center;gap:8px;min-width:0}
+  .record-avatar{width:38px;height:38px;border-radius:12px;object-fit:cover;border:1px solid var(--line);
+    flex:0 0 38px;background:var(--glass-3)}
+  .record-avatar.hidden{display:none}
+  .record-avatar-ph{width:38px;height:38px;border-radius:12px;flex:0 0 38px;display:flex;align-items:center;
+    justify-content:center;border:1.5px dashed var(--line);background:var(--glass-3);color:var(--muted);
+    font-weight:700;font-size:15px}
+  .record-avatar-ph.hidden{display:none}
+  .record-avatar-ph svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .record-actor-name{font-size:12.5px;font-weight:600;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .download-records-table{min-width:1200px}
+  .download-records-table .download-task-cell{display:flex;align-items:center;gap:10px;min-width:0}
+  .download-records-table .download-task-name{min-width:0;max-width:320px}
+  .download-records-table .record-account{white-space:nowrap}
+  .download-records-table .key-actions{flex-wrap:nowrap;white-space:nowrap}
+  .download-records-table .key-actions .btn{padding:4px 9px;font-size:12px;line-height:1.4}
+  .pending-table{min-width:980px}
+  .pending-table .download-task-name{min-width:180px;max-width:340px}
+  .pending-table .key-actions{flex-wrap:nowrap;white-space:nowrap}
+  .pending-table .key-actions .btn{padding:4px 9px;font-size:12px;line-height:1.4}
+  .pending-table .pending-path{max-width:290px}
+  .pending-table .pending-status{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+  .pending-table .pending-status small{color:var(--err);font-size:11.5px;max-width:250px;word-break:break-word;line-height:1.45}
+  .upload-table th.col-action,.upload-table td.col-action{text-align:right;white-space:nowrap}
+  .upload-time{white-space:nowrap;color:var(--muted-2);font-size:11.5px}
   .download-task-name{display:flex;flex-direction:column;gap:3px;min-width:190px;max-width:360px}
   .download-task-name b{font-weight:650;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .download-task-name small{color:var(--muted-2);font-size:11px}
@@ -1311,6 +1344,7 @@
   .upload-table tr:last-child td{border-bottom:none}
   .upload-table th{color:var(--muted-2);font-weight:600;font-size:11.5px;background:var(--glass-2);white-space:nowrap}
   .upload-table tbody tr:hover{background:var(--btn-hov-bg)}
+  .upload-table tbody tr.sel{background:var(--chip-on-bg)}
   .upload-file{display:flex;flex-direction:column;gap:3px;min-width:180px;max-width:340px}
   .upload-file b{font-weight:650;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .upload-file small{color:var(--muted-2);font-size:11px}
@@ -1615,12 +1649,19 @@
         <div class="records-content">
           <div class="records-panel" id="record-panel-push">
             <div class="toolbar">
-              <span class="sub grow">推送离线下载自动登记到这里;勾选番号后点「strm生成」才写入 STRM,全程不扫描网盘。</span>
-              <button class="btn sm" id="btnPendingGenerateAll">全部生成</button>
-              <button class="btn sm" id="btnPendingVerify">核对网盘</button>
-              <button class="btn sm ghost" id="btnPendingRefresh">刷新</button>
+              <span class="sub grow">推送离线下载自动登记到这里；下方只显示还没有生成 STRM 的记录，勾选后可批量生成 STRM 或清除记录，全程不扫描网盘。</span>
+              <div class="records-toolbar-right">
+                <button class="btn sm primary" id="btnPendingGenerateSel" type="button">生成选中 STRM</button>
+                <button class="btn sm ghost" id="btnPendingClearSel" type="button">清除选中记录</button>
+                <button class="btn sm" id="btnPendingVerify" type="button">核对网盘</button>
+                <button class="btn sm ghost" id="btnPendingRefresh" type="button">刷新</button>
+              </div>
             </div>
             <div class="tiles" id="pendingTiles"></div>
+            <div class="upload-records-filters">
+              <label class="records-selall"><input type="checkbox" class="pcheck" id="pendingSelectAll"> 全选</label>
+              <span class="records-selinfo" id="pendingSelInfo"></span>
+            </div>
             <div id="pendingList"></div>
           </div>
           <div class="records-panel hidden" id="record-panel-upload">
@@ -1643,17 +1684,20 @@
             <div class="toolbar">
               <span class="sub grow">统一查看所有云盘驱动（115、123、夸克、百度等）的离线下载任务记录；打开本页仅读取本地任务队列与缓存，不会请求网盘，点击「刷新」才会同步。</span>
               <div class="records-toolbar-right">
+                <button class="btn sm ghost" id="btnDownloadRecordsDeleteSelected" type="button" disabled>删除选中</button>
                 <button class="btn sm ghost" id="btnDownloadRecordsRefresh" type="button">刷新</button>
                 <button class="btn sm ghost" id="btnDownloadRecordsClearDone" type="button">清除已完成 / 失败</button>
               </div>
             </div>
             <div class="tiles" id="downloadRecordTiles"></div>
             <div class="upload-records-filters" id="downloadRecordFilters">
+              <label class="records-selall"><input type="checkbox" class="pcheck" id="downloadRecordSelectAll"> 全选</label>
               <button class="chip on" type="button" data-download-filter="all">全部</button>
               <button class="chip" type="button" data-download-filter="active">下载中</button>
               <button class="chip" type="button" data-download-filter="success">已完成</button>
               <button class="chip" type="button" data-download-filter="failed">失败</button>
               <select id="downloadRecordAccount" title="按云盘账号筛选"><option value="all">全部云盘账号</option></select>
+              <span class="records-selinfo" id="downloadRecordSelInfo"></span>
             </div>
             <div id="downloadRecordsList"><div class="empty">加载中…</div></div>
             <div class="sub upload-records-note" id="downloadRecordsNote"></div>
@@ -4686,6 +4730,53 @@ function matchMediaReady(){
   const cfg = activeMatchCfg();
   return !!(svc && svc !== "webdav" && cfg && String(cfg.url || "").trim());
 }
+/* ---------- 记录页演员头像：直接复用容器内演员的 Emby 匹配数据，不落盘 ---------- */
+const embyAvatarCache = new Map();
+function avatarActorName(raw){
+  const name = String(raw || "").trim();
+  if (!name || name === "未识别演员") return "";
+  // 番号/目录名不当作演员名去查 Emby 演员。
+  if (/^[A-Za-z0-9_-]+$/.test(name) && name.includes("-") && /\d/.test(name)) return "";
+  return name;
+}
+function recordActorCell(actor, opts){
+  const name = avatarActorName(actor);
+  const label = String(actor || "").trim() || "未识别演员";
+  const initial = label.slice(0, 1);
+  const ph = name
+    ? '<div class="record-avatar-ph" data-emby-avatar-ph="' + esc(name) + '">' + esc(initial) + '</div>'
+    : '<div class="record-avatar-ph">' + ((opts && opts.icon) || esc(initial)) + '</div>';
+  const img = name ? '<img class="record-avatar hidden" data-emby-avatar="' + esc(name) + '" alt="" title="' + esc(label) + '">' : '';
+  const text = (opts && opts.showName === false) ? '' : '<span class="record-actor-name" title="' + esc(label) + '">' + esc(label) + '</span>';
+  return '<div class="record-actor" title="' + esc(label) + '">' + ph + img + text + '</div>';
+}
+function hydrateEmbyRecordAvatars(root, names){
+  if (!root) return;
+  const todo = [...new Set((names || []).map(avatarActorName).filter(Boolean))].filter(n => !embyAvatarCache.has(n));
+  const apply = () => {
+    root.querySelectorAll("img[data-emby-avatar]").forEach(img => {
+      const n = img.dataset.embyAvatar;
+      const url = embyAvatarCache.get(n);
+      if (!url) return;
+      img.src = url;
+      img.classList.remove("hidden");
+      const parent = img.parentElement;
+      if (parent){
+        const ph = [...parent.querySelectorAll("[data-emby-avatar-ph]")].find(el => el.dataset.embyAvatarPh === n);
+        if (ph) ph.classList.add("hidden");
+      }
+    });
+  };
+  if (!todo.length){ apply(); return; }
+  api("/api/match/actors", { names: todo }).then(d => {
+    const items = (d && d.items) || {};
+    for (const name of todo){
+      const m = items[name];
+      embyAvatarCache.set(name, (m && m.found && m.image_url) ? m.image_url : "");
+    }
+    apply();
+  }).catch(() => {});
+}
 function actorByName(name){
   return actors.find(v => v.name === name) || rankItems.find(v => v.name === name) || { name };
 }
@@ -6567,6 +6658,8 @@ let downloadRecordFilter = "all";
 let downloadRecordAccount = "all";
 let downloadRecordsLoading = false;
 let downloadRecordsLast = null;
+let downloadRecordSelected = new Set();
+let downloadRecordRows = [];
 let m3u8Records = [];
 let m3u8RecordFilter = "all";
 let m3u8RecordsTimer = null;
@@ -6871,6 +6964,7 @@ async function loadDownloadRecords(forceRefresh){
   try {
     const d = await api("/api/download/records" + (forceRefresh ? "?refresh=true" : ""));
     downloadRecords = d.items || [];
+    downloadRecordSelected.clear();
     downloadRecordsLast = d;
     const c = d.counts || {};
     const cntEl = $("recordDownloadCnt");
@@ -6887,6 +6981,27 @@ async function loadDownloadRecords(forceRefresh){
     toast("下载记录加载失败：" + err.message, true);
   } finally {
     downloadRecordsLoading = false;
+  }
+}
+function downloadRecordKey(it){
+  return String((it && it.origin) || "") + "|" + String((it && it.task_id) || "");
+}
+function updateDownloadRecordSelectionUI(){
+  const keys = downloadRecordRows.map(downloadRecordKey);
+  const selected = keys.filter(k => downloadRecordSelected.has(k));
+  const total = keys.length;
+  const selAll = $("downloadRecordSelectAll");
+  if (selAll){
+    selAll.checked = total > 0 && selected.length === total;
+    selAll.indeterminate = selected.length > 0 && selected.length < total;
+    selAll.disabled = total === 0;
+  }
+  const info = $("downloadRecordSelInfo");
+  if (info) info.textContent = selected.length ? ("已选 " + selected.length + " 项") : "";
+  const btn = $("btnDownloadRecordsDeleteSelected");
+  if (btn){
+    btn.disabled = selected.length === 0;
+    btn.textContent = selected.length ? ("删除选中 (" + selected.length + ")") : "删除选中";
   }
 }
 function renderDownloadRecords(){
@@ -6926,6 +7041,9 @@ function renderDownloadRecords(){
     if (f === "failed") return s === "failed" || s === "error" || s === "canceled" || s === "cancelled" || s === "removed";
     return true;
   });
+  downloadRecordRows = rows;
+  const visibleKeys = new Set(rows.map(downloadRecordKey));
+  downloadRecordSelected = new Set([...downloadRecordSelected].filter(k => visibleKeys.has(k)));
   document.querySelectorAll("#downloadRecordFilters [data-download-filter]").forEach(b => {
     b.classList.toggle("on", b.dataset.downloadFilter === f);
   });
@@ -6940,6 +7058,7 @@ function renderDownloadRecords(){
   }
   if (!rows.length){
     wrap.innerHTML = '<div class="empty">' + (downloadRecords.length ? "当前筛选下没有下载记录" : "暂无云盘下载记录；在「存储管理 → 云下载」提交离线下载后会显示在这里") + '</div>';
+    updateDownloadRecordSelectionUI();
     return;
   }
   const html = rows.map(it => {
@@ -6954,36 +7073,48 @@ function renderDownloadRecords(){
       : (got > 0 ? fmtSize(got) : "—");
     const dir = String(it.target_display_path || it.target_path || "").replace(/^\/+|\/+$/g, "");
     const dirHtml = dir
-      ? '<button class="download-target" type="button" data-open-download-dir="' + esc(it.origin + "|" + it.task_id) + '" title="打开此目录">📂 ' + esc(dir) + '</button>'
+      ? '<button class="download-target" type="button" data-open-download-dir="' + esc(downloadRecordKey(it)) + '" title="打开此目录">📂 ' + esc(dir) + '</button>'
       : '<span class="download-target plain">—</span>';
     const kind = offlineTaskKind(it.name || it.file_name || "");
     const actionLabel = (kind === "video" || kind === "audio") ? "播放" : "查看";
     const canOpenFile = st[0] === "已完成" && !!String(it.file_id || "").trim() && !!String(it.name || it.file_name || "").trim();
     const msg = it.error || it.message || "";
     const sub = downloadOriginLabel(it) + (msg ? " · " + msg : "");
-    const rowKey = esc(it.origin + "|" + it.task_id);
+    const rowKey = esc(downloadRecordKey(it));
+    const checked = downloadRecordSelected.has(downloadRecordKey(it));
     const actions = '<div class="key-actions">'
       + (dir ? '<button class="btn sm ghost" type="button" data-open-download-dir="' + rowKey + '">打开目录</button>' : "")
       + (canOpenFile ? '<button class="btn sm primary" type="button" data-open-download-file="' + rowKey + '">' + actionLabel + '</button>' : "")
       + '<button class="btn sm ghost" type="button" data-del-download="' + rowKey + '" style="color:var(--err)">删除</button>'
       + '</div>';
-    return '<tr>'
-      + '<td><div class="download-task-name"><b title="' + esc(it.name || it.file_name || "") + '">' + esc(it.name || it.file_name || "(未命名任务)") + '</b><small>' + esc(sub) + '</small>'
+    return '<tr' + (checked ? ' class="sel"' : '') + '>'
+      + '<td class="col-check"><input type="checkbox" class="pcheck" data-download-check="' + rowKey + '"' + (checked ? " checked" : "") + ' title="选择此记录"></td>'
+      + '<td><div class="download-task-cell">'
+      + recordActorCell(it.actor, { showName: false })
+      + '<div class="download-task-name"><b title="' + esc(it.name || it.file_name || "") + '">' + esc(it.name || it.file_name || "(未命名任务)") + '</b><small>' + esc(sub) + '</small>'
       + (it.error ? '<span class="upload-err" title="' + esc(it.error) + '">' + esc(String(it.error).slice(0, 120)) + '</span>' : "")
-      + '</div></td>'
+      + '</div></div></td>'
       + '<td>' + dirHtml + '</td>'
-      + '<td>' + esc(downloadRecordAccountLabel(it)) + '</td>'
+      + '<td class="record-account">' + esc(downloadRecordAccountLabel(it)) + '</td>'
       + '<td class="upload-size">' + esc(sizeTxt) + '</td>'
       + '<td><div class="upload-progress"><div class="bar"><span style="width:' + pct + '%"></span></div><span class="pct">' + pct + '%</span></div></td>'
       + '<td><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span></td>'
       + '<td class="upload-time">' + esc(downloadRecordTime(it)) + '</td>'
-      + '<td>' + actions + '</td>'
+      + '<td class="col-action">' + actions + '</td>'
       + '</tr>';
   }).join("");
-  wrap.innerHTML = '<div class="upload-table-wrap"><table class="upload-table"><thead><tr>'
-    + '<th>任务</th><th>目标目录</th><th>账号</th><th>大小</th><th>进度</th><th>状态</th><th>时间</th><th style="text-align:right">操作</th>'
+  wrap.innerHTML = '<div class="upload-table-wrap"><table class="upload-table download-records-table"><thead><tr>'
+    + '<th class="col-check">选择</th><th>任务</th><th>目标目录</th><th>账号</th><th>大小</th><th>进度</th><th>状态</th><th>时间</th><th class="col-action">操作</th>'
     + '</tr></thead><tbody>' + html + '</tbody></table></div>';
-  const findRecord = key => downloadRecords.find(x => (String(x.origin || "") + "|" + String(x.task_id || "")) === key);
+  hydrateEmbyRecordAvatars(wrap, rows.map(it => it.actor));
+  wrap.querySelectorAll("[data-download-check]").forEach(cb => cb.addEventListener("change", () => {
+    const k = cb.dataset.downloadCheck;
+    if (cb.checked) downloadRecordSelected.add(k); else downloadRecordSelected.delete(k);
+    const tr = cb.closest("tr");
+    if (tr) tr.classList.toggle("sel", cb.checked);
+    updateDownloadRecordSelectionUI();
+  }));
+  const findRecord = key => downloadRecords.find(x => downloadRecordKey(x) === key);
   wrap.querySelectorAll("[data-open-download-dir]").forEach(b => b.addEventListener("click", async () => {
     const it = findRecord(b.dataset.openDownloadDir);
     if (!it) return;
@@ -7006,6 +7137,7 @@ function renderDownloadRecords(){
     const it = findRecord(b.dataset.delDownload);
     if (it) deleteDownloadRecord(it);
   }));
+  updateDownloadRecordSelectionUI();
 }
 async function openDownloadRecordDir(it){
   const raw = String(it.target_display_path || it.target_path || "").trim();
@@ -7061,12 +7193,56 @@ async function deleteDownloadRecord(it){
     loadDownloadRecords(false);
   } catch(err){ toast("删除失败：" + err.message, true); }
 }
+async function deleteSelectedDownloadRecords(){
+  const rows = downloadRecordRows.filter(it => downloadRecordSelected.has(downloadRecordKey(it)));
+  if (!rows.length){ toast("先勾选要删除的下载记录"); return; }
+  const names = rows.slice(0, 3).map(it => it.name || it.file_name || it.task_id || "未命名任务").join("、");
+  const ok = await showConfirmDialog({
+    title: "删除选中的下载记录",
+    message: "将从云盘任务队列移除选中的 " + rows.length + " 条下载记录（不会删除网盘里已下载好的文件）：" + names + (rows.length > 3 ? " 等" : ""),
+    okText: "删除",
+    danger: true
+  });
+  if (!ok) return;
+  let done = 0;
+  const errs = [];
+  for (const it of rows){
+    try {
+      await api("/api/download/records/delete", {
+        origin: it.origin || "litepan",
+        task_id: it.task_id || it.id || "",
+        account_id: it.account_id != null ? it.account_id : 0
+      });
+      done++;
+    } catch(err){ errs.push((it.name || it.task_id || "任务") + "：" + err.message); }
+  }
+  downloadRecordSelected.clear();
+  toast("已删除 " + done + " 条下载记录" + (errs.length ? ("，" + errs.length + " 条失败：" + errs[0]) : ""), errs.length > 0);
+  loadDownloadRecords(false);
+}
+$("downloadRecordSelectAll").addEventListener("change", e => {
+  const on = e.target.checked;
+  downloadRecordRows.forEach(it => {
+    if (on) downloadRecordSelected.add(downloadRecordKey(it));
+    else downloadRecordSelected.delete(downloadRecordKey(it));
+  });
+  const wrap = $("downloadRecordsList");
+  if (wrap) wrap.querySelectorAll("[data-download-check]").forEach(cb => {
+    cb.checked = on;
+    const tr = cb.closest("tr");
+    if (tr) tr.classList.toggle("sel", on);
+  });
+  updateDownloadRecordSelectionUI();
+});
+$("btnDownloadRecordsDeleteSelected").addEventListener("click", deleteSelectedDownloadRecords);
 document.querySelectorAll("#downloadRecordFilters [data-download-filter]").forEach(b => b.addEventListener("click", () => {
   downloadRecordFilter = b.dataset.downloadFilter;
+  downloadRecordSelected.clear();
   renderDownloadRecords();
 }));
 $("downloadRecordAccount").addEventListener("change", e => {
   downloadRecordAccount = e.target.value;
+  downloadRecordSelected.clear();
   renderDownloadRecords();
 });
 $("btnDownloadRecordsRefresh").addEventListener("click", () => loadDownloadRecords(true));
@@ -7398,142 +7574,122 @@ function statusBadge(s){
   const m = map[s] || [s, "#8d95a0", "transparent"];
   return '<span style="color:' + m[1] + ';background:' + m[2] + ';border-radius:6px;padding:1px 8px;font-size:11.5px;white-space:nowrap">' + esc(m[0]) + '</span>';
 }
+let pendingSelected = new Set();
+function pendingRows(){ return pendingItems.filter(i => i.status !== "generated"); }
+function pendingTime(it){
+  const raw = Number(it && (it.updated_at || it.created_at)) || 0;
+  if (!raw) return "—";
+  try { return new Date(raw * 1000).toLocaleString(); } catch(e){ return "—"; }
+}
+function updatePendingSelectionUI(){
+  const rows = pendingRows();
+  const visible = new Set(rows.map(i => String(i.id)));
+  pendingSelected = new Set([...pendingSelected].filter(id => visible.has(id)));
+  const total = rows.length;
+  const selected = rows.filter(i => pendingSelected.has(String(i.id)));
+  const selAll = $("pendingSelectAll");
+  if (selAll){
+    selAll.checked = total > 0 && selected.length === total;
+    selAll.indeterminate = selected.length > 0 && selected.length < total;
+    selAll.disabled = total === 0;
+  }
+  const info = $("pendingSelInfo");
+  if (info) info.textContent = selected.length ? ("已选 " + selected.length + " 项") : "";
+  const genBtn = $("btnPendingGenerateSel");
+  if (genBtn){
+    genBtn.disabled = selected.length === 0;
+    genBtn.textContent = selected.length ? ("生成选中 STRM (" + selected.length + ")") : "生成选中 STRM";
+  }
+  const clrBtn = $("btnPendingClearSel");
+  if (clrBtn){
+    clrBtn.disabled = selected.length === 0;
+    clrBtn.textContent = selected.length ? ("清除选中记录 (" + selected.length + ")") : "清除选中记录";
+  }
+}
 async function loadPending(){
   try {
     const d = await api("/api/pending");
     pendingItems = d.items || [];
-    const c = d.counts || {};
-    $("pendingTiles").innerHTML =
-      '<div class="tile"><b style="color:#d8b45a">' + (c.pending || 0) + '</b><span>待生成</span></div>'
-      + '<div class="tile"><b style="color:#e08b8b">' + (c.error || 0) + '</b><span>失败</span></div>'
-      + '<div class="tile"><b style="color:#4fc48a">' + (c.generated || 0) + '</b><span>已生成</span></div>'
-      + '<div class="tile"><b>' + (pendingItems.length || 0) + '</b><span>登记总数</span></div>';
     renderPending();
     // 有未完成的登记时,后台静默核对实际落盘,状态自动纠正
-    if (pendingItems.some(i => i.status !== "generated")) verifyPending(true);
+    if (pendingRows().length) verifyPending(true);
   } catch(err){ toast("待生成加载失败:" + err.message, true); }
 }
 function renderPending(){
-  const rows = pendingItems.filter(i => i.status !== "generated");
-  if (!rows.length){ $("pendingList").innerHTML = '<div class="empty">暂无待生成项;推送一次离线下载会自动登记到这里</div>'; return; }
-  // 按演员归档:相同演员合并到一张卡片,根目录地址只显示一个
-  const groups = new Map();   // actor -> items[]
-  for (const it of rows){
-    const k = (it.actor || "").trim() || "未识别演员";
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(it);
+  const wrap = $("pendingList");
+  if (!wrap) return;
+  const rows = pendingRows();
+  const tiles = $("pendingTiles");
+  if (tiles){
+    const pendingCount = rows.filter(i => i.status !== "error").length;
+    const errCount = rows.filter(i => i.status === "error").length;
+    tiles.innerHTML =
+      '<div class="tile"><b style="color:#d8b45a">' + pendingCount + '</b><span>待生成</span></div>'
+      + '<div class="tile"><b style="color:#e08b8b">' + errCount + '</b><span>失败</span></div>'
+      + '<div class="tile"><b>' + rows.length + '</b><span>未生成总数</span></div>';
   }
-  const cards = [];
-  for (const [actor, items] of groups){
-    const rootPath = items[0].path || "(未填路径)";
-    cards.push(
-      '<div class="actor-card" data-card="' + esc(actor) + '">'
-      // 头部:大头像 + 名字/资料/路径
-      + '<div class="actor-head">'
-      + '<div class="actor-avatar-ph" data-ph="' + esc(actor) + '">' + esc(actor.slice(0,1)) + '</div>'
-      + '<img class="actor-avatar hidden" data-avatar="' + esc(actor) + '" alt="">'
-      + '<div class="actor-id">'
-      + '<div class="actor-name">' + esc(actor)
-      + '<span class="actor-facts" data-info="' + esc(actor) + '"></span>'
-      + '</div>'
-      + '<div class="dim"><span class="open-dir" data-open="' + items[0].id + '" title="在网盘中打开此目录">📂 ' + esc(rootPath) + '</span>'
-      + (items.length > 1 ? ' <span style="color:var(--muted-2)">(' + (items.length-1) + ' 项同目录合并)</span>' : '') + '</div>'
-      + '</div>'
-      + '<span class="actor-count">' + items.length + ' 项</span>'
-      + '</div>'
-      // 番号小按钮:一排 5 个,点击切换勾选
-      + '<div class="chip-grid">'
-      + items.map(it =>
-          '<button class="pchip' + (it.status === "error" ? " err" : "") + '" data-check="' + it.id + '"'
-          + ' title="' + esc(it.file_name + (it.error ? (" · 错误:" + it.error) : "")) + '">'
-          + '<span class="dot" style="background:' + (it.status === "generated" ? "#4fc48a" : it.status === "error" ? "#e08b8b" : "#d8b45a") + '"></span>'
-          + '<span class="t">' + esc(it.file_name) + '</span>'
-          + '</button>'
-        ).join("")
-      + '</div>'
-      // 底部:全选 + strm生成 + 移除
-      + '<div class="actor-foot">'
-      + '<label style="display:flex;gap:7px;align-items:center;cursor:pointer;font-size:13px">'
-      + '<input type="checkbox" class="pcheck" data-selall="' + esc(actor) + '">全选</label>'
-      + '<button class="btn sm primary" data-gen-sel="' + esc(actor) + '">🚀 strm生成</button>'
-      + '<button class="btn sm ghost" data-del-sel="' + esc(actor) + '">🗑 移除</button>'
-      + '<span class="sel-count" data-selcount="' + esc(actor) + '">未勾选</span>'
-      + '</div>'
-      + '</div>'
-    );
+  if (!rows.length){
+    wrap.innerHTML = '<div class="empty">暂无未生成 STRM 的记录；推送一次离线下载会自动登记到这里</div>';
+    updatePendingSelectionUI();
+    return;
   }
-  $("pendingList").innerHTML = cards.join("");
-  // 演员资料(生日/年龄/身高/体重/三围/罩杯)批量取,一次请求
-  const uniq = [...groups.keys()].filter(a => a !== "未识别演员");
-  if (uniq.length){
-    api("/api/actor/profiles", { names: uniq }).then(d => {
-      const profs = (d && d.profiles) || {};
-      for (const name of uniq){
-        const facts = (profs[name] && profs[name].facts) || "";
-        if (!facts) continue;
-        const el = $("pendingList").querySelector('[data-info="' + CSS.escape(name) + '"]');
-        if (el) el.textContent = facts;
-      }
-    }).catch(() => {});
-  }
-  // 头像异步补齐(不阻塞卡片渲染;查不到的演员保持占位圆)
-  for (const name of uniq){
-    api("/api/actor?name=" + encodeURIComponent(name)).then(a => {
-      const card = $("pendingList").querySelector('[data-avatar="' + CSS.escape(name) + '"]');
-      if (!card) return;
-      if (a.found && a.avatar_url){
-        card.src = a.avatar_url;
-        card.classList.remove("hidden");
-        const ph = $("pendingList").querySelector('[data-ph="' + CSS.escape(name) + '"]');
-        if (ph) ph.classList.add("hidden");
-      }
-      if (a.info){
-        const info = $("pendingList").querySelector('[data-info="' + CSS.escape(name) + '"]');
-        if (info) info.textContent = a.info;
-      }
-    }).catch(() => {});
-  }
-  // ---- 勾选交互(番号小按钮点击切换) ----
-  const selChips = card => [...card.querySelectorAll(".pchip.on")];
-  const updSel = card => {
-    const actor = card.querySelector("[data-selall]").dataset.selall;
-    $("pendingList").querySelector('[data-selcount="' + CSS.escape(actor) + '"]').textContent =
-      selChips(card).length ? "已选 " + selChips(card).length + " 项" : "未勾选";
-  };
-  $("pendingList").querySelectorAll(".pchip").forEach(chip => chip.addEventListener("click", () => {
-    const card = chip.closest(".actor-card");
-    chip.classList.toggle("on");
-    updSel(card);
-    const all = [...card.querySelectorAll(".pchip")];
-    card.querySelector("[data-selall]").checked = all.length && all.every(c => c.classList.contains("on"));
+  const html = rows.map(it => {
+    const id = String(it.id);
+    const checked = pendingSelected.has(id);
+    const actor = String(it.actor || "").trim() || "未识别演员";
+    const path = String(it.path || "").trim() || "(未填路径)";
+    const isErr = it.status === "error";
+    const err = isErr && it.error ? '<small title="' + esc(it.error) + '">' + esc(String(it.error).slice(0, 180)) + '</small>' : "";
+    const actions = '<div class="key-actions">'
+      + '<button class="btn sm primary" type="button" data-pending-generate="' + esc(id) + '">生成 STRM</button>'
+      + '<button class="btn sm ghost" type="button" data-pending-dismiss="' + esc(id) + '" style="color:var(--err)">移除</button>'
+      + '</div>';
+    return '<tr' + (checked ? ' class="sel"' : '') + '>'
+      + '<td class="col-check"><input type="checkbox" class="pcheck" data-pending-check="' + esc(id) + '"' + (checked ? " checked" : "") + ' title="选择此记录"></td>'
+      + '<td>' + recordActorCell(actor, { showName: true }) + '</td>'
+      + '<td><div class="download-task-name"><b title="' + esc(it.file_name || "") + '">' + esc(it.file_name || "(未命名)") + '</b><small>' + esc(isErr ? "生成失败，可重试" : "等待生成 STRM") + '</small></div></td>'
+      + '<td><button class="download-target pending-path" type="button" data-pending-dir="' + esc(id) + '" title="在网盘中打开此目录">📂 ' + esc(path) + '</button></td>'
+      + '<td><div class="pending-status">' + statusBadge(isErr ? "error" : "pending") + err + '</div></td>'
+      + '<td class="upload-time">' + esc(pendingTime(it)) + '</td>'
+      + '<td class="col-action">' + actions + '</td>'
+      + '</tr>';
+  }).join("");
+  wrap.innerHTML = '<div class="upload-table-wrap"><table class="upload-table pending-table"><thead><tr>'
+    + '<th class="col-check">选择</th><th>演员</th><th>番号 / 文件</th><th>目标目录</th><th>状态</th><th>时间</th><th class="col-action">操作</th>'
+    + '</tr></thead><tbody>' + html + '</tbody></table></div>';
+  hydrateEmbyRecordAvatars(wrap, rows.map(it => it.actor));
+  wrap.querySelectorAll("[data-pending-check]").forEach(cb => cb.addEventListener("change", () => {
+    const id = cb.dataset.pendingCheck;
+    if (cb.checked) pendingSelected.add(id); else pendingSelected.delete(id);
+    const tr = cb.closest("tr");
+    if (tr) tr.classList.toggle("sel", cb.checked);
+    updatePendingSelectionUI();
   }));
-  $("pendingList").querySelectorAll("[data-selall]").forEach(cb => cb.addEventListener("change", () => {
-    const card = cb.closest(".actor-card");
-    card.querySelectorAll(".pchip").forEach(c => c.classList.toggle("on", cb.checked));
-    updSel(card);
-  }));
-  $("pendingList").querySelectorAll("[data-gen-sel]").forEach(b => b.addEventListener("click", () => {
-    const card = $("pendingList").querySelector('[data-card="' + CSS.escape(b.dataset.genSel) + '"]');
-    const ids = selChips(card).map(c => Number(c.dataset.check));
-    if (!ids.length){ toast("先勾选要生成的条目"); return; }
-    doGeneratePending(ids);
-  }));
-  $("pendingList").querySelectorAll("[data-del-sel]").forEach(b => b.addEventListener("click", () => {
-    const card = $("pendingList").querySelector('[data-card="' + CSS.escape(b.dataset.delSel) + '"]');
-    const ids = selChips(card).map(c => Number(c.dataset.check));
-    if (!ids.length){ toast("先勾选要移除的条目"); return; }
-    dismissPendingMany(ids);
-  }));
-  $("pendingList").querySelectorAll("[data-open]").forEach(b => b.addEventListener("click", () => {
-    const it = pendingItems.find(x => x.id === Number(b.dataset.open));
+  wrap.querySelectorAll("[data-pending-generate]").forEach(b => b.addEventListener("click", () => doGeneratePending([Number(b.dataset.pendingGenerate)])));
+  wrap.querySelectorAll("[data-pending-dismiss]").forEach(b => b.addEventListener("click", () => dismissPendingMany([Number(b.dataset.pendingDismiss)])));
+  wrap.querySelectorAll("[data-pending-dir]").forEach(b => b.addEventListener("click", () => {
+    const it = pendingItems.find(x => String(x.id) === String(b.dataset.pendingDir));
     if (it) openPendingDir(it);
   }));
+  updatePendingSelectionUI();
 }
 async function dismissPendingMany(ids){
+  ids = (ids || []).map(Number).filter(n => n > 0);
+  if (!ids.length){ toast("先勾选要清除的记录"); return; }
+  const ok = await showConfirmDialog({
+    title: "清除推送记录",
+    message: "将从推送记录中移除选中的 " + ids.length + " 条记录（不会删除网盘里已下载或已生成的文件）。",
+    okText: "清除",
+    danger: true
+  });
+  if (!ok) return;
   try {
-    for (const id of ids) await api("/api/pending/dismiss", { id });
+    const d = await api("/api/pending/dismiss", { ids });
+    const n = d.count != null ? d.count : ids.length;
+    ids.forEach(id => pendingSelected.delete(String(id)));
+    toast("已清除 " + n + " 条推送记录");
     loadPending();
-  } catch(err){ toast("移除失败:" + err.message, true); }
+  } catch(err){ toast("清除失败:" + err.message, true); }
 }
 /* 从登记路径逐级定位到网盘目录，然后跳到 Ark「浏览」页（每级一次列目录，不扫盘） */
 async function openPendingDir(item){
@@ -7559,18 +7715,41 @@ async function openPendingDir(item){
   }catch(err){ toast("打开失败:" + err.message, true); }
 }
 async function doGeneratePending(ids){
+  ids = (ids || []).map(Number).filter(n => n > 0);
+  if (!ids.length){ toast("先勾选要生成 STRM 的记录"); return; }
   if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
   toast("已下发生成指令,正在处理…");
   try {
     await api("/api/pending/generate", Object.assign({}, creds(), { ids }));
+    loadPending();
     setTimeout(loadPending, 5000);
     setTimeout(loadPending, 12000);
   } catch(err){ toast("触发失败:" + err.message, true); }
 }
-async function dismissPending(id){
-  try { await api("/api/pending/dismiss", { id }); loadPending(); } catch(err){ toast("移除失败:" + err.message, true); }
-}
-$("btnPendingRefresh").addEventListener("click", loadPending);
+$("btnPendingRefresh").addEventListener("click", () => { pendingSelected.clear(); loadPending(); });
+$("pendingSelectAll").addEventListener("change", e => {
+  const on = e.target.checked;
+  const rows = pendingRows();
+  if (on) rows.forEach(i => pendingSelected.add(String(i.id)));
+  else pendingSelected.clear();
+  const wrap = $("pendingList");
+  if (wrap) wrap.querySelectorAll("[data-pending-check]").forEach(cb => {
+    cb.checked = on;
+    const tr = cb.closest("tr");
+    if (tr) tr.classList.toggle("sel", on);
+  });
+  updatePendingSelectionUI();
+});
+$("btnPendingGenerateSel").addEventListener("click", () => {
+  const ids = pendingRows().filter(i => pendingSelected.has(String(i.id))).map(i => i.id);
+  if (!ids.length){ toast("先勾选要生成 STRM 的记录"); return; }
+  doGeneratePending(ids);
+});
+$("btnPendingClearSel").addEventListener("click", () => {
+  const ids = pendingRows().filter(i => pendingSelected.has(String(i.id))).map(i => i.id);
+  if (!ids.length){ toast("先勾选要清除的记录"); return; }
+  dismissPendingMany(ids);
+});
 async function verifyPending(silent){
   try {
     const d = await api("/api/pending/verify", {});
@@ -7580,11 +7759,6 @@ async function verifyPending(silent){
   } catch(err){ if (!silent) toast("核对失败:" + err.message, true); }
 }
 $("btnPendingVerify").addEventListener("click", () => { toast("正在核对落盘…"); verifyPending(false); });
-$("btnPendingGenerateAll").addEventListener("click", () => {
-  const ids = pendingItems.filter(i => i.status === "pending").map(i => i.id);
-  if (!ids.length){ toast("没有待生成的登记项"); return; }
-  doGeneratePending(ids);
-});
 
 $("btnSave").addEventListener("click", async () => {
   const url = $("sUrl").value.trim().replace(/\/+$/, "");
