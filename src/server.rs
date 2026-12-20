@@ -1,5 +1,5 @@
 use crate::actors::{is_actor_name, ActorService};
-use crate::auth::{allowed_without_auth, token_from_headers, AuthStore};
+use crate::auth::{allowed_without_auth, api_key_from_headers, token_from_headers, AuthStore};
 use crate::backup;
 use crate::config::{iso_now, now_secs, Config};
 use crate::netcache::NetCache;
@@ -9,6 +9,7 @@ use crate::litepan::{name_from_url, provider_from_caps, LitePanClient, LitePanPo
 use crate::media_proxy::{EmbyProxyConfig, FnosProxyConfig, ProxyKind};
 use crate::organize::{options_from, organize_dir, organize_summary, OrganizeBackend};
 use crate::pending::PendingStore;
+use crate::upload_records::{NewUploadRecord, UploadRecordStore};
 use crate::indexer::detect_code;
 use crate::search::{doc_id, match_keyword, normalize_key};
 use crate::search_fts::SearchStore;
@@ -483,6 +484,7 @@ pub struct AppState {
     pub actor_paths: Arc<ActorPathCache>,
     pub bucket_cache: Arc<BucketCache>,
     pub pending: Arc<PendingStore>,
+    pub upload_records: Arc<UploadRecordStore>,
     pub jobs: Arc<JobStore>,
     pub ffmpeg: Arc<crate::ffmpeg::FfmpegRuntime>,
     pub downloader: Arc<crate::downloader::DownloadStore>,
@@ -911,7 +913,12 @@ async fn auth_middleware(State(st): State<Arc<AppState>>, req: Request, next: Ne
     if !allowed_without_auth(&path) {
         let q = query_map(req.uri().query());
         let token = token_from_headers(req.headers(), q.get("token").map(String::as_str));
-        if !st.auth.check(token.as_deref()) {
+        let mut authed = st.auth.check(token.as_deref());
+        if !authed {
+            let api_key = api_key_from_headers(req.headers(), q.get("api_key").map(String::as_str));
+            authed = st.auth.check_api_key(api_key.as_deref());
+        }
+        if !authed {
             return ApiError::new(StatusCode::UNAUTHORIZED, "未登录或会话已过期").into_response();
         }
     }
@@ -926,6 +933,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
             header::CONTENT_TYPE,
             header::AUTHORIZATION,
             header::HeaderName::from_static("x-auth-token"),
+            header::HeaderName::from_static("x-api-key"),
             header::HeaderName::from_static("x-ark-key"),
             header::HeaderName::from_static("x-plugin-token"),
         ]);
@@ -943,6 +951,12 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/auth/logout", post(auth_logout))
         .route("/api/auth/session", get(auth_session))
         .route("/api/auth/update", post(auth_update))
+        .route(
+            "/api/auth/apikey",
+            get(auth_apikey_get)
+                .post(auth_apikey_post)
+                .delete(auth_apikey_delete),
+        )
         .route("/search", get(search_handler).post(search_handler))
         .route("/api/search", get(search_handler).post(search_handler))
         .route("/stats", get(stats))
@@ -1015,6 +1029,9 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/litepan/create-file", post(lp_create_file))
         .route("/api/litepan/upload", post(lp_upload).layer(DefaultBodyLimit::disable()))
         .route("/api/litepan/upload/tasks", get(lp_upload_tasks))
+        .route("/api/upload/records", get(upload_records_list))
+        .route("/api/upload/records/delete", post(upload_record_delete))
+        .route("/api/upload/records/clear", post(upload_records_clear))
         .route("/api/litepan/play", post(lp_play))
         .route("/api/litepan/open", post(lp_open))
         .route("/api/play/stream", get(play_stream).head(play_stream))
@@ -1390,6 +1407,78 @@ async fn auth_update(State(st): State<Arc<AppState>>, headers: HeaderMap, body: 
         HeaderValue::from_static("lps_session=; Path=/; HttpOnly; Max-Age=0"),
     );
     Ok(resp)
+}
+
+fn session_authed(st: &AppState, headers: &HeaderMap) -> bool {
+    let token = token_from_headers(headers, None);
+    st.auth.check(token.as_deref())
+}
+
+async fn auth_apikey_get(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if !session_authed(&st, &headers) {
+        return ok_status(
+            StatusCode::UNAUTHORIZED,
+            json!({"ok": false, "error": "未登录或会话已过期", "login_required": true}),
+        );
+    }
+    ok(st.auth.api_key_info())
+}
+
+async fn auth_apikey_post(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    if !session_authed(&st, &headers) {
+        return Ok(ok_status(
+            StatusCode::UNAUTHORIZED,
+            json!({"ok": false, "error": "未登录或会话已过期", "login_required": true}),
+        ));
+    }
+    let v = parse_body(&body)?;
+    let action = json_str(&v, "action").to_lowercase();
+    match action.as_str() {
+        "generate" => {
+            st.auth.generate_api_key();
+        }
+        "set" => {
+            let key = json_str(&v, "key");
+            st.auth.set_api_key_value(&key).map_err(|e| bad(e))?;
+        }
+        "enable" => {
+            st.auth.set_api_key_enabled(true).map_err(|e| bad(e))?;
+        }
+        "disable" => {
+            st.auth.set_api_key_enabled(false).map_err(|e| bad(e))?;
+        }
+        "delete" => {
+            st.auth.delete_api_key();
+        }
+        "" => {
+            if let Some(key) = v.get("key").and_then(Value::as_str) {
+                st.auth.set_api_key_value(key).map_err(|e| bad(e))?;
+            } else if let Some(enabled) = v.get("enabled") {
+                st.auth
+                    .set_api_key_enabled(bool_from(Some(enabled), true))
+                    .map_err(|e| bad(e))?;
+            } else {
+                return Err(bad("缺少 action"));
+            }
+        }
+        _ => return Err(bad("不支持的 action，仅支持 generate/set/enable/disable/delete")),
+    }
+    Ok(ok(st.auth.api_key_info()))
+}
+
+async fn auth_apikey_delete(State(st): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
+    if !session_authed(&st, &headers) {
+        return Ok(ok_status(
+            StatusCode::UNAUTHORIZED,
+            json!({"ok": false, "error": "未登录或会话已过期", "login_required": true}),
+        ));
+    }
+    st.auth.delete_api_key();
+    Ok(ok(st.auth.api_key_info()))
 }
 
 // ---------------------------------------------------------------- search
@@ -5827,11 +5916,74 @@ async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
     Ok(ok(json!({"ok": true, "result": res, "name": name})))
 }
 
+fn save_upload_record(
+    st: &AppState,
+    task_id: String,
+    account_id: i64,
+    account_name: &str,
+    driver_type: &str,
+    file_name: &str,
+    target_path: &str,
+    target_display_path: &str,
+    rel_path: &str,
+    rel_dir: &str,
+    batch_id: &str,
+    batch_name: &str,
+    size: i64,
+    uploaded_bytes: i64,
+    status: &str,
+    error: &str,
+) {
+    let now = now_secs();
+    let label = if account_name.trim().is_empty() {
+        if account_id == LOCAL_ACCOUNT_ID {
+            "本地存储".to_string()
+        } else {
+            format!("账号 #{account_id}")
+        }
+    } else {
+        account_name.trim().to_string()
+    };
+    let clean_target = target_path.trim_matches('/').to_string();
+    let rec = NewUploadRecord {
+        task_id,
+        account_id,
+        account_name: label,
+        driver_type: if driver_type.is_empty() && account_id == LOCAL_ACCOUNT_ID {
+            "localfs".to_string()
+        } else {
+            driver_type.to_string()
+        },
+        file_name: file_name.to_string(),
+        target_path: clean_target.clone(),
+        target_display_path: if target_display_path.is_empty() {
+            clean_target
+        } else {
+            target_display_path.to_string()
+        },
+        rel_path: rel_path.to_string(),
+        rel_dir: rel_dir.to_string(),
+        batch_id: batch_id.to_string(),
+        batch_name: batch_name.to_string(),
+        size,
+        uploaded_bytes,
+        status: status.to_string(),
+        message: String::new(),
+        error: error.chars().take(1000).collect(),
+        created_at: now,
+        updated_at: now,
+    };
+    if let Err(e) = st.upload_records.add(&rec) {
+        tracing::warn!("save upload record failed: {e}");
+    }
+}
+
 async fn lp_upload(
     State(st): State<Arc<AppState>>,
     mut multipart: Multipart,
 ) -> ApiResult {
     let mut account_id = 0i64;
+    let mut account_name = String::new();
     let mut parent_id = String::new();
     let mut target_display_path = String::new();
     let mut rel_path = String::new();
@@ -5867,6 +6019,7 @@ async fn lp_upload(
             let value = field.text().await.map_err(|e| bad(e.to_string()))?;
             match name.as_str() {
                 "account_id" => account_id = value.trim().parse::<i64>().unwrap_or(0),
+                "account_name" => account_name = value.trim().to_string(),
                 "parent_id" => parent_id = value.trim().to_string(),
                 "target_display_path" => target_display_path = value.trim().to_string(),
                 "rel_path" => rel_path = value.trim().to_string(),
@@ -5886,51 +6039,463 @@ async fn lp_upload(
         cleanup(&tmp_path);
         return Err(bad("缺少上传文件"));
     }
+    let size = std::fs::metadata(&tmp_path).map(|m| m.len() as i64).unwrap_or(0);
+    let base_target = if rel_dir.is_empty() {
+        parent_id.trim_matches('/').to_string()
+    } else {
+        format!("{}/{}", parent_id.trim_matches('/'), rel_dir.trim_matches('/'))
+            .trim_matches('/')
+            .to_string()
+    };
     if account_id == LOCAL_ACCOUNT_ID {
-        let root = local_root_path(&st).map_err(bad)?;
-        let base = if rel_dir.is_empty() {
-            parent_id.clone()
+        let account_label = if account_name.is_empty() {
+            local_status_json(&st)
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("本地存储")
+                .to_string()
         } else {
-            format!("{}/{}", parent_id.trim_matches('/'), rel_dir.trim_matches('/'))
+            account_name.clone()
         };
-        let dir = local_relative_path(&st, &base).map_err(bad)?;
-        std::fs::create_dir_all(&dir).map_err(|e| bad(e.to_string()))?;
-        let target = safe_join(&dir, &file_name).ok_or_else(|| bad("非法文件名"))?;
-        std::fs::copy(&tmp_path, &target).map_err(|e| bad(e.to_string()))?;
+        let result: Result<(String, String), String> = (|| {
+            let root = local_root_path(&st)?;
+            let base = if rel_dir.is_empty() {
+                parent_id.clone()
+            } else {
+                format!("{}/{}", parent_id.trim_matches('/'), rel_dir.trim_matches('/'))
+            };
+            let dir = local_relative_path(&st, &base)?;
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let target = safe_join(&dir, &file_name).ok_or_else(|| "非法文件名".to_string())?;
+            std::fs::copy(&tmp_path, &target).map_err(|e| e.to_string())?;
+            let rel = target
+                .strip_prefix(&root)
+                .unwrap_or(&target)
+                .to_string_lossy()
+                .replace('\\', "/");
+            Ok((rel, base.trim_matches('/').to_string()))
+        })();
         cleanup(&tmp_path);
-        let rel = target.strip_prefix(&root).unwrap_or(&target).to_string_lossy().replace('\\', "/");
-        st.fileindex.invalidate_dir(account_id, base.trim_matches('/'));
-        wake_netcache(&st);
-        return Ok(ok(json!({"ok": true, "name": file_name, "path": rel, "native_local": true})));
-    }
-    if account_id < 0 {
-        cleanup(&tmp_path);
-        return Err(bad("原生 115 直连暂不支持上传，请使用 LitePan 网盘账号"));
-    }
-    let client = st.pool.client_for(&json!({})).await.map_err(|e| bad(e.to_string()))?;
-    let res = client
-        .upload_file_path(
+        match result {
+            Ok((rel, target_path)) => {
+                save_upload_record(
+                    &st,
+                    format!("local-{}", uuid::Uuid::new_v4().simple()),
+                    account_id,
+                    &account_label,
+                    "localfs",
+                    &file_name,
+                    &target_path,
+                    &target_display_path,
+                    &rel_path,
+                    &rel_dir,
+                    &batch_id,
+                    &batch_name,
+                    size,
+                    size,
+                    "success",
+                    "",
+                );
+                st.fileindex.invalidate_dir(account_id, target_path.as_str());
+                wake_netcache(&st);
+                Ok(ok(json!({"ok": true, "name": file_name, "path": rel, "size": size, "native_local": true})))
+            }
+            Err(msg) => {
+                save_upload_record(
+                    &st,
+                    format!("failed-{}", uuid::Uuid::new_v4().simple()),
+                    account_id,
+                    &account_label,
+                    "localfs",
+                    &file_name,
+                    &base_target,
+                    &target_display_path,
+                    &rel_path,
+                    &rel_dir,
+                    &batch_id,
+                    &batch_name,
+                    size,
+                    0,
+                    "failed",
+                    &msg,
+                );
+                Err(bad(msg))
+            }
+        }
+    } else if account_id < 0 {
+        let account_label = if account_name.is_empty() {
+            "原生 115 直连".to_string()
+        } else {
+            account_name.clone()
+        };
+        let msg = "原生 115 直连暂不支持上传，请使用 LitePan 网盘账号";
+        save_upload_record(
+            &st,
+            format!("failed-{}", uuid::Uuid::new_v4().simple()),
             account_id,
-            &parent_id,
+            &account_label,
+            "115",
             &file_name,
-            &tmp_path,
-            if display_name.is_empty() { None } else { Some(&display_name) },
-            if target_display_path.is_empty() { None } else { Some(&target_display_path) },
-            if rel_path.is_empty() { None } else { Some(&rel_path) },
-            if rel_dir.is_empty() { None } else { Some(&rel_dir) },
-            if batch_id.is_empty() { None } else { Some(&batch_id) },
-            if batch_name.is_empty() { None } else { Some(&batch_name) },
-            if batch_root_id.is_empty() { None } else { Some(&batch_root_id) },
-            if batch_root_parent_id.is_empty() { None } else { Some(&batch_root_parent_id) },
-            if batch_root_owned.is_empty() { None } else { Some(&batch_root_owned) },
-        )
-        .await;
-    cleanup(&tmp_path);
-    let res = res.map_err(|e| bad(e.to_string()))?;
-    invalidate_actor_caches_for_payload(&st, &json!({"account_id": account_id}));
-    st.fileindex.invalidate_dir_by_file_id(account_id, parent_id.trim_matches('/'));
-    wake_netcache(&st);
-    Ok(ok(with_ok(res)))
+            &base_target,
+            &target_display_path,
+            &rel_path,
+            &rel_dir,
+            &batch_id,
+            &batch_name,
+            size,
+            0,
+            "failed",
+            msg,
+        );
+        cleanup(&tmp_path);
+        Err(bad(msg))
+    } else {
+        let account_label = if account_name.is_empty() {
+            format!("账号 #{account_id}")
+        } else {
+            account_name.clone()
+        };
+        let client = match st.pool.client_for(&json!({})).await {
+            Ok(c) => c,
+            Err(e) => {
+                let msg = e.to_string();
+                save_upload_record(
+                    &st,
+                    format!("failed-{}", uuid::Uuid::new_v4().simple()),
+                    account_id,
+                    &account_label,
+                    "",
+                    &file_name,
+                    &base_target,
+                    &target_display_path,
+                    &rel_path,
+                    &rel_dir,
+                    &batch_id,
+                    &batch_name,
+                    size,
+                    0,
+                    "failed",
+                    &msg,
+                );
+                cleanup(&tmp_path);
+                return Err(bad(msg));
+            }
+        };
+        let res = client
+            .upload_file_path(
+                account_id,
+                &parent_id,
+                &file_name,
+                &tmp_path,
+                if display_name.is_empty() { None } else { Some(&display_name) },
+                if target_display_path.is_empty() { None } else { Some(&target_display_path) },
+                if rel_path.is_empty() { None } else { Some(&rel_path) },
+                if rel_dir.is_empty() { None } else { Some(&rel_dir) },
+                if batch_id.is_empty() { None } else { Some(&batch_id) },
+                if batch_name.is_empty() { None } else { Some(&batch_name) },
+                if batch_root_id.is_empty() { None } else { Some(&batch_root_id) },
+                if batch_root_parent_id.is_empty() { None } else { Some(&batch_root_parent_id) },
+                if batch_root_owned.is_empty() { None } else { Some(&batch_root_owned) },
+            )
+            .await;
+        cleanup(&tmp_path);
+        let res = match res {
+            Ok(v) => v,
+            Err(e) => {
+                let msg = e.to_string();
+                save_upload_record(
+                    &st,
+                    format!("failed-{}", uuid::Uuid::new_v4().simple()),
+                    account_id,
+                    &account_label,
+                    "",
+                    &file_name,
+                    &base_target,
+                    &target_display_path,
+                    &rel_path,
+                    &rel_dir,
+                    &batch_id,
+                    &batch_name,
+                    size,
+                    0,
+                    "failed",
+                    &msg,
+                );
+                return Err(bad(msg));
+            }
+        };
+        invalidate_actor_caches_for_payload(&st, &json!({"account_id": account_id}));
+        st.fileindex.invalidate_dir_by_file_id(account_id, parent_id.trim_matches('/'));
+        wake_netcache(&st);
+        Ok(ok(with_ok(res)))
+    }
+}
+
+async fn upload_records_list(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let limit = q
+        .get("limit")
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(500)
+        .clamp(1, 2000);
+    let mut items: Vec<Value> = Vec::new();
+    let local_rows = st.upload_records.list(limit);
+    for r in local_rows {
+        let status = r.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+        let size = r.get("size").and_then(Value::as_i64).unwrap_or(0);
+        let uploaded = r.get("uploaded_bytes").and_then(Value::as_i64).unwrap_or(0);
+        let task_id = r.get("task_id").and_then(Value::as_str).unwrap_or("").to_string();
+        let mut out = r.clone();
+        out["id"] = Value::String(if task_id.is_empty() {
+            format!("local-db-{}", r.get("id").and_then(Value::as_i64).unwrap_or(0))
+        } else {
+            task_id
+        });
+        out["source"] = json!("local");
+        out["task_id"] = out["id"].clone();
+        out["progress"] = json!(if status == "success" { 100 } else { 0 });
+        out["phase"] = json!(if status == "success" { "done" } else { "failed" });
+        out["speed_bytes_per_second"] = json!(0);
+        out["total_bytes"] = json!(size);
+        out["uploaded_bytes"] = json!(uploaded);
+        if out.get("driver_type").and_then(Value::as_str).unwrap_or("").is_empty() {
+            out["driver_type"] = json!("localfs");
+        }
+        items.push(out);
+    }
+
+    let mut cloud_error: Option<String> = None;
+    let (_, _, pwd) = st.pool.creds();
+    if !pwd.trim().is_empty() {
+        match st.pool.client_for(&json!({})).await {
+            Ok(client) => match client.upload_tasks(0).await {
+                Ok(tasks) => {
+                    if let Some(arr) = tasks.as_array() {
+                        for t in arr {
+                            items.push(normalize_cloud_upload_task(t));
+                        }
+                    } else if let Some(arr) = tasks.get("tasks").and_then(Value::as_array) {
+                        for t in arr {
+                            items.push(normalize_cloud_upload_task(t));
+                        }
+                    }
+                }
+                Err(e) => cloud_error = Some(e.to_string()),
+            },
+            Err(e) => cloud_error = Some(e.to_string()),
+        }
+    }
+
+    items.sort_by(|a, b| {
+        let ta = value_time_secs(a.get("created_at"));
+        let tb = value_time_secs(b.get("created_at"));
+        tb.partial_cmp(&ta).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    if items.len() > limit {
+        items.truncate(limit);
+    }
+    let mut counts = json!({"total": items.len(), "active": 0, "success": 0, "failed": 0});
+    let mut active = 0i64;
+    let mut success = 0i64;
+    let mut failed = 0i64;
+    for it in &items {
+        match it.get("status").and_then(Value::as_str).unwrap_or("") {
+            "success" | "skipped" => success += 1,
+            "failed" | "canceled" | "cancelled" => failed += 1,
+            _ => active += 1,
+        }
+    }
+    counts["active"] = json!(active);
+    counts["success"] = json!(success);
+    counts["failed"] = json!(failed);
+    Ok(ok(json!({
+        "ok": true,
+        "items": items,
+        "counts": counts,
+        "cloud_error": cloud_error,
+        "updated_at": now_secs(),
+    })))
+}
+
+fn value_time_secs(v: Option<&Value>) -> f64 {
+    let n = match v {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+        Some(Value::String(s)) => s.trim().parse::<f64>().unwrap_or(0.0),
+        _ => 0.0,
+    };
+    if n > 1e12 {
+        n / 1000.0
+    } else {
+        n
+    }
+}
+
+fn normalize_cloud_upload_task(t: &Value) -> Value {
+    let task_id = t.get("task_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let total = t.get("total_bytes").and_then(Value::as_i64).unwrap_or(0);
+    let uploaded = t.get("uploaded_bytes").and_then(Value::as_i64).unwrap_or(0);
+    let mut progress = t.get("progress").and_then(Value::as_i64).unwrap_or(0);
+    if progress <= 0 && total > 0 && uploaded > 0 {
+        progress = (uploaded * 100 / total).clamp(0, 100);
+    }
+    let status = t
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_lowercase();
+    let mut target_display = t
+        .get("target_display_path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if target_display.is_empty() {
+        target_display = t
+            .get("target_path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+    }
+    let account_name = t
+        .get("account_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let account_id = t.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+    let mut out = t.clone();
+    out["id"] = Value::String(if task_id.is_empty() {
+        format!("litepan-{}-{}", account_id, t.get("created_at").map(|v| v.to_string()).unwrap_or_default())
+    } else {
+        task_id
+    });
+    out["source"] = json!("litepan");
+    out["task_id"] = out["id"].clone();
+    out["file_name"] = t.get("file_name").cloned().unwrap_or(json!(""));
+    out["account_id"] = json!(account_id);
+    out["account_name"] = Value::String(if account_name.is_empty() {
+        format!("账号 #{account_id}")
+    } else {
+        account_name
+    });
+    out["target_path"] = t.get("target_path").cloned().unwrap_or(json!(""));
+    out["target_display_path"] = Value::String(target_display);
+    out["size"] = json!(total);
+    out["total_bytes"] = json!(total);
+    out["uploaded_bytes"] = json!(uploaded);
+    out["progress"] = json!(progress.clamp(0, 100));
+    out["speed_bytes_per_second"] = t
+        .get("speed_bytes_per_second")
+        .cloned()
+        .unwrap_or(json!(0));
+    out["status"] = Value::String(status);
+    out["message"] = t.get("message").cloned().unwrap_or(json!(""));
+    out["error"] = t.get("error").cloned().unwrap_or(json!(""));
+    out["created_at"] = t.get("created_at").cloned().unwrap_or(json!(0));
+    out["updated_at"] = t.get("updated_at").cloned().unwrap_or(json!(0));
+    out
+}
+
+async fn upload_record_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let source = json_str(&v, "source").to_lowercase();
+    let id = {
+        let a = json_str(&v, "id");
+        if a.is_empty() { json_str(&v, "task_id") } else { a }
+    };
+    if id.is_empty() {
+        return Err(bad("缺少 id"));
+    }
+    if source == "local" {
+        let deleted = st
+            .upload_records
+            .delete_by_task_id(&id)
+            .map_err(|e| internal(e))?;
+        return Ok(ok(json!({"ok": true, "deleted": deleted})));
+    }
+    if source == "litepan" || source.is_empty() {
+        let client = st
+            .pool
+            .client_for(&json!({}))
+            .await
+            .map_err(|e| bad(e.to_string()))?;
+        client
+            .delete_upload_task(&id)
+            .await
+            .map_err(|e| bad(e.to_string()))?;
+        return Ok(ok(json!({"ok": true, "deleted": true})));
+    }
+    Err(bad("未知的记录来源"))
+}
+
+async fn upload_records_clear(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let scope = {
+        let s = json_str(&v, "scope").to_lowercase();
+        if s.is_empty() { "done".to_string() } else { s }
+    };
+    let source = json_str(&v, "source").to_lowercase();
+    let mut deleted_local = 0usize;
+    let mut deleted_cloud = 0usize;
+    let mut errors: Vec<String> = Vec::new();
+    if source.is_empty() || source == "local" {
+        deleted_local = st.upload_records.clear(&scope).map_err(|e| internal(e))?;
+    }
+    if source.is_empty() || source == "litepan" {
+        let (_, _, pwd) = st.pool.creds();
+        if !pwd.trim().is_empty() {
+            match st.pool.client_for(&json!({})).await {
+                Ok(client) => match client.upload_tasks(0).await {
+                    Ok(tasks) => {
+                        let arr = tasks
+                            .as_array()
+                            .cloned()
+                            .or_else(|| tasks.get("tasks").and_then(Value::as_array).cloned())
+                            .unwrap_or_default();
+                        for t in arr {
+                            let status = t
+                                .get("status")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_lowercase();
+                            let finished = matches!(
+                                status.as_str(),
+                                "success" | "skipped" | "failed" | "canceled" | "cancelled"
+                            );
+                            if !finished {
+                                continue;
+                            }
+                            let matches_scope = match scope.as_str() {
+                                "success" => matches!(status.as_str(), "success" | "skipped"),
+                                "failed" => matches!(status.as_str(), "failed" | "canceled" | "cancelled"),
+                                _ => true,
+                            };
+                            if !matches_scope {
+                                continue;
+                            }
+                            let tid = t.get("task_id").and_then(Value::as_str).unwrap_or("");
+                            if tid.is_empty() {
+                                continue;
+                            }
+                            match client.delete_upload_task(tid).await {
+                                Ok(_) => deleted_cloud += 1,
+                                Err(e) => errors.push(format!("{tid}: {e}")),
+                            }
+                        }
+                    }
+                    Err(e) => errors.push(e.to_string()),
+                },
+                Err(e) => errors.push(e.to_string()),
+            }
+        }
+    }
+    Ok(ok(json!({
+        "ok": true,
+        "deleted": deleted_local + deleted_cloud,
+        "deleted_local": deleted_local,
+        "deleted_cloud": deleted_cloud,
+        "errors": errors,
+    })))
 }
 
 async fn lp_upload_tasks(
@@ -8663,6 +9228,10 @@ fn ark_guard(st: &AppState, headers: &HeaderMap, body: &Value) -> bool {
     if st.auth.check(token.as_deref()) {
         return true;
     }
+    let api_key = api_key_from_headers(headers, body.get("api_key").and_then(Value::as_str));
+    if st.auth.check_api_key(api_key.as_deref()) {
+        return true;
+    }
     let key = headers
         .get("X-Ark-Key")
         .and_then(|v| v.to_str().ok())
@@ -9300,6 +9869,10 @@ async fn backup_export(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
             "emby_api_key",
             "fnos_api_key",
             "emby_proxy_configs",
+            "api_key",
+            "api_key_enabled",
+            "api_key_created_at",
+            "api_key_last_used_at",
         ] {
             settings.remove(key);
         }
@@ -9356,6 +9929,7 @@ async fn backup_import(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         "fnos_api_key", "fnos_direct_strm_clients", "fnos_strm_path_maps",
         "litepan_url", "litepan_username", "litepan_password", "litepan_insecure",
         "auth_user", "auth_password_hash",
+        "api_key", "api_key_enabled", "api_key_created_at", "api_key_last_used_at",
     ];
     let mut clean = Map::new();
     if let Some(settings) = data.get("settings").and_then(Value::as_object) {
