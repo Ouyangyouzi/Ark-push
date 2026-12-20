@@ -2949,7 +2949,7 @@ async fn run_link(client: &crate::litepan::LitePanClient) -> Value {
 }
 
 // ---------------------------------------------------------------- pending
-async fn pending_list(State(st): State<Arc<AppState>>) -> Response {
+fn pending_summary_with_actors(st: &AppState) -> Value {
     let mut summary = st.pending.summary();
     if let Some(items) = summary.get_mut("items").and_then(Value::as_array_mut) {
         for item in items {
@@ -2957,6 +2957,11 @@ async fn pending_list(State(st): State<Arc<AppState>>) -> Response {
             item["actor"] = Value::String(actor);
         }
     }
+    summary
+}
+
+async fn pending_list(State(st): State<Arc<AppState>>) -> Response {
+    let summary = pending_summary_with_actors(&st);
     ok(json!({"ok": true, "counts": summary["counts"], "items": summary["items"]}))
 }
 
@@ -2982,7 +2987,7 @@ async fn pending_add(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
             v.get("organize_opts").and_then(Value::as_str).unwrap_or(""),
         )
         .map_err(|e| internal(e))?;
-    Ok(ok(json!({"ok": true, "id": id, "summary": st.pending.summary()})))
+    Ok(ok(json!({"ok": true, "id": id, "summary": pending_summary_with_actors(&st)})))
 }
 
 async fn pending_generate(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
@@ -2993,17 +2998,33 @@ async fn pending_generate(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
         .map(|a| a.iter().filter_map(Value::as_i64).collect())
         .unwrap_or_default();
     let all = json_bool(&v, "all", false);
-    let ids = if ids.is_empty() && all {
+    // 只处理还没有生成 STRM 的登记项（待生成 + 失败可重试），已生成的直接忽略。
+    let mut ids: Vec<i64> = if ids.is_empty() && all {
         st.pending
-            .list(Some("pending"), 1000)
+            .list(None, 1000)
             .iter()
+            .filter(|e| e.get("status").and_then(Value::as_str) != Some("generated"))
             .filter_map(|e| e.get("id").and_then(Value::as_i64))
             .collect()
     } else {
-        ids
+        ids.into_iter()
+            .filter(|id| {
+                st.pending
+                    .get(*id)
+                    .and_then(|e| e.get("status").and_then(Value::as_str).map(str::to_string))
+                    .map(|s| s != "generated")
+                    .unwrap_or(false)
+            })
+            .collect()
     };
+    ids.sort();
+    ids.dedup();
     if ids.is_empty() {
         return Err(bad("请选择要生成的登记项"));
+    }
+    // 先把选中项置为待生成并清掉旧错误，失败项重试时界面能立即反馈。
+    for id in &ids {
+        let _ = st.pending.set_status(*id, "pending", "");
     }
     let (saved_url, saved_user, saved_pwd) = st.pool.creds();
     let creds = json!({
@@ -3012,10 +3033,15 @@ async fn pending_generate(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
         "password": v.get("password").cloned().unwrap_or(json!(saved_pwd)),
     });
     let st2 = st.clone();
+    let ids_for_task = ids.clone();
     tokio::spawn(async move {
-        let _ = generate_pending(&st2, &ids, &creds).await;
+        if let Err(e) = generate_pending(&st2, &ids_for_task, &creds).await {
+            for id in &ids_for_task {
+                let _ = st2.pending.set_status(*id, "error", &e);
+            }
+        }
     });
-    Ok(ok_status(StatusCode::ACCEPTED, json!({"ok": true, "started": true})))
+    Ok(ok_status(StatusCode::ACCEPTED, json!({"ok": true, "started": true, "ids": ids})))
 }
 
 async fn generate_pending(st: &AppState, ids: &[i64], creds: &Value) -> Result<Value, String> {
@@ -3192,10 +3218,10 @@ async fn pending_verify(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResu
     let ids: Option<Vec<i64>> = v.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect());
     match verify_pending(&st, ids.as_deref()).await {
         Ok(mut r) => {
-            r["summary"] = st.pending.summary();
+            r["summary"] = pending_summary_with_actors(&st);
             Ok(ok(r))
         }
-        Err(e) => Ok(ok(json!({"ok": false, "error": e, "summary": st.pending.summary()}))),
+        Err(e) => Ok(ok(json!({"ok": false, "error": e, "summary": pending_summary_with_actors(&st)}))),
     }
 }
 
@@ -3279,12 +3305,41 @@ async fn search_strm(client: &crate::litepan::LitePanClient, account_id: i64, ro
 
 async fn pending_dismiss(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
+    let mut ids: Vec<i64> = v
+        .get("ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
     let id = v.get("id").and_then(Value::as_i64).unwrap_or(0);
-    if id <= 0 {
+    if ids.is_empty() && id > 0 {
+        ids.push(id);
+    }
+    if ids.is_empty() && json_bool(&v, "all", false) {
+        ids = st
+            .pending
+            .list(None, 1000)
+            .iter()
+            .filter(|e| e.get("status").and_then(Value::as_str) != Some("generated"))
+            .filter_map(|e| e.get("id").and_then(Value::as_i64))
+            .collect();
+    }
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() {
         return Err(bad("缺少 id"));
     }
-    let deleted = st.pending.delete(id).map_err(|e| internal(e))?;
-    Ok(ok(json!({"ok": true, "deleted": deleted, "summary": st.pending.summary()})))
+    let mut count = 0;
+    for id in ids {
+        if st.pending.delete(id).map_err(|e| internal(e))? {
+            count += 1;
+        }
+    }
+    Ok(ok(json!({
+        "ok": true,
+        "deleted": count > 0,
+        "count": count,
+        "summary": pending_summary_with_actors(&st),
+    })))
 }
 
 // ---------------------------------------------------------------- litepan
@@ -5924,6 +5979,18 @@ async fn download_records_list(
         }
     }
 
+    for it in items.iter_mut() {
+        let raw_target = {
+            let display = json_str(it, "target_display_path");
+            if display.trim().is_empty() {
+                json_str(it, "target_path")
+            } else {
+                display
+            }
+        };
+        let actor = actor_from_path(raw_target.trim());
+        it["actor"] = json!(actor);
+    }
     items.sort_by(|a, b| {
         download_record_sort_key(b)
             .partial_cmp(&download_record_sort_key(a))
