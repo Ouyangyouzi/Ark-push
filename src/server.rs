@@ -10805,10 +10805,85 @@ async fn runtime_ffmpeg_install(State(st): State<Arc<AppState>>) -> Response {
 }
 
 // ---------------------------------------------------------------- downloader (HLS / m3u8)
+fn resolve_local_target_dir(st: &AppState, rel: &str) -> Result<String, String> {
+    let root = local_root_path(st)?;
+    let rel = rel.trim_matches('/');
+    let target = if rel.is_empty() {
+        root.clone()
+    } else {
+        safe_join(&root, rel).ok_or_else(|| "非法的本地目录".to_string())?
+    };
+    let real = std::fs::canonicalize(&target).map_err(|e| format!("目录不可访问: {e}"))?;
+    if !real.starts_with(&root) || !real.is_dir() {
+        return Err("目录不在本地存储根目录内".into());
+    }
+    Ok(real.to_string_lossy().to_string())
+}
+
+fn check_dir_writable(dir: &FsPath) -> Result<(), String> {
+    let probe = dir.join(format!(".ark_write_test_{}", std::process::id()));
+    match std::fs::write(&probe, b"ok") {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            Ok(())
+        }
+        Err(e) => Err(format!("目录不可写: {e}")),
+    }
+}
+
+fn current_download_target(st: &AppState) -> Value {
+    let stored = st.state.get_setting("downloader_target", Value::Null);
+    if stored.is_object() && stored.get("account_id").is_some() {
+        let account_id = stored.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+        if account_id > 0 {
+            return stored;
+        }
+        if account_id == LOCAL_ACCOUNT_ID {
+            let rel = stored.get("path").and_then(Value::as_str).unwrap_or("");
+            let resolved = resolve_local_target_dir(st, rel)
+                .ok()
+                .or_else(|| stored.get("resolved_dir").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_else(|| st.cfg.download_dir_resolved());
+            let mut t = stored.clone();
+            t["kind"] = json!("local");
+            t["resolved_dir"] = json!(resolved);
+            return t;
+        }
+    }
+    let saved = st.state.get_str("downloader_save_dir", "");
+    let dir = if saved.trim().is_empty() {
+        st.cfg.download_dir_resolved()
+    } else {
+        saved
+    };
+    json!({
+        "kind": "local_dir",
+        "account_id": LOCAL_ACCOUNT_ID,
+        "account_name": "",
+        "parent_id": "",
+        "path": "",
+        "resolved_dir": dir,
+    })
+}
+
+fn download_target_display(target: &Value) -> String {
+    let kind = target.get("kind").and_then(Value::as_str).unwrap_or("local_dir");
+    let account_name = target.get("account_name").and_then(Value::as_str).unwrap_or("").trim();
+    let path = target.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/');
+    if kind == "local_dir" || account_name.is_empty() {
+        return target.get("resolved_dir").and_then(Value::as_str).unwrap_or("").to_string();
+    }
+    if path.is_empty() {
+        format!("{account_name} / 根目录")
+    } else {
+        format!("{account_name} / {path}")
+    }
+}
+
 async fn downloader_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let payload = parse_body(&body)?;
-    let saved_dir = st.state.get_str("downloader_save_dir", "");
-    let id = st.downloader.submit(&payload, &saved_dir).map_err(bad)?;
+    let target = current_download_target(&st);
+    let id = st.downloader.submit(&payload, &target).map_err(bad)?;
     let task = st.downloader.get(&id).unwrap_or(json!({"id": id}));
     Ok(ok_status(
         StatusCode::ACCEPTED,
@@ -10817,23 +10892,121 @@ async fn downloader_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiR
 }
 
 async fn downloader_settings_get(State(st): State<Arc<AppState>>) -> Response {
-    let saved = st.state.get_str("downloader_save_dir", "");
-    let save_dir = if saved.trim().is_empty() {
-        st.cfg.download_dir_resolved()
-    } else {
-        saved
-    };
+    let target = current_download_target(&st);
     ok(json!({
         "ok": true,
-        "save_dir": save_dir,
+        "save_dir": download_target_display(&target),
+        "target": target,
         "default_dir": st.cfg.download_dir_resolved(),
-        "concurrency": st.cfg.download_concurrency,
+        "concurrency": st.downloader.concurrency(),
         "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(),
     }))
 }
 
 async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
+    let mut saved_concurrency: Option<usize> = None;
+    if let Some(raw) = v.get("concurrency") {
+        let n = raw
+            .as_i64()
+            .or_else(|| raw.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            .unwrap_or(0);
+        if !(1..=8).contains(&n) {
+            return Err(bad("同时下载任务数需在 1 ~ 8 之间"));
+        }
+        let limit = n as usize;
+        st.state.set_setting("downloader_concurrency", json!(limit));
+        st.downloader.set_concurrency(limit);
+        saved_concurrency = Some(limit);
+    }
+    if v.get("account_id").is_none() && v.get("save_dir").is_none() {
+        if saved_concurrency.is_some() {
+            let target = current_download_target(&st);
+            return Ok(ok(json!({
+                "ok": true,
+                "concurrency": st.downloader.concurrency(),
+                "target": target,
+                "save_dir": download_target_display(&target),
+            })));
+        }
+        return Err(bad("没有可保存的设置"));
+    }
+    if v.get("account_id").is_some() {
+        let account_id = json_i64(&v, "account_id", 0);
+        let account_name = v
+            .get("account_name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let parent_id = v
+            .get("parent_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let path = v
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim_matches('/')
+            .to_string();
+        if account_id == LOCAL_ACCOUNT_ID {
+            let resolved = resolve_local_target_dir(&st, &path).map_err(bad)?;
+            check_dir_writable(FsPath::new(&resolved)).map_err(bad)?;
+            let target = json!({
+                "kind": "local",
+                "account_id": LOCAL_ACCOUNT_ID,
+                "account_name": if account_name.is_empty() { "本地存储".to_string() } else { account_name.clone() },
+                "parent_id": parent_id,
+                "path": path,
+                "resolved_dir": resolved,
+                "updated_at": now_secs(),
+            });
+            st.state.set_setting("downloader_target", target.clone());
+            st.state.set_setting("downloader_save_dir", json!(""));
+            return Ok(ok(json!({
+                "ok": true,
+                "target": target,
+                "save_dir": download_target_display(&target),
+                "concurrency": st.downloader.concurrency(),
+            })));
+        }
+        if account_id == NATIVE_ACCOUNT_ID {
+            return Err(bad(
+                "115 网页 Cookie 直连账号暂不支持上传保存，请改用本地硬盘，或在「存储账号」使用网盘引擎登录的 115 账号",
+            ));
+        }
+        if account_id <= 0 {
+            return Err(bad("无效的存储账号"));
+        }
+        if let Ok(client) = st.pool.client_for(&Value::Null).await {
+            if let Ok(accounts) = client.accounts().await {
+                let exists = accounts
+                    .iter()
+                    .any(|a| a.get("id").and_then(Value::as_i64) == Some(account_id));
+                if !accounts.is_empty() && !exists {
+                    return Err(bad("所选存储账号不存在或已移除"));
+                }
+            }
+        }
+        let target = json!({
+            "kind": "engine",
+            "account_id": account_id,
+            "account_name": account_name,
+            "parent_id": parent_id,
+            "path": path,
+            "updated_at": now_secs(),
+        });
+        st.state.set_setting("downloader_target", target.clone());
+        st.state.set_setting("downloader_save_dir", json!(""));
+        return Ok(ok(json!({
+            "ok": true,
+            "target": target,
+            "save_dir": download_target_display(&target),
+            "concurrency": st.downloader.concurrency(),
+        })));
+    }
     let raw = v
         .get("save_dir")
         .and_then(Value::as_str)
@@ -10841,9 +11014,22 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
         .trim()
         .to_string();
     let canonical = crate::downloader::validate_save_dir(&raw).map_err(bad)?;
-    st.state
-        .set_setting("downloader_save_dir", json!(canonical.clone()));
-    Ok(ok(json!({"ok": true, "save_dir": canonical})))
+    let target = json!({
+        "kind": "local_dir",
+        "account_id": LOCAL_ACCOUNT_ID,
+        "account_name": "",
+        "parent_id": "",
+        "path": "",
+        "resolved_dir": canonical,
+    });
+    st.state.set_setting("downloader_target", Value::Null);
+    st.state.set_setting("downloader_save_dir", json!(canonical.clone()));
+    Ok(ok(json!({
+        "ok": true,
+        "target": target,
+        "save_dir": canonical,
+        "concurrency": st.downloader.concurrency(),
+    })))
 }
 
 async fn downloader_browse(

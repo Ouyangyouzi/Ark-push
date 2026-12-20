@@ -1,4 +1,5 @@
 use crate::config::Config;
+use crate::litepan::LitePanPool;
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
@@ -7,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::Notify;
 
 /// 后端 HLS(m3u8) 下载器：任务持久化在 downloader.db，
 /// 由容器内 FFmpeg 负责实际拉流、AES-128 解密与封装成 mp4。
@@ -15,8 +16,70 @@ pub struct DownloadStore {
     conn: Mutex<Connection>,
     cfg: Config,
     http: reqwest::Client,
-    sem: Arc<Semaphore>,
+    pool: Arc<LitePanPool>,
+    gate: Arc<Gate>,
     cancels: Mutex<HashMap<String, Arc<Notify>>>,
+}
+
+struct GateState {
+    active: usize,
+    limit: usize,
+}
+
+struct Gate {
+    state: Mutex<GateState>,
+    notify: Notify,
+}
+
+struct GateGuard {
+    gate: Arc<Gate>,
+}
+
+impl Gate {
+    fn new(limit: usize) -> Self {
+        Self {
+            state: Mutex::new(GateState { active: 0, limit: limit.clamp(1, 8) }),
+            notify: Notify::new(),
+        }
+    }
+
+    fn limit(&self) -> usize {
+        self.state.lock().limit
+    }
+
+    fn set_limit(&self, limit: usize) {
+        {
+            let mut st = self.state.lock();
+            st.limit = limit.clamp(1, 8);
+        }
+        self.notify.notify_waiters();
+    }
+
+    async fn acquire(self: &Arc<Self>) -> GateGuard {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            let _ = notified.as_mut().enable();
+            {
+                let mut st = self.state.lock();
+                if st.active < st.limit {
+                    st.active += 1;
+                    return GateGuard { gate: self.clone() };
+                }
+            }
+            notified.await;
+        }
+    }
+}
+
+impl Drop for GateGuard {
+    fn drop(&mut self) {
+        {
+            let mut st = self.gate.state.lock();
+            st.active = st.active.saturating_sub(1);
+        }
+        self.gate.notify.notify_waiters();
+    }
 }
 
 struct TaskInputs {
@@ -28,10 +91,28 @@ struct TaskInputs {
     user_agent: String,
     audio_url: String,
     save_dir: String,
+    target: Value,
+}
+
+enum UploadOutcome {
+    Ok(String),
+    Cancelled,
+    Err(String),
+}
+
+fn value_id_str(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
 }
 
 fn row_to_json(row: &Row<'_>) -> rusqlite::Result<Value> {
     let id: String = row.get("id")?;
+    let target_raw: String = row.get("target_json").unwrap_or_default();
+    let target: Value = serde_json::from_str(&target_raw).unwrap_or_else(|_| json!({}));
+    let remote_path: String = row.get("remote_path").unwrap_or_default();
     Ok(json!({
         "id": id,
         "url": row.get::<_, String>("url")?,
@@ -48,7 +129,14 @@ fn row_to_json(row: &Row<'_>) -> rusqlite::Result<Value> {
         "updated_at": row.get::<_, i64>("updated_at")?,
         "started_at": row.get::<_, i64>("started_at")?,
         "finished_at": row.get::<_, i64>("finished_at")?,
-        "file_url": format!("/api/downloader/tasks/{id}/file"),
+        "file_url": if remote_path.is_empty() { format!("/api/downloader/tasks/{id}/file") } else { String::new() },
+        "save_dir": row.get::<_, String>("save_dir")?,
+        "target_kind": target.get("kind").and_then(Value::as_str).unwrap_or(""),
+        "target_account_id": target.get("account_id").and_then(Value::as_i64).unwrap_or(0),
+        "target_account_name": target.get("account_name").and_then(Value::as_str).unwrap_or(""),
+        "target_path": target.get("path").and_then(Value::as_str).unwrap_or(""),
+        "remote_path": remote_path,
+        "uploaded": !remote_path.is_empty(),
     }))
 }
 
@@ -206,7 +294,7 @@ async fn probe_duration(client: &reqwest::Client, inputs: &TaskInputs) -> f64 {
 }
 
 impl DownloadStore {
-    pub fn new(cfg: Config) -> rusqlite::Result<Self> {
+    pub fn new(cfg: Config, pool: Arc<LitePanPool>, initial_limit: usize) -> rusqlite::Result<Self> {
         std::fs::create_dir_all(&cfg.state_dir).ok();
         let db_path = Path::new(&cfg.state_dir).join("downloader.db");
         let conn = Connection::open(&db_path)?;
@@ -230,6 +318,8 @@ impl DownloadStore {
                 user_agent TEXT NOT NULL DEFAULT '',
                 audio_url TEXT NOT NULL DEFAULT '',
                 save_dir TEXT NOT NULL DEFAULT '',
+                target_json TEXT NOT NULL DEFAULT '',
+                remote_path TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL DEFAULT 0,
                 started_at INTEGER NOT NULL DEFAULT 0,
@@ -249,16 +339,28 @@ impl DownloadStore {
                 [],
             );
         }
+        if !cols.iter().any(|c| c == "target_json") {
+            let _ = conn.execute(
+                "ALTER TABLE download_tasks ADD COLUMN target_json TEXT NOT NULL DEFAULT ''",
+                [],
+            );
+        }
+        if !cols.iter().any(|c| c == "remote_path") {
+            let _ = conn.execute(
+                "ALTER TABLE download_tasks ADD COLUMN remote_path TEXT NOT NULL DEFAULT ''",
+                [],
+            );
+        }
         let now = chrono::Utc::now().timestamp();
         let _ = conn.execute(
-            "UPDATE download_tasks SET status='error', error='服务重启，任务已中断，请重新推送', updated_at=?1 WHERE status IN ('queued','downloading','merging')",
+            "UPDATE download_tasks SET status='error', error='服务重启，任务已中断，请重新推送', updated_at=?1 WHERE status IN ('queued','downloading','merging','uploading')",
             params![now],
         );
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        let limit = cfg.download_concurrency.max(1);
+        let limit = initial_limit.clamp(1, 8);
         tracing::info!(
             "downloader store ready: {} (download dir {}, concurrency {})",
             db_path.display(),
@@ -269,12 +371,13 @@ impl DownloadStore {
             conn: Mutex::new(conn),
             cfg,
             http,
-            sem: Arc::new(Semaphore::new(limit)),
+            pool,
+            gate: Arc::new(Gate::new(limit)),
             cancels: Mutex::new(HashMap::new()),
         })
     }
 
-    pub fn submit(self: &Arc<Self>, payload: &Value, save_dir: &str) -> Result<String, String> {
+    pub fn submit(self: &Arc<Self>, payload: &Value, target: &Value) -> Result<String, String> {
         let url = payload
             .get("url")
             .and_then(Value::as_str)
@@ -316,7 +419,14 @@ impl DownloadStore {
             .to_string();
         let user_agent = field("user_agent");
         let audio_url = field("audio_url");
-        let save_dir = save_dir.trim().to_string();
+        let target_json = serde_json::to_string(target).unwrap_or_else(|_| "{}".to_string());
+        let target_kind = target.get("kind").and_then(Value::as_str).unwrap_or("local_dir");
+        let save_dir = if target_kind == "engine" {
+            self.cfg.download_dir_resolved()
+        } else {
+            let resolved = target.get("resolved_dir").and_then(Value::as_str).unwrap_or("").trim();
+            if resolved.is_empty() { self.cfg.download_dir_resolved() } else { resolved.to_string() }
+        };
         let file_name = sanitize_file_name(&title);
         let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
         let notify = Arc::new(Notify::new());
@@ -324,8 +434,8 @@ impl DownloadStore {
         {
             let conn = self.conn.lock();
             conn.execute(
-                "INSERT INTO download_tasks(id,url,title,file_name,status,referer,origin,cookie,user_agent,audio_url,save_dir,created_at,updated_at)
-                 VALUES (?1,?2,?3,?4,'queued',?5,?6,?7,?8,?9,?10,?11,?11)",
+                "INSERT INTO download_tasks(id,url,title,file_name,status,referer,origin,cookie,user_agent,audio_url,save_dir,target_json,created_at,updated_at)
+                 VALUES (?1,?2,?3,?4,'queued',?5,?6,?7,?8,?9,?10,?11,?12,?12)",
                 params![
                     id,
                     url,
@@ -337,6 +447,7 @@ impl DownloadStore {
                     user_agent,
                     audio_url,
                     save_dir,
+                    target_json,
                     now
                 ],
             )
@@ -348,6 +459,15 @@ impl DownloadStore {
             me.run(task_id, notify).await;
         });
         Ok(id)
+    }
+
+    pub fn concurrency(&self) -> usize {
+        self.gate.limit()
+    }
+
+    pub fn set_concurrency(&self, limit: usize) {
+        self.gate.set_limit(limit);
+        tracing::info!("downloader concurrency set to {}", self.gate.limit());
     }
 
     pub fn get(&self, id: &str) -> Option<Value> {
@@ -383,6 +503,7 @@ impl DownloadStore {
             "queued",
             "downloading",
             "merging",
+            "uploading",
             "completed",
             "error",
             "cancelled",
@@ -409,7 +530,7 @@ impl DownloadStore {
             let conn = self.conn.lock();
             conn.execute(
                 "UPDATE download_tasks SET status='cancelled', error='已取消', updated_at=?1, finished_at=?1
-                 WHERE id=?2 AND status IN ('queued','downloading','merging')",
+                 WHERE id=?2 AND status IN ('queued','downloading','merging','uploading')",
                 params![now, id],
             )
             .unwrap_or(0)
@@ -456,7 +577,7 @@ impl DownloadStore {
     fn load_inputs(&self, id: &str) -> Option<TaskInputs> {
         let conn = self.conn.lock();
         conn.query_row(
-            "SELECT url,title,referer,origin,cookie,user_agent,audio_url,save_dir FROM download_tasks WHERE id=?1",
+            "SELECT url,title,referer,origin,cookie,user_agent,audio_url,save_dir,target_json FROM download_tasks WHERE id=?1",
             params![id],
             |r| {
                 let ck_header: String = r.get(4)?;
@@ -469,6 +590,10 @@ impl DownloadStore {
                     user_agent: r.get(5)?,
                     audio_url: r.get(6)?,
                     save_dir: r.get(7)?,
+                    target: {
+                        let raw: String = r.get(8).unwrap_or_default();
+                        serde_json::from_str(&raw).unwrap_or_else(|_| json!({}))
+                    },
                 })
             },
         )
@@ -507,7 +632,7 @@ impl DownloadStore {
         let now = chrono::Utc::now().timestamp();
         let conn = self.conn.lock();
         let _ = conn.execute(
-            "UPDATE download_tasks SET status='completed', progress=100, size=?1, speed=0, error='', updated_at=?2, finished_at=?2 WHERE id=?3 AND status='downloading'",
+            "UPDATE download_tasks SET status='completed', progress=100, size=?1, speed=0, error='', updated_at=?2, finished_at=?2 WHERE id=?3 AND status IN ('downloading','uploading')",
             params![size.max(0), now, id],
         );
     }
@@ -516,8 +641,26 @@ impl DownloadStore {
         let now = chrono::Utc::now().timestamp();
         let conn = self.conn.lock();
         let _ = conn.execute(
-            "UPDATE download_tasks SET status='error', error=?1, speed=0, updated_at=?2, finished_at=?2 WHERE id=?3 AND status IN ('queued','downloading')",
+            "UPDATE download_tasks SET status='error', error=?1, speed=0, updated_at=?2, finished_at=?2 WHERE id=?3 AND status IN ('queued','downloading','uploading')",
             params![message, now, id],
+        );
+    }
+
+    fn mark_uploading(&self, id: &str, size: i64) {
+        let now = chrono::Utc::now().timestamp();
+        let conn = self.conn.lock();
+        let _ = conn.execute(
+            "UPDATE download_tasks SET status='uploading', progress=99.5, size=?1, speed=0, updated_at=?2 WHERE id=?3 AND status='downloading'",
+            params![size.max(0), now, id],
+        );
+    }
+
+    fn finish_uploaded(&self, id: &str, size: i64, remote_path: &str) {
+        let now = chrono::Utc::now().timestamp();
+        let conn = self.conn.lock();
+        let _ = conn.execute(
+            "UPDATE download_tasks SET status='completed', progress=100, size=?1, speed=0, error='', output_path='', remote_path=?2, updated_at=?3, finished_at=?3 WHERE id=?4 AND status IN ('downloading','uploading')",
+            params![size.max(0), remote_path, now, id],
         );
     }
 
@@ -525,17 +668,111 @@ impl DownloadStore {
         let now = chrono::Utc::now().timestamp();
         let conn = self.conn.lock();
         let _ = conn.execute(
-            "UPDATE download_tasks SET status='cancelled', error='已取消', speed=0, updated_at=?1, finished_at=?1 WHERE id=?2 AND status IN ('queued','downloading')",
+            "UPDATE download_tasks SET status='cancelled', error='已取消', speed=0, updated_at=?1, finished_at=?1 WHERE id=?2 AND status IN ('queued','downloading','uploading')",
             params![now, id],
         );
     }
 
-    async fn run(self: Arc<Self>, id: String, cancel: Arc<Notify>) {
-        let Ok(permit) = self.sem.clone().acquire_owned().await else {
-            self.finish_error(&id, "下载队列已关闭");
-            self.cancels.lock().remove(&id);
-            return;
+    async fn upload_to_engine(
+        &self,
+        target: &Value,
+        out_path: &Path,
+        file_name: &str,
+        cancel: &Arc<Notify>,
+    ) -> UploadOutcome {
+        let account_id = target.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+        if account_id <= 0 {
+            return UploadOutcome::Err("无效的网盘账号".into());
+        }
+        let parent_id = target.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
+        let target_path = target
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim_matches('/')
+            .to_string();
+        let display_path = if target_path.is_empty() { "根目录".to_string() } else { target_path.clone() };
+        let client = match self.pool.client_for(&Value::Null).await {
+            Ok(c) => c,
+            Err(e) => return UploadOutcome::Err(format!("存储引擎不可用: {e}")),
         };
+        let res = match client
+            .upload_file_path(
+                account_id,
+                &parent_id,
+                file_name,
+                out_path,
+                Some(file_name),
+                Some(&display_path),
+                Some(file_name),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => return UploadOutcome::Err(e.to_string()),
+        };
+        let task_id = value_id_str(res.get("task_id"))
+            .or_else(|| res.get("result").and_then(|r| r.get("task_id")).and_then(|v| value_id_str(Some(v))))
+            .or_else(|| res.get("data").and_then(|r| r.get("task_id")).and_then(|v| value_id_str(Some(v))))
+            .unwrap_or_default();
+        let remote = if target_path.is_empty() {
+            file_name.to_string()
+        } else {
+            format!("{target_path}/{file_name}")
+        };
+        if task_id.is_empty() {
+            return UploadOutcome::Ok(remote);
+        }
+        let deadline = Instant::now() + Duration::from_secs(30 * 60);
+        loop {
+            tokio::select! {
+                _ = cancel.notified() => return UploadOutcome::Cancelled,
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+            }
+            if Instant::now() >= deadline {
+                return UploadOutcome::Err("云端上传超时(30 分钟)".into());
+            }
+            let Ok(tasks_val) = client.upload_tasks(account_id).await else {
+                continue;
+            };
+            let list = tasks_val
+                .as_array()
+                .cloned()
+                .or_else(|| tasks_val.get("tasks").and_then(Value::as_array).cloned())
+                .or_else(|| tasks_val.get("data").and_then(Value::as_array).cloned())
+                .unwrap_or_default();
+            for t in list {
+                let tid = value_id_str(t.get("task_id"))
+                    .or_else(|| value_id_str(t.get("id")))
+                    .unwrap_or_default();
+                if tid != task_id {
+                    continue;
+                }
+                let status = t.get("status").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                match status.as_str() {
+                    "success" | "completed" | "done" | "skipped" => return UploadOutcome::Ok(remote),
+                    "failed" | "error" | "canceled" | "cancelled" => {
+                        let msg = t
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .or_else(|| t.get("message").and_then(Value::as_str))
+                            .unwrap_or("云端上传失败");
+                        return UploadOutcome::Err(msg.to_string());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    async fn run(self: Arc<Self>, id: String, cancel: Arc<Notify>) {
+        let permit = self.gate.acquire().await;
         // 排队期间可能已被取消。
         match self.get(&id) {
             Some(t) if t.get("status").and_then(Value::as_str) == Some("queued") => {}
@@ -553,8 +790,14 @@ impl DownloadStore {
             self.cancels.lock().remove(&id);
             return;
         };
-        let dir = {
-            let configured = inputs.save_dir.trim();
+        let target = inputs.target.clone();
+        let target_kind = target.get("kind").and_then(Value::as_str).unwrap_or("local_dir").to_string();
+        let is_engine_target = target_kind == "engine";
+        let dir = if is_engine_target {
+            PathBuf::from(self.cfg.download_dir_resolved())
+        } else {
+            let from_target = target.get("resolved_dir").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let configured = if from_target.is_empty() { inputs.save_dir.trim().to_string() } else { from_target };
             if configured.is_empty() {
                 PathBuf::from(self.cfg.download_dir_resolved())
             } else {
@@ -747,6 +990,23 @@ impl DownloadStore {
                                 if tail.is_empty() { String::new() } else { format!("：{tail}") }
                             ),
                         );
+                    } else if is_engine_target {
+                        self.mark_uploading(&id, len as i64);
+                        let outcome = self.upload_to_engine(&target, &out_path, &file_name, &cancel).await;
+                        match outcome {
+                            UploadOutcome::Ok(remote) => {
+                                let _ = tokio::fs::remove_file(&out_path).await;
+                                self.finish_uploaded(&id, len as i64, &remote);
+                                tracing::info!("[downloader {id}] uploaded: {remote} ({} bytes)", len);
+                            }
+                            UploadOutcome::Cancelled => {
+                                let _ = tokio::fs::remove_file(&out_path).await;
+                                self.mark_cancelled(&id);
+                            }
+                            UploadOutcome::Err(msg) => {
+                                self.finish_error(&id, &format!("上传失败: {msg}（本地文件保留在 {}）", out_path.display()));
+                            }
+                        }
                     } else {
                         self.finish_completed(&id, len as i64);
                         tracing::info!("[downloader {id}] completed: {} ({} bytes)", out_path.display(), len);
