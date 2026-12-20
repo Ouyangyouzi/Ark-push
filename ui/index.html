@@ -1327,6 +1327,21 @@
   .upload-progress .pct{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
   .upload-time{white-space:nowrap;color:var(--muted-2);font-size:11.5px}
   .upload-err{display:block;max-width:260px;color:var(--err);font-size:11.5px;word-break:break-word;margin-top:2px}
+  /* M3U8 记录：固定四列布局，避免操作按钮被横向滚动裁掉 */
+  .upload-table.m3u8-table{min-width:640px;table-layout:fixed}
+  .m3u8-table th,.m3u8-table td{padding:10px 10px}
+  .m3u8-table .download-task-name{min-width:0;max-width:none}
+  .m3u8-table .download-task-name b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .m3u8-table .download-task-name small{display:block;line-height:1.55;word-break:break-word}
+  .m3u8-table .upload-err{max-width:none;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .m3u8-table .m3u8-save{min-width:0}
+  .m3u8-table .download-target{display:inline-flex;max-width:100%}
+  .m3u8-table .m3u8-save-acc{margin-top:3px;font-size:11px;color:var(--muted-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .m3u8-table .m3u8-state{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
+  .m3u8-table .m3u8-state .upload-progress{width:100%;min-width:0}
+  .m3u8-table .m3u8-state .upload-progress .bar{min-width:0}
+  .m3u8-table .key-actions{justify-content:flex-end;gap:5px}
+  .m3u8-table .key-actions .btn{padding:4px 9px;font-size:12px;line-height:1.4;white-space:nowrap}
   /* API Key 设置 */
   .api-key-box{margin-top:12px}
   .api-key-box .field{margin-bottom:12px}
@@ -7189,14 +7204,17 @@ function renderM3u8Records(){
     const st = m3u8StatusInfo(t);
     const pct = Math.max(0, Math.min(100, Math.round(Number(t.progress) || 0)));
     const isActive = m3u8RecordIsActive(t);
-    const sizeTxt = Number(t.size) > 0 ? fmtDlSize(t.size) : "—";
+    const sizeTxt = Number(t.size) > 0 ? fmtDlSize(t.size) : "未统计";
     const subBits = [];
     if (t.uploaded) subBits.push("已上传到 " + (t.target_account_name || "网盘") + (t.remote_path ? " / " + t.remote_path : ""));
     else if (t.target_kind === "engine") subBits.push("下载后上传网盘");
     else subBits.push("M3U8 下载");
+    subBits.push(sizeTxt);
     if (t.status === "downloading" && Number(t.speed) > 0) subBits.push(fmtDlSize(t.speed) + "/s");
-    if (t.title && t.file_name && t.title !== t.file_name) subBits.push("原标题：" + t.title);
-    const err = t.error ? '<span class="upload-err" title="' + esc(t.error) + '">' + esc(String(t.error).slice(0, 120)) + '</span>' : "";
+    subBits.push(m3u8RecordTime(t));
+    const baseName = String(t.file_name || "").replace(/\.mp4$/i, "");
+    if (t.title && baseName && t.title !== baseName) subBits.push("原标题：" + t.title);
+    const err = t.error ? '<span class="upload-err" title="' + esc(t.error) + '">' + esc(String(t.error).slice(0, 220)) + '</span>' : "";
     const dirLabel = m3u8TaskDirLabel(t);
     const dirHtml = dirLabel !== "—"
       ? '<button class="download-target" type="button" data-m3u8-open="' + esc(t.id) + '" title="打开所在文件夹">📂 ' + esc(dirLabel) + '</button>'
@@ -7206,12 +7224,8 @@ function renderM3u8Records(){
       : "";
     return '<tr data-m3u8-row="' + esc(t.id) + '" style="cursor:pointer" title="点击打开所在文件夹">'
       + '<td><div class="download-task-name"><b title="' + esc(t.file_name || t.title || "") + '">' + esc(t.file_name || t.title || "(未命名)") + '</b><small>' + esc(subBits.join(" · ")) + '</small>' + err + '</div></td>'
-      + '<td>' + dirHtml + '</td>'
-      + '<td>' + esc(m3u8RecordAccountLabel(t)) + '</td>'
-      + '<td class="upload-size">' + esc(sizeTxt) + '</td>'
-      + '<td><div class="upload-progress"><div class="bar"><span style="width:' + pct + '%"></span></div><span class="pct">' + pct + '%</span></div></td>'
-      + '<td><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span></td>'
-      + '<td class="upload-time">' + esc(m3u8RecordTime(t)) + '</td>'
+      + '<td><div class="m3u8-save">' + dirHtml + '<div class="m3u8-save-acc">' + esc(m3u8RecordAccountLabel(t)) + '</div></div></td>'
+      + '<td><div class="m3u8-state"><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span><div class="upload-progress"><div class="bar"><span style="width:' + pct + '%"></span></div><span class="pct">' + pct + '%</span></div></div></td>'
       + '<td><div class="key-actions">'
         + '<button class="btn sm ghost" type="button" data-m3u8-open="' + esc(t.id) + '">打开文件夹</button>'
         + (isActive ? '<button class="btn sm ghost" type="button" data-m3u8-cancel="' + esc(t.id) + '">取消</button>' : "")
@@ -7219,9 +7233,10 @@ function renderM3u8Records(){
         + '<button class="btn sm ghost" type="button" data-m3u8-del="' + esc(t.id) + '" style="color:var(--err)">删除</button>'
       + '</div></td></tr>';
   }).join("");
-  wrap.innerHTML = '<div class="upload-table-wrap"><table class="upload-table"><thead><tr>'
-    + '<th>文件</th><th>保存位置</th><th>账号</th><th>大小</th><th>进度</th><th>状态</th><th>时间</th><th style="text-align:right">操作</th>'
-    + '</tr></thead><tbody>' + html + '</tbody></table></div>';
+  wrap.innerHTML = '<div class="upload-table-wrap"><table class="upload-table m3u8-table">'
+    + '<colgroup><col><col style="width:164px"><col style="width:150px"><col style="width:212px"></colgroup>'
+    + '<thead><tr><th>文件</th><th>保存位置 / 账号</th><th>状态 / 进度</th><th style="text-align:right">操作</th></tr></thead>'
+    + '<tbody>' + html + '</tbody></table></div>';
 }
 document.querySelectorAll("#m3u8RecordFilters [data-m3u8-filter]").forEach(b => b.addEventListener("click", () => {
   m3u8RecordFilter = b.dataset.m3u8Filter;
