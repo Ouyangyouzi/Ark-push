@@ -1,0 +1,366 @@
+//! 删除媒体联动：监听 STRM_ROOT 下 `.strm` 文件的删除事件，
+//! 解析被删除 STRM 里的播放地址，找到对应网盘账号与文件并同步删除网盘源视频。
+//!
+//! 触发开关保存在匹配服务配置里：`match.svcs.{emby,jellyfin,fn}.delete_sync`。
+//! 任意一个媒体服务开启该开关后，监听器启用；全部关闭时清空快照，不产生额外磁盘扫描。
+//!
+//! 安全保护：
+//! - 首次启用只建立基线快照，不会删除任何历史文件对应的网盘文件；
+//! - Ark-push 自己清理旧 STRM 时会在 `StrmService` 里登记内部删除标记，监听器跳过；
+//! - STRM 只是改名/移动（同一网盘 file_id 仍有其它现存 STRM 引用）时不会删除网盘文件；
+//! - 同一个网盘文件在一次检测中只删除一次；
+//! - 本地存储（account_id = -2）的 STRM 不执行网盘删除。
+
+use crate::playback::decode_file_key;
+use crate::server::{delete_cloud_target, AppState};
+use crate::strm_tasks::parse_play_target;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+const POLL_INTERVAL: Duration = Duration::from_secs(5);
+/// 每隔多少轮强制完整重扫一次目录（忽略目录 mtime 缓存），
+/// 防止部分文件系统 mtime 精度低导致漏掉删除事件。
+const FULL_SCAN_EVERY_TICKS: u64 = 12;
+const LOCAL_ACCOUNT_ID: i64 = -2;
+const SKIP_DIRS: &[&str] = &[".git", "@eaDir", "#recycle", "$RECYCLE.BIN", "node_modules"];
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct CloudTarget {
+    account_id: i64,
+    file_id: String,
+    name: String,
+}
+
+#[derive(Clone, Default)]
+struct FileCache {
+    mtime: Option<SystemTime>,
+    len: u64,
+    target: Option<CloudTarget>,
+}
+
+#[derive(Clone, Default)]
+struct DirCache {
+    mtime: Option<SystemTime>,
+    subdirs: Vec<PathBuf>,
+    files: Vec<(PathBuf, FileCache)>,
+}
+
+#[derive(Default)]
+struct SyncState {
+    dirs: HashMap<PathBuf, DirCache>,
+    prev: HashMap<PathBuf, Option<CloudTarget>>,
+}
+
+/// 解析 Ark-push 生成的 STRM 内容，返回对应网盘账号与文件。
+fn parse_strm_target(text: &str) -> Option<CloudTarget> {
+    const MARKER: &str = "/api/strm/play/";
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let pos = line.find(MARKER)?;
+    let suffix = line[pos + MARKER.len()..].trim();
+    let (account, file_key, name) = parse_play_target(suffix)?;
+    let account_id = account.trim().parse::<i64>().ok()?;
+    let file_id = decode_file_key(&file_key);
+    if file_id.is_empty() {
+        return None;
+    }
+    Some(CloudTarget {
+        account_id,
+        file_id,
+        name,
+    })
+}
+
+/// 扫描 STRM_ROOT 下的所有 `.strm` 文件。未变化的目录直接复用上次结果，
+/// 只对目录 mtime 发生变化的目录重新读取目录项并解析新增/变化的 STRM。
+fn scan_dirs(
+    root: &Path,
+    prev_dirs: &HashMap<PathBuf, DirCache>,
+    force: bool,
+) -> HashMap<PathBuf, DirCache> {
+    let mut out: HashMap<PathBuf, DirCache> = HashMap::new();
+    let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
+    let mut visited: HashSet<PathBuf> = HashSet::new();
+    while let Some(dir) = stack.pop() {
+        if !visited.insert(dir.clone()) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&dir) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let mtime = meta.modified().ok();
+        if !force {
+            if let Some(cached) = prev_dirs.get(&dir) {
+                if cached.mtime.is_some() && cached.mtime == mtime {
+                    for sub in &cached.subdirs {
+                        stack.push(sub.clone());
+                    }
+                    out.insert(dir, cached.clone());
+                    continue;
+                }
+            }
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let prev_files: Vec<(PathBuf, FileCache)> = prev_dirs
+            .get(&dir)
+            .map(|cache| cache.files.clone())
+            .unwrap_or_default();
+        let mut subdirs = Vec::new();
+        let mut files = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_dir() {
+                if SKIP_DIRS.iter().any(|s| s.eq_ignore_ascii_case(&name)) {
+                    continue;
+                }
+                let path = entry.path();
+                subdirs.push(path.clone());
+                stack.push(path);
+            } else if ft.is_file() && name.to_ascii_lowercase().ends_with(".strm") {
+                let path = entry.path();
+                let meta = entry.metadata().ok();
+                let mtime = meta.as_ref().and_then(|m| m.modified().ok());
+                let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                let cached = prev_files
+                    .iter()
+                    .find(|(old, _)| old == &path)
+                    .map(|(_, cache)| cache);
+                let target = match cached {
+                    Some(cache) if mtime.is_some() && cache.mtime == mtime && cache.len == len => {
+                        cache.target.clone()
+                    }
+                    _ => std::fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|text| parse_strm_target(&text)),
+                };
+                files.push((
+                    path,
+                    FileCache {
+                        mtime,
+                        len,
+                        target,
+                    },
+                ));
+            }
+        }
+        out.insert(
+            dir,
+            DirCache {
+                mtime,
+                subdirs,
+                files,
+            },
+        );
+    }
+    out
+}
+
+fn flatten(dirs: &HashMap<PathBuf, DirCache>) -> HashMap<PathBuf, Option<CloudTarget>> {
+    let mut out = HashMap::new();
+    for cache in dirs.values() {
+        for (path, file) in &cache.files {
+            out.insert(path.clone(), file.target.clone());
+        }
+    }
+    out
+}
+
+/// 对比前后两次扫描结果，返回需要同步删除的网盘目标。
+fn diff_removed(
+    prev: &HashMap<PathBuf, Option<CloudTarget>>,
+    current: &HashMap<PathBuf, Option<CloudTarget>>,
+    mut take_self_deleted: impl FnMut(&Path) -> bool,
+) -> Vec<CloudTarget> {
+    // 当前仍存在的所有 STRM 引用的网盘文件：用于跳过改名/移动/多份副本。
+    let current_targets: HashSet<(i64, String)> = current
+        .values()
+        .filter_map(|target| {
+            target
+                .as_ref()
+                .map(|t| (t.account_id, t.file_id.clone()))
+        })
+        .collect();
+    let mut removed = Vec::new();
+    let mut seen: HashSet<(i64, String)> = HashSet::new();
+    for (path, target) in prev {
+        if current.contains_key(path) {
+            continue;
+        }
+        if take_self_deleted(path) {
+            continue;
+        }
+        let Some(target) = target.as_ref() else {
+            continue;
+        };
+        if target.account_id == LOCAL_ACCOUNT_ID || target.file_id.is_empty() {
+            continue;
+        }
+        let key = (target.account_id, target.file_id.clone());
+        if current_targets.contains(&key) {
+            continue;
+        }
+        if seen.insert(key) {
+            removed.push(target.clone());
+        }
+    }
+    removed
+}
+
+fn delete_sync_enabled(st: &AppState) -> bool {
+    let cfg = st.state.match_config();
+    let Some(svcs) = cfg.get("svcs").and_then(serde_json::Value::as_object) else {
+        return false;
+    };
+    ["emby", "jellyfin", "fn"].iter().any(|key| {
+        svcs.get(*key)
+            .and_then(|svc| svc.get("delete_sync"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    })
+}
+
+pub fn spawn(st: Arc<AppState>) {
+    tokio::spawn(async move {
+        let state = Arc::new(parking_lot::Mutex::new(SyncState::default()));
+        let mut tick: u64 = 0;
+        loop {
+            tokio::time::sleep(POLL_INTERVAL).await;
+            tick = tick.wrapping_add(1);
+            if !delete_sync_enabled(&st) {
+                let mut guard = state.lock();
+                guard.dirs.clear();
+                guard.prev.clear();
+                continue;
+            }
+            let root = PathBuf::from(st.cfg.strm_root.trim());
+            if root.as_os_str().is_empty() || !root.is_dir() {
+                continue;
+            }
+            let force = tick % FULL_SCAN_EVERY_TICKS == 0;
+            let st_scan = st.clone();
+            let state_scan = state.clone();
+            let removed = match tokio::task::spawn_blocking(move || {
+                let mut guard = state_scan.lock();
+                let new_dirs = scan_dirs(&root, &guard.dirs, force);
+                let current = flatten(&new_dirs);
+                let removed = diff_removed(&guard.prev, &current, |path| {
+                    st_scan.strm.take_self_deleted(path)
+                });
+                guard.dirs = new_dirs;
+                guard.prev = current;
+                removed
+            })
+            .await
+            {
+                Ok(list) => list,
+                Err(e) => {
+                    tracing::warn!("删除联动: 扫描 STRM 目录失败: {e}");
+                    continue;
+                }
+            };
+            for target in removed {
+                tracing::info!(
+                    "删除联动: STRM 已删除，准备同步删除网盘文件 account={} file_id={} name={}",
+                    target.account_id,
+                    target.file_id,
+                    target.name
+                );
+                match delete_cloud_target(&st, target.account_id, &target.file_id).await {
+                    Ok(_) => tracing::info!(
+                        "删除联动: 网盘文件删除成功 account={} file_id={} name={}",
+                        target.account_id,
+                        target.file_id,
+                        target.name
+                    ),
+                    Err(e) => tracing::warn!(
+                        "删除联动: 网盘文件删除失败 account={} file_id={} name={}: {e}",
+                        target.account_id,
+                        target.file_id,
+                        target.name
+                    ),
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ark-push-delete-sync-{tag}-{}-{}",
+            std::process::id(),
+            crate::config::now_secs()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn parses_modern_and_legacy_strm_targets() {
+        let modern = "https://ark.example/api/strm/play/1/MTIz?t=lpk_strm_x&n=ABC-001.mp4\n";
+        let target = parse_strm_target(modern).unwrap();
+        assert_eq!(target.account_id, 1);
+        assert_eq!(target.file_id, "123");
+        assert_eq!(target.name, "ABC-001.mp4");
+
+        let legacy =
+            "http://old.example/api/strm/play/2/NDU2/t/lpk_strm_old/n/OLD-001.mp4/s/sig\n";
+        let target = parse_strm_target(legacy).unwrap();
+        assert_eq!(target.account_id, 2);
+        assert_eq!(target.file_id, "456");
+        assert_eq!(target.name, "OLD-001.mp4");
+
+        assert!(parse_strm_target("not a strm").is_none());
+    }
+
+    #[test]
+    fn detects_deleted_strm_and_skips_renamed_or_internal() {
+        let root = temp_root("diff");
+        let a = root.join("a.strm");
+        let b = root.join("b.strm");
+        let a_url = "https://ark/api/strm/play/1/MTIz?t=t&n=a.mp4\n";
+        std::fs::write(&a, a_url).unwrap();
+        std::fs::write(&b, "https://ark/api/strm/play/1/NjU0?t=t&n=b.mp4\n").unwrap();
+        let prev_scan = scan_dirs(&root, &HashMap::new(), true);
+        let prev = flatten(&prev_scan);
+
+        // 删除 a.strm 后应触发 account=1/file_id=123 的网盘删除。
+        std::fs::remove_file(&a).unwrap();
+        let cur_scan = scan_dirs(&root, &HashMap::new(), true);
+        let current = flatten(&cur_scan);
+        let removed = diff_removed(&prev, &current, |_| false);
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].account_id, 1);
+        assert_eq!(removed[0].file_id, "123");
+
+        // 内部删除标记生效时不触发。
+        let removed = diff_removed(&prev, &current, |path| path == a.as_path());
+        assert!(removed.is_empty());
+
+        // 同一目标被重命名/仍有其它 STRM 引用时不触发。
+        std::fs::write(&a, a_url).unwrap();
+        let renamed = root.join("renamed.strm");
+        std::fs::rename(&a, &renamed).unwrap();
+        let cur2 = flatten(&scan_dirs(&root, &HashMap::new(), true));
+        let removed = diff_removed(&prev, &cur2, |_| false);
+        assert!(removed.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

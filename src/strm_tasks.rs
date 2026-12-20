@@ -6,7 +6,7 @@ use crate::util::{atomic_write, read_json};
 use base64::Engine;
 use chrono::{Datelike, Timelike};
 use hmac::{Hmac, Mac};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::Sha256;
@@ -202,6 +202,9 @@ pub struct StrmService {
     keys: RwLock<Vec<StrmKey>>,
     run_lock: Arc<tokio::sync::Mutex<()>>,
     active_tasks: Arc<AtomicUsize>,
+    /// Ark-push 自己清理/重写 STRM 时记录的绝对路径（短时有效），
+    /// 供删除联动监听器跳过，避免把内部清理误判为媒体服务器删除。
+    self_deleted: Mutex<HashMap<String, i64>>,
 }
 
 impl StrmService {
@@ -242,6 +245,7 @@ impl StrmService {
             keys: RwLock::new(keys),
             run_lock: Arc::new(tokio::sync::Mutex::new(())),
             active_tasks: Arc::new(AtomicUsize::new(0)),
+            self_deleted: Mutex::new(HashMap::new()),
         };
         if tasks_changed {
             service.save();
@@ -259,6 +263,24 @@ impl StrmService {
         if let Ok(raw) = serde_json::to_vec(&*self.keys.read()) {
             let _ = atomic_write(&self.keys_path, &raw, Some(0o600));
         }
+    }
+
+    /// 记录由 Ark-push 自己删除的 STRM 路径，删除联动监听器会跳过这些路径。
+    pub(crate) fn mark_self_deleted(&self, path: &Path) {
+        let key = deleted_path_key(path);
+        let now = now_secs();
+        let mut map = self.self_deleted.lock();
+        map.retain(|_, ts| now.saturating_sub(*ts) <= 180);
+        map.insert(key, now);
+    }
+
+    /// 检查并消费一条“内部删除”标记。返回 true 表示本次删除不应触发网盘同步删除。
+    pub(crate) fn take_self_deleted(&self, path: &Path) -> bool {
+        let key = deleted_path_key(path);
+        let now = now_secs();
+        let mut map = self.self_deleted.lock();
+        map.retain(|_, ts| now.saturating_sub(*ts) <= 180);
+        map.remove(&key).is_some()
     }
 
     pub fn list(&self) -> Vec<StrmTask> {
@@ -913,8 +935,14 @@ impl StrmService {
         let removed = if task.scan_mode == "missing" || !errors.is_empty() {
             0
         } else {
-            let (removed, cleanup_errors) =
-                cleanup_stale_strm(&base, &expected, &self.token(), task.scan_mode == "full");
+            let mut on_removed = |path: &Path| self.mark_self_deleted(path);
+            let (removed, cleanup_errors) = cleanup_stale_strm(
+                &base,
+                &expected,
+                &self.token(),
+                task.scan_mode == "full",
+                &mut on_removed,
+            );
             errors.extend(cleanup_errors);
             removed
         };
@@ -1524,11 +1552,19 @@ fn cron_field_matches(field: &str, value: u32, min: u32, max: u32) -> bool {
     })
 }
 
+fn deleted_path_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string()
+}
+
 fn cleanup_stale_strm(
     base: &Path,
     expected: &HashSet<String>,
     token: &str,
     full_sync: bool,
+    on_removed: &mut dyn FnMut(&Path),
 ) -> (usize, Vec<String>) {
     let mut removed = 0usize;
     let mut errors = Vec::new();
@@ -1578,6 +1614,7 @@ fn cleanup_stale_strm(
             if !owned {
                 continue;
             }
+            on_removed(&path);
             match std::fs::remove_file(&path) {
                 Ok(_) => removed += 1,
                 Err(e) => errors.push(format!("删除旧 STRM 失败: {e}（{rel}）")),
@@ -1634,7 +1671,7 @@ fn rewrite_play_target(
     Some(format!("{}{}\n", base_url.trim_end_matches('/'), signed))
 }
 
-fn parse_play_target(suffix: &str) -> Option<(String, String, String)> {
+pub(crate) fn parse_play_target(suffix: &str) -> Option<(String, String, String)> {
     let suffix = suffix.trim();
     let path_end = suffix.find(['?', '&']).unwrap_or(suffix.len());
     let path_part = suffix[..path_end].trim_end_matches('/');
@@ -1907,8 +1944,9 @@ mod tests {
             "http://old/api/strm/play/1/MTIz/t/lpk_strm_old/n/OLD-001.mp4\n",
         )
         .unwrap();
+        let mut on_removed = |_path: &Path| {};
         let (removed, errors) =
-            cleanup_stale_strm(&base, &HashSet::new(), "lpk_strm_current", true);
+            cleanup_stale_strm(&base, &HashSet::new(), "lpk_strm_current", true, &mut on_removed);
         assert_eq!(removed, 1);
         assert!(errors.is_empty());
         assert!(!stale.exists());
