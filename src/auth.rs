@@ -88,6 +88,7 @@ pub struct AuthStore {
     sessions: RwLock<HashMap<String, i64>>,
     fails: RwLock<HashMap<String, Vec<i64>>>,
     locked_until: RwLock<HashMap<String, i64>>,
+    api_key_last_used: RwLock<i64>,
 }
 
 impl AuthStore {
@@ -103,12 +104,17 @@ impl AuthStore {
                 }
             }
         }
+        let api_key_last_used = state
+            .get_setting("api_key_last_used_at", serde_json::json!(0))
+            .as_i64()
+            .unwrap_or(0);
         let store = Self {
             state,
             ttl: SESSION_TTL,
             sessions: RwLock::new(sessions),
             fails: RwLock::new(HashMap::new()),
             locked_until: RwLock::new(HashMap::new()),
+            api_key_last_used: RwLock::new(api_key_last_used),
         };
         if store.state.auth_creds().as_object().map(|m| m.is_empty()).unwrap_or(true) {
             let _ = store.state.set_auth_creds(Some(DEFAULT_USER), None);
@@ -222,6 +228,138 @@ impl AuthStore {
         }
     }
 
+    // ---------------------------------------------------------------- API Key
+    pub fn api_key(&self) -> String {
+        self.state.get_str("api_key", "")
+    }
+
+    pub fn api_key_enabled(&self) -> bool {
+        if self.api_key().is_empty() {
+            return false;
+        }
+        self.state
+            .get_bool("api_key_enabled", Some(true))
+            .unwrap_or(true)
+    }
+
+    pub fn api_key_created_at(&self) -> i64 {
+        self.state
+            .get_setting("api_key_created_at", serde_json::json!(0))
+            .as_i64()
+            .unwrap_or(0)
+    }
+
+    pub fn api_key_last_used_at(&self) -> i64 {
+        *self.api_key_last_used.read()
+    }
+
+    pub fn check_api_key(&self, key: Option<&str>) -> bool {
+        let Some(key) = key.map(str::trim).filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        let stored = self.api_key();
+        if stored.is_empty() || !self.api_key_enabled() {
+            return false;
+        }
+        if !constant_eq(key.as_bytes(), stored.as_bytes()) {
+            return false;
+        }
+        self.touch_api_key();
+        true
+    }
+
+    fn touch_api_key(&self) {
+        let now = chrono::Utc::now().timestamp();
+        let mut last = self.api_key_last_used.write();
+        if now - *last >= 30 {
+            *last = now;
+            drop(last);
+            self.state
+                .set_setting("api_key_last_used_at", serde_json::json!(now));
+        }
+    }
+
+    fn save_api_key(&self, key: &str) {
+        let now = chrono::Utc::now().timestamp();
+        let mut patch = serde_json::Map::new();
+        patch.insert("api_key".into(), serde_json::Value::String(key.to_string()));
+        patch.insert("api_key_enabled".into(), serde_json::Value::Bool(true));
+        patch.insert("api_key_created_at".into(), serde_json::json!(now));
+        patch.insert("api_key_last_used_at".into(), serde_json::json!(0));
+        self.state.set_settings(patch);
+        *self.api_key_last_used.write() = 0;
+    }
+
+    pub fn generate_api_key(&self) -> String {
+        let mut buf = [0u8; 32];
+        rand::rngs::OsRng.fill_bytes(&mut buf);
+        let key = format!(
+            "ark_{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
+        );
+        self.save_api_key(&key);
+        key
+    }
+
+    pub fn set_api_key_value(&self, key: &str) -> Result<(), String> {
+        let key = key.trim();
+        let len = key.chars().count();
+        if !(8..=128).contains(&len) {
+            return Err("API Key 长度需在 8 ~ 128 个字符之间".into());
+        }
+        if !key.chars().all(|c| c.is_ascii_graphic()) {
+            return Err("API Key 只能包含可见 ASCII 字符，不能有空格或中文".into());
+        }
+        self.save_api_key(key);
+        Ok(())
+    }
+
+    pub fn set_api_key_enabled(&self, enabled: bool) -> Result<(), String> {
+        if self.api_key().is_empty() {
+            return Err("尚未生成 API Key".into());
+        }
+        self.state
+            .set_setting("api_key_enabled", serde_json::Value::Bool(enabled));
+        Ok(())
+    }
+
+    pub fn delete_api_key(&self) {
+        let mut patch = serde_json::Map::new();
+        patch.insert("api_key".into(), serde_json::Value::String(String::new()));
+        patch.insert("api_key_enabled".into(), serde_json::Value::Bool(false));
+        patch.insert("api_key_created_at".into(), serde_json::json!(0));
+        patch.insert("api_key_last_used_at".into(), serde_json::json!(0));
+        self.state.set_settings(patch);
+        *self.api_key_last_used.write() = 0;
+    }
+
+    pub fn api_key_info(&self) -> serde_json::Value {
+        let key = self.api_key();
+        let exists = !key.is_empty();
+        let enabled = exists && self.api_key_enabled();
+        let masked = if exists {
+            let chars: Vec<char> = key.chars().collect();
+            if chars.len() > 14 {
+                let head: String = chars[..8].iter().collect();
+                let tail: String = chars[chars.len() - 4..].iter().collect();
+                format!("{head}…{tail}")
+            } else {
+                "••••••••".to_string()
+            }
+        } else {
+            String::new()
+        };
+        serde_json::json!({
+            "ok": true,
+            "exists": exists,
+            "enabled": enabled,
+            "key": key,
+            "masked": masked,
+            "created_at": self.api_key_created_at(),
+            "last_used_at": self.api_key_last_used_at(),
+        })
+    }
+
     pub fn locked_remaining(&self, ip: &str) -> i64 {
         let now = chrono::Utc::now().timestamp();
         (self
@@ -297,6 +435,38 @@ pub fn cookie_token(cookie_header: Option<&str>) -> Option<String> {
         }
     }
     None
+}
+
+pub fn api_key_from_headers(
+    headers: &axum::http::HeaderMap,
+    query_key: Option<&str>,
+) -> Option<String> {
+    if let Some(k) = headers
+        .get("X-API-Key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(k.to_string());
+    }
+    if let Some(raw) = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+    {
+        if let Some(prefix) = raw.get(..7) {
+            if prefix.eq_ignore_ascii_case("bearer ") {
+                let token = raw[7..].trim();
+                if !token.is_empty() {
+                    return Some(token.to_string());
+                }
+            }
+        }
+    }
+    query_key
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 pub fn token_from_headers(headers: &axum::http::HeaderMap, query_token: Option<&str>) -> Option<String> {
