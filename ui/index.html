@@ -1586,6 +1586,13 @@
             <button class="records-tab" type="button" data-record-tab="upload" role="tab" aria-selected="false">云盘上传记录 <span class="cnt" id="recordUploadCnt"></span></button>
             <button class="records-tab" type="button" data-record-tab="download" role="tab" aria-selected="false">云盘下载记录 <span class="cnt" id="recordDownloadCnt"></span></button>
           </div>
+          <div class="records-nav-title" style="margin-top:12px">
+            <span class="card-ic"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z" fill="currentColor" stroke="none"/></svg></span>
+            <div>M3U8 记录<small>后端下载器任务</small></div>
+          </div>
+          <div class="records-subnav" id="recordM3u8Nav" role="tablist" aria-label="M3U8 记录">
+            <button class="records-tab" type="button" data-record-tab="m3u8" role="tab" aria-selected="false">M3U8记录 <span class="cnt" id="recordM3u8Cnt"></span></button>
+          </div>
         </aside>
         <div class="records-content">
           <div class="records-panel" id="record-panel-push">
@@ -1632,6 +1639,23 @@
             </div>
             <div id="downloadRecordsList"><div class="empty">加载中…</div></div>
             <div class="sub upload-records-note" id="downloadRecordsNote"></div>
+          </div>
+          <div class="records-panel hidden" id="record-panel-m3u8">
+            <div class="toolbar">
+              <span class="sub grow">查看通过油猴脚本或「增强功能 → M3U8 推送下载」提交到后端的 M3U8 下载任务；点击任意记录可跳转到保存所在的文件夹，打开本页时每 3 秒静默刷新。</span>
+              <div class="records-toolbar-right">
+                <button class="btn sm ghost" id="btnM3u8RecordsRefresh" type="button">刷新</button>
+              </div>
+            </div>
+            <div class="tiles" id="m3u8RecordTiles"></div>
+            <div class="upload-records-filters" id="m3u8RecordFilters">
+              <button class="chip on" type="button" data-m3u8-filter="all">全部</button>
+              <button class="chip" type="button" data-m3u8-filter="active">进行中</button>
+              <button class="chip" type="button" data-m3u8-filter="done">已完成</button>
+              <button class="chip" type="button" data-m3u8-filter="failed">失败 / 已取消</button>
+            </div>
+            <div id="m3u8RecordsList"><div class="empty">加载中…</div></div>
+            <div class="sub upload-records-note" id="m3u8RecordsNote"></div>
           </div>
         </div>
       </div>
@@ -4425,7 +4449,7 @@ const NAV_TITLES = {
   actors: ["演员", "作品与资料自动补全"],
   actrank: ["演员排行榜", "下载 · 匹配热度排名"],
   browse: ["存储管理", "网盘浏览"],
-  pending: ["记录", "云盘记录 · 推送 / 上传 / 下载"],
+  pending: ["记录", "云盘记录 · 推送 / 上传 / 下载 · M3U8记录"],
   poster: ["海报生成", "strm 抽帧 · 2:3 海报"],
   plugins: ["插件中心", "安装 · 启用 · 配置插件"],
   pluginhost: ["插件", "沙箱 iframe · 能力调用经宿主鉴权"],
@@ -4543,7 +4567,7 @@ function switchView(v){
     b.classList.toggle("on", views.includes(v));
   });
   if (v !== "pluginhost"){ closePluginHost(); markPluginTab(""); }
-  if (v !== "pending") stopUploadRecordsPolling();
+  if (v !== "pending"){ stopUploadRecordsPolling(); stopM3u8RecordsPolling(); }
   if (v === "settings") showSettingsGroup(curSGroup);
   const t = v === "pluginhost" && phState.label ? [phState.label, "插件页面 · 沙箱运行"]
     : v === "settings" ? ["设置", SETTINGS_TITLES[curSGroup] || ""]
@@ -6448,33 +6472,42 @@ let downloadRecordFilter = "all";
 let downloadRecordAccount = "all";
 let downloadRecordsLoading = false;
 let downloadRecordsLast = null;
+let m3u8Records = [];
+let m3u8RecordFilter = "all";
+let m3u8RecordsTimer = null;
+let m3u8RecordsLoading = false;
+let m3u8RecordsLast = null;
 const RECORD_TAB_SUBS = {
   push: "云盘记录 · 云盘推送记录",
   upload: "云盘记录 · 云盘上传记录",
-  download: "云盘记录 · 云盘下载记录"
+  download: "云盘记录 · 云盘下载记录",
+  m3u8: "M3U8 记录 · 后端下载任务"
 };
 function recordShowTab(tab){
   if (!RECORD_TAB_SUBS[tab]) tab = "push";
   recordTab = tab;
-  document.querySelectorAll("#recordTabs [data-record-tab]").forEach(b => {
+  document.querySelectorAll("[data-record-tab]").forEach(b => {
     const on = b.dataset.recordTab === tab;
     b.classList.toggle("on", on);
     b.setAttribute("aria-selected", on ? "true" : "false");
   });
-  ["push", "upload", "download"].forEach(k => {
+  ["push", "upload", "download", "m3u8"].forEach(k => {
     const panel = $("record-panel-" + k);
     if (panel) panel.classList.toggle("hidden", tab !== k);
   });
   $("pageTitle").textContent = "记录";
   $("pageSub").textContent = RECORD_TAB_SUBS[tab];
+  if (tab !== "upload") stopUploadRecordsPolling();
+  if (tab !== "m3u8") stopM3u8RecordsPolling();
   if (tab === "push"){
-    stopUploadRecordsPolling();
     loadPending();
   } else if (tab === "upload"){
     loadUploadRecords(false);
-  } else {
-    stopUploadRecordsPolling();
+  } else if (tab === "download"){
     loadDownloadRecords(false);
+  } else {
+    loadM3u8Records(false);
+    startM3u8RecordsPolling();
   }
 }
 function stopUploadRecordsPolling(){
@@ -6651,7 +6684,7 @@ async function openUploadRecordDir(item){
     switchView("browse");
   } catch(err){ toast("打开目录失败:" + err.message, true); }
 }
-document.querySelectorAll("#recordTabs [data-record-tab]").forEach(b => b.addEventListener("click", () => recordShowTab(b.dataset.recordTab)));
+document.querySelectorAll("[data-record-tab]").forEach(b => b.addEventListener("click", () => recordShowTab(b.dataset.recordTab)));
 document.querySelectorAll("#uploadRecordFilters [data-upload-filter]").forEach(b => b.addEventListener("click", () => {
   uploadRecordFilter = b.dataset.uploadFilter;
   renderUploadRecords();
@@ -6956,6 +6989,286 @@ $("btnDownloadRecordsClearDone").addEventListener("click", async () => {
     toast("已清除 " + (d.count ?? (d.deleted || []).length) + " 条下载记录" + (errs.length ? "，" + errs.length + " 条清除失败" : ""), errs.length > 0);
     loadDownloadRecords(false);
   } catch(err){ toast("清除失败：" + err.message, true); }
+});
+
+// ---------------- M3U8 记录（后端下载器任务） ----------------
+function m3u8RecordIsActive(t){
+  return ["queued", "downloading", "merging", "uploading"].includes(String((t && t.status) || "").toLowerCase());
+}
+function m3u8RecordIsFailed(t){
+  const s = String((t && t.status) || "").toLowerCase();
+  return s === "error" || s === "cancelled" || s === "canceled";
+}
+function m3u8StatusInfo(t){
+  const s = String((t && t.status) || "").toLowerCase();
+  if (s === "completed") return ["已完成", "ok"];
+  if (s === "error") return ["失败", "err"];
+  if (s === "cancelled" || s === "canceled") return ["已取消", "off"];
+  if (s === "uploading") return ["上传中", "run"];
+  if (s === "merging") return ["处理中", "run"];
+  if (s === "downloading") return ["下载中", "run"];
+  if (s === "queued") return ["排队中", "run"];
+  return [t && t.status ? String(t.status) : "未知", "off"];
+}
+function m3u8RecordTime(t){
+  const raw = Number(t && (t.finished_at || t.updated_at || t.created_at)) || 0;
+  const ts = raw > 1e12 ? raw / 1000 : raw;
+  if (!ts) return "—";
+  try { return new Date(ts * 1000).toLocaleString(); } catch(e){ return "—"; }
+}
+function m3u8RecordAccountLabel(t){
+  const name = String((t && t.target_account_name) || "").trim();
+  if (name) return name;
+  const id = Number((t && t.target_account_id) || 0);
+  if (id === -2) return "本地存储";
+  if (id === -1) return "115 网页 Cookie";
+  if (id > 0) return "账号 #" + id;
+  return "默认目录";
+}
+function m3u8TaskLegacyLocalDir(t){
+  if (t && t.output_path){
+    const p = String(t.output_path).replace(/\\/g, "/");
+    const i = p.lastIndexOf("/");
+    if (i > 0) return p.slice(0, i);
+  }
+  return String((t && t.save_dir) || "").replace(/\\/g, "/").replace(/\/+$/, "");
+}
+function m3u8TaskDirLabel(t){
+  const kind = String((t && t.target_kind) || "");
+  const accId = Number((t && t.target_account_id) || 0);
+  if ((kind === "engine" && accId > 0) || (kind === "local" && accId === -2)){
+    const p = String(t.target_path || "").replace(/^\/+|\/+$/g, "");
+    return p || "根目录";
+  }
+  const legacy = m3u8TaskLegacyLocalDir(t);
+  return legacy || "—";
+}
+/* 打开存储账号里的指定目录：本地存储(-2)按相对路径拼栈，网盘账号逐级列目录解析 parent_id */
+async function openStorageFolder(accountId, rawPath){
+  const accId = String(accountId);
+  const parts = String(rawPath || "").trim().replace(/\\/g, "/").split("/")
+    .map(s => s.trim()).filter(Boolean).filter(s => s !== "根目录");
+  if (accId === "-2"){
+    let localStatus = null;
+    try { localStatus = await api("/api/local/status"); } catch(e){}
+    if (!localStatus || !localStatus.configured){
+      toast("本地存储尚未配置，请先在「存储账号」中配置本地存储", true);
+      switchView("accounts");
+      return;
+    }
+    const joined = parts.join("/");
+    const stack = parts.map((name, i) => ({ id: parts.slice(0, i + 1).join("/"), name }));
+    browse.accountId = "-2";
+    pendingBrowseTarget = { accountId: "-2", parentId: joined, path: joined, stack };
+    $("accountSel").innerHTML = "";
+    switchView("browse");
+    return;
+  }
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+  toast("正在打开 " + (parts.join("/") || "根目录") + " …");
+  try {
+    let parentId = "", stack = [];
+    for (const seg of parts){
+      const d = await api("/api/litepan/list", Object.assign({}, creds(), {
+        account_id: Number(accId), parent_id: parentId, path: stack.map(s => s.name).join("/")
+      }));
+      const match = (d.items || []).find(i => i.name === seg && i.is_dir);
+      if (!match){ toast("目录不存在:" + parts.slice(0, stack.length + 1).join("/"), true); return; }
+      parentId = match.id; stack.push({ id: match.id, name: seg });
+    }
+    browse.accountId = accId;
+    pendingBrowseTarget = { accountId: accId, parentId, path: parts.join("/"), stack };
+    $("accountSel").innerHTML = "";
+    switchView("browse");
+  } catch(err){ toast("打开目录失败:" + (err.message || err), true); }
+}
+async function openM3u8RecordDir(t){
+  if (!t) return;
+  const kind = String(t.target_kind || "");
+  const accId = Number(t.target_account_id || 0);
+  if (kind === "local" && accId === -2){
+    return openStorageFolder(-2, String(t.target_path || ""));
+  }
+  if (kind === "engine" && accId > 0){
+    if (!t.uploaded && t.status !== "completed" && t.status !== "uploading"){
+      toast("该任务尚未上传到网盘，已打开目标网盘目录");
+    }
+    return openStorageFolder(accId, String(t.target_path || ""));
+  }
+  // 旧版 local_dir 记录：把容器内保存目录映射回本地存储根目录下的相对路径
+  const legacyDir = m3u8TaskLegacyLocalDir(t);
+  if (!legacyDir){
+    if (accId === -2) return openStorageFolder(-2, String(t.target_path || ""));
+    if (accId > 0) return openStorageFolder(accId, String(t.target_path || ""));
+    toast("这条记录没有可跳转的保存目录", true);
+    return;
+  }
+  let localStatus = null;
+  try { localStatus = await api("/api/local/status"); } catch(e){}
+  const root = String((localStatus && localStatus.root_path) || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  const normalized = legacyDir.replace(/\/+$/, "");
+  if (localStatus && localStatus.configured && root && (normalized === root || normalized.startsWith(root + "/"))){
+    return openStorageFolder(-2, normalized.slice(root.length).replace(/^\/+/, ""));
+  }
+  toast("文件保存在 " + legacyDir + "，不在本地存储根目录内，无法在「存储」中打开", true);
+}
+function stopM3u8RecordsPolling(){
+  if (m3u8RecordsTimer){ clearInterval(m3u8RecordsTimer); m3u8RecordsTimer = null; }
+}
+function startM3u8RecordsPolling(){
+  if (m3u8RecordsTimer) return;
+  m3u8RecordsTimer = setInterval(() => {
+    if (recordTab !== "m3u8" || document.hidden) return;
+    loadM3u8Records(true);
+  }, 3000);
+}
+async function loadM3u8Records(silent){
+  if (m3u8RecordsLoading) return;
+  m3u8RecordsLoading = true;
+  if (!silent){
+    const wrap = $("m3u8RecordsList");
+    if (wrap && !m3u8Records.length) wrap.innerHTML = '<div class="empty">加载中…</div>';
+  }
+  try {
+    const d = await api("/api/downloader/tasks");
+    m3u8Records = Array.isArray(d.tasks) ? d.tasks : [];
+    m3u8RecordsLast = d;
+    const s = d.stats || {};
+    const active = ["queued", "downloading", "merging", "uploading"].reduce((n, k) => n + (Number(s[k]) || 0), 0);
+    const cntEl = $("recordM3u8Cnt");
+    if (cntEl) cntEl.textContent = active > 0 ? String(active) : "";
+    renderM3u8Records();
+  } catch(err){
+    if (!silent){
+      const wrap = $("m3u8RecordsList");
+      if (wrap) wrap.innerHTML = '<div class="empty">加载失败：' + esc(err.message) + '</div>';
+      toast("M3U8 记录加载失败：" + err.message, true);
+    }
+  } finally { m3u8RecordsLoading = false; }
+}
+function renderM3u8Records(){
+  const wrap = $("m3u8RecordsList");
+  if (!wrap) return;
+  const d = m3u8RecordsLast || {};
+  const s = d.stats || {};
+  const activeCount = ["queued", "downloading", "merging", "uploading"].reduce((n, k) => n + (Number(s[k]) || 0), 0);
+  const failedCount = (Number(s.error) || 0) + (Number(s.cancelled) || 0);
+  const tiles = $("m3u8RecordTiles");
+  if (tiles){
+    tiles.innerHTML =
+      '<div class="tile"><b style="color:#6aa6ff">' + activeCount + '</b><span>进行中</span></div>'
+      + '<div class="tile"><b style="color:#4fc48a">' + (Number(s.completed) || 0) + '</b><span>已完成</span></div>'
+      + '<div class="tile"><b style="color:#e08b8b">' + failedCount + '</b><span>失败 / 已取消</span></div>'
+      + '<div class="tile"><b>' + (Number(s.total) || m3u8Records.length || 0) + '</b><span>记录总数</span></div>';
+  }
+  const f = m3u8RecordFilter;
+  const rows = m3u8Records.filter(t => {
+    if (f === "all") return true;
+    if (f === "active") return m3u8RecordIsActive(t);
+    if (f === "done") return String(t.status || "").toLowerCase() === "completed";
+    if (f === "failed") return m3u8RecordIsFailed(t);
+    return true;
+  });
+  document.querySelectorAll("#m3u8RecordFilters [data-m3u8-filter]").forEach(b => {
+    b.classList.toggle("on", b.dataset.m3u8Filter === f);
+  });
+  const note = $("m3u8RecordsNote");
+  if (note){
+    const bits = [];
+    if (d.download_dir) bits.push("后端默认下载目录：" + d.download_dir);
+    bits.push("点击任意记录可跳转到保存所在的文件夹");
+    note.textContent = bits.join(" · ");
+  }
+  if (!rows.length){
+    wrap.innerHTML = '<div class="empty">' + (m3u8Records.length
+      ? "当前筛选下没有 M3U8 下载记录"
+      : "暂无 M3U8 下载记录；用油猴脚本推送，或在「增强功能 → M3U8 推送下载」里提交任务后会显示在这里") + '</div>';
+    return;
+  }
+  const html = rows.map(t => {
+    const st = m3u8StatusInfo(t);
+    const pct = Math.max(0, Math.min(100, Math.round(Number(t.progress) || 0)));
+    const isActive = m3u8RecordIsActive(t);
+    const sizeTxt = Number(t.size) > 0 ? fmtDlSize(t.size) : "—";
+    const subBits = [];
+    if (t.uploaded) subBits.push("已上传到 " + (t.target_account_name || "网盘") + (t.remote_path ? " / " + t.remote_path : ""));
+    else if (t.target_kind === "engine") subBits.push("下载后上传网盘");
+    else subBits.push("M3U8 下载");
+    if (t.status === "downloading" && Number(t.speed) > 0) subBits.push(fmtDlSize(t.speed) + "/s");
+    if (t.title && t.file_name && t.title !== t.file_name) subBits.push("原标题：" + t.title);
+    const err = t.error ? '<span class="upload-err" title="' + esc(t.error) + '">' + esc(String(t.error).slice(0, 120)) + '</span>' : "";
+    const dirLabel = m3u8TaskDirLabel(t);
+    const dirHtml = dirLabel !== "—"
+      ? '<button class="download-target" type="button" data-m3u8-open="' + esc(t.id) + '" title="打开所在文件夹">📂 ' + esc(dirLabel) + '</button>'
+      : '<span class="download-target plain">—</span>';
+    const fileLink = t.status === "completed" && !t.uploaded && t.file_url
+      ? '<a class="btn sm ghost" href="' + esc(t.file_url) + '" target="_blank" rel="noopener">下载文件</a>'
+      : "";
+    return '<tr data-m3u8-row="' + esc(t.id) + '" style="cursor:pointer" title="点击打开所在文件夹">'
+      + '<td><div class="download-task-name"><b title="' + esc(t.file_name || t.title || "") + '">' + esc(t.file_name || t.title || "(未命名)") + '</b><small>' + esc(subBits.join(" · ")) + '</small>' + err + '</div></td>'
+      + '<td>' + dirHtml + '</td>'
+      + '<td>' + esc(m3u8RecordAccountLabel(t)) + '</td>'
+      + '<td class="upload-size">' + esc(sizeTxt) + '</td>'
+      + '<td><div class="upload-progress"><div class="bar"><span style="width:' + pct + '%"></span></div><span class="pct">' + pct + '%</span></div></td>'
+      + '<td><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span></td>'
+      + '<td class="upload-time">' + esc(m3u8RecordTime(t)) + '</td>'
+      + '<td><div class="key-actions">'
+        + '<button class="btn sm ghost" type="button" data-m3u8-open="' + esc(t.id) + '">打开文件夹</button>'
+        + (isActive ? '<button class="btn sm ghost" type="button" data-m3u8-cancel="' + esc(t.id) + '">取消</button>' : "")
+        + fileLink
+        + '<button class="btn sm ghost" type="button" data-m3u8-del="' + esc(t.id) + '" style="color:var(--err)">删除</button>'
+      + '</div></td></tr>';
+  }).join("");
+  wrap.innerHTML = '<div class="upload-table-wrap"><table class="upload-table"><thead><tr>'
+    + '<th>文件</th><th>保存位置</th><th>账号</th><th>大小</th><th>进度</th><th>状态</th><th>时间</th><th style="text-align:right">操作</th>'
+    + '</tr></thead><tbody>' + html + '</tbody></table></div>';
+}
+document.querySelectorAll("#m3u8RecordFilters [data-m3u8-filter]").forEach(b => b.addEventListener("click", () => {
+  m3u8RecordFilter = b.dataset.m3u8Filter;
+  renderM3u8Records();
+}));
+$("btnM3u8RecordsRefresh").addEventListener("click", () => loadM3u8Records(false));
+$("m3u8RecordsList").addEventListener("click", async e => {
+  const cancelEl = e.target.closest("[data-m3u8-cancel]");
+  if (cancelEl){
+    const id = cancelEl.dataset.m3u8Cancel;
+    try {
+      await api("/api/downloader/tasks/" + encodeURIComponent(id) + "/cancel", {});
+      toast("已取消任务");
+      loadM3u8Records(false);
+      loadDownloaderTasks();
+    } catch(err){ toast("取消失败：" + err.message, true); }
+    return;
+  }
+  const delEl = e.target.closest("[data-m3u8-del]");
+  if (delEl){
+    const id = delEl.dataset.m3u8Del;
+    const it = m3u8Records.find(x => String(x.id) === String(id));
+    const name = (it && (it.file_name || it.title)) || "";
+    const ok = await showConfirmDialog({
+      title: "删除 M3U8 记录",
+      message: (it && it.uploaded
+        ? "将从下载记录中移除这条任务（已上传到网盘的文件不会被删除）："
+        : "将删除这条记录，并同时删除后端本地已下载的文件（未上传到网盘的部分）：") + name,
+      okText: "删除",
+      danger: true
+    });
+    if (!ok) return;
+    try {
+      await apiDelete("/api/downloader/tasks/" + encodeURIComponent(id));
+      toast("已删除 M3U8 记录");
+      loadM3u8Records(false);
+      loadDownloaderTasks();
+    } catch(err){ toast("删除失败：" + err.message, true); }
+    return;
+  }
+  const openEl = e.target.closest("[data-m3u8-open]");
+  const rowEl = e.target.closest("[data-m3u8-row]");
+  if (openEl || (rowEl && !e.target.closest("button,a"))){
+    const id = openEl ? openEl.dataset.m3u8Open : rowEl.dataset.m3u8Row;
+    const it = m3u8Records.find(x => String(x.id) === String(id));
+    if (it) await openM3u8RecordDir(it);
+  }
 });
 
 // ---------------- 待生成登记簿(推送只登记,生成需显式触发) ----------------
