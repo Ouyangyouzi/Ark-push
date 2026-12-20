@@ -1311,7 +1311,8 @@
   .record-avatar-ph svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
   .record-actor-name{font-size:12.5px;font-weight:600;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .download-records-table{min-width:960px;table-layout:fixed}
-  .download-records-table th,.download-records-table td,.pending-table th,.pending-table td{padding:9px 8px}
+  .upload-table.download-records-table th,.upload-table.download-records-table td,
+  .upload-table.pending-table th,.upload-table.pending-table td{padding:9px 8px}
   .download-records-table .download-task-cell{display:flex;align-items:center;gap:8px;min-width:0}
   .download-records-table .download-task-name{min-width:0;max-width:none;flex:1}
   .download-records-table .download-task-name b{font-size:12.5px}
@@ -7055,7 +7056,7 @@ function renderDownloadRecords(){
       + '</tr>';
   }).join("");
   wrap.innerHTML = '<div class="upload-table-wrap"><table class="upload-table download-records-table">'
-    + '<colgroup><col style="width:34px"><col><col style="width:140px"><col style="width:64px"><col style="width:54px"><col style="width:88px"><col style="width:60px"><col style="width:112px"><col style="width:166px"></colgroup>'
+    + '<colgroup><col style="width:34px"><col><col style="width:150px"><col style="width:70px"><col style="width:54px"><col style="width:88px"><col style="width:62px"><col style="width:122px"><col style="width:166px"></colgroup>'
     + '<thead><tr>'
     + '<th class="col-check"></th><th>任务</th><th>目标目录</th><th>账号</th><th>大小</th><th>进度</th><th>状态</th><th>时间</th><th class="col-action">操作</th>'
     + '</tr></thead><tbody>' + html + '</tbody></table></div>';
