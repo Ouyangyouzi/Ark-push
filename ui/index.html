@@ -1696,6 +1696,7 @@
         <div class="file-filter">
           <button class="btn sm ghost" id="btnFileFilter" aria-haspopup="true" aria-expanded="false">文件筛选 ▾</button>
           <div class="file-filter-menu hidden" id="fileFilterMenu">
+            <label><input type="checkbox" data-fkind="folder" checked> 文件夹</label>
             <label><input type="checkbox" data-fkind="video" checked> 视频</label>
             <label><input type="checkbox" data-fkind="image" checked> 图片</label>
             <label><input type="checkbox" data-fkind="audio" checked> 音频</label>
@@ -1709,7 +1710,8 @@
           </div>
         </div>
         <input id="browseSearch" type="search" placeholder="搜索网盘文件 / 文件夹…" style="max-width:240px">
-        <button class="btn sm" id="btnBrowseSearch">搜索</button>
+        <button class="btn sm" id="btnBrowseSearch" type="button" title="只在当前存储卷内搜索">当前卷搜索</button>
+        <button class="btn sm" id="btnBrowseGlobalSearch" type="button" title="跨全部存储卷与本地索引搜索">全局搜索</button>
         <button class="btn sm ghost hidden" id="btnBrowseClear">返回目录</button>
         <button class="btn sm ghost" id="btnRefresh">刷新</button>
       </div>
@@ -5268,13 +5270,18 @@ function fileKind(name, isDir){
   if (["nfo","json","xml","txt","md","html","csv","log"].includes(ext)) return "doc";
   return "other";
 }
-/* ---------- 文件筛选(视频/图片/音频/文档/应用压缩包/其他) ---------- */
+/* ---------- 文件筛选(文件夹/视频/图片/音频/文档/应用压缩包/其他) ---------- */
 const FILE_FILTER_LS = "lps.fileFilter.v1";
-const FILE_FILTER_KINDS = ["video", "image", "audio", "doc", "archive", "other"];
+const FILE_FILTER_KINDS = ["folder", "video", "image", "audio", "doc", "archive", "other"];
 let fileFilter = new Set(FILE_FILTER_KINDS);
 try {
   const saved = JSON.parse(localStorage.getItem(FILE_FILTER_LS) || "null");
-  if (Array.isArray(saved)) fileFilter = new Set(saved.filter(k => FILE_FILTER_KINDS.includes(k)));
+  if (Array.isArray(saved)) {
+    const set = new Set(saved.filter(k => FILE_FILTER_KINDS.includes(k)));
+    // 旧版筛选没有「文件夹」选项：升级后默认显示文件夹。
+    if (!saved.includes("folder")) set.add("folder");
+    fileFilter = set;
+  }
 } catch(e){}
 function filterKindOf(kind){
   if (kind === "video" || kind === "strm") return "video";
@@ -5284,6 +5291,11 @@ function filterKindOf(kind){
   return "other";
 }
 function filterActive(){ return fileFilter.size < FILE_FILTER_KINDS.length; }
+function itemPassesFileFilter(it){
+  if (!filterActive()) return true;
+  if (it.is_dir) return fileFilter.has("folder");
+  return fileFilter.has(filterKindOf(fileKind(it.name, false)));
+}
 function saveFileFilter(){
   try { localStorage.setItem(FILE_FILTER_LS, JSON.stringify([...fileFilter])); } catch(e){}
 }
@@ -5295,9 +5307,10 @@ function syncFileFilterBoxes(){
 function renderRows(){
   const allDirs = browse.items.filter(i => i.is_dir);
   const allFiles = browse.items.filter(i => !i.is_dir);
-  const visibleFiles = allFiles.filter(it => !filterActive() || fileFilter.has(filterKindOf(fileKind(it.name, false))));
+  const dirs = allDirs.filter(it => itemPassesFileFilter(it));
+  const files = allFiles.filter(it => itemPassesFileFilter(it));
   const badge = $("browseCount");
-  if (badge) badge.textContent = "文件 " + allFiles.length + " · 文件夹 " + allDirs.length + (filterActive() ? " · 显示 " + visibleFiles.length : "");
+  if (badge) badge.textContent = "文件 " + allFiles.length + " · 文件夹 " + allDirs.length + (filterActive() ? " · 显示 " + (dirs.length + files.length) : "");
   const creatingRow = browse.creating
     ? '<div class="li new-folder-row"><div class="row-check-cell"></div>'
       + '<div class="name"><i class="ico k-dir new-folder-ico">' + ICO_HTML.dir + '</i>'
@@ -5306,14 +5319,13 @@ function renderRows(){
       + '<button class="rename-cancel" type="button" title="取消">×</button></div>'
       + '<div class="dim"></div><div class="dim"></div><div class="ops"></div></div>'
     : '';
-  if (!allDirs.length && !visibleFiles.length){
+  if (!dirs.length && !files.length){
+    browse.sorted = [];
     $("rows").innerHTML = creatingRow + '<div class="empty">' + (browse.items.length ? "当前筛选没有匹配文件" : "这个目录是空的 · 右键可新建文件夹") + '</div>';
     const sa0 = $("selAll"); if (sa0) sa0.checked = false;
     bindNewFolderInput();
     return;
   }
-  const dirs = allDirs;
-  const files = visibleFiles;
   const key = browse.sortKey || "name", dir = browse.sortDir || 1;
   const cmp = (a, b) => {
     if (key === "size") return (Number(a.size) - Number(b.size)) * dir;
@@ -5783,16 +5795,18 @@ $("rows").addEventListener("change", e => {
 function syncMasterCheck(){
   const sa = $("selAll");
   if (!sa) return;
-  const total = browse.items.length;
-  const n = browse.sel.size;
+  const visible = (browse.sorted && browse.sorted.length) ? browse.sorted : browse.items;
+  const total = visible.length;
+  const n = visible.filter(i => browse.sel.has(String(i.id))).length;
   sa.checked = total > 0 && n === total;
   sa.indeterminate = n > 0 && n < total;
 }
 const selAllEl = $("selAll");
 if (selAllEl) selAllEl.addEventListener("change", () => {
   const on = selAllEl.checked;
+  const visible = (browse.sorted && browse.sorted.length) ? browse.sorted : browse.items;
   browse.sel = on
-    ? new Set(browse.items.map(i => String(i.id)))
+    ? new Set(visible.map(i => String(i.id)))
     : new Set();
   renderRows(); updateSelBar(); syncMasterCheck();
 });
@@ -5958,50 +5972,83 @@ async function posterForSelection(){
     toast("海报生成已启动:" + d.total + " 项 · 进度可在「海报生成」页查看");
   } catch(err){ toast("启动失败:" + err.message, true); }
 }
-/* ---------- 网盘搜索:走 LitePan 插件或原生 115,结果带存储前缀 ---------- */
-async function browseSearch(){
+/* ---------- 存储搜索:当前卷搜索(只搜当前存储账号) / 全局搜索(全部存储账号 + 本地索引) ---------- */
+let browseSearchState = null;
+function sortedSearchItems(items){
+  // 文件夹优先显示（存在文件夹时排在最前面），同类保持后端返回顺序。
+  return (items || []).slice().sort((a, b) => Number(!!b.is_dir) - Number(!!a.is_dir));
+}
+function renderSearchResults(){
+  const state = browseSearchState;
+  if (!state) return;
+  if ($("searchPanel").classList.contains("hidden")) return;
+  const kw = state.kw;
+  const all = state.items || [];
+  const items = all.filter(it => itemPassesFileFilter(it));
+  $("searchRows").innerHTML = items.length ? items.map((it, i) => {
+    const k = fileKind(it.name, it.is_dir);
+    const acts = it.is_dir
+      ? '<button class="btn sm" data-sr-enter="' + i + '">进入</button>'
+      : '<button class="btn sm" data-sr-open="' + i + '">' + (isPlayable(it.name) ? "播放" : "打开") + '</button>'
+        + (it.local_strm ? '' : '<button class="btn sm" data-sr-loc="' + i + '">所在目录</button>');
+    return '<div class="li" style="grid-template-columns:44px 1fr 120px 190px">'
+      + '<div><i class="ico k-' + k + '" title="' + esc(it.name) + '">' + ICO_HTML[k] + '</i></div>'
+      + '<div class="name" data-sr="' + i + '" title="' + esc(it.path) + '"><span>' + hlKeyword(it.name, kw)
+      + ' <span class="dim">· ' + esc(it.path) + '</span></span></div>'
+      + '<div><span class="tag">' + esc(it.local_strm ? "本地 STRM" : (it.account_label || String(it.account_id || ""))) + '</span></div>'
+      + '<div class="ops">' + acts + '</div></div>';
+  }).join("") : ((state.errors && state.errors.length)
+    ? '<div class="empty">搜索失败:' + esc(state.errors.join(" · ")) + '</div>'
+    : (all.length
+      ? '<div class="empty">当前文件筛选下没有匹配项（共 ' + all.length + ' 条）</div>'
+      : '<div class="empty">没有搜索到匹配项</div>'));
+  const modeLabel = state.global ? "全局搜索" : "当前卷搜索";
+  const countText = all.length !== items.length
+    ? (" · 筛选后显示 " + items.length + " / 共 " + all.length + " 条")
+    : (" · 共 " + all.length + " 条");
+  $("browseHint").textContent = modeLabel + "「" + kw + "」" + countText + "(点文件夹进入 · 点文件打开 · 「所在目录」定位)" + ((state.fallback && state.fallback.length) ? " · 该存储不支持插件搜索,已用当前目录内查找" : "");
+  $("searchRows").querySelectorAll("[data-sr]").forEach(el => {
+    el.addEventListener("click", () => {
+      const it = items[Number(el.dataset.sr)];
+      if (!it) return;
+      if (it.is_dir) openPath(it.account_id, it.path);
+      else openFile(it, it.account_id);
+    });
+  });
+  $("searchRows").querySelectorAll("[data-sr-enter]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srEnter)]; if (it) openPath(it.account_id, it.path); }));
+  $("searchRows").querySelectorAll("[data-sr-open]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srOpen)]; if (it) openFile(it, it.account_id); }));
+  $("searchRows").querySelectorAll("[data-sr-loc]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srLoc)]; if (it) openContainingFolder(it, it.account_id); }));
+}
+async function browseSearch(global){
   const kw = $("browseSearch").value.trim();
   if (!kw){ toast("请输入搜索关键词", true); return; }
-  const btn = $("btnBrowseSearch"); btn.disabled = true; btn.textContent = "搜索中…";
+  const btnCur = $("btnBrowseSearch"), btnGlobal = $("btnBrowseGlobalSearch");
+  const activeBtn = global ? btnGlobal : btnCur;
+  const activeLabel = activeBtn ? activeBtn.textContent : "";
+  if (btnCur) btnCur.disabled = true;
+  if (btnGlobal) btnGlobal.disabled = true;
+  if (activeBtn) activeBtn.textContent = "搜索中…";
   try {
-    const d = await api("/api/litepan/search", Object.assign({}, creds(), {
-      keyword: kw,
-      account_id: Number(browse.accountId) || 0,
-      parent_id: browse.parentId || "",
-      path: currentPath(),
-    }));
-    const items = d.items || [];
-    // 文件夹优先显示（存在文件夹时排在最前面），同类保持后端返回顺序。
-    items.sort((a, b) => Number(!!b.is_dir) - Number(!!a.is_dir));
+    const payload = global
+      ? { keyword: kw, global: true, account_id: 0, parent_id: "", path: "" }
+      : { keyword: kw, account_id: Number(browse.accountId) || 0, parent_id: browse.parentId || "", path: currentPath() };
+    const d = await api("/api/litepan/search", Object.assign({}, creds(), payload));
+    browseSearchState = {
+      kw,
+      global: !!global,
+      items: sortedSearchItems(d.items || []),
+      errors: d.errors || [],
+      fallback: d.fallback || [],
+    };
     $("searchPanel").classList.remove("hidden");
     $("btnBrowseClear").classList.remove("hidden");
-    $("searchRows").innerHTML = items.length ? items.map((it, i) => {
-      const k = fileKind(it.name, it.is_dir);
-      const acts = it.is_dir
-        ? '<button class="btn sm" data-sr-enter="' + i + '">进入</button>'
-        : '<button class="btn sm" data-sr-open="' + i + '">' + (isPlayable(it.name) ? "播放" : "打开") + '</button>'
-          + (it.local_strm ? '' : '<button class="btn sm" data-sr-loc="' + i + '">所在目录</button>');
-      return '<div class="li" style="grid-template-columns:44px 1fr 120px 190px">'
-        + '<div><i class="ico k-' + k + '" title="' + esc(it.name) + '">' + ICO_HTML[k] + '</i></div>'
-        + '<div class="name" data-sr="' + i + '" title="' + esc(it.path) + '"><span>' + hlKeyword(it.name, kw)
-        + ' <span class="dim">· ' + esc(it.path) + '</span></span></div>'
-        + '<div><span class="tag">' + esc(it.local_strm ? "本地 STRM" : (it.account_label || String(it.account_id || ""))) + '</span></div>'
-        + '<div class="ops">' + acts + '</div></div>';
-    }).join("") : ((d.errors && d.errors.length) ? '<div class="empty">搜索失败:' + esc(d.errors.join(" · ")) + '</div>' : '<div class="empty">没有搜索到匹配项</div>');
-    $("browseHint").textContent = "搜索「" + kw + "」· 共 " + items.length + " 条(点文件夹进入 · 点文件打开 · 「所在目录」定位)" + ((d.fallback && d.fallback.length) ? " · 该存储不支持插件搜索,已用当前目录内查找" : "");
-    $("searchRows").querySelectorAll("[data-sr]").forEach(el => {
-      el.addEventListener("click", () => {
-        const it = items[Number(el.dataset.sr)];
-        if (!it) return;
-        if (it.is_dir) openPath(it.account_id, it.path);
-        else openFile(it, it.account_id);
-      });
-    });
-    $("searchRows").querySelectorAll("[data-sr-enter]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srEnter)]; if (it) openPath(it.account_id, it.path); }));
-    $("searchRows").querySelectorAll("[data-sr-open]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srOpen)]; if (it) openFile(it, it.account_id); }));
-    $("searchRows").querySelectorAll("[data-sr-loc]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srLoc)]; if (it) openContainingFolder(it, it.account_id); }));
+    renderSearchResults();
   } catch(e){ toast("搜索失败:" + e.message, true); }
-  finally { btn.disabled = false; btn.textContent = "搜索"; }
+  finally {
+    if (btnCur) btnCur.disabled = false;
+    if (btnGlobal) btnGlobal.disabled = false;
+    if (activeBtn) activeBtn.textContent = activeLabel || (global ? "全局搜索" : "当前卷搜索");
+  }
 }
 async function openPath(accountId, path){
   try {
@@ -6371,26 +6418,32 @@ document.querySelectorAll("#fileFilterMenu input[data-fkind]").forEach(cb => {
     else fileFilter.delete(cb.dataset.fkind);
     saveFileFilter();
     renderRows();
+    renderSearchResults();
   });
 });
 $("fileFilterAll").addEventListener("click", e => {
   e.stopPropagation();
   fileFilter = new Set(FILE_FILTER_KINDS);
-  saveFileFilter(); syncFileFilterBoxes(); renderRows();
+  saveFileFilter(); syncFileFilterBoxes(); renderRows(); renderSearchResults();
 });
 $("fileFilterNone").addEventListener("click", e => {
   e.stopPropagation();
   fileFilter = new Set();
-  saveFileFilter(); syncFileFilterBoxes(); renderRows();
+  saveFileFilter(); syncFileFilterBoxes(); renderRows(); renderSearchResults();
 });
-$("btnBrowseSearch").addEventListener("click", browseSearch);
-$("browseSearch").addEventListener("keydown", e => { if (e.key === "Enter") browseSearch(); });
+$("btnBrowseSearch").addEventListener("click", () => browseSearch(false));
+$("btnBrowseGlobalSearch").addEventListener("click", () => browseSearch(true));
+$("browseSearch").addEventListener("keydown", e => { if (e.key === "Enter") browseSearch(false); });
 $("btnBrowseClear").addEventListener("click", () => {
   $("searchPanel").classList.add("hidden");
   $("btnBrowseClear").classList.add("hidden");
   $("browseSearch").value = "";
+  browseSearchState = null;
+  renderRows();
+  checkPending();
 });
 function resetBrowseSearch(){
+  browseSearchState = null;
   const panel = $("searchPanel");
   if (panel) panel.classList.add("hidden");
   const rows = $("searchRows");
