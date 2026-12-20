@@ -102,11 +102,17 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
     let jobs = Arc::new(jobs::JobStore::new());
     let ffmpeg = Arc::new(ffmpeg::FfmpegRuntime::new());
     let initial_concurrency = state
-        .get_str("downloader_concurrency", "")
-        .trim()
-        .parse::<usize>()
-        .ok()
+        .get_setting("downloader_concurrency", Value::Null)
+        .as_i64()
+        .or_else(|| {
+            state
+                .get_str("downloader_concurrency", "")
+                .trim()
+                .parse::<i64>()
+                .ok()
+        })
         .filter(|n| (1..=8).contains(n))
+        .map(|n| n as usize)
         .unwrap_or(cfg.download_concurrency);
     let downloader = Arc::new(downloader::DownloadStore::new(
         cfg.clone(),
