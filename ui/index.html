@@ -2350,6 +2350,16 @@
               </div>
               <div class="hint">同时执行的 M3U8 下载任务数量；保存后立即生效，无需重启容器，超出数量的任务会排队等待。</div>
             </div>
+            <div class="field" style="grid-column:1/-1">
+              <label>文件夹匹配搜索范围</label>
+              <div class="input-btn" style="flex-wrap:wrap;gap:8px">
+                <button class="btn sm" type="button" id="dlScopeVolBtn" title="只在选定的存储卷/目录内匹配文件夹">卷搜索</button>
+                <button class="btn sm" type="button" id="dlScopeGlobalBtn" title="跨全部存储账号与本地硬盘匹配文件夹">全局搜索</button>
+                <button class="btn sm" type="button" id="dlScopePickBtn">选择卷…</button>
+              </div>
+              <div class="hint" id="dlScopeCurrent">正在读取匹配范围…</div>
+              <div class="hint">卷搜索只固定在所选存储卷/目录下查找标题匹配文件夹；全局搜索跨所有存储账号与本地硬盘查找。保存后油猴推送、刷新匹配都会沿用此设置，手动选择文件夹不受限制。</div>
+            </div>
           </div>
           <div class="row" style="margin-top:12px">
             <span class="sub" id="dlSettingsStatus"></span>
@@ -3292,7 +3302,7 @@ $("btnArkScopeSave").addEventListener("click", async () => {
 /* ---------- 网盘目录选择悬浮窗 ---------- */
 const dpick = { target: null, accountId: 0, parentId: "", path: "", stack: [], items: [], filter: "" };
 async function loadPickerAccounts(kind){
-  if (kind !== "dl_save"){
+  if (kind !== "dl_save" && kind !== "dl_scope"){
     const d = await api("/api/litepan/accounts", creds());
     return d.accounts || [];
   }
@@ -3323,6 +3333,7 @@ async function loadPickerAccounts(kind){
   if (localStatus && localStatus.configured){
     add({ id: -2, name: localStatus.name || (localStatus.account && localStatus.account.name) || "本地存储", native_local: true, driver: "localfs" });
   }
+  if (kind === "dl_scope") return out.filter(a => a.id !== -1);
   return out;
 }
 function dpickCrumbsHtml(){
@@ -3394,10 +3405,12 @@ async function openNetdiskPicker(kind){
     arkscope: "选择 ARK 离线演员匹配范围目录",
     cloud_dl: "选择离线下载保存目录",
     dl_save: "选择下载保存文件夹",
+    dl_scope: "选择固定匹配搜索卷（目录）",
     move: "移动到…(选择目标目录)", copy: "复制到…(选择目标目录)" };
   $("dpickTitle").textContent = titles[kind] || "选择网盘目录";
   $("dpickOk").textContent = kind === "move" ? "移动到此处目录"
     : kind === "copy" ? "复制到此处目录"
+    : kind === "dl_scope" ? "固定在此目录搜索"
     : (kind === "cloud_dl" || kind === "dl_save") ? "保存到当前目录" : "选择此目录";
   $("dpickOv").classList.add("show");
   $("dpickList").innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">加载中…</div>';
@@ -3430,8 +3443,8 @@ async function openNetdiskPicker(kind){
       $("dpickAcc").disabled = false;
     }
     $("dpickAcc").value = String(dpick.accountId);
-    if (kind === "dl_save"){
-      const saved = dlTargetCache || {};
+    if (kind === "dl_save" || kind === "dl_scope"){
+      const saved = (kind === "dl_save" ? dlTargetCache : (dlScopeCache && dlScopeCache.volume)) || {};
       let opened = false;
       if (saved.path && String(saved.account_id) === String(dpick.accountId)) {
         try {
@@ -4307,6 +4320,25 @@ $("dpickOk").addEventListener("click", async () => {
       $("dpickOv").classList.remove("show");
       toast("下载保存位置已保存:" + accountName + " / " + (dpick.path || "根目录"));
       loadDownloaderSettings();
+    } catch(err){ toast("保存失败:" + err.message, true); }
+    return;
+  }
+  if (dpick.target === "dl_scope"){
+    const accountId = Number(dpick.accountId) || 0;
+    const accountName = dpickAccName();
+    const path = dpick.path || "";
+    try {
+      await saveDownloaderMatchScope({
+        mode: "volume",
+        volume: {
+          account_id: accountId,
+          account_name: accountName,
+          path: path,
+          name: path.split("/").filter(Boolean).pop() || "根目录"
+        }
+      });
+      $("dpickOv").classList.remove("show");
+      toast("固定匹配搜索卷已保存:" + accountName + " / " + (path || "根目录"));
     } catch(err){ toast("保存失败:" + err.message, true); }
     return;
   }
@@ -8167,6 +8199,7 @@ document.addEventListener("click", async e => {
 let dlPollTimer = null;
 let dlTasksCache = [];
 let dlTargetCache = null;
+let dlScopeCache = { mode: "global", volume: null };
 function fmtDlSize(n){
   n = Number(n) || 0;
   if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
@@ -8178,6 +8211,8 @@ async function loadDownloaderSettings(){
   try {
     const d = await api("/api/downloader/settings");
     dlTargetCache = d.target || null;
+    dlScopeCache = d.match_scope || { mode: "global", volume: null };
+    renderDownloaderScope();
     $("dlSaveDir").value = d.save_dir || "";
     $("dlConcurrency").value = d.concurrency || 2;
     $("dlSaveDirHint").textContent = "当前保存位置:" + (d.save_dir || d.default_dir || "")
@@ -8188,6 +8223,35 @@ async function loadDownloaderSettings(){
   }
   loadFfmpegRuntime();
   loadDownloaderTasks();
+}
+function renderDownloaderScope(){
+  const volBtn = $("dlScopeVolBtn"), globalBtn = $("dlScopeGlobalBtn"), pickBtn = $("dlScopePickBtn"), label = $("dlScopeCurrent");
+  if (!volBtn || !globalBtn || !pickBtn || !label) return;
+  const scope = dlScopeCache || { mode: "global", volume: null };
+  const vol = scope.volume || null;
+  const isVol = scope.mode === "volume" && !!vol;
+  volBtn.className = "btn sm" + (isVol ? " primary" : "");
+  globalBtn.className = "btn sm" + (!isVol ? " primary" : "");
+  pickBtn.textContent = vol ? "更换卷…" : "选择卷…";
+  const volLabel = vol ? ((vol.account_name || ("账号 " + vol.account_id)) + " / " + (vol.path || "根目录")) : "";
+  if (isVol){
+    label.textContent = "当前固定搜索卷:" + volLabel;
+  } else if (vol){
+    label.textContent = "当前为全局搜索（上次选择的卷:" + volLabel + "）";
+  } else {
+    label.textContent = "当前为全局搜索（尚未选择固定卷）";
+  }
+}
+async function saveDownloaderMatchScope(scope){
+  const d = await api("/api/downloader/settings", { match_scope: scope });
+  dlScopeCache = d.match_scope || scope;
+  renderDownloaderScope();
+  return d;
+}
+function openDownloaderScopePicker(){
+  const vol = (dlScopeCache && dlScopeCache.volume) || {};
+  dpick.accountId = Number(vol.account_id) || 0;
+  openNetdiskPicker("dl_scope");
 }
 async function loadDownloaderTasks(){
   const panel = $("enh-panel-m3u8");
@@ -8259,6 +8323,30 @@ $("dlSaveDirBrowse").addEventListener("click", () => {
   dpick.accountId = Number(t.account_id) || 0;
   openNetdiskPicker("dl_save");
 });
+$("dlScopeVolBtn").addEventListener("click", async () => {
+  const vol = dlScopeCache && dlScopeCache.volume;
+  if (!vol){ toast("请先选择要固定搜索的卷（存储账号与目录）", true); openDownloaderScopePicker(); return; }
+  const btn = $("dlScopeVolBtn");
+  btn.disabled = true;
+  try {
+    await saveDownloaderMatchScope({ mode: "volume", volume: vol });
+    $("dlSettingsStatus").textContent = "文件夹匹配范围已保存:卷搜索（" + (vol.account_name || ("账号 " + vol.account_id)) + " / " + (vol.path || "根目录") + "）";
+    toast("已启用卷搜索，只在固定目录下匹配文件夹");
+  } catch(e){ toast("保存失败:" + e.message, true); }
+  finally { btn.disabled = false; }
+});
+$("dlScopeGlobalBtn").addEventListener("click", async () => {
+  const btns = [$("dlScopeVolBtn"), $("dlScopeGlobalBtn")];
+  btns.forEach(b => { b.disabled = true; });
+  try {
+    const vol = (dlScopeCache && dlScopeCache.volume) || null;
+    await saveDownloaderMatchScope({ mode: "global", volume: vol });
+    $("dlSettingsStatus").textContent = "文件夹匹配范围已保存:全局搜索";
+    toast("已启用全局搜索，跨全部存储账号与本地硬盘匹配文件夹");
+  } catch(e){ toast("保存失败:" + e.message, true); }
+  finally { btns.forEach(b => { b.disabled = false; }); }
+});
+$("dlScopePickBtn").addEventListener("click", () => openDownloaderScopePicker());
 $("btnDlSaveConcurrency").addEventListener("click", async () => {
   const n = parseInt($("dlConcurrency").value, 10);
   if (!Number.isFinite(n) || n < 1 || n > 8){ toast("同时下载任务数需在 1 ~ 8 之间", true); return; }
