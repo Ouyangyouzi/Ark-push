@@ -1130,6 +1130,11 @@
   .strm-subtabs .chip{padding:5px 12px;font-size:12px}
   .strm-subpanel.hidden{display:none}
   .enh-panel.hidden{display:none}
+  .ffmpeg-runtime-bar{display:flex;align-items:center;gap:12px;padding:12px 14px;margin:10px 0;border:1px solid var(--line-soft);border-radius:12px;background:rgba(255,255,255,.03)}
+  .ffmpeg-runtime-bar b{font-size:13px}
+  .ffmpeg-runtime-bar .sub{font-size:12px;color:var(--muted);margin-top:3px}
+  .cdir-manual{flex:1;min-width:170px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--input-bg,transparent);color:inherit;font-size:12.5px;outline:none}
+  .cdir-manual:focus{border-color:var(--accent)}
   .key-count{display:inline-flex;margin-left:8px;padding:1px 8px;border-radius:999px;
     border:1px solid var(--line);background:var(--glass-2);font-size:11px;color:var(--muted)}
   .key-table-wrap,.task-table-wrap{overflow-x:auto;border:1px solid var(--line-soft);border-radius:12px}
@@ -1348,7 +1353,6 @@
         <button class="tnav-menu-item" type="button" data-view="pending">云盘推送记录</button>
       </div>
     </div>
-    <button class="tnav" data-view="plugins"><svg viewBox="0 0 24 24"><path d="M10 3v3m4-3v3M8 6h8v4a4 4 0 0 1-8 0zM12 14v3m-4 4h8v-2a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2z"/></svg><span>插件</span></button>
     <button class="tnav" data-view="enhance"><svg viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/><path d="m5 3 .7 1.8L7.5 5l-1.8.7L5 7.5l-.7-1.8L2.5 5l1.8-.7z"/></svg><span>增强功能</span></button>
     <button class="tnav" data-view="accounts"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c.4-3.5 2.3-5.5 5.5-5.5s5.1 2 5.5 5.5"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 14.5c2.2.5 3.5 2.3 3.8 5"/></svg><span>存储账号</span></button>
     <button class="tnav" data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/></svg><span>设置</span></button>
@@ -1383,7 +1387,6 @@
     <div class="drawer-subnav hidden" data-nav-menu="records-drawer">
       <button class="tnav" type="button" data-view="pending"><span>云盘推送记录</span></button>
     </div>
-    <button class="tnav" data-view="plugins"><svg viewBox="0 0 24 24"><path d="M10 3v3m4-3v3M8 6h8v4a4 4 0 0 1-8 0zM12 14v3m-4 4h8v-2a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2z"/></svg><span>插件管理</span></button>
     <button class="tnav" data-view="enhance"><svg viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/><path d="m5 3 .7 1.8L7.5 5l-1.8.7L5 7.5l-.7-1.8L2.5 5l1.8-.7z"/></svg><span>增强功能</span></button>
     <button class="tnav" data-view="accounts"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c.4-3.5 2.3-5.5 5.5-5.5s5.1 2 5.5 5.5"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 14.5c2.2.5 3.5 2.3 3.8 5"/></svg><span>存储账号</span></button>
     <button class="tnav" data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/></svg><span>设置</span></button>
@@ -1795,6 +1798,7 @@
         <button class="chip" data-enh="match">匹配服务</button>
         <button class="chip" data-enh="proxy">反代配置</button>
         <button class="chip" data-enh="poster">海报生成</button>
+        <button class="chip" data-enh="m3u8">M3U8 推送</button>
       </div>
 
       <div class="enh-panel" id="enh-panel-strm">
@@ -2107,12 +2111,73 @@
             <button class="btn sm" id="btnPosterRun">开始生成</button>
             <button class="btn sm primary" id="btnPosterAdd" title="添加海报任务" aria-label="添加海报任务"><svg class="bic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
           </div>
+          <div class="ffmpeg-runtime-bar" id="posterFfmpegBar">
+            <div style="flex:1;min-width:0">
+              <b>FFmpeg 运行时</b>
+              <div class="sub" data-ffmpeg-status>检测中…</div>
+              <div class="hint" data-ffmpeg-progress style="margin-top:4px"></div>
+            </div>
+            <button class="btn sm primary" type="button" data-ffmpeg-install>安装 FFmpeg</button>
+          </div>
           <div class="ptask-list" id="posterTasks" style="margin-top:12px"></div>
           <div class="list">
             <div class="ph"><div>选</div><div>文件</div><div>状态</div><div>大小</div></div>
             <div id="posterRows"></div>
           </div>
           <div class="sub" id="posterHint" style="margin-top:12px"></div>
+        </div>
+      </div>
+
+      <div class="enh-panel hidden" id="enh-panel-m3u8">
+        <div class="settings-card">
+          <div class="svc-head">
+            <div style="flex:1;min-width:0">
+              <h3>M3U8 推送下载</h3>
+              <div class="desc" style="margin-left:39px">油猴脚本登录后可把网页 m3u8 推送到容器，由 FFmpeg 下载并封装为 mp4；这里设置文件保存位置。</div>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field" style="grid-column:1/-1">
+              <label>下载保存文件夹</label>
+              <div class="input-btn">
+                <input id="dlSaveDir" type="text" placeholder="/state/downloads" autocomplete="off">
+                <button class="btn sm primary" type="button" id="dlSaveDirBrowse">浏览…</button>
+              </div>
+              <div class="hint" id="dlSaveDirHint">点「浏览…」可先选择驱动器/挂载点，再逐级进入子文件夹；也可以直接手动输入绝对路径。</div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn primary" type="button" id="btnDlSaveSettings">保存设置</button>
+            <span class="sub" id="dlSettingsStatus"></span>
+          </div>
+        </div>
+
+        <div class="settings-card" style="margin-top:14px">
+          <div class="ffmpeg-runtime-bar">
+            <div style="flex:1;min-width:0">
+              <b>FFmpeg 运行时（与海报生成共用）</b>
+              <div class="sub" data-ffmpeg-status>检测中…</div>
+              <div class="hint" data-ffmpeg-progress style="margin-top:4px"></div>
+            </div>
+            <button class="btn sm primary" type="button" data-ffmpeg-install>安装 FFmpeg</button>
+          </div>
+        </div>
+
+        <div class="settings-card" style="margin-top:14px">
+          <div class="svc-head">
+            <div style="flex:1;min-width:0">
+              <h3>手动推送 / 下载任务</h3>
+              <div class="desc" style="margin-left:39px">不装油猴脚本也可以在这里手动粘贴 m3u8 链接，任务保存在容器内。</div>
+            </div>
+            <button class="btn sm" type="button" id="btnDlRefresh">刷新</button>
+          </div>
+          <div class="toolbar">
+            <input id="dlUrl" type="text" placeholder="m3u8 链接" autocomplete="off" style="flex:1;min-width:200px">
+            <input id="dlTitle" type="text" placeholder="标题 / 文件名(可选)" autocomplete="off" style="width:200px">
+            <button class="btn sm primary" type="button" id="btnDlPush">开始下载</button>
+          </div>
+          <div class="ptask-list" id="dlTaskList" style="margin-top:12px"></div>
+          <div class="sub" id="dlTaskHint" style="margin-top:8px"></div>
         </div>
       </div>
     </section>
@@ -2313,18 +2378,6 @@
         <span class="sub">只存 localStorage,不会发给其它站点。</span>
       </div>
 
-      <div class="settings-card" id="ffmpegCard" style="margin-bottom:16px">
-        <div class="svc-head">
-          <div>
-            <b>FFmpeg 运行时</b>
-            <span class="desc">海报抽帧所需。镜像默认不含(让新用户拉取更快),按需安装到 /state,重启/升级不丢。</span>
-          </div>
-          <button class="btn sm primary" id="btnFfmpegInstall">安装 FFmpeg</button>
-        </div>
-        <div class="sub" id="ffmpegStatus">检测中…</div>
-        <div class="hint" id="ffmpegProgress" style="margin-top:6px"></div>
-      </div>
-
       <div class="plug-drop" id="plugDrop">
         把插件 zip 拖到这里,或点右上角「上传插件包」。安装前会先展示权限与兼容性。
       </div>
@@ -2431,21 +2484,22 @@
   </div>
 </div>
 
-<!-- 本地存储：容器内目录选择 -->
+<!-- 本地存储 / M3U8 下载：容器内目录选择（驱动器 → 逐级文件夹） -->
 <div class="dpick-ov" id="cdirOv">
   <div class="dpick" style="width:min(620px,94vw)">
     <div class="dpick-head">
       <div style="display:flex;align-items:center;gap:10px">
-        <b>选择容器内目录</b>
-        <span class="sub grow">只列出目录，不会读取文件内容</span>
+        <b id="cdirTitle">选择文件夹</b>
+        <span class="sub grow">先选择驱动器/挂载点，再逐级进入文件夹</span>
         <button class="btn sm ghost" id="cdirClose" type="button">关闭</button>
       </div>
       <div class="dpick-crumbs" id="cdirCrumbs"></div>
       <div class="dpick-favs" id="cdirQuick"></div>
     </div>
     <div class="dpick-list" id="cdirList"><div class="empty" style="padding:24px;text-align:center;color:var(--muted)">加载中…</div></div>
-    <div class="dpick-foot">
-      <div class="curpath" id="cdirCur">当前:/app/strm</div>
+    <div class="dpick-foot" style="flex-wrap:wrap">
+      <input class="cdir-manual" id="cdirManual" type="text" placeholder="手动输入路径后回车/点跳转，如 /state/downloads" autocomplete="off">
+      <button class="btn sm" id="cdirGo" type="button">跳转</button>
       <button class="btn sm" id="cdirUp" type="button">上一层</button>
       <button class="btn sm" id="cdirCancel" type="button">取消</button>
       <button class="btn primary sm" id="cdirOk" type="button">选择当前目录</button>
@@ -4027,12 +4081,11 @@ $("dpickOk").addEventListener("click", async () => {
   $("dpickOv").classList.remove("show");
 });
 
-/* ---------- 本地存储：容器内目录选择 ---------- */
-const cdir = { target: null, path: "/app/strm", seq: 0 };
-const CDIR_QUICK = ["/app/strm", "/app/data", "/app/mounts", "/app", "/mnt", "/media", "/"];
+/* ---------- 容器内文件夹选择：驱动器 → 二级目录逐级进入，支持手动路径 ---------- */
+const cdir = { onPick: null, path: "", seq: 0, drives: [] };
 function cdirCrumbsHtml(){
-  const parts = String(cdir.path || "/").split("/").filter(Boolean);
-  let html = '<span class="crumb" data-cdir-path="/">根目录</span>';
+  const parts = String(cdir.path || "").split("/").filter(Boolean);
+  let html = '<span class="crumb" data-cdir-path="">驱动器</span>';
   let acc = "";
   parts.forEach(name => {
     acc += "/" + name;
@@ -4040,49 +4093,84 @@ function cdirCrumbsHtml(){
   });
   return html;
 }
-function cdirRenderQuick(){
-  $("cdirQuick").innerHTML = CDIR_QUICK.map(p =>
-    '<button class="dpick-fav" type="button" data-cdir-path="' + esc(p) + '">' + esc(p) + "</button>"
-  ).join("");
-}
 async function cdirNav(path){
   const seq = ++cdir.seq;
-  const next = String(path || "/").trim() || "/";
-  cdir.path = next;
-  $("cdirCur").textContent = "当前:" + next;
+  const next = String(path || "").trim();
+  const drivesMode = !next || next === "__drives__";
+  cdir.path = drivesMode ? "" : next;
   $("cdirCrumbs").innerHTML = cdirCrumbsHtml();
+  $("cdirManual").value = drivesMode ? "" : next;
   $("cdirList").innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">加载中…</div>';
   try{
-    const d = await api("/api/fs/list?path=" + encodeURIComponent(next));
+    const url = drivesMode ? "/api/downloader/browse" : ("/api/downloader/browse?path=" + encodeURIComponent(next));
+    const d = await api(url);
     if (seq !== cdir.seq) return;
+    if (drivesMode){
+      cdir.drives = Array.isArray(d.drives) ? d.drives : [];
+      cdir.path = "";
+      $("cdirCrumbs").innerHTML = cdirCrumbsHtml();
+      $("cdirManual").value = "";
+      $("cdirQuick").innerHTML = cdir.drives.slice(0, 8).map(x =>
+        '<button class="dpick-fav" type="button" data-cdir-path="' + esc(x.path) + '">' + esc(x.name) + "</button>"
+      ).join("");
+      const rows = cdir.drives.map(x =>
+        '<button class="dpick-item" type="button" data-cdir-path="' + esc(x.path) + '"><span class="ic">💾</span><span class="nm">'
+        + esc(x.name) + '</span><span class="sub" style="margin-left:auto;opacity:.7">' + esc(x.path) + "</span></button>"
+      );
+      $("cdirList").innerHTML = rows.length ? rows.join("") : '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">没有可用的驱动器/挂载目录</div>';
+      return;
+    }
     cdir.path = String(d.path || next);
-    $("cdirCur").textContent = "当前:" + cdir.path;
     $("cdirCrumbs").innerHTML = cdirCrumbsHtml();
+    $("cdirManual").value = cdir.path;
     const items = Array.isArray(d.items) ? d.items : [];
     const rows = [];
+    rows.push('<button class="dpick-item" type="button" data-cdir-path=""><span class="ic">💾</span><span class="nm">返回驱动器列表</span></button>');
     const parent = String(d.parent || "");
-    if (cdir.path !== "/" && parent && parent !== cdir.path){
+    if (parent && parent !== cdir.path){
       rows.push('<button class="dpick-item" type="button" data-cdir-path="' + esc(parent) + '"><span class="ic">↩</span><span class="nm">返回上一层</span></button>');
     }
     items.forEach(it => {
       if (!it || it.is_dir === false) return;
       rows.push('<button class="dpick-item" type="button" data-cdir-path="' + esc(it.path || "") + '"><span class="ic">📁</span><span class="nm">' + esc(it.name || it.path || "") + "</span></button>");
     });
-    $("cdirList").innerHTML = rows.length ? rows.join("") : '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">这个目录下没有子目录</div>';
+    if (!items.length) rows.push('<div class="empty" style="padding:18px;text-align:center;color:var(--muted)">这个目录下没有子文件夹，可直接选择当前目录</div>');
+    $("cdirList").innerHTML = rows.join("");
   }catch(err){
     if (seq !== cdir.seq) return;
     $("cdirList").innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">无法读取：' + esc(err.message) + "</div>";
   }
 }
+function openFolderPicker(opts){
+  opts = opts || {};
+  cdir.onPick = typeof opts.onPick === "function" ? opts.onPick : null;
+  $("cdirTitle").textContent = opts.title || "选择文件夹";
+  $("cdirOv").classList.add("show");
+  const start = String(opts.initial || "").trim();
+  if (start.startsWith("/")) cdirNav(start);
+  else cdirNav("");
+}
 function openContainerDirPicker(fieldName){
   const input = storageFieldEl(fieldName);
-  let start = String(input && input.value || "").trim();
-  if (!start.startsWith("/")) start = "/app/strm";
-  cdir.target = fieldName;
-  cdirRenderQuick();
-  $("cdirOv").classList.add("show");
-  cdirNav(start);
+  const start = String(input && input.value || "").trim();
+  openFolderPicker({
+    title: "选择容器内目录",
+    initial: start,
+    onPick: (path) => {
+      if (!input){ toast("没有找到本地根目录输入框", true); return; }
+      input.value = path;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      toast("已选择容器内目录:" + path);
+    }
+  });
 }
+function cdirManualGo(){
+  const p = String($("cdirManual").value || "").trim();
+  if (!p){ toast("请输入文件夹路径", true); return; }
+  cdirNav(p);
+}
+$("cdirGo").addEventListener("click", cdirManualGo);
+$("cdirManual").addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); cdirManualGo(); } });
 $("cdirCrumbs").addEventListener("click", e => {
   const b = e.target.closest("[data-cdir-path]");
   if (b) cdirNav(b.dataset.cdirPath);
@@ -4096,21 +4184,20 @@ $("cdirList").addEventListener("click", e => {
   if (b) cdirNav(b.dataset.cdirPath);
 });
 $("cdirUp").addEventListener("click", () => {
-  const p = String(cdir.path || "/");
-  if (p === "/") return;
+  const p = String(cdir.path || "");
+  if (!p){ cdirNav(""); return; }
   const at = p.lastIndexOf("/");
-  cdirNav(at <= 0 ? "/" : p.slice(0, at));
+  cdirNav(at <= 0 ? "" : p.slice(0, at));
 });
 $("cdirClose").addEventListener("click", () => $("cdirOv").classList.remove("show"));
 $("cdirCancel").addEventListener("click", () => $("cdirOv").classList.remove("show"));
 $("cdirOv").addEventListener("mousedown", e => { if (e.target === $("cdirOv")) $("cdirOv").classList.remove("show"); });
 $("cdirOk").addEventListener("click", () => {
-  const input = storageFieldEl(cdir.target || "");
-  if (!input){ toast("没有找到本地根目录输入框", true); return; }
-  input.value = cdir.path || "/";
-  input.dispatchEvent(new Event("change", { bubbles: true }));
+  if (!cdir.path){ toast("请先选择驱动器/挂载目录，或手动输入路径", true); return; }
+  const cb = cdir.onPick;
   $("cdirOv").classList.remove("show");
-  toast("已选择容器内目录:" + input.value);
+  if (cb) cb(cdir.path);
+  else toast("已选择:" + cdir.path);
 });
 
 /* ---------- 侧边导航:一级分组 / 二级页面 / 三级快捷项 ---------- */
@@ -4251,7 +4338,7 @@ function switchView(v){
   if (v === "actors") loadActors();
   if (v === "actrank") loadActorRanking();
   if (v === "enhance") loadEnhance();
-  if (v === "plugins"){ loadPlugins(); loadFfmpeg(); }
+  if (v === "plugins"){ loadPlugins(); }
   if (v === "pluginhost" && !phState.id) switchView("plugins");
 }
 
@@ -6385,9 +6472,9 @@ if (!Array.isArray(posterTasks)) posterTasks = [];
 function savePosterTasks(){ try { localStorage.setItem(POSTER_TASKS_LS, JSON.stringify(posterTasks)); } catch(e){} }
 function initPoster(){
   renderTasks();
+  loadFfmpegRuntime();
   api("/api/poster/status").then(d => {
-    if (!d.ffmpeg) $("posterMeta").textContent = "⚠ 容器缺少 ffmpeg,无法抽帧";
-    else if (d.job && d.job.state === "running") pollPoster();
+    if (d.job && d.job.state === "running") pollPoster();
   }).catch(() => {});
   if (posterTasks.length) scanPoster();
   else $("posterMeta").textContent = "还没有任务,点「➕」选择扫描目录(可加多个)";
@@ -6520,6 +6607,13 @@ $("btnPosterSelect").addEventListener("click", () => {
   });
 });
 async function runPoster(){
+  if (!ffmpegState.installed){
+    toast("尚未安装 FFmpeg，请先点击下方「安装 FFmpeg」", true);
+    const bar = $("posterFfmpegBar");
+    if (bar && bar.scrollIntoView) bar.scrollIntoView({ block: "center", behavior: "smooth" });
+    loadFfmpegRuntime();
+    return;
+  }
   const paths = [...document.querySelectorAll("#posterRows input[data-pidx]")]
     .filter(cb => cb.checked).map(cb => posterItems[Number(cb.dataset.pidx)].rel);
   if (!paths.length){ toast("先勾选要生成海报的 strm"); return; }
@@ -6899,27 +6993,180 @@ document.addEventListener("keydown", ev => {
   if (ev.key === "Escape" && $("bkOv").classList.contains("show")) closeBackupModal();
 });
 
-/* FFmpeg 运行时:按需安装,镜像默认不含(减小体积) */
+/* FFmpeg 运行时(海报生成 / M3U8 下载共用):按需安装,镜像默认不含(减小体积) */
 let ffmpegTimer = null;
-async function loadFfmpeg(){
+let ffmpegState = { installed: false, installing: false };
+async function loadFfmpegRuntime(){
   try {
     const d = await api("/api/runtime/ffmpeg");
+    ffmpegState = d || {};
     const st = d.installed ? (d.local ? "已安装(用户安装版)" : "已安装(系统自带)") : "未安装";
-    $("ffmpegStatus").textContent = st + (d.version ? " · " + d.version : "");
-    const btn = $("btnFfmpegInstall");
-    btn.textContent = d.installed ? "已安装" : (d.installing ? "安装中…" : "安装 FFmpeg");
-    btn.disabled = !!d.installed || !!d.installing;
-    $("ffmpegProgress").textContent = d.installing
-      ? ("安装中 " + (d.progress || 0) + "% · " + (d.message || ""))
-      : (d.error ? "上次失败:" + d.error : "静态二进制约 78MB,下载到 /state/ffmpeg/ffmpeg,升级不丢");
-    if (d.installing){ if (!ffmpegTimer) ffmpegTimer = setInterval(loadFfmpeg, 2000); }
+    document.querySelectorAll("[data-ffmpeg-status]").forEach(el => {
+      el.textContent = st + (d.version ? " · " + d.version : "");
+    });
+    document.querySelectorAll("[data-ffmpeg-install]").forEach(btn => {
+      btn.textContent = d.installed ? "已安装" : (d.installing ? "安装中…" : "安装 FFmpeg");
+      btn.disabled = !!d.installed || !!d.installing;
+    });
+    document.querySelectorAll("[data-ffmpeg-progress]").forEach(el => {
+      el.textContent = d.installing
+        ? ("安装中 " + (d.progress || 0) + "% · " + (d.message || ""))
+        : (d.error ? "上次失败:" + d.error : "静态二进制约 78MB,下载到 /state/ffmpeg/ffmpeg,升级不丢；海报生成与 M3U8 下载共用");
+    });
+    if (d.installing){ if (!ffmpegTimer) ffmpegTimer = setInterval(loadFfmpegRuntime, 2000); }
     else if (ffmpegTimer){ clearInterval(ffmpegTimer); ffmpegTimer = null; }
-  } catch(e){ $("ffmpegStatus").textContent = "检测失败:" + e.message; }
+  } catch(e){
+    document.querySelectorAll("[data-ffmpeg-status]").forEach(el => { el.textContent = "检测失败:" + e.message; });
+  }
 }
-$("btnFfmpegInstall").addEventListener("click", async () => {
-  try { await api("/api/runtime/ffmpeg/install", {}); toast("FFmpeg 已开始安装,请稍候…"); loadFfmpeg(); }
-  catch(e){ toast("安装失败:" + e.message, true); }
+document.addEventListener("click", async e => {
+  const btn = e.target.closest("[data-ffmpeg-install]");
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  try {
+    await api("/api/runtime/ffmpeg/install", {});
+    toast("FFmpeg 已开始安装,请稍候…");
+    loadFfmpegRuntime();
+  } catch(err){
+    toast("安装失败:" + err.message, true);
+    btn.disabled = false;
+  }
 });
+
+/* ---------------- 增强功能：M3U8 推送下载设置 ---------------- */
+let dlPollTimer = null;
+let dlTasksCache = [];
+function fmtDlSize(n){
+  n = Number(n) || 0;
+  if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+  if (n >= 1024) return Math.round(n / 1024) + " KB";
+  return n + " B";
+}
+async function loadDownloaderSettings(){
+  try {
+    const d = await api("/api/downloader/settings");
+    $("dlSaveDir").value = d.save_dir || "";
+    $("dlSaveDirHint").textContent = "默认目录:" + (d.default_dir || "/state/downloads")
+      + " · 当前生效:" + (d.save_dir || "") + " · 同时下载数 " + (d.concurrency || 2);
+  } catch(e){
+    $("dlSaveDirHint").textContent = "读取下载设置失败:" + e.message;
+  }
+  loadFfmpegRuntime();
+  loadDownloaderTasks();
+}
+async function loadDownloaderTasks(){
+  const panel = $("enh-panel-m3u8");
+  if (!panel || panel.classList.contains("hidden")) return;
+  try {
+    const d = await api("/api/downloader/tasks");
+    dlTasksCache = Array.isArray(d.tasks) ? d.tasks : [];
+    renderDownloaderTasks();
+  } catch(e){
+    $("dlTaskHint").textContent = "读取后端任务失败:" + e.message;
+  }
+}
+function renderDownloaderTasks(){
+  const box = $("dlTaskList");
+  if (!box) return;
+  const tasks = dlTasksCache;
+  const statusMap = {
+    queued: { color: "#f5c04a", text: "排队中" },
+    downloading: { color: "#38bdf8", text: "下载中" },
+    merging: { color: "#818cf8", text: "处理中" },
+    completed: { color: "#3ddc97", text: "已完成" },
+    error: { color: "#ff7a7a", text: "失败" },
+    cancelled: { color: "#94a3b8", text: "已取消" }
+  };
+  if (!tasks.length){
+    box.innerHTML = '<span class="sub">还没有 M3U8 下载任务，可点上方「开始下载」或用油猴脚本推送</span>';
+    $("dlTaskHint").textContent = "";
+    return;
+  }
+  const active = tasks.filter(t => ["queued", "downloading", "merging"].includes(t.status)).length;
+  $("dlTaskHint").textContent = "共 " + tasks.length + " 个任务 · 进行中 " + active + " 个 · 每 2 秒自动刷新";
+  box.innerHTML = tasks.slice(0, 30).map(t => {
+    const st = statusMap[t.status] || statusMap.queued;
+    const pct = Math.max(0, Math.min(100, Number(t.progress) || 0));
+    const isActive = ["queued", "downloading", "merging"].includes(t.status);
+    const sizeText = Number(t.size) > 0 ? fmtDlSize(t.size) : "";
+    const speedText = t.status === "downloading" && Number(t.speed) > 0 ? " · " + fmtDlSize(t.speed) + "/s" : "";
+    const err = t.status === "error" && t.error ? '<div class="hint" style="color:var(--err);margin-top:4px">' + esc(t.error) + "</div>" : "";
+    const fileLink = t.status === "completed"
+      ? '<a class="btn sm" href="' + esc(t.file_url || ("/api/downloader/tasks/" + encodeURIComponent(t.id) + "/file")) + '" target="_blank" rel="noopener">下载文件</a>'
+      : "";
+    return '<div class="ptask" data-dl-id="' + esc(t.id) + '"><div class="pt-main">'
+      + '<div class="pt-name">' + esc(t.file_name || t.title || "未命名") + '</div>'
+      + '<div class="pt-path"><span style="color:' + st.color + '">● ' + st.text + (t.status === "downloading" ? " " + pct.toFixed(1) + "%" : "")
+      + '</span>' + (sizeText ? " · " + sizeText : "") + speedText + "</div>"
+      + (t.status === "downloading" || t.status === "queued"
+          ? '<div style="margin-top:6px;height:6px;border-radius:4px;background:var(--line-soft);overflow:hidden"><div style="height:100%;width:' + pct + '%;background:var(--accent);transition:width .3s"></div></div>'
+          : "")
+      + err
+      + '</div><div class="pt-acts">'
+      + (isActive ? '<button class="btn sm" type="button" data-dl-cancel="' + esc(t.id) + '">取消</button>' : "")
+      + '<button class="btn sm ghost" type="button" data-dl-del="' + esc(t.id) + '">删除</button>'
+      + fileLink
+      + "</div></div>";
+  }).join("");
+}
+$("btnDlSaveSettings").addEventListener("click", async () => {
+  const saveDir = String($("dlSaveDir").value || "").trim();
+  if (!saveDir){ toast("请填写下载保存文件夹", true); return; }
+  const btn = $("btnDlSaveSettings");
+  btn.disabled = true;
+  try {
+    const d = await api("/api/downloader/settings", { save_dir: saveDir });
+    $("dlSaveDir").value = d.save_dir || saveDir;
+    $("dlSettingsStatus").textContent = "已保存:" + ($("dlSaveDir").value || saveDir);
+    toast("下载保存目录已保存");
+    loadDownloaderSettings();
+  } catch(e){
+    toast("保存失败:" + e.message, true);
+  } finally { btn.disabled = false; }
+});
+$("dlSaveDirBrowse").addEventListener("click", () => {
+  openFolderPicker({
+    title: "选择下载保存文件夹",
+    initial: String($("dlSaveDir").value || "").trim(),
+    onPick: (path) => {
+      $("dlSaveDir").value = path;
+      $("dlSettingsStatus").textContent = "已选择:" + path + "（记得点「保存设置」）";
+      toast("已选择文件夹:" + path);
+    }
+  });
+});
+$("btnDlRefresh").addEventListener("click", () => { loadDownloaderTasks(); loadFfmpegRuntime(); });
+$("btnDlPush").addEventListener("click", async () => {
+  const url = String($("dlUrl").value || "").trim();
+  if (!url){ toast("请填写 m3u8 链接", true); return; }
+  if (!/^https?:\/\//i.test(url)){ toast("链接需以 http:// 或 https:// 开头", true); return; }
+  const title = String($("dlTitle").value || "").trim();
+  const btn = $("btnDlPush");
+  btn.disabled = true;
+  try {
+    await api("/api/downloader/tasks", { url, title });
+    $("dlUrl").value = ""; $("dlTitle").value = "";
+    toast("已添加下载任务");
+    loadDownloaderTasks();
+  } catch(e){
+    toast("推送失败:" + e.message, true);
+  } finally { btn.disabled = false; }
+});
+$("dlTaskList").addEventListener("click", async e => {
+  const cancelId = e.target.closest("[data-dl-cancel]");
+  if (cancelId){
+    try { await api("/api/downloader/tasks/" + encodeURIComponent(cancelId.dataset.dlCancel) + "/cancel", {}); toast("已取消任务"); loadDownloaderTasks(); }
+    catch(err){ toast("取消失败:" + err.message, true); }
+    return;
+  }
+  const delId = e.target.closest("[data-dl-del]");
+  if (delId){
+    try { await apiDelete("/api/downloader/tasks/" + encodeURIComponent(delId.dataset.dlDel)); toast("已删除任务"); loadDownloaderTasks(); }
+    catch(err){ toast("删除失败:" + err.message, true); }
+  }
+});
+if (!dlPollTimer) dlPollTimer = setInterval(() => loadDownloaderTasks(), 2000);
 
 async function loadPlugins(){
   try {
@@ -7424,11 +7671,13 @@ function enhShowTab(name){
   $("enh-panel-match").classList.toggle("hidden", name !== "match");
   $("enh-panel-proxy").classList.toggle("hidden", name !== "proxy");
   $("enh-panel-poster").classList.toggle("hidden", name !== "poster");
+  $("enh-panel-m3u8").classList.toggle("hidden", name !== "m3u8");
   if (name === "match"){
     if (!settings.match) loadSettings();
     else renderSvcCard();
   }
   if (name === "poster") initPoster();
+  if (name === "m3u8") loadDownloaderSettings();
 }
 function strmShowSub(name){
   strmSubTab = name;
@@ -9532,13 +9781,13 @@ async function start115Login(){
   if (!hadArkHash){
     let last = "";
     try { last = localStorage.getItem("lps.view") || ""; } catch(e){}
-    const allowed = ["dashboard", "actors", "pending", "browse", "plugins", "enhance", "accounts", "settings"];
+    if (last === "plugins" || last === "pluginhost") last = "enhance";
+    const allowed = ["dashboard", "actors", "pending", "browse", "enhance", "accounts", "settings"];
     if (last && allowed.includes(last)) switchView(last);
   }
   window.addEventListener("hashchange", () => { handleArkHash(); });
   await refreshStats();
   loadFavorites();
-  loadPlugins();
   setInterval(refreshStats, 30000);
 })();
 </script>

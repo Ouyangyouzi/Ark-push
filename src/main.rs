@@ -3,6 +3,8 @@ mod auth;
 mod backup;
 mod cloud_guard;
 mod config;
+mod downloader;
+mod ffmpeg;
 mod netcache;
 mod indexer;
 mod jobs;
@@ -96,6 +98,8 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
     let netcache = Arc::new(netcache::NetCache::new(&cfg.state_dir));
     let pending = Arc::new(pending::PendingStore::new(&cfg.state_dir)?);
     let jobs = Arc::new(jobs::JobStore::new());
+    let ffmpeg = Arc::new(ffmpeg::FfmpegRuntime::new());
+    let downloader = Arc::new(downloader::DownloadStore::new(cfg.clone())?);
     let actors = Arc::new(actors::ActorService::new(
         state.clone(),
         search.clone(),
@@ -120,6 +124,8 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         bucket_cache,
         pending,
         jobs,
+        ffmpeg,
+        downloader,
         actors,
         started_at: config::iso_now(),
     }))
