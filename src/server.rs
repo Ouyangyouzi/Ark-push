@@ -4389,11 +4389,26 @@ fn resolve_local_strm_rel_root(root: &FsPath, strm_real: &FsPath) -> Option<Stri
 /// Derive local folder paths from STRM index docs. STRM_ROOT often lives inside
 /// the local storage root (for example /mnt/strm/litepan), so a folder that only
 /// contains .strm files can be located without scanning the whole disk.
+fn path_within_scope(rel: &str, scope_path: Option<&str>) -> bool {
+    match scope_path {
+        None => true,
+        Some(scope) if scope.is_empty() => true,
+        Some(scope) => {
+            rel == scope
+                || rel
+                    .strip_prefix(scope)
+                    .map(|rest| rest.starts_with('/'))
+                    .unwrap_or(false)
+        }
+    }
+}
+
 fn local_folder_candidates_from_strm_index(
     st: &AppState,
     root: &FsPath,
     keywords: &[String],
     limit: usize,
+    scope_path: Option<&str>,
 ) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     if keywords.is_empty() || limit == 0 {
@@ -4442,7 +4457,7 @@ fn local_folder_candidates_from_strm_index(
                 if !keywords.iter().any(|k| match_keyword(k, seg)) {
                     continue;
                 }
-                if abs.is_dir() && seen.insert(cur.clone()) {
+                if path_within_scope(&cur, scope_path) && abs.is_dir() && seen.insert(cur.clone()) {
                     out.push((cur.clone(), (*seg).to_string()));
                     if out.len() >= limit {
                         return out;
@@ -4528,7 +4543,7 @@ fn local_search_items(st: &AppState, keyword: &str) -> Vec<Value> {
     let mut seen: HashSet<String> = HashSet::new();
     if let Ok(root) = local_root_path(st) {
         for (rel, name) in
-            local_folder_candidates_from_strm_index(st, &root, &[keyword.to_string()], 120)
+            local_folder_candidates_from_strm_index(st, &root, &[keyword.to_string()], 120, None)
         {
             if !seen.insert(rel.clone()) {
                 continue;
@@ -11074,6 +11089,91 @@ fn check_dir_writable(dir: &FsPath) -> Result<(), String> {
     }
 }
 
+fn normalize_scope_volume(raw: &Value) -> Option<Value> {
+    if !raw.is_object() {
+        return None;
+    }
+    let aid = raw
+        .get("account_id")
+        .and_then(|x| {
+            x.as_i64()
+                .or_else(|| x.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+        })
+        .unwrap_or(0);
+    if aid == 0 || aid == NATIVE_ACCOUNT_ID || aid < LOCAL_ACCOUNT_ID {
+        return None;
+    }
+    let path = raw
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    let account_name = raw
+        .get("account_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut name = raw
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if name.is_empty() {
+        name = if path.is_empty() {
+            "根目录".to_string()
+        } else {
+            path.rsplit('/').next().unwrap_or("").to_string()
+        };
+    }
+    Some(json!({
+        "account_id": aid,
+        "account_name": account_name,
+        "path": path,
+        "name": name,
+    }))
+}
+
+fn normalize_match_scope(raw: &Value) -> Result<Value, String> {
+    let mode_raw = raw
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("global")
+        .trim()
+        .to_ascii_lowercase();
+    let volume = raw.get("volume").and_then(normalize_scope_volume);
+    let mode = if mode_raw == "volume" {
+        if volume.is_none() {
+            return Err(if raw.get("volume").map(|v| v.is_object()).unwrap_or(false) {
+                "所选卷无效（仅支持本地硬盘或网盘引擎存储账号）".to_string()
+            } else {
+                "请先选择卷（存储账号与目录）".to_string()
+            });
+        }
+        "volume"
+    } else {
+        "global"
+    };
+    Ok(json!({
+        "mode": mode,
+        "volume": volume,
+        "updated_at": raw.get("updated_at").and_then(Value::as_i64).unwrap_or_else(now_secs),
+    }))
+}
+
+fn current_match_scope(st: &AppState) -> Value {
+    let stored = st.state.get_setting("downloader_match_scope", Value::Null);
+    if stored.is_object() {
+        if let Ok(v) = normalize_match_scope(&stored) {
+            return v;
+        }
+    }
+    json!({"mode": "global", "volume": Value::Null})
+}
+
 fn current_download_target(st: &AppState) -> Value {
     let stored = st.state.get_setting("downloader_target", Value::Null);
     if stored.is_object() && stored.get("account_id").is_some() {
@@ -11259,75 +11359,182 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
     let mut seen: HashSet<String> = HashSet::new();
     let mut errors: Vec<String> = Vec::new();
 
+    // Saved match scope: volume mode pins matching to one storage volume / directory;
+    // global mode searches every account + local disk. Manual searches pass ignore_scope
+    // (or scope_mode:"global") to search outside the fixed volume temporarily.
+    let stored_scope = current_match_scope(&st);
+    let ignore_scope = json_bool(&v, "ignore_scope", false)
+        || v.get("scope_mode")
+            .and_then(Value::as_str)
+            .map(|s| {
+                s.trim().eq_ignore_ascii_case("global") || s.trim().eq_ignore_ascii_case("all")
+            })
+            .unwrap_or(false);
+    let requested_scope = if ignore_scope {
+        json!({"mode": "global", "volume": Value::Null})
+    } else if v
+        .get("scope_mode")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().eq_ignore_ascii_case("volume"))
+        .unwrap_or(false)
+    {
+        match v.get("volume").and_then(normalize_scope_volume) {
+            Some(vol) => json!({"mode": "volume", "volume": vol}),
+            None => stored_scope.clone(),
+        }
+    } else {
+        stored_scope.clone()
+    };
+    let scope_vol: Option<(i64, String)> =
+        if requested_scope.get("mode").and_then(Value::as_str) == Some("volume") {
+            requested_scope.get("volume").and_then(|vol| {
+                let aid = vol.get("account_id").and_then(Value::as_i64)?;
+                let path = vol
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim_matches('/')
+                    .to_string();
+                if aid == LOCAL_ACCOUNT_ID || aid > 0 {
+                    Some((aid, path))
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+    let want_account = match &scope_vol {
+        Some((aid, _)) => *aid,
+        None => want_account,
+    };
+
     if want_account == 0 || want_account == LOCAL_ACCOUNT_ID {
         if let Ok(root) = local_root_path(&st) {
             let local_name = local_account_config(&st)
                 .and_then(|c| c.get("name").and_then(Value::as_str).map(str::to_string))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "本地硬盘".to_string());
-            let mut rels: Vec<(String, String)> =
-                local_folder_candidates_from_strm_index(&st, &root, &prefixes, 160);
-            let mut local_seen: HashSet<String> = rels.iter().map(|(r, _)| r.clone()).collect();
-            if rels.len() < 160 {
-                let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
-                    std::collections::VecDeque::new();
-                queue.push_back((root.clone(), String::new(), 0));
-                let mut visited = 0usize;
-                let max_visited = if rels.is_empty() { 4000 } else { 1500 };
-                while let Some((dir, rel, depth)) = queue.pop_front() {
-                    if visited >= max_visited || rels.len() >= 160 {
-                        break;
+            let local_scope_path: Option<String> = match &scope_vol {
+                Some((aid, p)) if *aid == LOCAL_ACCOUNT_ID => Some(p.clone()),
+                _ => None,
+            };
+            let mut scan_root = root.clone();
+            let mut rel_prefix = String::new();
+            let mut scope_ok = true;
+            if let Some(sp) = &local_scope_path {
+                let joined = if sp.is_empty() {
+                    Some(root.clone())
+                } else {
+                    safe_join(&root, sp)
+                };
+                match joined
+                    .and_then(|p| std::fs::canonicalize(&p).ok())
+                    .filter(|p| p.starts_with(&root) && p.is_dir())
+                {
+                    Some(p) => {
+                        scan_root = p;
+                        rel_prefix = sp.clone();
                     }
-                    visited += 1;
-                    let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-                    for entry in entries.flatten() {
-                        let name = entry.file_name().to_string_lossy().to_string();
-                        if name.starts_with('.') {
-                            continue;
-                        }
-                        let is_dir = entry
-                            .file_type()
-                            .map(|t| t.is_dir())
-                            .unwrap_or_else(|_| entry.metadata().map(|m| m.is_dir()).unwrap_or(false));
-                        if !is_dir {
-                            continue;
-                        }
-                        let child_rel = if rel.is_empty() {
-                            name.clone()
-                        } else {
-                            format!("{rel}/{name}")
-                        };
-                        if depth < 7 {
-                            queue.push_back((entry.path(), child_rel.clone(), depth + 1));
-                        }
-                        if !prefixes.iter().any(|p| match_keyword(p, &name)) {
-                            continue;
-                        }
-                        if !local_seen.insert(child_rel.clone()) {
-                            continue;
-                        }
-                        rels.push((child_rel, name));
-                        if rels.len() >= 160 {
-                            break;
-                        }
+                    None => {
+                        scope_ok = false;
+                        errors.push(
+                            "固定匹配卷的本地目录不可访问，请在 M3U8 推送设置中重新选择卷"
+                                .to_string(),
+                        );
                     }
                 }
             }
-            for (rel, name) in rels {
-                if !seen.insert(format!("-2:{rel}")) {
-                    continue;
+            if scope_ok {
+                let mut rels: Vec<(String, String)> = local_folder_candidates_from_strm_index(
+                    &st,
+                    &root,
+                    &prefixes,
+                    160,
+                    local_scope_path.as_deref(),
+                );
+                let mut local_seen: HashSet<String> = rels.iter().map(|(r, _)| r.clone()).collect();
+                if local_scope_path.is_some() && !rel_prefix.is_empty() {
+                    let root_name = rel_prefix.rsplit('/').next().unwrap_or("").to_string();
+                    let already = rels.iter().any(|(r, _)| r == &rel_prefix);
+                    if !root_name.is_empty()
+                        && !already
+                        && prefixes.iter().any(|p| match_keyword(p, &root_name))
+                        && local_seen.insert(rel_prefix.clone())
+                    {
+                        rels.push((rel_prefix.clone(), root_name));
+                    }
                 }
-                let (matched, score) =
-                    folder_candidate_score(&name, &rel, &prefixes, &primary_prefix);
-                out.push((score, json!({
-                    "account_id": LOCAL_ACCOUNT_ID,
-                    "account_name": local_name,
-                    "parent_id": rel,
-                    "path": rel,
-                    "name": name,
-                    "matched_prefix": matched,
-                    "score": score,
-                })));
+                if rels.len() < 160 {
+                    let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
+                        std::collections::VecDeque::new();
+                    queue.push_back((scan_root, rel_prefix, 0));
+                    let mut visited = 0usize;
+                    let scoped = local_scope_path.is_some();
+                    let max_visited = if rels.is_empty() {
+                        if scoped { 8000 } else { 4000 }
+                    } else if scoped {
+                        3000
+                    } else {
+                        1500
+                    };
+                    while let Some((dir, rel, depth)) = queue.pop_front() {
+                        if visited >= max_visited || rels.len() >= 160 {
+                            break;
+                        }
+                        visited += 1;
+                        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+                        for entry in entries.flatten() {
+                            let name = entry.file_name().to_string_lossy().to_string();
+                            if name.starts_with('.') {
+                                continue;
+                            }
+                            let is_dir = entry
+                                .file_type()
+                                .map(|t| t.is_dir())
+                                .unwrap_or_else(|_| entry.metadata().map(|m| m.is_dir()).unwrap_or(false));
+                            if !is_dir {
+                                continue;
+                            }
+                            let child_rel = if rel.is_empty() {
+                                name.clone()
+                            } else {
+                                format!("{rel}/{name}")
+                            };
+                            if path_within_scope(&child_rel, local_scope_path.as_deref()) {
+                                if depth < 7 {
+                                    queue.push_back((entry.path(), child_rel.clone(), depth + 1));
+                                }
+                            }
+                            if !prefixes.iter().any(|p| match_keyword(p, &name)) {
+                                continue;
+                            }
+                            if !local_seen.insert(child_rel.clone()) {
+                                continue;
+                            }
+                            rels.push((child_rel, name));
+                            if rels.len() >= 160 {
+                                break;
+                            }
+                        }
+                    }
+                }
+                for (rel, name) in rels {
+                    if !seen.insert(format!("-2:{rel}")) {
+                        continue;
+                    }
+                    let (matched, score) =
+                        folder_candidate_score(&name, &rel, &prefixes, &primary_prefix);
+                    out.push((score, json!({
+                        "account_id": LOCAL_ACCOUNT_ID,
+                        "account_name": local_name,
+                        "parent_id": rel,
+                        "path": rel,
+                        "name": name,
+                        "matched_prefix": matched,
+                        "score": score,
+                    })));
+                }
             }
         }
     }
@@ -11345,8 +11552,13 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
                     );
                 }
             }
+            let scoped_engine = scope_vol.as_ref().map(|(a, _)| *a > 0).unwrap_or(false);
             if want_account > 0 && !account_map.is_empty() && !account_map.contains_key(&want_account) {
-                errors.push("所选存储账号不存在或已移除".to_string());
+                errors.push(if scoped_engine {
+                    "固定匹配卷的存储账号不存在或已移除，请在 M3U8 推送设置中重新选择卷".to_string()
+                } else {
+                    "所选存储账号不存在或已移除".to_string()
+                });
             }
             let mut aids: Vec<i64> = if want_account > 0 {
                 vec![want_account]
@@ -11362,6 +11574,10 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
                     .get(&aid)
                     .cloned()
                     .unwrap_or_else(|| format!("账号 #{aid}"));
+                let engine_scope_path: Option<String> = scope_vol
+                    .as_ref()
+                    .filter(|(sa, _)| *sa == aid)
+                    .map(|(_, p)| p.clone());
                 let mut dirs: Vec<(String, String, String)> = Vec::new();
                 let mut dir_seen: HashSet<String> = HashSet::new();
                 for p in &prefixes {
@@ -11371,7 +11587,11 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
                         }
                         let path = json_str(&it, "path").trim_matches('/').to_string();
                         let name = json_str(&it, "name");
-                        if path.is_empty() || name.is_empty() || !dir_seen.insert(path.clone()) {
+                        if path.is_empty()
+                            || name.is_empty()
+                            || !path_within_scope(&path, engine_scope_path.as_deref())
+                            || !dir_seen.insert(path.clone())
+                        {
                             continue;
                         }
                         dirs.push((json_str(&it, "id"), path, name));
@@ -11384,13 +11604,14 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
                     }
                 }
                 if dirs.is_empty() {
+                    let net_limit = if engine_scope_path.is_some() { 200 } else { 80 };
                     let tasks: Vec<_> = prefixes
                         .iter()
                         .take(4)
                         .map(|p| {
                             let c = client.clone();
                             let p = p.clone();
-                            async move { c.net_search(&p, aid, 80, true, Some(4)).await.unwrap_or_default() }
+                            async move { c.net_search(&p, aid, net_limit, true, Some(4)).await.unwrap_or_default() }
                         })
                         .collect();
                     for items in futures::future::join_all(tasks).await {
@@ -11400,7 +11621,11 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
                             }
                             let path = json_str(&it, "path").trim_matches('/').to_string();
                             let name = json_str(&it, "name");
-                            if path.is_empty() || name.is_empty() || !dir_seen.insert(path.clone()) {
+                            if path.is_empty()
+                                || name.is_empty()
+                                || !path_within_scope(&path, engine_scope_path.as_deref())
+                                || !dir_seen.insert(path.clone())
+                            {
                                 continue;
                             }
                             dirs.push((json_str(&it, "id"), path, name));
@@ -11459,6 +11684,7 @@ async fn downloader_settings_get(State(st): State<Arc<AppState>>) -> Response {
         "target": target,
         "default_dir": st.cfg.download_dir_resolved(),
         "concurrency": st.downloader.concurrency(),
+        "match_scope": current_match_scope(&st),
         "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(),
     }))
 }
@@ -11466,6 +11692,47 @@ async fn downloader_settings_get(State(st): State<Arc<AppState>>) -> Response {
 async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let mut saved_concurrency: Option<usize> = None;
+    let mut saved_scope = false;
+    if let Some(raw) = v.get("match_scope") {
+        let scope = if raw.is_null() {
+            json!({"mode": "global", "volume": Value::Null, "updated_at": now_secs()})
+        } else if raw.is_object() {
+            let scope = normalize_match_scope(raw).map_err(bad)?;
+            if scope.get("mode").and_then(Value::as_str) == Some("volume") {
+                let vol = scope.get("volume").cloned().unwrap_or(Value::Null);
+                let aid = vol.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+                let path = vol.get("path").and_then(Value::as_str).unwrap_or("");
+                if aid == LOCAL_ACCOUNT_ID {
+                    let root = local_root_path(&st).map_err(bad)?;
+                    if !path.is_empty() {
+                        let joined = safe_join(&root, path)
+                            .ok_or_else(|| bad("非法的本地固定卷目录"))?;
+                        let real = std::fs::canonicalize(&joined)
+                            .map_err(|e| bad(format!("固定卷目录不可访问: {e}")))?;
+                        if !real.starts_with(&root) || !real.is_dir() {
+                            return Err(bad("固定卷目录不在本地存储根目录内"));
+                        }
+                    }
+                } else if aid > 0 {
+                    if let Ok(client) = st.pool.client_for(&Value::Null).await {
+                        if let Ok(accounts) = client.accounts().await {
+                            let exists = accounts.iter().any(|a| {
+                                a.get("id").and_then(Value::as_i64) == Some(aid)
+                            });
+                            if !accounts.is_empty() && !exists {
+                                return Err(bad("所选卷的存储账号不存在或已移除"));
+                            }
+                        }
+                    }
+                }
+            }
+            scope
+        } else {
+            return Err(bad("match_scope 格式无效"));
+        };
+        st.state.set_setting("downloader_match_scope", scope);
+        saved_scope = true;
+    }
     if let Some(raw) = v.get("concurrency") {
         let n = raw
             .as_i64()
@@ -11480,13 +11747,14 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
         saved_concurrency = Some(limit);
     }
     if v.get("account_id").is_none() && v.get("save_dir").is_none() {
-        if saved_concurrency.is_some() {
+        if saved_concurrency.is_some() || saved_scope {
             let target = current_download_target(&st);
             return Ok(ok(json!({
                 "ok": true,
                 "concurrency": st.downloader.concurrency(),
                 "target": target,
                 "save_dir": download_target_display(&target),
+                "match_scope": current_match_scope(&st),
             })));
         }
         return Err(bad("没有可保存的设置"));
@@ -11530,6 +11798,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
                 "target": target,
                 "save_dir": download_target_display(&target),
                 "concurrency": st.downloader.concurrency(),
+                "match_scope": current_match_scope(&st),
             })));
         }
         if account_id == NATIVE_ACCOUNT_ID {
@@ -11565,6 +11834,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
             "target": target,
             "save_dir": download_target_display(&target),
             "concurrency": st.downloader.concurrency(),
+            "match_scope": current_match_scope(&st),
         })));
     }
     let raw = v
@@ -11589,6 +11859,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
         "target": target,
         "save_dir": canonical,
         "concurrency": st.downloader.concurrency(),
+        "match_scope": current_match_scope(&st),
     })))
 }
 
