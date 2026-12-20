@@ -701,6 +701,11 @@ impl Pan115Store {
         Ok(json!({"tasks": all_tasks}))
     }
 
+    /// 只读取内存缓存，不发起任何 115 请求；用于记录页等被动展示场景。
+    pub fn offline_tasks_snapshot(&self) -> Option<Value> {
+        self.offline_cache.read().as_ref().map(|(_, value)| value.clone())
+    }
+
     pub async fn offline_tasks_cached(&self, force: bool) -> Pan115Result<Value> {
         if !force {
             if let Some((at, value)) = self.offline_cache.read().clone() {
