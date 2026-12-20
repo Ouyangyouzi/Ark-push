@@ -2164,16 +2164,11 @@
         <div class="settings-card" style="margin-top:16px">
           <div class="svc-head">
             <div style="flex:1;min-width:0">
-              <h3>ARK 离线演员匹配范围</h3>
-              <div class="desc" style="margin-left:39px">油猴脚本用「Ark 离线」推送时，只在下面选定的网盘目录里找演员文件夹，不再全盘检索，也不会命中本地硬盘。</div>
+              <h3>删除媒体联动</h3>
+              <div class="desc" style="margin-left:39px">在 Emby / Jellyfin / 飞牛影视里删除影片或剧集时，媒体服务器会删除对应的 STRM 文件。开启上方对应媒体服务里的「删除媒体时同步删除网盘文件」开关后，Ark-push 会实时监听 STRM 目录，解析被删除 STRM 的播放地址，并同步删除网盘里的源视频文件；关闭开关时只删除本地 STRM，网盘源文件会保留。</div>
+              <div class="desc" style="margin-left:39px;margin-top:8px">说明：仅对 Ark-push 生成的 STRM 生效（需包含 /api/strm/play/ 播放地址）；STRM 只是重命名/移动，或同一网盘文件还有其它 STRM 引用时不会误删；请谨慎开启，网盘文件删除后通常无法恢复。</div>
             </div>
           </div>
-          <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:10px">
-            <button class="btn sm" id="btnArkScopeAdd" type="button">添加网盘目录</button>
-            <button class="btn sm primary" id="btnArkScopeSave" type="button">保存范围</button>
-            <span class="hint" id="arkScopeHint">未设置时保持原来的全库自动匹配。</span>
-          </div>
-          <div class="chips" id="arkScopeList" style="margin-top:10px"></div>
         </div>
       </div>
 
@@ -3197,6 +3192,9 @@ function mergeServerMatch(srv){
     if ((local.svcs[k].ok === undefined || local.svcs[k].ok === null) && typeof sc.ok === "boolean"){
       local.svcs[k].ok = sc.ok; changed = true;
     }
+    if (typeof local.svcs[k].delete_sync !== "boolean" && typeof sc.delete_sync === "boolean"){
+      local.svcs[k].delete_sync = sc.delete_sync; changed = true;
+    }
   }
   return changed;
 }
@@ -3287,53 +3285,6 @@ $("btnCleanupScopeSave").addEventListener("click", async () => {
     $("cleanupScopeHint").textContent = payload.length ? ("只清理 " + payload.length + " 个账号") : "清理全部账号";
     toast(payload.length ? "已保存:只清理勾选的账号" : "已保存:清理全部账号");
   } catch(e){ toast("保存失败:" + e.message, true); }
-});
-
-/* ARK 离线演员匹配范围 (增强功能) */
-let arkScopeRoots = []; // [{path, account_id}]
-function arkScopeAccLabel(accountId){
-  const list = storageAccountsCache || [];
-  const hit = list.find(a => storageAccountValue(a) === Number(accountId));
-  if (hit) return hit.name || hit.driver_type || ("账号 " + accountId);
-  return Number(accountId) < 0 ? "115 网页 Cookie" : ("账号 " + accountId);
-}
-function renderArkScope(){
-  const box = $("arkScopeList");
-  if (!box) return;
-  if (!arkScopeRoots.length){
-    box.innerHTML = '<span class="empty-tip">还没添加范围，当前为全库自动匹配</span>';
-    if ($("arkScopeHint")) $("arkScopeHint").textContent = "未设置时保持原来的全库自动匹配。";
-    return;
-  }
-  box.innerHTML = arkScopeRoots.map((r, i) =>
-    '<span class="chip"><span class="p" title="' + esc(r.path) + '">'
-    + '<b style="font-weight:600;margin-right:6px">' + esc(arkScopeAccLabel(r.account_id)) + '</b>'
-    + esc(r.path) + '</span>'
-    + '<button data-i="' + i + '" data-kind="arkscope" title="移除">✕</button></span>'
-  ).join("");
-  box.querySelectorAll("button[data-kind=arkscope]").forEach(b => b.addEventListener("click", () => {
-    arkScopeRoots.splice(Number(b.dataset.i), 1);
-    renderArkScope();
-  }));
-  if ($("arkScopeHint")) $("arkScopeHint").textContent = "已选 " + arkScopeRoots.length + " 个范围；保存后立即生效。";
-}
-async function loadArkScope(){
-  try{
-    const d = await api("/api/settings");
-    arkScopeRoots = (d.ark_actor_roots || []).map(r => ({ path: r.path, account_id: r.account_id || 0 }));
-    renderArkScope();
-  }catch(e){}
-}
-$("btnArkScopeAdd").addEventListener("click", () => openNetdiskPicker("arkscope"));
-$("btnArkScopeSave").addEventListener("click", async () => {
-  const btn = $("btnArkScopeSave");
-  btn.disabled = true;
-  try{
-    await api("/api/settings", { ark_actor_roots: arkScopeRoots.map(r => ({ path: r.path, account_id: Number(r.account_id) || 0 })) });
-    toast(arkScopeRoots.length ? ("已保存 ARK 离线匹配范围:" + arkScopeRoots.length + " 个目录") : "已清空范围，恢复全库匹配");
-    await loadArkScope();
-  }catch(e){ toast("保存失败:" + e.message, true); }
-  finally{ btn.disabled = false; }
 });
 
 /* ---------- 网盘目录选择悬浮窗 ---------- */
@@ -3439,7 +3390,6 @@ async function openNetdiskPicker(kind){
   dpick.target = kind;
   const titles = { poster_scan: "选择海报扫描目录", poster_save: "选择海报保存目录",
     strm_source: "选择 STRM 任务源目录",
-    arkscope: "选择 ARK 离线演员匹配范围目录",
     cloud_dl: "选择离线下载保存目录",
     dl_save: "选择下载保存文件夹",
     dl_scope: "选择固定匹配搜索卷（目录）",
@@ -4399,13 +4349,6 @@ $("dpickOk").addEventListener("click", async () => {
     $("stPath").value = dpick.path;
     strmTaskAccount = Number(dpick.accountId) || 0;
     toast("已选择 STRM 源目录:" + dpick.path);
-  } else if (dpick.target === "arkscope"){
-    const acc = Number(dpick.accountId) || 0;
-    if (!arkScopeRoots.some(r => r.path === hit.path && Number(r.account_id) === acc)){
-      arkScopeRoots.push({ path: hit.path, account_id: acc });
-    }
-    renderArkScope();
-    toast("已添加匹配范围:" + dpickAccName() + " / " + hit.path + "(记得点「保存范围」)");
   }
   $("dpickOv").classList.remove("show");
 });
@@ -8016,7 +7959,7 @@ let matchSvc = "emby";
 function matchCfg(svc){
   if (!settings.match) settings.match = { service:"emby", enabled:true, svcs:{} };
   if (!settings.match.svcs) settings.match.svcs = {};
-  if (!settings.match.svcs[svc]) settings.match.svcs[svc] = { url:"", mode:"key", key:"", user:"", pass:"", path:"", status:"未测试", ok:null };
+  if (!settings.match.svcs[svc]) settings.match.svcs[svc] = { url:"", mode:"key", key:"", user:"", pass:"", path:"", status:"未测试", ok:null, delete_sync:false };
   return settings.match.svcs[svc];
 }
 function syncSvcDots(){
@@ -8056,6 +7999,13 @@ function renderSvcCard(){
       + '<label>密码</label><div class="hint">登录接口使用的密码</div>'
       + '<input id="cfgPass" type="password" value="' + esc(c.pass) + '" placeholder="密码"></div>'
       + '</div>'
+      + '<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line-soft)">'
+      + '<div style="display:flex;align-items:flex-start;gap:10px">'
+      + '<label class="switch' + (c.delete_sync ? " on" : "") + '" id="cfgDeleteSync" title="删除媒体时同步删除网盘文件"></label>'
+      + '<div style="flex:1;min-width:0">'
+      + '<div style="font-size:13px;font-weight:600">删除媒体时同步删除网盘文件</div>'
+      + '<div class="hint" style="margin-top:3px">开启后，在 ' + esc(meta.label) + ' 里删除影片或剧集（对应 STRM 文件被删除）时，Ark-push 会同步删除网盘里的源视频文件；关闭后只删除本地 STRM，网盘文件保留。删除网盘文件通常不可恢复，请确认后再开启。</div>'
+      + '</div></div></div>'
     : '<div class="svc-grid">'
       + '<div class="f"><label>访问地址</label><div class="hint">' + esc(meta.addrHint) + '</div>'
       + '<input id="cfgUrl" type="text" value="' + esc(c.url) + '" placeholder="' + esc(meta.addrHint) + '"></div>'
@@ -8072,6 +8022,15 @@ function renderSvcCard(){
     settings.match.enabled = !settings.match.enabled;
     saveSettings();
     renderSvcCard();
+  });
+  // 删除媒体时同步删除网盘文件
+  const delSync = $("cfgDeleteSync");
+  if (delSync) delSync.addEventListener("click", () => {
+    const c2 = matchCfg(svc);
+    c2.delete_sync = !c2.delete_sync;
+    delSync.classList.toggle("on", !!c2.delete_sync);
+    saveSettings();
+    toast(c2.delete_sync ? (meta.label + "：删除媒体联动已开启") : (meta.label + "：删除媒体联动已关闭"));
   });
   // 认证方式切换
   const modeSel = $("cfgMode");
@@ -9152,7 +9111,7 @@ async function apiPut(path, body){
 async function loadEnhance(){
   loadSettings();
   enhShowTab(enhTab);
-  await Promise.all([loadNativeSettings(), loadStrmTasks(), loadStrmKeys(), loadProxySettings(), loadStorageAccounts().then(loadArkScope).catch(() => {})]);
+  await Promise.all([loadNativeSettings(), loadStrmTasks(), loadStrmKeys(), loadProxySettings(), loadStorageAccounts().catch(() => {})]);
   strmShowSub(strmSubTab);
 }
 

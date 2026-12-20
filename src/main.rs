@@ -3,6 +3,7 @@ mod auth;
 mod backup;
 mod cloud_guard;
 mod config;
+mod delete_sync;
 mod downloader;
 mod ffmpeg;
 mod netcache;
@@ -155,6 +156,7 @@ async fn cmd_serve(cfg: Config) -> anyhow::Result<()> {
     let st = build_state(cfg.clone()).await?;
     st.strm.clone().spawn_scheduler();
     st.media_proxy.clone().spawn_all();
+    delete_sync::spawn(st.clone());
     server::spawn_netcache_sync(st.clone());
     server::resume_auto_pending(&st);
     let app = server::build_router(st.clone());
