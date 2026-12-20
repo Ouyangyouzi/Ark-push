@@ -19,6 +19,18 @@ pub struct DownloadStore {
     pool: Arc<LitePanPool>,
     gate: Arc<Gate>,
     cancels: Mutex<HashMap<String, Arc<Notify>>>,
+    reserved_paths: Mutex<std::collections::HashSet<PathBuf>>,
+}
+
+struct PathReservation {
+    store: Arc<DownloadStore>,
+    path: PathBuf,
+}
+
+impl Drop for PathReservation {
+    fn drop(&mut self) {
+        self.store.reserved_paths.lock().remove(&self.path);
+    }
 }
 
 struct GateState {
@@ -178,18 +190,25 @@ fn sanitize_file_name(title: &str) -> String {
     }
 }
 
-fn unique_output_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
-    let first = dir.join(format!("{stem}.{ext}"));
-    if !first.exists() {
-        return first;
-    }
-    for n in 1..1000 {
-        let p = dir.join(format!("{stem} ({n}).{ext}"));
-        if !p.exists() {
-            return p;
+impl DownloadStore {
+    fn reserve_output_path(&self, dir: &Path, stem: &str, ext: &str) -> PathBuf {
+        let mut reserved = self.reserved_paths.lock();
+        let first = dir.join(format!("{stem}.{ext}"));
+        if !first.exists() && !reserved.contains(&first) {
+            reserved.insert(first.clone());
+            return first;
         }
+        for n in 1..1000 {
+            let p = dir.join(format!("{stem} ({n}).{ext}"));
+            if !p.exists() && !reserved.contains(&p) {
+                reserved.insert(p.clone());
+                return p;
+            }
+        }
+        let p = dir.join(format!("{stem}_{}.{ext}", chrono::Utc::now().timestamp_millis()));
+        reserved.insert(p.clone());
+        p
     }
-    dir.join(format!("{stem}_{}.{ext}", chrono::Utc::now().timestamp()))
 }
 
 fn clean_header_value(raw: &str) -> String {
@@ -208,6 +227,17 @@ fn ffmpeg_headers(inputs: &TaskInputs) -> String {
         headers.push_str(&format!("Cookie: {}\r\n", clean_header_value(&inputs.ck_header)));
     }
     headers
+}
+
+async fn looks_like_mp4(path: &Path) -> bool {
+    let Ok(mut f) = tokio::fs::File::open(path).await else {
+        return false;
+    };
+    let mut head = [0u8; 12];
+    if f.read_exact(&mut head).await.is_err() {
+        return false;
+    }
+    &head[4..8] == b"ftyp"
 }
 
 fn stderr_tail(text: &str) -> String {
@@ -374,6 +404,7 @@ impl DownloadStore {
             pool,
             gate: Arc::new(Gate::new(limit)),
             cancels: Mutex::new(HashMap::new()),
+            reserved_paths: Mutex::new(std::collections::HashSet::new()),
         })
     }
 
@@ -810,7 +841,8 @@ impl DownloadStore {
             return;
         }
         let stem = sanitize_file_name(&inputs.title);
-        let out_path = unique_output_path(&dir, &stem, "mp4");
+        let out_path = self.reserve_output_path(&dir, &stem, "mp4");
+        let _out_guard = PathReservation { store: self.clone(), path: out_path.clone() };
         let file_name = out_path
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
@@ -974,59 +1006,76 @@ impl DownloadStore {
             let _ = tokio::fs::remove_file(&out_path).await;
             self.mark_cancelled(&id);
         } else {
-            match status {
-                Ok(s) if s.success() => {
-                    let len = tokio::fs::metadata(&out_path)
-                        .await
-                        .map(|m| m.len())
-                        .unwrap_or(0);
-                    if len == 0 {
-                        let _ = tokio::fs::remove_file(&out_path).await;
-                        let tail = stderr_tail(&stderr_text);
-                        self.finish_error(
-                            &id,
-                            &format!(
-                                "FFmpeg 未生成有效文件{}",
-                                if tail.is_empty() { String::new() } else { format!("：{tail}") }
-                            ),
-                        );
-                    } else if is_engine_target {
-                        self.mark_uploading(&id, len as i64);
-                        let outcome = self.upload_to_engine(&target, &out_path, &file_name, &cancel).await;
-                        match outcome {
-                            UploadOutcome::Ok(remote) => {
-                                let _ = tokio::fs::remove_file(&out_path).await;
-                                self.finish_uploaded(&id, len as i64, &remote);
-                                tracing::info!("[downloader {id}] uploaded: {remote} ({} bytes)", len);
-                            }
-                            UploadOutcome::Cancelled => {
-                                let _ = tokio::fs::remove_file(&out_path).await;
-                                self.mark_cancelled(&id);
-                            }
-                            UploadOutcome::Err(msg) => {
-                                self.finish_error(&id, &format!("上传失败: {msg}（本地文件保留在 {}）", out_path.display()));
-                            }
-                        }
-                    } else {
-                        self.finish_completed(&id, len as i64);
-                        tracing::info!("[downloader {id}] completed: {} ({} bytes)", out_path.display(), len);
-                    }
-                }
-                Ok(s) => {
+            let exit_success = matches!(&status, Ok(s) if s.success());
+            let len = tokio::fs::metadata(&out_path)
+                .await
+                .map(|m| m.len())
+                .unwrap_or(0);
+            // FFmpeg +faststart 会在封装完成后重新打开输出文件做 moov 前移；
+            // 某些挂载盘/网络盘偶发打不开自己刚写完的文件（退出码 254），
+            // 此时文件本身仍是完整的 moov 在尾部 mp4，保留它而不是删掉判失败。
+            let faststart_reopen_failed = !exit_success
+                && stderr_text.contains("re-open")
+                && (stderr_text.contains("Unable to re-open")
+                    || stderr_text.contains("for shifting data"));
+            let salvage = faststart_reopen_failed && len > 0 && looks_like_mp4(&out_path).await;
+            if salvage {
+                tracing::warn!(
+                    "[downloader {id}] FFmpeg faststart re-open failed on {}; keeping completed mp4 without faststart ({} bytes)",
+                    out_path.display(),
+                    len
+                );
+            }
+            if exit_success || salvage {
+                if len == 0 {
                     let _ = tokio::fs::remove_file(&out_path).await;
                     let tail = stderr_tail(&stderr_text);
-                    let code = s.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".into());
                     self.finish_error(
                         &id,
                         &format!(
-                            "FFmpeg 退出码 {code}{}",
+                            "FFmpeg 未生成有效文件{}",
                             if tail.is_empty() { String::new() } else { format!("：{tail}") }
                         ),
                     );
+                } else if is_engine_target {
+                    self.mark_uploading(&id, len as i64);
+                    let outcome = self.upload_to_engine(&target, &out_path, &file_name, &cancel).await;
+                    match outcome {
+                        UploadOutcome::Ok(remote) => {
+                            let _ = tokio::fs::remove_file(&out_path).await;
+                            self.finish_uploaded(&id, len as i64, &remote);
+                            tracing::info!("[downloader {id}] uploaded: {remote} ({} bytes)", len);
+                        }
+                        UploadOutcome::Cancelled => {
+                            let _ = tokio::fs::remove_file(&out_path).await;
+                            self.mark_cancelled(&id);
+                        }
+                        UploadOutcome::Err(msg) => {
+                            self.finish_error(&id, &format!("上传失败: {msg}（本地文件保留在 {}）", out_path.display()));
+                        }
+                    }
+                } else {
+                    self.finish_completed(&id, len as i64);
+                    tracing::info!("[downloader {id}] completed: {} ({} bytes)", out_path.display(), len);
                 }
-                Err(e) => {
-                    let _ = tokio::fs::remove_file(&out_path).await;
-                    self.finish_error(&id, &format!("等待 FFmpeg 失败: {e}"));
+            } else {
+                match status {
+                    Ok(s) => {
+                        let _ = tokio::fs::remove_file(&out_path).await;
+                        let tail = stderr_tail(&stderr_text);
+                        let code = s.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".into());
+                        self.finish_error(
+                            &id,
+                            &format!(
+                                "FFmpeg 退出码 {code}{}",
+                                if tail.is_empty() { String::new() } else { format!("：{tail}") }
+                            ),
+                        );
+                    }
+                    Err(e) => {
+                        let _ = tokio::fs::remove_file(&out_path).await;
+                        self.finish_error(&id, &format!("等待 FFmpeg 失败: {e}"));
+                    }
                 }
             }
         }
