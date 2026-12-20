@@ -1260,6 +1260,54 @@
     background:var(--accent-soft);font-size:12.5px;word-break:break-all}
   .key-created code{font-family:monospace}
 
+  /* ========== 记录页:云盘推送记录 / 云盘上传记录 ========== */
+  .records-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px;padding:4px;border:1px solid var(--line);
+    border-radius:14px;background:var(--glass-2);width:fit-content;max-width:100%}
+  .records-tab{display:inline-flex;align-items:center;gap:7px;padding:8px 18px;border:1px solid transparent;
+    border-radius:10px;background:transparent;color:var(--muted);font-size:13.5px;font-weight:600;cursor:pointer;
+    white-space:nowrap;transition:all var(--dur-1) var(--ease)}
+  .records-tab:hover{color:var(--text);background:var(--btn-hov-bg)}
+  .records-tab.on{color:var(--chip-on-text);background:var(--chip-on-bg);border-color:var(--chip-on-line);
+    box-shadow:inset 0 1px 0 var(--glass-hi)}
+  .records-tab .cnt{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;
+    background:var(--accent-soft);color:var(--accent);min-width:18px;text-align:center}
+  .records-tab .cnt:empty{display:none}
+  .records-panel.hidden{display:none}
+  .upload-records-filters{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+  .upload-records-filters .chip{padding:5px 13px;font-size:12.5px}
+  .upload-table-wrap{overflow-x:auto;border:1px solid var(--line-soft);border-radius:12px;background:var(--glass)}
+  .upload-table{width:100%;border-collapse:collapse;font-size:12.5px;min-width:960px}
+  .upload-table th,.upload-table td{padding:11px 12px;text-align:left;border-bottom:1px solid var(--line-soft);vertical-align:middle}
+  .upload-table tr:last-child td{border-bottom:none}
+  .upload-table th{color:var(--muted-2);font-weight:600;font-size:11.5px;background:var(--glass-2);white-space:nowrap}
+  .upload-table tbody tr:hover{background:var(--btn-hov-bg)}
+  .upload-file{display:flex;flex-direction:column;gap:3px;min-width:180px;max-width:340px}
+  .upload-file b{font-weight:650;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .upload-file small{color:var(--muted-2);font-size:11px}
+  .upload-target{display:inline-flex;align-items:center;gap:5px;max-width:230px;overflow:hidden;text-overflow:ellipsis;
+    white-space:nowrap;border:0;background:transparent;color:var(--accent);font-size:12.5px;cursor:pointer;
+    padding:0;text-align:left}
+  .upload-target:hover{text-decoration:underline}
+  .upload-size{white-space:nowrap;color:var(--muted)}
+  .upload-progress{display:flex;align-items:center;gap:8px;min-width:130px}
+  .upload-progress .bar{position:relative;flex:1;height:5px;min-width:60px;border-radius:999px;
+    background:rgba(255,255,255,.08);overflow:hidden}
+  .upload-progress .bar>span{display:block;height:100%;border-radius:inherit;
+    background:linear-gradient(90deg,#5ea8ff,#8b7dff);transition:width .25s ease}
+  .upload-progress .pct{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .upload-time{white-space:nowrap;color:var(--muted-2);font-size:11.5px}
+  .upload-err{display:block;max-width:260px;color:var(--err);font-size:11.5px;word-break:break-word;margin-top:2px}
+  .upload-records-note{margin-top:10px;line-height:1.7;word-break:break-word}
+  .badge.err{color:var(--err);border-color:rgba(255,122,122,.45);background:rgba(255,122,122,.10)}
+  .badge.run{color:#6aa6ff;border-color:rgba(106,166,255,.45);background:rgba(106,166,255,.12)}
+  /* API Key 设置 */
+  .api-key-box{margin-top:12px}
+  .api-key-box .field{margin-bottom:12px}
+  .api-key-usage{margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;
+    background:var(--glass-2);font-size:12px;color:var(--muted);line-height:1.9;word-break:break-all}
+  .api-key-usage code{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+    font-size:11.5px;color:var(--text);background:var(--glass-3);padding:1px 5px;border-radius:5px}
+
 </style>
 </head>
 <body>
@@ -1347,12 +1395,7 @@
     <button class="tnav" data-view="dashboard"><svg viewBox="0 0 24 24"><path d="M4 19a8 8 0 1 1 16 0"/><path d="m12 15 4-4"/><path d="M12 19h.01"/></svg><span>仪表盘</span></button>
     <button class="tnav on" data-view="actors"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="16.5" cy="9" r="2.5"/><path d="M16.5 14c2.2.3 3.7 1.8 4.2 4.4"/></svg><span>演员</span></button>
     <button class="tnav" data-view="browse"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>存储</span></button>
-    <div class="tnav-group">
-      <button class="tnav" type="button" data-nav-group="records" data-nav-toggle="records" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>记录</span><svg class="tnav-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
-      <div class="tnav-menu hidden" data-nav-menu="records">
-        <button class="tnav-menu-item" type="button" data-view="pending">云盘推送记录</button>
-      </div>
-    </div>
+    <button class="tnav" type="button" data-view="pending"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>记录</span></button>
     <button class="tnav" data-view="enhance"><svg viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/><path d="m5 3 .7 1.8L7.5 5l-1.8.7L5 7.5l-.7-1.8L2.5 5l1.8-.7z"/></svg><span>增强功能</span></button>
     <button class="tnav" data-view="accounts"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c.4-3.5 2.3-5.5 5.5-5.5s5.1 2 5.5 5.5"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 14.5c2.2.5 3.5 2.3 3.8 5"/></svg><span>存储账号</span></button>
     <button class="tnav" data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/></svg><span>设置</span></button>
@@ -1383,10 +1426,7 @@
     <button class="tnav" data-view="dashboard"><svg viewBox="0 0 24 24"><path d="M4 19a8 8 0 1 1 16 0"/><path d="m12 15 4-4"/><path d="M12 19h.01"/></svg><span>仪表盘</span></button>
     <button class="tnav on" data-view="actors"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="16.5" cy="9" r="2.5"/><path d="M16.5 14c2.2.3 3.7 1.8 4.2 4.4"/></svg><span>演员总览</span></button>
     <button class="tnav" data-view="browse"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>存储管理</span></button>
-    <button class="tnav" type="button" data-nav-group="records" data-nav-toggle="records-drawer" data-nav-inline="1" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>记录</span><svg class="tnav-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
-    <div class="drawer-subnav hidden" data-nav-menu="records-drawer">
-      <button class="tnav" type="button" data-view="pending"><span>云盘推送记录</span></button>
-    </div>
+    <button class="tnav" type="button" data-view="pending"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>记录</span></button>
     <button class="tnav" data-view="enhance"><svg viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/><path d="m5 3 .7 1.8L7.5 5l-1.8.7L5 7.5l-.7-1.8L2.5 5l1.8-.7z"/></svg><span>增强功能</span></button>
     <button class="tnav" data-view="accounts"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c.4-3.5 2.3-5.5 5.5-5.5s5.1 2 5.5 5.5"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 14.5c2.2.5 3.5 2.3 3.8 5"/></svg><span>存储账号</span></button>
     <button class="tnav" data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/></svg><span>设置</span></button>
@@ -1508,14 +1548,36 @@
     </section>
 
     <section id="view-pending" class="hidden">
-      <div class="toolbar">
-        <span class="sub grow">推送离线下载自动登记到这里;勾选番号后点「strm生成」才写入 STRM,全程不扫描网盘。</span>
-        <button class="btn sm" id="btnPendingGenerateAll">全部生成</button>
-        <button class="btn sm" id="btnPendingVerify">核对网盘</button>
-        <button class="btn sm ghost" id="btnPendingRefresh">刷新</button>
+      <div class="records-tabs" id="recordTabs" role="tablist" aria-label="记录类型">
+        <button class="records-tab on" type="button" data-record-tab="push" role="tab" aria-selected="true">云盘推送记录</button>
+        <button class="records-tab" type="button" data-record-tab="upload" role="tab" aria-selected="false">云盘上传记录 <span class="cnt" id="recordUploadCnt"></span></button>
       </div>
-      <div class="tiles" id="pendingTiles"></div>
-      <div id="pendingList"></div>
+      <div class="records-panel" id="record-panel-push">
+        <div class="toolbar">
+          <span class="sub grow">推送离线下载自动登记到这里;勾选番号后点「strm生成」才写入 STRM,全程不扫描网盘。</span>
+          <button class="btn sm" id="btnPendingGenerateAll">全部生成</button>
+          <button class="btn sm" id="btnPendingVerify">核对网盘</button>
+          <button class="btn sm ghost" id="btnPendingRefresh">刷新</button>
+        </div>
+        <div class="tiles" id="pendingTiles"></div>
+        <div id="pendingList"></div>
+      </div>
+      <div class="records-panel hidden" id="record-panel-upload">
+        <div class="toolbar">
+          <span class="sub grow">查看网盘任务队列与本地记录中的上传情况；读取任务队列不会主动扫描网盘，上传中时仅在本页可见时每 5 秒静默刷新。</span>
+          <button class="btn sm ghost" id="btnUploadRecordsRefresh" type="button">刷新</button>
+          <button class="btn sm ghost" id="btnUploadRecordsClearDone" type="button">清除已完成 / 失败</button>
+        </div>
+        <div class="tiles" id="uploadRecordTiles"></div>
+        <div class="upload-records-filters" id="uploadRecordFilters">
+          <button class="chip on" type="button" data-upload-filter="all">全部</button>
+          <button class="chip" type="button" data-upload-filter="active">上传中</button>
+          <button class="chip" type="button" data-upload-filter="success">已完成</button>
+          <button class="chip" type="button" data-upload-filter="failed">失败</button>
+        </div>
+        <div id="uploadRecordsList"><div class="empty">加载中…</div></div>
+        <div class="sub upload-records-note" id="uploadRecordsNote"></div>
+      </div>
     </section>
 
     <section id="view-browse" class="hidden">
@@ -1749,6 +1811,43 @@
           <div class="row">
             <button class="btn ghost" id="btnAuthLogout">退出登录</button>
             <span class="hint" style="margin:0">已登录的设备不受影响;需要全部踢下线时请修改密码。</span>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <h3>API Key</h3>
+          <div class="desc">用 API Key 直接调用本容器的接口（无需登录会话），适合脚本、自动化工具或第三方客户端。请求时在 Header 携带 <code>X-API-Key: &lt;你的 Key&gt;</code>，或 <code>Authorization: Bearer &lt;你的 Key&gt;</code>；也支持查询参数 <code>?api_key=</code>。</div>
+          <div class="row" style="margin-bottom:10px;gap:10px;flex-wrap:wrap">
+            <span class="badge off" id="apiKeyState">未生成</span>
+            <span class="sub" id="apiKeyMeta" style="margin:0">尚未生成 API Key</span>
+          </div>
+          <div class="row" style="flex-wrap:wrap;gap:8px">
+            <button class="btn sm primary" id="btnApiKeyGenerate" type="button">生成新 Key</button>
+            <button class="btn sm" id="btnApiKeyToggle" type="button" disabled>停用</button>
+            <button class="btn sm ghost" id="btnApiKeyDelete" type="button" disabled>删除</button>
+          </div>
+          <div class="api-key-box">
+            <div class="field">
+              <label>当前 API Key（仅登录会话可查看）</label>
+              <div class="input-btn">
+                <input id="apiKeyValue" type="password" readonly placeholder="尚未生成 API Key" autocomplete="off">
+                <button class="btn sm" id="btnApiKeyReveal" type="button">显示</button>
+                <button class="btn sm" id="btnApiKeyCopy" type="button">复制</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>设置自定义 Key（8 ~ 128 位可见 ASCII 字符）</label>
+              <div class="input-btn">
+                <input id="apiKeyCustom" type="text" placeholder="输入自定义 API Key" autocomplete="off" spellcheck="false">
+                <button class="btn sm" id="btnApiKeySaveCustom" type="button">保存并使用</button>
+              </div>
+            </div>
+          </div>
+          <div class="api-key-usage">
+            <div><b>调用示例</b></div>
+            <div><code>curl -H "X-API-Key: &lt;KEY&gt;" https://你的域名/api/config</code></div>
+            <div><code>curl -H "Authorization: Bearer &lt;KEY&gt;" https://你的域名/api/config</code></div>
+            <div>停用或删除后，旧 Key 立即失效；管理 API Key 本身仍需登录会话（<code>/api/auth/apikey</code>）。</div>
           </div>
         </div>
       </div>
@@ -4206,7 +4305,7 @@ const NAV_TITLES = {
   actors: ["演员", "作品与资料自动补全"],
   actrank: ["演员排行榜", "下载 · 匹配热度排名"],
   browse: ["存储管理", "网盘浏览"],
-  pending: ["云盘推送记录", "离线下载登记簿"],
+  pending: ["记录", "云盘推送记录 · 云盘上传记录"],
   poster: ["海报生成", "strm 抽帧 · 2:3 海报"],
   plugins: ["插件中心", "安装 · 启用 · 配置插件"],
   pluginhost: ["插件", "沙箱 iframe · 能力调用经宿主鉴权"],
@@ -4216,7 +4315,7 @@ const NAV_TITLES = {
 };
 const SETTINGS_TITLES = {
   extra: "其他设置 · 多平台引擎保活 / 115 直连令牌 / 播放策略",
-  auth: "登录账号 · 密码与会话",
+  auth: "登录账号 · 密码、会话与 API Key",
   backup: "配置备份与恢复",
   about: "说明与工作原理"
 };
@@ -4231,6 +4330,7 @@ function showSettingsGroup(g){
   $("pageSub").textContent = SETTINGS_TITLES[g] || "";
   if (g === "about") loadStorage();
   if (g === "extra"){ loadEngineSettings(); loadNativeSettings(); }
+  if (g === "auth") loadApiKey();
 }
 function loadAccountsView(){
   loadSettings();
@@ -4284,7 +4384,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeNavMenus(); });
 window.addEventListener("resize", () => closeNavMenus());
-const NAV_GROUP_VIEWS = { records:["pending"] };
+const NAV_GROUP_VIEWS = {};
 function onNavClick(e){
   const plug = e.target.closest("[data-plugin]");
   if (plug){ openPluginHost(plug.dataset.plugin, plug.dataset.label || plug.dataset.plugin, Number(plug.dataset.height) || undefined); return; }
@@ -4323,6 +4423,7 @@ function switchView(v){
     b.classList.toggle("on", views.includes(v));
   });
   if (v !== "pluginhost"){ closePluginHost(); markPluginTab(""); }
+  if (v !== "pending") stopUploadRecordsPolling();
   if (v === "settings") showSettingsGroup(curSGroup);
   const t = v === "pluginhost" && phState.label ? [phState.label, "插件页面 · 沙箱运行"]
     : v === "settings" ? ["设置", SETTINGS_TITLES[curSGroup] || ""]
@@ -4333,7 +4434,7 @@ function switchView(v){
   if (v === "browse") bootBrowse();
   if (v === "dashboard") loadDashboard();
   if (v === "accounts") loadAccountsView();
-  if (v === "pending") loadPending();
+  if (v === "pending") recordShowTab(recordTab);
   if (v === "settings") loadSettings();
   if (v === "actors") loadActors();
   if (v === "actrank") loadActorRanking();
@@ -5359,6 +5460,9 @@ async function uploadFilesToBrowse(files, folderMode){
   if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); return; }
   const accountId = Number(browse.accountId) || 0;
   if (accountId < 0 && accountId !== -2){ toast("原生 115 直连暂不支持上传，请在 Ark 里添加 LitePan 网盘账号后再上传", true); return; }
+  const accountSelEl = $("accountSel");
+  const accountOpt = accountSelEl && accountSelEl.selectedIndex >= 0 ? accountSelEl.options[accountSelEl.selectedIndex] : null;
+  const accountLabel = accountOpt ? String(accountOpt.textContent || "").trim() : "";
   const baseRel = String(browse.parentId || "");
   const displayBase = currentPath() || "根目录";
   const junk = /^\.ds_store$|^\.localized$|^thumbs\.db$|^desktop\.ini$/i;
@@ -5417,6 +5521,7 @@ async function uploadFilesToBrowse(files, folderMode){
     try{
       const form = new FormData();
       form.append("account_id", String(accountId));
+      form.append("account_name", accountLabel);
       form.append("parent_id", parentId);
       form.append("target_display_path", relDir ? (displayBase + "/" + relDir) : displayBase);
       form.append("rel_path", rel);
@@ -6209,6 +6314,229 @@ document.querySelectorAll(".sort-h").forEach(h => h.addEventListener("click", ()
 }));
 $("accountSel").addEventListener("change", e => {
   browse.accountId = e.target.value; settings.accountId = e.target.value; saveSettings(); loadDir("", "", []);
+});
+
+// ---------------- 记录页:云盘推送记录 / 云盘上传记录 双标签 ----------------
+let recordTab = "push";
+let uploadRecords = [];
+let uploadRecordFilter = "all";
+let uploadRecordsTimer = null;
+let uploadRecordsLoading = false;
+let uploadRecordsLast = null;
+function recordShowTab(tab){
+  if (tab !== "upload") tab = "push";
+  recordTab = tab;
+  document.querySelectorAll("#recordTabs [data-record-tab]").forEach(b => {
+    const on = b.dataset.recordTab === tab;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  const push = $("record-panel-push"), upload = $("record-panel-upload");
+  if (push) push.classList.toggle("hidden", tab !== "push");
+  if (upload) upload.classList.toggle("hidden", tab !== "upload");
+  $("pageTitle").textContent = "记录";
+  $("pageSub").textContent = tab === "upload" ? "云盘上传记录" : "云盘推送记录";
+  if (tab === "push"){
+    stopUploadRecordsPolling();
+    loadPending();
+  } else {
+    loadUploadRecords(false);
+  }
+}
+function stopUploadRecordsPolling(){
+  if (uploadRecordsTimer){ clearInterval(uploadRecordsTimer); uploadRecordsTimer = null; }
+}
+function startUploadRecordsPolling(){
+  if (uploadRecordsTimer) return;
+  uploadRecordsTimer = setInterval(() => {
+    if (recordTab !== "upload"){ stopUploadRecordsPolling(); return; }
+    if (document.hidden) return;
+    loadUploadRecords(true);
+  }, 5000);
+}
+function uploadStatusInfo(it){
+  const s = String(it.status || "").toLowerCase();
+  if (s === "success") return ["已完成", "ok"];
+  if (s === "skipped") return ["已跳过", "off"];
+  if (s === "failed" || s === "canceled" || s === "cancelled" || s === "error") return ["失败", "err"];
+  if (s === "uploading" || s === "running" || s === "active" || s === "processing") return [String(it.phase || "").toLowerCase() === "downloading" ? "下载中" : "上传中", "run"];
+  if (s === "paused") return ["已暂停", "warn"];
+  if (s === "pending" || s === "queued" || s === "waiting" || s === "initializing") return ["排队中", "run"];
+  return [it.status ? String(it.status) : "未知", "off"];
+}
+function uploadRecordTime(it){
+  const raw = Number(it && it.created_at) || 0;
+  const ts = raw > 1e12 ? raw / 1000 : raw;
+  if (!ts) return "—";
+  try { return new Date(ts * 1000).toLocaleString(); } catch(e){ return "—"; }
+}
+function uploadRecordIsDone(it){
+  const s = String((it && it.status) || "").toLowerCase();
+  return s === "success" || s === "skipped" || s === "failed" || s === "canceled" || s === "cancelled" || s === "error";
+}
+async function loadUploadRecords(silent){
+  if (uploadRecordsLoading) return;
+  uploadRecordsLoading = true;
+  try {
+    const d = await api("/api/upload/records?limit=500");
+    uploadRecords = d.items || [];
+    uploadRecordsLast = d;
+    const c = d.counts || {};
+    const cntEl = $("recordUploadCnt");
+    if (cntEl) cntEl.textContent = (c.active || 0) > 0 ? String(c.active) : "";
+    renderUploadRecords();
+    if (d.cloud_error && !silent) toast("云端上传任务读取失败：" + d.cloud_error, true);
+    if ((c.active || 0) > 0) startUploadRecordsPolling();
+    else stopUploadRecordsPolling();
+  } catch(err){
+    if (!silent){
+      const wrap = $("uploadRecordsList");
+      if (wrap) wrap.innerHTML = '<div class="empty">加载失败：' + esc(err.message) + '</div>';
+      toast("上传记录加载失败：" + err.message, true);
+    }
+  } finally {
+    uploadRecordsLoading = false;
+  }
+}
+function renderUploadRecords(){
+  const wrap = $("uploadRecordsList");
+  if (!wrap) return;
+  const d = uploadRecordsLast || {};
+  const c = d.counts || {};
+  const tiles = $("uploadRecordTiles");
+  if (tiles){
+    tiles.innerHTML =
+      '<div class="tile"><b style="color:#6aa6ff">' + (c.active || 0) + '</b><span>上传中</span></div>'
+      + '<div class="tile"><b style="color:#4fc48a">' + (c.success || 0) + '</b><span>已完成</span></div>'
+      + '<div class="tile"><b style="color:#e08b8b">' + (c.failed || 0) + '</b><span>失败</span></div>'
+      + '<div class="tile"><b>' + (c.total || uploadRecords.length || 0) + '</b><span>记录总数</span></div>';
+  }
+  const f = uploadRecordFilter;
+  const rows = uploadRecords.filter(it => {
+    if (f === "all") return true;
+    if (f === "active") return !uploadRecordIsDone(it);
+    const s = String(it.status || "").toLowerCase();
+    if (f === "success") return s === "success" || s === "skipped";
+    if (f === "failed") return s === "failed" || s === "canceled" || s === "cancelled" || s === "error";
+    return true;
+  });
+  document.querySelectorAll("#uploadRecordFilters [data-upload-filter]").forEach(b => {
+    b.classList.toggle("on", b.dataset.uploadFilter === f);
+  });
+  const note = $("uploadRecordsNote");
+  if (note){
+    const bits = [];
+    if (d.updated_at) bits.push("最后刷新：" + new Date(Number(d.updated_at) * 1000).toLocaleString());
+    if (d.cloud_error) bits.push("云端任务读取失败：" + d.cloud_error);
+    if (!bits.length) bits.push("提示：读取上传任务只访问 LitePan 本地任务队列，不会触发网盘扫描。");
+    note.textContent = bits.join(" · ");
+  }
+  if (!rows.length){
+    wrap.innerHTML = '<div class="empty">' + (uploadRecords.length ? "当前筛选下没有上传记录" : "暂无上传记录；在「存储管理」上传文件后会显示在这里") + '</div>';
+    return;
+  }
+  const html = rows.map(it => {
+    const st = uploadStatusInfo(it);
+    const total = Number(it.total_bytes || it.size || 0);
+    const up = Number(it.uploaded_bytes || 0);
+    const pct = Math.max(0, Math.min(100, Math.round(Number(it.progress || 0))));
+    const sizeTxt = total > 0
+      ? ((up > 0 && up < total && !uploadRecordIsDone(it)) ? fmtSize(up) + " / " + fmtSize(total) : fmtSize(total))
+      : (up > 0 ? fmtSize(up) : "—");
+    const target = String(it.target_display_path || it.target_path || "根目录");
+    const accLabel = it.account_name || (String(it.account_id) === "-2" ? "本地存储" : ("账号 #" + (it.account_id || "?")));
+    const err = it.error ? '<span class="upload-err" title="' + esc(it.error) + '">' + esc(String(it.error).slice(0, 120)) + '</span>' : "";
+    const sub = (it.source === "litepan" ? "云端任务" : "本地记录") + (it.driver_type ? " · " + it.driver_type : "");
+    return '<tr>'
+      + '<td><div class="upload-file"><b title="' + esc(it.file_name || "") + '">' + esc(it.file_name || "(未命名)") + '</b><small>' + esc(sub) + '</small>' + err + '</div></td>'
+      + '<td><button class="upload-target" type="button" data-open-upload="' + esc(it.id) + '" title="打开此目录">📂 ' + esc(target) + '</button></td>'
+      + '<td>' + esc(accLabel) + '</td>'
+      + '<td class="upload-size">' + esc(sizeTxt) + '</td>'
+      + '<td><div class="upload-progress"><div class="bar"><span style="width:' + pct + '%"></span></div><span class="pct">' + pct + '%</span></div></td>'
+      + '<td><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span></td>'
+      + '<td class="upload-time">' + esc(uploadRecordTime(it)) + '</td>'
+      + '<td><div class="key-actions"><button class="btn sm ghost" type="button" data-open-upload="' + esc(it.id) + '">打开目录</button><button class="btn sm ghost" type="button" data-del-upload="' + esc(it.id) + '" style="color:var(--err)">删除</button></div></td>'
+      + '</tr>';
+  }).join("");
+  wrap.innerHTML = '<div class="upload-table-wrap"><table class="upload-table"><thead><tr>'
+    + '<th>文件</th><th>目标目录</th><th>账号</th><th>大小</th><th>进度</th><th>状态</th><th>时间</th><th style="text-align:right">操作</th>'
+    + '</tr></thead><tbody>' + html + '</tbody></table></div>';
+  wrap.querySelectorAll("[data-open-upload]").forEach(b => b.addEventListener("click", () => {
+    const it = uploadRecords.find(x => String(x.id) === b.dataset.openUpload);
+    if (it) openUploadRecordDir(it);
+  }));
+  wrap.querySelectorAll("[data-del-upload]").forEach(b => b.addEventListener("click", () => {
+    const it = uploadRecords.find(x => String(x.id) === b.dataset.delUpload);
+    if (it) deleteUploadRecord(it);
+  }));
+}
+async function deleteUploadRecord(it){
+  const ok = await showConfirmDialog({
+    title: "删除上传记录",
+    message: (it.source === "litepan"
+      ? "将从网盘任务队列移除这条任务记录（不会删除已上传的文件）："
+      : "将删除这条本地上传记录：") + (it.file_name || ""),
+    okText: "删除",
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    await api("/api/upload/records/delete", { source: it.source || "litepan", id: it.id });
+    toast("已删除上传记录");
+    loadUploadRecords(false);
+  } catch(err){ toast("删除失败：" + err.message, true); }
+}
+async function openUploadRecordDir(item){
+  if (!item) return;
+  const accId = String(item.account_id ?? browse.accountId ?? "");
+  const raw = String(item.target_display_path || item.target_path || "").trim();
+  const parts = raw.split("/").map(s => s.trim()).filter(Boolean).filter(s => s !== "根目录");
+  if (accId === "-2"){
+    const stack = parts.map((name, i) => ({ id: parts.slice(0, i + 1).join("/"), name }));
+    browse.accountId = "-2";
+    pendingBrowseTarget = { accountId: "-2", parentId: parts.join("/"), path: parts.join("/"), stack };
+    $("accountSel").innerHTML = "";
+    switchView("browse");
+    return;
+  }
+  if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+  toast("正在打开 " + (raw || "根目录") + " …");
+  try {
+    let parentId = "", stack = [];
+    for (const seg of parts){
+      const d = await api("/api/litepan/list", Object.assign({}, creds(), {
+        account_id: Number(accId), parent_id: parentId, path: stack.map(s => s.name).join("/")
+      }));
+      const match = (d.items || []).find(i => i.name === seg && i.is_dir);
+      if (!match){ toast("目录不存在:" + parts.slice(0, stack.length + 1).join("/"), true); return; }
+      parentId = match.id; stack.push({ id: match.id, name: seg });
+    }
+    browse.accountId = accId;
+    pendingBrowseTarget = { accountId: accId, parentId, path: parts.join("/"), stack };
+    $("accountSel").innerHTML = "";
+    switchView("browse");
+  } catch(err){ toast("打开目录失败:" + err.message, true); }
+}
+document.querySelectorAll("#recordTabs [data-record-tab]").forEach(b => b.addEventListener("click", () => recordShowTab(b.dataset.recordTab)));
+document.querySelectorAll("#uploadRecordFilters [data-upload-filter]").forEach(b => b.addEventListener("click", () => {
+  uploadRecordFilter = b.dataset.uploadFilter;
+  renderUploadRecords();
+}));
+$("btnUploadRecordsRefresh").addEventListener("click", () => loadUploadRecords(false));
+$("btnUploadRecordsClearDone").addEventListener("click", async () => {
+  const ok = await showConfirmDialog({
+    title: "清除已完成 / 失败记录",
+    message: "将清除本地记录以及网盘任务队列中已完成/失败的任务记录（不会删除已上传的文件，上传中的任务不受影响）。",
+    okText: "清除",
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    const d = await api("/api/upload/records/clear", { scope: "done" });
+    const errs = d.errors || [];
+    toast("已清除 " + (d.deleted || 0) + " 条记录" + (errs.length ? "，" + errs.length + " 条云端记录清除失败" : ""), errs.length > 0);
+    loadUploadRecords(false);
+  } catch(err){ toast("清除失败：" + err.message, true); }
 });
 
 // ---------------- 待生成登记簿(推送只登记,生成需显式触发) ----------------
@@ -7593,6 +7921,107 @@ $("btnAuthLogout").addEventListener("click", async () => {
   location.reload();
 });
 
+/* ---------------- 设置 → 账号与安全:API Key ---------------- */
+let apiKeyInfo = { exists:false, enabled:false, key:"", masked:"", created_at:0, last_used_at:0 };
+let apiKeyRevealed = false;
+function renderApiKey(){
+  const info = apiKeyInfo || {};
+  const stateEl = $("apiKeyState"), meta = $("apiKeyMeta");
+  const input = $("apiKeyValue");
+  const toggle = $("btnApiKeyToggle"), del = $("btnApiKeyDelete");
+  if (!stateEl || !meta || !input) return;
+  if (!info.exists){
+    stateEl.textContent = "未生成";
+    stateEl.className = "badge off";
+    meta.textContent = "尚未生成 API Key；生成或设置后即可用 API Key 调用接口";
+    input.value = "";
+    input.type = "password";
+    input.placeholder = "尚未生成 API Key";
+    apiKeyRevealed = false;
+    $("btnApiKeyReveal").textContent = "显示";
+    toggle.disabled = true;
+    del.disabled = true;
+    toggle.textContent = "停用";
+    return;
+  }
+  stateEl.textContent = info.enabled ? "已启用" : "已停用";
+  stateEl.className = "badge " + (info.enabled ? "ok" : "off");
+  const bits = [];
+  if (info.created_at) bits.push("创建于 " + new Date(info.created_at * 1000).toLocaleString());
+  if (info.last_used_at) bits.push("最近使用 " + new Date(info.last_used_at * 1000).toLocaleString());
+  else bits.push("尚未使用");
+  meta.textContent = bits.join(" · ");
+  input.value = info.key || "";
+  input.type = apiKeyRevealed ? "text" : "password";
+  input.placeholder = "";
+  $("btnApiKeyReveal").textContent = apiKeyRevealed ? "隐藏" : "显示";
+  toggle.disabled = false;
+  toggle.textContent = info.enabled ? "停用" : "启用";
+  del.disabled = false;
+}
+async function loadApiKey(){
+  try {
+    const d = await api("/api/auth/apikey");
+    apiKeyInfo = d || {};
+    renderApiKey();
+  } catch(e){
+    if (e && /未登录|会话/.test(String(e.message || ""))) return;
+    toast("读取 API Key 失败：" + e.message, true);
+  }
+}
+async function apiKeyAction(body, okMsg){
+  try {
+    const d = await api("/api/auth/apikey", body);
+    apiKeyInfo = d || {};
+    renderApiKey();
+    if (okMsg) toast(okMsg);
+    return true;
+  } catch(e){ toast("操作失败：" + e.message, true); return false; }
+}
+$("btnApiKeyGenerate").addEventListener("click", async () => {
+  if (apiKeyInfo.exists){
+    const ok = await showConfirmDialog({ title: "重新生成 API Key", message: "重新生成后旧的 API Key 会立即失效，需要更新所有使用旧 Key 的脚本或客户端。", okText: "重新生成", danger: true });
+    if (!ok) return;
+  }
+  apiKeyRevealed = true;
+  if (await apiKeyAction({ action: "generate" }, "已生成新的 API Key")) renderApiKey();
+});
+$("btnApiKeyToggle").addEventListener("click", async () => {
+  if (!apiKeyInfo.exists) return;
+  const enable = !apiKeyInfo.enabled;
+  await apiKeyAction({ action: enable ? "enable" : "disable" }, enable ? "API Key 已启用" : "API Key 已停用，旧 Key 立即失效");
+});
+$("btnApiKeyDelete").addEventListener("click", async () => {
+  if (!apiKeyInfo.exists) return;
+  const ok = await showConfirmDialog({ title: "删除 API Key", message: "删除后 API Key 立即失效且无法恢复，需要重新生成或设置。", okText: "删除", danger: true });
+  if (!ok) return;
+  apiKeyRevealed = false;
+  await apiKeyAction({ action: "delete" }, "API Key 已删除");
+});
+$("btnApiKeyReveal").addEventListener("click", () => {
+  if (!apiKeyInfo.exists) return;
+  apiKeyRevealed = !apiKeyRevealed;
+  renderApiKey();
+});
+$("btnApiKeyCopy").addEventListener("click", async () => {
+  if (!apiKeyInfo.exists){ toast("尚未生成 API Key", true); return; }
+  await copyText(apiKeyInfo.key || "");
+});
+$("btnApiKeySaveCustom").addEventListener("click", async () => {
+  const key = $("apiKeyCustom").value.trim();
+  if (key.length < 8 || key.length > 128){ toast("API Key 长度需在 8 ~ 128 个字符之间", true); return; }
+  if (!/^[\x21-\x7e]+$/.test(key)){ toast("API Key 只能包含可见 ASCII 字符，不能有空格或中文", true); return; }
+  if (apiKeyInfo.exists){
+    const ok = await showConfirmDialog({ title: "设置自定义 API Key", message: "保存后旧 API Key 会立即失效，需要更新所有使用旧 Key 的脚本或客户端。", okText: "保存并使用", danger: true });
+    if (!ok) return;
+  }
+  apiKeyRevealed = true;
+  if (await apiKeyAction({ action: "set", key }, "自定义 API Key 已保存并启用")){
+    $("apiKeyCustom").value = "";
+    renderApiKey();
+  }
+});
+
 /* ---------------- 设置卡片三级视觉规范:统一图标头 ---------------- */
 function decorateSettings(){
   const map = [
@@ -7600,6 +8029,7 @@ function decorateSettings(){
     ["索引来源", '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>'],
     ["登录账号", '<path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>'],
     ["会话与安全", '<rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>'],
+    ["API Key", '<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-2 2 2 2m-4 0 2 2"/>'],
     ["匹配服务", '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'],
     ["扫描源目录", '<path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'],
     ["扫描规则", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>'],

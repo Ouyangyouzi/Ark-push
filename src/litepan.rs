@@ -1050,6 +1050,24 @@ impl LitePanClient {
         .await
     }
 
+    pub async fn delete_upload_task(&self, task_id: &str) -> LpResult<Value> {
+        let task_id = task_id.trim();
+        if task_id.is_empty()
+            || !task_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            return Err(LitePanError::Message("非法的上传任务 ID".into()));
+        }
+        self.request(
+            Method::DELETE,
+            &format!("/api/files/upload/tasks/{task_id}?delete_uploaded_file=false"),
+            None,
+            None,
+        )
+        .await
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn upload_file_with_meta(
         &self,
