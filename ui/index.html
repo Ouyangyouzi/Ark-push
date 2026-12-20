@@ -7575,6 +7575,26 @@ function statusBadge(s){
   return '<span style="color:' + m[1] + ';background:' + m[2] + ';border-radius:6px;padding:1px 8px;font-size:11.5px;white-space:nowrap">' + esc(m[0]) + '</span>';
 }
 let pendingSelected = new Set();
+let pendingPollTimer = null;
+function pollPendingAfterGenerate(maxMs){
+  if (pendingPollTimer){ clearTimeout(pendingPollTimer); pendingPollTimer = null; }
+  const startedAt = Date.now();
+  const tick = async () => {
+    pendingPollTimer = null;
+    try {
+      const d = await api("/api/pending");
+      pendingItems = d.items || [];
+      renderPending();
+    } catch(e){}
+    const stillPending = pendingItems.some(i => i.status === "pending");
+    if (stillPending && Date.now() - startedAt < (maxMs || 60000)){
+      pendingPollTimer = setTimeout(tick, 3000);
+    } else if (!stillPending){
+      loadPending();
+    }
+  };
+  pendingPollTimer = setTimeout(tick, 3000);
+}
 function pendingRows(){ return pendingItems.filter(i => i.status !== "generated"); }
 function pendingTime(it){
   const raw = Number(it && (it.updated_at || it.created_at)) || 0;
@@ -7722,8 +7742,7 @@ async function doGeneratePending(ids){
   try {
     await api("/api/pending/generate", Object.assign({}, creds(), { ids }));
     loadPending();
-    setTimeout(loadPending, 5000);
-    setTimeout(loadPending, 12000);
+    pollPendingAfterGenerate(60000);
   } catch(err){ toast("触发失败:" + err.message, true); }
 }
 $("btnPendingRefresh").addEventListener("click", () => { pendingSelected.clear(); loadPending(); });
