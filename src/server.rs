@@ -1098,13 +1098,16 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/downloader/match-folders", post(downloader_match_folders))
         .route("/api/downloader/settings", get(downloader_settings_get).post(downloader_settings_post))
         .route("/api/downloader/browse", get(downloader_browse))
+        .route("/api/downloader/tasks/delete", post(downloader_delete_batch))
         .route("/api/downloader/tasks/{id}", get(downloader_get).delete(downloader_delete))
         .route("/api/downloader/tasks/{id}/cancel", post(downloader_cancel))
         .route("/api/downloader/tasks/{id}/file", get(downloader_file))
         .route("/api/subscriptions", get(subscriptions_list).post(subscriptions_create))
         .route("/api/subscriptions/preview", post(subscriptions_preview))
         .route("/api/subscriptions/settings", get(subscription_settings_get).post(subscription_settings_post))
+        .route("/api/subscriptions/styles", get(subscription_styles_get).post(subscription_styles_post))
         .route("/api/subscriptions/records", get(subscription_records))
+        .route("/api/subscriptions/{id}/records/delete", post(subscription_records_delete))
         .route("/api/subscriptions/{id}/records/{post_id}/retry", post(subscription_record_retry))
         .route("/api/subscriptions/{id}/records/{post_id}/file", get(subscription_record_file))
         .route("/api/subscriptions/{id}", delete(subscription_delete))
@@ -11981,6 +11984,52 @@ pub(crate) async fn create_subscription_folder_target(
 }
 
 
+/// 在默认订阅下载文件夹下创建风格文件夹（可选再建作者文件夹），返回可提交下载任务的目录目标。
+/// 风格文件夹优先于自动匹配文件夹；只有全新订阅且勾选风格时调用。
+pub(crate) async fn ensure_subscription_style_folder(
+    st: &AppState,
+    style_name: &str,
+    author_name: Option<&str>,
+) -> Result<Value, String> {
+    let base = st.subscriptions.default_target();
+    if !base.is_object() {
+        return Err("请先设置默认订阅下载文件夹，设置后才能创建风格文件夹".into());
+    }
+    let acc_id = base
+        .get("account_id")
+        .and_then(|x| {
+            x.as_i64()
+                .or_else(|| x.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+        })
+        .unwrap_or(0);
+    if acc_id == 0 || acc_id == -1 {
+        return Err("默认订阅下载文件夹账号无效，无法创建风格文件夹".into());
+    }
+    let acc_name = base
+        .get("account_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut path = base
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    let style = sanitize_folder_name(style_name);
+    if !path.is_empty() {
+        path.push('/');
+    }
+    path.push_str(&style);
+    if let Some(author) = author_name.map(str::trim).filter(|x| !x.is_empty()) {
+        path.push('/');
+        path.push_str(&sanitize_folder_name(author));
+    }
+    ensure_folder_path_target(st, acc_id, &acc_name, &path).await
+}
+
 fn subscription_settings_payload(st: &AppState) -> Value {
     let target = st.subscriptions.default_target();
     let retention = st.subscriptions.record_retention();
@@ -11997,6 +12046,7 @@ fn subscription_settings_payload(st: &AppState) -> Value {
         "no_video_delete_value": no_video.value,
         "no_video_delete_unit": no_video.unit,
         "max_retries": st.subscriptions.max_retries(),
+        "style_history": st.subscriptions.style_history(),
     })
 }
 
@@ -12044,6 +12094,84 @@ async fn subscription_settings_post(
         return Err(bad("没有可保存的订阅设置"));
     }
     Ok(ok(subscription_settings_payload(&st)))
+}
+
+async fn subscription_styles_get(State(st): State<Arc<AppState>>) -> Response {
+    ok(json!({"ok": true, "items": st.subscriptions.style_history()}))
+}
+
+async fn subscription_styles_post(
+    State(st): State<Arc<AppState>>,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    let action = v
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("add")
+        .trim()
+        .to_ascii_lowercase();
+    let raw_name = v.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    match action.as_str() {
+        "add" => {
+            let name = crate::subscriptions::normalize_style_name(raw_name).map_err(bad)?;
+            let (items, added) = st.subscriptions.add_style(&name).map_err(bad)?;
+            let folder = ensure_subscription_style_folder(&st, &name, None).await;
+            let mut out = json!({
+                "ok": true,
+                "items": items,
+                "added": added,
+                "name": name,
+            });
+            if let Some(o) = out.as_object_mut() {
+                match folder {
+                    Ok(_) => {
+                        o.insert("folder_created".into(), json!(true));
+                    }
+                    Err(e) => {
+                        o.insert("folder_created".into(), json!(false));
+                        o.insert("folder_error".into(), json!(e));
+                    }
+                }
+            }
+            Ok(ok(out))
+        }
+        "rename" | "update" => {
+            let new_raw = v
+                .get("new_name")
+                .or_else(|| v.get("to"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let new_name = crate::subscriptions::normalize_style_name(new_raw).map_err(bad)?;
+            let items = st
+                .subscriptions
+                .rename_style(raw_name, &new_name)
+                .map_err(bad)?;
+            let folder = ensure_subscription_style_folder(&st, &new_name, None).await;
+            let mut out = json!({
+                "ok": true,
+                "items": items,
+                "name": new_name,
+            });
+            if let Some(o) = out.as_object_mut() {
+                match folder {
+                    Ok(_) => {
+                        o.insert("folder_created".into(), json!(true));
+                    }
+                    Err(e) => {
+                        o.insert("folder_created".into(), json!(false));
+                        o.insert("folder_error".into(), json!(e));
+                    }
+                }
+            }
+            Ok(ok(out))
+        }
+        "delete" | "remove" => {
+            let items = st.subscriptions.remove_style(raw_name).map_err(bad)?;
+            Ok(ok(json!({"ok": true, "items": items, "deleted": true, "name": raw_name})))
+        }
+        _ => Err(bad("无效的风格操作")),
+    }
 }
 
 fn downloader_task_brief(task: &Value) -> Value {
@@ -12203,6 +12331,50 @@ async fn subscription_record_file(
         .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
         .unwrap_or(false);
     serve_local_download(&PathBuf::from(output), &name, &headers, inline).await
+}
+
+async fn subscription_records_delete(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(arr) = v.get("ids").and_then(Value::as_array) {
+        for x in arr {
+            let raw = if let Some(s) = x.as_str() {
+                s.trim().to_string()
+            } else if let Some(n) = x.as_i64() {
+                n.to_string()
+            } else {
+                String::new()
+            };
+            if !raw.is_empty() && !ids.contains(&raw) {
+                ids.push(raw);
+            }
+        }
+    } else if let Some(s) = v.get("post_id").and_then(Value::as_str) {
+        let raw = s.trim().to_string();
+        if !raw.is_empty() {
+            ids.push(raw);
+        }
+    }
+    if ids.is_empty() {
+        return Err(bad("请选择要删除的订阅记录"));
+    }
+    let (sub, cancel_tasks, removed) = st
+        .subscriptions
+        .delete_records(&id, &ids)
+        .map_err(bad)?;
+    for task_id in cancel_tasks {
+        st.downloader.cancel(&task_id);
+    }
+    Ok(ok(json!({
+        "ok": true,
+        "id": id,
+        "deleted": removed,
+        "item": sub.to_public_json(),
+    })))
 }
 
 async fn subscription_record_retry(
@@ -12662,6 +12834,44 @@ async fn downloader_delete(State(st): State<Arc<AppState>>, Path(id): Path<Strin
     }
     st.downloader.delete(&id);
     ok(json!({"ok": true, "deleted": true, "id": id}))
+}
+
+async fn downloader_delete_batch(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(arr) = v.get("ids").and_then(Value::as_array) {
+        for x in arr {
+            let raw = if let Some(s) = x.as_str() {
+                s.trim().to_string()
+            } else if let Some(n) = x.as_i64() {
+                n.to_string()
+            } else {
+                String::new()
+            };
+            if !raw.is_empty() && !ids.contains(&raw) {
+                ids.push(raw);
+            }
+        }
+    }
+    if ids.is_empty() {
+        return Err(bad("请选择要删除的 M3U8 记录"));
+    }
+    let mut deleted_ids: Vec<String> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for id in &ids {
+        if st.downloader.get(id).is_some() {
+            st.downloader.delete(id);
+            deleted_ids.push(id.clone());
+        } else {
+            missing.push(id.clone());
+        }
+    }
+    Ok(ok(json!({
+        "ok": true,
+        "deleted": deleted_ids.len(),
+        "ids": deleted_ids,
+        "missing": missing,
+    })))
 }
 
 async fn downloader_file(
