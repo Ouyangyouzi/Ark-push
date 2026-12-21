@@ -20,6 +20,7 @@ mod search_fts;
 mod server;
 mod state;
 mod strm_tasks;
+mod subscriptions;
 mod torrent;
 mod upload_records;
 mod util;
@@ -120,6 +121,7 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         pool.clone(),
         initial_concurrency,
     )?);
+    let subscriptions = Arc::new(subscriptions::SubscriptionStore::new(&cfg.state_dir));
     let actors = Arc::new(actors::ActorService::new(
         state.clone(),
         search.clone(),
@@ -147,6 +149,7 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         jobs,
         ffmpeg,
         downloader,
+        subscriptions,
         actors,
         started_at: config::iso_now(),
     }))
@@ -159,6 +162,7 @@ async fn cmd_serve(cfg: Config) -> anyhow::Result<()> {
     delete_sync::spawn(st.clone());
     server::spawn_netcache_sync(st.clone());
     server::resume_auto_pending(&st);
+    subscriptions::spawn_worker(st.clone());
     let app = server::build_router(st.clone());
     let addr = format!("0.0.0.0:{}", cfg.http_port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;

@@ -488,6 +488,7 @@ pub struct AppState {
     pub jobs: Arc<JobStore>,
     pub ffmpeg: Arc<crate::ffmpeg::FfmpegRuntime>,
     pub downloader: Arc<crate::downloader::DownloadStore>,
+    pub subscriptions: Arc<crate::subscriptions::SubscriptionStore>,
     pub actors: Arc<ActorService>,
     pub started_at: String,
 }
@@ -1100,6 +1101,12 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/downloader/tasks/{id}", get(downloader_get).delete(downloader_delete))
         .route("/api/downloader/tasks/{id}/cancel", post(downloader_cancel))
         .route("/api/downloader/tasks/{id}/file", get(downloader_file))
+        .route("/api/subscriptions", get(subscriptions_list).post(subscriptions_create))
+        .route("/api/subscriptions/preview", post(subscriptions_preview))
+        .route("/api/subscriptions/{id}", delete(subscription_delete))
+        .route("/api/subscriptions/{id}/toggle", post(subscription_toggle))
+        .route("/api/subscriptions/{id}/check", post(subscription_check))
+        .route("/api/subscriptions/{id}/update", post(subscription_update))
         .route("/api/plugins", get(plugins_list))
         .route("/api/plugins/summary", get(plugins_summary))
         .route("/api/plugins/nav", get(plugins_nav))
@@ -11316,7 +11323,7 @@ fn download_target_display(target: &Value) -> String {
     }
 }
 
-async fn resolve_download_target(st: &AppState, spec: &Value) -> Result<Value, String> {
+pub(crate) async fn resolve_download_target(st: &AppState, spec: &Value) -> Result<Value, String> {
     let account_id = spec
         .get("account_id")
         .and_then(|v| {
@@ -11444,9 +11451,38 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
     if prefixes.is_empty() {
         return Err(bad("缺少 keyword 或 prefixes"));
     }
-    prefixes.truncate(8);
     let want_account = json_i64(&v, "account_id", 0);
     let limit = json_i64(&v, "limit", 40).clamp(1, 100) as usize;
+    let ignore_scope = json_bool(&v, "ignore_scope", false);
+    let scope_mode = v.get("scope_mode").and_then(Value::as_str).unwrap_or("").to_string();
+    let volume = v.get("volume").cloned();
+    let (items, errors) = match_folders_core(
+        &st,
+        &prefixes,
+        want_account,
+        limit,
+        ignore_scope,
+        &scope_mode,
+        volume.as_ref(),
+    )
+    .await;
+    Ok(ok(json!({"ok": true, "items": items, "errors": errors})))
+}
+
+/// Shared folder matching used by HTTP /api/downloader/match-folders and M3U8 subscriptions.
+pub(crate) async fn match_folders_core(
+    st: &Arc<AppState>,
+    prefixes_in: &[String],
+    want_account_in: i64,
+    limit: usize,
+    ignore_scope_flag: bool,
+    scope_mode_str: &str,
+    volume_override: Option<&Value>,
+) -> (Vec<Value>, Vec<String>) {
+    let mut prefixes: Vec<String> = prefixes_in.to_vec();
+    prefixes.truncate(8);
+    let want_account = want_account_in;
+    let limit = limit.clamp(1, 100);
     let primary_prefix = prefixes.first().cloned().unwrap_or_default();
     let mut out: Vec<(i64, Value)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -11455,23 +11491,14 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
     // Saved match scope: volume mode pins matching to one storage volume / directory;
     // global mode searches every account + local disk. Manual searches pass ignore_scope
     // (or scope_mode:"global") to search outside the fixed volume temporarily.
-    let stored_scope = current_match_scope(&st);
-    let ignore_scope = json_bool(&v, "ignore_scope", false)
-        || v.get("scope_mode")
-            .and_then(Value::as_str)
-            .map(|s| {
-                s.trim().eq_ignore_ascii_case("global") || s.trim().eq_ignore_ascii_case("all")
-            })
-            .unwrap_or(false);
+    let stored_scope = current_match_scope(st);
+    let ignore_scope = ignore_scope_flag
+        || scope_mode_str.trim().eq_ignore_ascii_case("global")
+        || scope_mode_str.trim().eq_ignore_ascii_case("all");
     let requested_scope = if ignore_scope {
         json!({"mode": "global", "volume": Value::Null})
-    } else if v
-        .get("scope_mode")
-        .and_then(Value::as_str)
-        .map(|s| s.trim().eq_ignore_ascii_case("volume"))
-        .unwrap_or(false)
-    {
-        match v.get("volume").and_then(normalize_scope_volume) {
+    } else if scope_mode_str.trim().eq_ignore_ascii_case("volume") {
+        match volume_override.and_then(normalize_scope_volume) {
             Some(vol) => json!({"mode": "volume", "volume": vol}),
             None => stored_scope.clone(),
         }
@@ -11503,8 +11530,8 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
     };
 
     if want_account == 0 || want_account == LOCAL_ACCOUNT_ID {
-        if let Ok(root) = local_root_path(&st) {
-            let local_name = local_account_config(&st)
+        if let Ok(root) = local_root_path(st) {
+            let local_name = local_account_config(st)
                 .and_then(|c| c.get("name").and_then(Value::as_str).map(str::to_string))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "本地硬盘".to_string());
@@ -11540,7 +11567,7 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
             }
             if scope_ok {
                 let mut rels: Vec<(String, String)> = local_folder_candidates_from_strm_index(
-                    &st,
+                    st,
                     &root,
                     &prefixes,
                     160,
@@ -11752,7 +11779,283 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
         })
     });
     let items: Vec<Value> = out.into_iter().take(limit).map(|(_, v)| v).collect();
-    Ok(ok(json!({"ok": true, "items": items, "errors": errors})))
+    (items, errors)
+}
+
+fn sanitize_folder_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let cleaned = cleaned.trim_matches('.').trim().to_string();
+    if cleaned.is_empty() {
+        "未命名文件夹".to_string()
+    } else {
+        cleaned.chars().take(120).collect()
+    }
+}
+
+/// Create a folder path (recursively if needed) on local disk or a network engine and
+/// return a resolved download target ready to be passed to DownloadStore::submit.
+pub(crate) async fn ensure_folder_path_target(
+    st: &AppState,
+    account_id: i64,
+    account_name: &str,
+    path: &str,
+) -> Result<Value, String> {
+    let path = path
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    if account_id == LOCAL_ACCOUNT_ID {
+        let root = local_root_path(st)?;
+        if !path.is_empty() {
+            let dir = safe_join(&root, &path).ok_or_else(|| "非法的本地目录".to_string())?;
+            std::fs::create_dir_all(&dir).map_err(|e| format!("新建本地文件夹失败: {e}"))?;
+        }
+        return resolve_download_target(
+            st,
+            &json!({
+                "account_id": LOCAL_ACCOUNT_ID,
+                "account_name": if account_name.is_empty() { "本地存储" } else { account_name },
+                "path": path,
+            }),
+        )
+        .await;
+    }
+    if account_id == NATIVE_ACCOUNT_ID {
+        return Err("115 网页 Cookie 直连账号暂不支持保存，请改用本地硬盘或网盘引擎账号".into());
+    }
+    if account_id <= 0 {
+        return Err("无效的存储账号".into());
+    }
+    let client = st
+        .pool
+        .client_for(&Value::Null)
+        .await
+        .map_err(|e| format!("存储引擎不可用: {e}"))?;
+    client
+        .resolve_dir(account_id, &path, true)
+        .await
+        .map_err(|e| format!("新建网盘文件夹失败: {e}"))?;
+    let mut parent_id = String::new();
+    if let Ok(resolved) = client.resolve_dir(account_id, &path, false).await {
+        if let Some(pid) = resolved.get("parent_id").and_then(Value::as_str) {
+            parent_id = pid.to_string();
+        }
+    }
+    resolve_download_target(
+        st,
+        &json!({
+            "account_id": account_id,
+            "account_name": account_name,
+            "parent_id": parent_id,
+            "path": path,
+        }),
+    )
+    .await
+}
+
+/// Base volume/directory for auto-created subscription folders.
+/// Uses the saved fixed match volume when scope is volume, otherwise the current
+/// M3U8 download target / local storage root.
+pub(crate) async fn subscription_base_target(
+    st: &AppState,
+) -> Result<(i64, String, String), String> {
+    let scope = current_match_scope(st);
+    if scope.get("mode").and_then(Value::as_str) == Some("volume") {
+        if let Some(vol) = scope.get("volume") {
+            let aid = vol.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+            if aid == LOCAL_ACCOUNT_ID || aid > 0 {
+                let path = vol
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim_matches('/')
+                    .to_string();
+                let mut name = vol
+                    .get("account_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if name.is_empty() {
+                    name = if aid == LOCAL_ACCOUNT_ID {
+                        local_account_config(st)
+                            .and_then(|c| c.get("name").and_then(Value::as_str).map(str::to_string))
+                            .unwrap_or_else(|| "本地硬盘".to_string())
+                    } else {
+                        format!("账号 #{aid}")
+                    };
+                }
+                return Ok((aid, path, name));
+            }
+        }
+    }
+    let target = current_download_target(st);
+    let aid = target
+        .get("account_id")
+        .and_then(Value::as_i64)
+        .unwrap_or(LOCAL_ACCOUNT_ID);
+    let account_name = target
+        .get("account_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if aid == LOCAL_ACCOUNT_ID {
+        let mut path = target
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim_matches('/')
+            .to_string();
+        if path.is_empty() {
+            if let (Some(resolved), Ok(root)) = (
+                target.get("resolved_dir").and_then(Value::as_str),
+                local_root_path(st),
+            ) {
+                if let Ok(rel) = FsPath::new(resolved).strip_prefix(&root) {
+                    path = rel
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                        .trim_matches('/')
+                        .to_string();
+                }
+            }
+        }
+        let name = if account_name.is_empty() {
+            local_account_config(st)
+                .and_then(|c| c.get("name").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_else(|| "本地硬盘".to_string())
+        } else {
+            account_name
+        };
+        return Ok((LOCAL_ACCOUNT_ID, path, name));
+    }
+    if aid > 0 {
+        let path = target
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim_matches('/')
+            .to_string();
+        let name = if account_name.is_empty() {
+            format!("账号 #{aid}")
+        } else {
+            account_name
+        };
+        return Ok((aid, path, name));
+    }
+    let _root = local_root_path(st)?;
+    let name = local_account_config(st)
+        .and_then(|c| c.get("name").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "本地硬盘".to_string());
+    Ok((LOCAL_ACCOUNT_ID, String::new(), name))
+}
+
+/// Auto-create the subscription folder under the active match volume / download target.
+pub(crate) async fn create_subscription_folder_target(
+    st: &AppState,
+    folder_name: &str,
+) -> Result<Value, String> {
+    let (aid, base_path, account_name) = subscription_base_target(st).await?;
+    let folder = sanitize_folder_name(folder_name);
+    let rel = if base_path.is_empty() {
+        folder
+    } else {
+        format!("{}/{}", base_path, folder)
+    };
+    ensure_folder_path_target(st, aid, &account_name, &rel).await
+}
+
+
+async fn subscriptions_list(State(st): State<Arc<AppState>>) -> Response {
+    let items = st.subscriptions.list();
+    let out: Vec<Value> = items
+        .into_iter()
+        .map(|sub| {
+            let mut v = sub.to_public_json();
+            if !sub.current_task_id.is_empty() {
+                if let Some(task) = st.downloader.get(&sub.current_task_id) {
+                    v["task"] = json!({
+                        "id": task.get("id").cloned().unwrap_or(Value::Null),
+                        "status": task.get("status").cloned().unwrap_or(Value::Null),
+                        "progress": task.get("progress").cloned().unwrap_or(json!(0)),
+                        "speed": task.get("speed").cloned().unwrap_or(json!(0)),
+                        "size": task.get("size").cloned().unwrap_or(json!(0)),
+                        "error": task.get("error").cloned().unwrap_or(json!("")),
+                    });
+                }
+            }
+            v
+        })
+        .collect();
+    ok(json!({"ok": true, "items": out}))
+}
+
+async fn subscriptions_preview(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let raw = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
+    if raw.is_empty() {
+        return Err(bad("请填写作者主页链接"));
+    }
+    let preview = st.subscriptions.preview_author(raw).await.map_err(bad)?;
+    Ok(ok(json!({"ok": true, "preview": preview})))
+}
+
+async fn subscriptions_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let sub = st.subscriptions.create(&st, &v).await.map_err(bad)?;
+    let mut out = sub.to_public_json();
+    if !sub.current_task_id.is_empty() {
+        if let Some(task) = st.downloader.get(&sub.current_task_id) {
+            out["task"] = json!({
+                "id": task.get("id").cloned().unwrap_or(Value::Null),
+                "status": task.get("status").cloned().unwrap_or(Value::Null),
+                "progress": task.get("progress").cloned().unwrap_or(json!(0)),
+                "error": task.get("error").cloned().unwrap_or(json!("")),
+            });
+        }
+    }
+    Ok(ok(json!({"ok": true, "item": out})))
+}
+
+async fn subscription_delete(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    match st.subscriptions.remove(&id) {
+        Some(sub) => {
+            if !sub.current_task_id.is_empty() {
+                st.downloader.cancel(&sub.current_task_id);
+            }
+            ok(json!({"ok": true, "deleted": true, "id": id}))
+        }
+        None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
+    }
+}
+
+async fn subscription_toggle(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    match st.subscriptions.toggle(&id) {
+        Some(sub) => ok(json!({"ok": true, "item": sub.to_public_json()})),
+        None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
+    }
+}
+
+async fn subscription_check(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    match st.subscriptions.trigger_check(&id) {
+        Some(sub) => ok(json!({"ok": true, "item": sub.to_public_json()})),
+        None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
+    }
+}
+
+async fn subscription_update(State(st): State<Arc<AppState>>, Path(id): Path<String>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let updated = st.subscriptions.update_config(&st, &id, &v).await.map_err(bad)?;
+    Ok(ok(json!({"ok": true, "item": updated.to_public_json()})))
 }
 
 async fn downloader_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
