@@ -1386,6 +1386,20 @@
   .m3u8-manual-push{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px;border:1px solid var(--line-soft);border-radius:12px;background:var(--glass);margin-bottom:14px}
   .m3u8-manual-push input[type="text"]{flex:1;min-width:220px}
   .m3u8-manual-push input.m3u8-manual-title{flex:0 1 220px;min-width:160px}
+  .sub-list{display:flex;flex-direction:column;gap:10px}
+  .sub-card{border:1px solid var(--line-soft);border-radius:12px;padding:12px 14px;background:var(--glass)}
+  .sub-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .sub-card-title{font-weight:700;font-size:13.5px;word-break:break-word}
+  .sub-card-title a{color:var(--accent);text-decoration:none}
+  .sub-card-title a:hover{text-decoration:underline}
+  .sub-card-meta{margin-top:6px;font-size:12px;color:var(--muted);line-height:1.75;word-break:break-word}
+  .sub-card-meta b{color:var(--text,#e8edf7);font-weight:650}
+  .sub-card-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .sub-badge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid var(--line-soft);color:var(--muted);vertical-align:middle}
+  .sub-badge.on{color:#4fc48a;border-color:rgba(79,196,138,.4);background:rgba(79,196,138,.1)}
+  .sub-badge.warn{color:#d8b45a;border-color:rgba(216,180,90,.4);background:rgba(216,180,90,.1)}
+  .sub-badge.err{color:#e08b8b;border-color:rgba(224,139,139,.4);background:rgba(224,139,139,.1)}
+  .sub-err{color:var(--err);font-size:12px;margin-top:4px;word-break:break-word}
   /* API Key 设置 */
   .api-key-box{margin-top:12px}
   .api-key-box .field{margin-bottom:12px}
@@ -2056,6 +2070,7 @@
         <button class="chip" data-enh="proxy">反代配置</button>
         <button class="chip" data-enh="poster">海报生成</button>
         <button class="chip" data-enh="m3u8">M3U8 推送</button>
+        <button class="chip" data-enh="subs">订阅下载</button>
       </div>
 
       <div class="enh-panel" id="enh-panel-strm">
@@ -2432,6 +2447,70 @@
           </div>
         </div>
 
+      </div>
+
+      <div class="enh-panel hidden" id="enh-panel-subs">
+        <div class="settings-card">
+          <div class="svc-head">
+            <div style="flex:1;min-width:0">
+              <h3>M3U8 订阅下载</h3>
+              <div class="desc" style="margin-left:39px">订阅海角网作者主页，后台自动检测新作品并推送下载。全新订阅会从第一篇开始按顺序下载全部历史作品；续接订阅只从订阅后新发布的作品开始下载。自动匹配文件夹沿用「M3U8 推送」里的自动文件夹匹配搜索范围（卷搜索 / 全局搜索）。</div>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field" style="grid-column:1/-1">
+              <label>作者主页链接</label>
+              <input id="subUrl" type="text" placeholder="https://www.hjw01.com/author/309691/new/" autocomplete="off">
+              <div class="hint" id="subPreviewHint">粘贴海角网作者主页链接（形如 https://www.hjw01.com/author/数字/new/）；也可在作者主页用油猴脚本悬浮窗一键添加订阅。</div>
+            </div>
+            <div class="field">
+              <label>订阅模式</label>
+              <select id="subMode">
+                <option value="full">全新订阅（从第一篇开始按顺序下载全部历史，之后每次更新自动下载）</option>
+                <option value="resume" selected>续接订阅（不下载历史，只从现在开始自动下载新作品）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>保存文件夹模式</label>
+              <select id="subFolderMode">
+                <option value="auto" selected>自动匹配文件夹（沿用自动文件夹匹配搜索范围）</option>
+                <option value="manual">手动指定文件夹</option>
+              </select>
+            </div>
+            <div class="field" id="subAutoOpts">
+              <label>自动匹配 / 自动新建文件夹</label>
+              <div class="input-btn" style="flex-wrap:wrap;gap:8px">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-weight:500"><input type="checkbox" id="subAutoCreate"> 匹配不到时自动新建文件夹</label>
+                <input id="subFolderName" type="text" placeholder="自动新建文件夹名（默认作者名）" style="max-width:280px">
+              </div>
+              <div class="hint" id="subScopeHint">正在读取自动文件夹匹配搜索范围…</div>
+            </div>
+            <div class="field" id="subManualOpts" style="display:none">
+              <label>手动指定保存文件夹</label>
+              <div class="input-btn">
+                <input id="subTargetPath" type="text" readonly placeholder="点击右侧按钮选择存储账号与文件夹（可新建文件夹）">
+                <button class="btn sm primary" type="button" id="subTargetPick">选择文件夹…</button>
+              </div>
+              <div class="hint">选择器里点「新建文件夹」可手动创建目录；订阅的所有作品都会保存到该目录。</div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:12px;gap:10px;flex-wrap:wrap">
+            <button class="btn sm primary" type="button" id="btnSubAdd">添加订阅</button>
+            <span class="sub" id="subAddHint"></span>
+          </div>
+        </div>
+
+        <div class="settings-card" style="margin-top:14px">
+          <div class="svc-head">
+            <div style="flex:1;min-width:0">
+              <h3>订阅列表</h3>
+              <div class="desc" style="margin-left:39px">后台定时检查作者更新并逐个顺序下载，新任务会出现在「记录 → M3U8记录」里；支持暂停、立即检查与删除。</div>
+            </div>
+            <button class="btn sm" type="button" id="btnSubRefresh">刷新</button>
+          </div>
+          <div id="subList" class="sub-list"><div class="empty">加载中…</div></div>
+          <div class="sub" id="subListHint" style="margin-top:8px"></div>
+        </div>
       </div>
     </section>
 
@@ -3297,7 +3376,7 @@ $("btnCleanupScopeSave").addEventListener("click", async () => {
 /* ---------- 网盘目录选择悬浮窗 ---------- */
 const dpick = { target: null, accountId: 0, parentId: "", path: "", stack: [], items: [], filter: "" };
 async function loadPickerAccounts(kind){
-  if (kind !== "dl_save" && kind !== "dl_scope"){
+  if (kind !== "dl_save" && kind !== "dl_scope" && kind !== "sub_target"){
     const d = await api("/api/litepan/accounts", creds());
     return d.accounts || [];
   }
@@ -3328,7 +3407,7 @@ async function loadPickerAccounts(kind){
   if (localStatus && localStatus.configured){
     add({ id: -2, name: localStatus.name || (localStatus.account && localStatus.account.name) || "本地存储", native_local: true, driver: "localfs" });
   }
-  if (kind === "dl_scope") return out.filter(a => a.id !== -1);
+  if (kind === "dl_scope" || kind === "sub_target") return out.filter(a => a.id !== -1);
   return out;
 }
 function dpickCrumbsHtml(){
@@ -3400,11 +3479,13 @@ async function openNetdiskPicker(kind){
     cloud_dl: "选择离线下载保存目录",
     dl_save: "选择下载保存文件夹",
     dl_scope: "选择固定匹配搜索卷（目录）",
+    sub_target: "选择订阅保存文件夹（可新建文件夹）",
     move: "移动到…(选择目标目录)", copy: "复制到…(选择目标目录)" };
   $("dpickTitle").textContent = titles[kind] || "选择网盘目录";
   $("dpickOk").textContent = kind === "move" ? "移动到此处目录"
     : kind === "copy" ? "复制到此处目录"
     : kind === "dl_scope" ? "固定在此目录搜索"
+    : kind === "sub_target" ? "保存到当前目录"
     : (kind === "cloud_dl" || kind === "dl_save") ? "保存到当前目录" : "选择此目录";
   $("dpickOv").classList.add("show");
   $("dpickList").innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">加载中…</div>';
@@ -3437,8 +3518,8 @@ async function openNetdiskPicker(kind){
       $("dpickAcc").disabled = false;
     }
     $("dpickAcc").value = String(dpick.accountId);
-    if (kind === "dl_save" || kind === "dl_scope"){
-      const saved = (kind === "dl_save" ? dlTargetCache : (dlScopeCache && dlScopeCache.volume)) || {};
+    if (kind === "dl_save" || kind === "dl_scope" || kind === "sub_target"){
+      const saved = (kind === "dl_save" ? dlTargetCache : kind === "dl_scope" ? (dlScopeCache && dlScopeCache.volume) : subTargetCache) || {};
       let opened = false;
       if (saved.path && String(saved.account_id) === String(dpick.accountId)) {
         try {
@@ -4334,6 +4415,16 @@ $("dpickOk").addEventListener("click", async () => {
       $("dpickOv").classList.remove("show");
       toast("固定匹配搜索卷已保存:" + accountName + " / " + (path || "根目录"));
     } catch(err){ toast("保存失败:" + err.message, true); }
+    return;
+  }
+  if (dpick.target === "sub_target"){
+    const accountId = Number(dpick.accountId) || 0;
+    const accountName = dpickAccName();
+    const path = dpick.path || "";
+    subTargetCache = { account_id: accountId, account_name: accountName, parent_id: dpick.parentId || "", path };
+    $("subTargetPath").value = accountName + " / " + (path || "根目录");
+    $("dpickOv").classList.remove("show");
+    toast("订阅保存文件夹已选择:" + accountName + " / " + (path || "根目录"));
     return;
   }
   if (!dpick.path){ toast("请先进入要选择的目录(根目录不能直接选)", true); return; }
@@ -9070,6 +9161,197 @@ function scheduleLabel(t){
   if (mode === "cron") return "Cron " + (t.schedule_start || "0 3 * * *");
   return "仅手动";
 }
+/* ---------------- 增强功能：M3U8 订阅下载 ---------------- */
+let subListCache = [];
+let subPollTimer = null;
+let subTargetCache = null;
+let subPanelBusy = false;
+
+function subModeLabel(mode){ return mode === "full" ? "全新订阅" : "续接订阅"; }
+function subScopeLabel(scope){
+  const vol = scope && scope.volume;
+  if (scope && scope.mode === "volume" && vol){
+    return "卷搜索 · " + (vol.account_name || ("账号 " + vol.account_id)) + " / " + (vol.path || "根目录");
+  }
+  return "全局搜索（跨全部存储账号与本地硬盘）";
+}
+async function loadSubScopeHint(){
+  try {
+    const d = await api("/api/downloader/settings");
+    dlScopeCache = d.match_scope || dlScopeCache;
+    const scope = dlScopeCache || { mode: "global", volume: null };
+    const el = $("subScopeHint");
+    if (el){
+      const base = scope.mode === "volume" && scope.volume
+        ? "自动新建文件夹会建在该卷目录下。"
+        : "自动新建文件夹会建在当前 M3U8 下载保存位置。";
+      el.textContent = "当前自动文件夹匹配搜索范围：" + subScopeLabel(scope) + "；" + base;
+    }
+  } catch(e){
+    const el = $("subScopeHint");
+    if (el) el.textContent = "读取自动文件夹匹配搜索范围失败:" + e.message;
+  }
+}
+async function loadSubscriptionsPanel(){
+  await Promise.all([loadSubscriptions(false), loadSubScopeHint()]);
+  if (!subPollTimer){
+    subPollTimer = setInterval(() => {
+      if (enhTab !== "subs") return;
+      if ($("view-enhance").classList.contains("hidden")) return;
+      loadSubscriptions(true);
+    }, 5000);
+  }
+}
+async function loadSubscriptions(silent){
+  if (subPanelBusy) return;
+  subPanelBusy = true;
+  if (!silent){
+    const box = $("subList");
+    if (box && !subListCache.length) box.innerHTML = '<div class="empty">加载中…</div>';
+  }
+  try {
+    const d = await api("/api/subscriptions");
+    subListCache = Array.isArray(d.items) ? d.items : [];
+    renderSubscriptions();
+  } catch(e){
+    if (!silent){
+      const box = $("subList");
+      if (box) box.innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>';
+    }
+  } finally { subPanelBusy = false; }
+}
+function subTime(ts){
+  const n = Number(ts) || 0;
+  if (!n) return "从未";
+  try { return new Date(n * 1000).toLocaleString(); } catch(e){ return "—"; }
+}
+function renderSubscriptions(){
+  const box = $("subList");
+  if (!box) return;
+  const list = subListCache;
+  const hint = $("subListHint");
+  if (hint){
+    const active = list.filter(s => s.enabled).length;
+    hint.textContent = list.length ? ("共 " + list.length + " 个订阅 · 启用 " + active + " 个 · 每 5 秒自动刷新") : "";
+  }
+  if (!list.length){
+    box.innerHTML = '<div class="empty">还没有订阅；在上方粘贴作者主页链接添加，或在作者页用油猴脚本悬浮窗一键添加</div>';
+    return;
+  }
+  box.innerHTML = list.map(s => {
+    const mode = s.mode === "full" ? "full" : "resume";
+    const enabled = !!s.enabled;
+    const pending = Number(s.pending_count) || 0;
+    const task = s.task || null;
+    const running = !!(s.current && task);
+    const badgeCls = !enabled ? "warn" : (running || pending > 0 ? "on" : "");
+    const statusText = !enabled ? "已暂停" : (running ? ("下载中 " + Math.round(Number(task.progress) || 0) + "%") : (pending > 0 ? "排队中" : "监控中"));
+    const folderText = s.folder_mode === "manual"
+      ? ("手动：" + ((s.target && s.target.account_name) || "存储账号") + " / " + ((s.target && s.target.path) || "根目录"))
+      : ("自动匹配" + (s.auto_create_folder ? (" · 无匹配时新建「" + (s.folder_name || s.author_name || "作者名") + "」") : ""));
+    const currentText = s.current
+      ? ('<div>当前作品：<b>' + esc(s.current.title || s.current.id) + '</b>' + (task ? (' <span class="sub-badge ' + (task.status === 'error' ? 'err' : 'on') + '">' + esc(task.status === 'error' ? '失败' : task.status === 'queued' ? '排队中' : '下载中') + '</span>') : '') + '</div>')
+      : "";
+    const errText = s.last_error ? '<div class="sub-err">' + esc(s.last_error) + '</div>' : "";
+    const recent = Array.isArray(s.recent) ? s.recent.slice(0, 3) : [];
+    const recentHtml = recent.length
+      ? '<div>最近：' + recent.map(r => {
+          const cls = r.status === "completed" ? "on" : r.status === "skipped" ? "warn" : "err";
+          const label = r.status === "completed" ? "已完成" : r.status === "skipped" ? "无视频跳过" : "失败";
+          return '<span class="sub-badge ' + cls + '" title="' + esc(r.error || "") + '">' + esc((r.title || r.id || "").slice(0, 28)) + ' · ' + label + '</span>';
+        }).join(" ") + '</div>'
+      : "";
+    return '<div class="sub-card" data-sub-id="' + esc(s.id) + '">'
+      + '<div class="sub-card-head">'
+      + '<div style="min-width:0;flex:1">'
+      + '<div class="sub-card-title"><a href="' + esc(s.author_url || "#") + '" target="_blank" rel="noopener">' + esc(s.author_name || s.title || "未命名作者") + '</a>'
+      + '<span class="sub-badge ' + (mode === "full" ? "on" : "") + '">' + subModeLabel(mode) + '</span>'
+      + '<span class="sub-badge ' + badgeCls + '">' + statusText + '</span></div>'
+      + '<div class="sub-card-meta">'
+      + '<div>' + esc(folderText) + '</div>'
+      + '<div>已下载 <b>' + (Number(s.downloaded_count) || 0) + '</b> · 待处理 <b>' + pending + '</b> · 跳过 ' + (Number(s.skipped_count) || 0) + ' · 失败 ' + (Number(s.error_count) || 0) + ' · 共发现 ' + (Number(s.total_count) || 0) + '</div>'
+      + '<div>上次检查：' + esc(subTime(s.last_checked_at)) + ' · 作者ID：' + esc(s.author_id || "") + '</div>'
+      + currentText + recentHtml + errText
+      + '</div></div>'
+      + '<div class="sub-card-actions">'
+      + '<button class="btn sm ghost" type="button" data-sub-check="' + esc(s.id) + '">立即检查</button>'
+      + '<button class="btn sm ghost" type="button" data-sub-toggle="' + esc(s.id) + '">' + (enabled ? "暂停" : "启用") + '</button>'
+      + '<button class="btn sm ghost" type="button" data-sub-del="' + esc(s.id) + '" style="color:var(--err)">删除</button>'
+      + '</div></div>';
+  }).join("");
+}
+async function addSubscriptionFromForm(){
+  const url = String($("subUrl").value || "").trim();
+  if (!url){ toast("请填写作者主页链接", true); return; }
+  if (!/^https?:\/\//i.test(url)){ toast("链接需以 http:// 或 https:// 开头", true); return; }
+  const mode = $("subMode").value === "full" ? "full" : "resume";
+  const folderMode = $("subFolderMode").value === "manual" ? "manual" : "auto";
+  let target = null;
+  if (folderMode === "manual"){
+    if (!subTargetCache || !subTargetCache.account_id){ toast("请先选择手动保存文件夹", true); return; }
+    target = { account_id: Number(subTargetCache.account_id), account_name: subTargetCache.account_name || "", parent_id: subTargetCache.parent_id || "", path: subTargetCache.path || "" };
+  }
+  const payload = {
+    url,
+    mode,
+    folder_mode: folderMode,
+    auto_create_folder: !!$("subAutoCreate").checked,
+    folder_name: String($("subFolderName").value || "").trim(),
+    target
+  };
+  const btn = $("btnSubAdd");
+  btn.disabled = true;
+  $("subAddHint").textContent = "正在读取作者主页并创建订阅…";
+  try {
+    const d = await api("/api/subscriptions", payload);
+    const it = d.item || {};
+    $("subAddHint").textContent = "已添加订阅：" + (it.author_name || it.title || url) + "（" + subModeLabel(mode) + "）";
+    toast("订阅已添加：" + (it.author_name || "作者"));
+    await loadSubscriptions(false);
+  } catch(e){
+    $("subAddHint").textContent = "添加失败：" + e.message;
+    toast("添加订阅失败：" + e.message, true);
+  } finally { btn.disabled = false; }
+}
+$("subFolderMode").addEventListener("change", () => {
+  const manual = $("subFolderMode").value === "manual";
+  $("subAutoOpts").style.display = manual ? "none" : "";
+  $("subManualOpts").style.display = manual ? "" : "none";
+});
+$("subTargetPick").addEventListener("click", () => {
+  dpick.accountId = Number(subTargetCache && subTargetCache.account_id) || 0;
+  openNetdiskPicker("sub_target");
+});
+$("btnSubAdd").addEventListener("click", addSubscriptionFromForm);
+$("btnSubRefresh").addEventListener("click", () => loadSubscriptionsPanel());
+$("subList").addEventListener("click", async e => {
+  const checkEl = e.target.closest("[data-sub-check]");
+  if (checkEl){
+    try { await api("/api/subscriptions/" + encodeURIComponent(checkEl.dataset.subCheck) + "/check", {}); toast("已触发检查更新"); loadSubscriptions(true); }
+    catch(err){ toast("检查失败：" + err.message, true); }
+    return;
+  }
+  const toggleEl = e.target.closest("[data-sub-toggle]");
+  if (toggleEl){
+    try { await api("/api/subscriptions/" + encodeURIComponent(toggleEl.dataset.subToggle) + "/toggle", {}); toast("订阅状态已更新"); loadSubscriptions(true); }
+    catch(err){ toast("操作失败：" + err.message, true); }
+    return;
+  }
+  const delEl = e.target.closest("[data-sub-del]");
+  if (delEl){
+    const it = subListCache.find(x => String(x.id) === String(delEl.dataset.subDel));
+    const ok = await showConfirmDialog({
+      title: "删除订阅",
+      message: "删除订阅后不再自动检查该作者更新（已下载的作品与 M3U8 记录不会被删除）：" + ((it && (it.author_name || it.title)) || ""),
+      okText: "删除",
+      danger: true
+    });
+    if (!ok) return;
+    try { await apiDelete("/api/subscriptions/" + encodeURIComponent(delEl.dataset.subDel)); toast("订阅已删除"); loadSubscriptions(false); }
+    catch(err){ toast("删除失败：" + err.message, true); }
+  }
+});
+
 function enhShowTab(name){
   enhTab = name;
   document.querySelectorAll("#enhTabs [data-enh]").forEach(b => b.classList.toggle("on", b.dataset.enh === name));
@@ -9078,12 +9360,14 @@ function enhShowTab(name){
   $("enh-panel-proxy").classList.toggle("hidden", name !== "proxy");
   $("enh-panel-poster").classList.toggle("hidden", name !== "poster");
   $("enh-panel-m3u8").classList.toggle("hidden", name !== "m3u8");
+  $("enh-panel-subs").classList.toggle("hidden", name !== "subs");
   if (name === "match"){
     if (!settings.match) loadSettings();
     else renderSvcCard();
   }
   if (name === "poster") initPoster();
   if (name === "m3u8") loadDownloaderSettings();
+  if (name === "subs") loadSubscriptionsPanel();
 }
 function strmShowSub(name){
   strmSubTab = name;
