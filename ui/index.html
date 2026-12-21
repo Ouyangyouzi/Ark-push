@@ -764,6 +764,12 @@
   .dpick-item .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .dpick-item.file{color:var(--muted);cursor:default}
   .dpick-item.file:hover{background:transparent}
+  .dpick-item.dpick-new-row{background:var(--glass-2);border:1px solid var(--line-soft);cursor:default}
+  .dpick-item.dpick-new-row:hover{background:var(--glass-2)}
+  .dpick-new-row .folder-name-input{flex:1;min-width:0;height:30px;padding:3px 10px;border-radius:7px;
+    border:1px solid var(--accent);background:var(--glass-2);color:var(--text);font-size:13.5px;outline:none;
+    box-shadow:0 0 0 2px var(--focus-ring)}
+  .dpick-new-row .rename-ok,.dpick-new-row .rename-cancel{width:24px;height:24px;flex:0 0 24px;font-size:13px}
   .dpick-favs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
   .dpick-favs:empty{display:none}
   .dpick-fav{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border:1px solid var(--line);
@@ -3462,7 +3468,7 @@ $("btnCleanupScopeSave").addEventListener("click", async () => {
 });
 
 /* ---------- 网盘目录选择悬浮窗 ---------- */
-const dpick = { target: null, accountId: 0, parentId: "", path: "", stack: [], items: [], filter: "" };
+const dpick = { target: null, accountId: 0, parentId: "", path: "", stack: [], items: [], filter: "", creating: false, creatingCommitting: false };
 async function loadPickerAccounts(kind){
   if (kind !== "dl_save" && kind !== "dl_scope" && kind !== "sub_target"){
     const d = await api("/api/litepan/accounts", creds());
@@ -3505,7 +3511,54 @@ function dpickCrumbsHtml(){
   });
   return parts.join("");
 }
+function dpickRenderList(){
+  const dirs = dpick.items.filter(i => i.is_dir && (!dpick.filter || String(i.name || "").toLowerCase().indexOf(dpick.filter) >= 0));
+  const files = (dpick.items || []).filter(i => !i.is_dir);
+  const strmHere = files.filter(i => String(i.name || "").toLowerCase().endsWith(".strm")).length;
+  let html = "";
+  if (dpick.creating){
+    html += '<div class="dpick-item dpick-new-row">'
+      + '<span class="ic">' + ICO_HTML["dir"] + '</span>'
+      + '<input id="dpickNewFolderInput" class="folder-name-input" placeholder="输入文件夹名称" autocomplete="off">'
+      + '<button class="rename-ok" type="button" title="确认">✓</button>'
+      + '<button class="rename-cancel" type="button" title="取消">×</button>'
+      + '</div>';
+  }
+  if (dpick.stack.length){
+    html += '<button class="dpick-item dpick-up" title="返回上一层"><span class="ic">↩</span><span class="nm">返回上一层</span></button>';
+  }
+  html += dirs.map(i =>
+    '<button class="dpick-item" data-id="' + esc(i.id) + '" data-name="' + esc(i.name) + '">'
+    + '<span class="ic">' + ICO_HTML["dir"] + '</span><span class="nm">' + esc(i.name) + '</span></button>'
+  ).join("");
+  // 文件也列出来(灰色不可点),让用户看见这层到底有什么
+  html += files.map(i =>
+    '<div class="dpick-item file" title="' + esc(i.name) + '">'
+    + '<span class="ic">' + ICO_HTML[fileKind(i.name, false)] + '</span>'
+    + '<span class="nm">' + esc(i.name) + '</span></div>'
+  ).join("");
+  if (!dirs.length && !dpick.creating){
+    html += strmHere
+      ? '<div class="empty" style="padding:12px;text-align:center;color:var(--muted)">本层没有子目录,但有 ' + strmHere + ' 个 .strm 文件 —— 直接点「选择此目录」即可</div>'
+      : '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">此目录没有子目录,也没有 .strm 文件</div>';
+  } else if (strmHere){
+    html += '<div class="empty" style="padding:8px;text-align:center;color:var(--muted)">本层还有 ' + strmHere + ' 个 .strm 文件(会随任务一起扫到)</div>';
+  }
+  $("dpickList").innerHTML = html;
+  $("dpickList").querySelectorAll(".dpick-item[data-id]").forEach(b => b.addEventListener("click", () => {
+    dpickNav(b.dataset.id, dpick.path ? dpick.path + "/" + b.dataset.name : b.dataset.name,
+      dpick.stack.concat([{ id: b.dataset.id, name: b.dataset.name }]));
+  }));
+  const up = $("dpickList").querySelector(".dpick-up");
+  if (up) up.addEventListener("click", () => {
+    const st = dpick.stack.slice(0, -1);
+    dpickNav(st.length ? st[st.length - 1].id : "", st.map(x => x.name).join("/"), st);
+  });
+  bindDpickNewFolderInput();
+}
 function dpickNav(parentId, path, stack){
+  dpick.creating = false;
+  dpick.creatingCommitting = false;
   renderDpickFavs();
   $("dpickList").innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">加载中…</div>';
   api("/api/litepan/list", Object.assign({}, creds(), {
@@ -3523,42 +3576,70 @@ function dpickNav(parentId, path, stack){
     }));
     $("dpickCur").textContent = "当前:" + (dpick.path || "根目录");
     dpick.items = d.items || [];
-    const dirs = dpick.items.filter(i => i.is_dir && (!dpick.filter || String(i.name || "").toLowerCase().indexOf(dpick.filter) >= 0));
-    const files = (d.items || []).filter(i => !i.is_dir);
-    const strmHere = files.filter(i => String(i.name || "").toLowerCase().endsWith(".strm")).length;
-    let html = dpick.stack.length
-      ? '<button class="dpick-item dpick-up" title="返回上一层"><span class="ic">↩</span><span class="nm">返回上一层</span></button>'
-      : "";
-    html += dirs.map(i =>
-      '<button class="dpick-item" data-id="' + esc(i.id) + '" data-name="' + esc(i.name) + '">'
-      + '<span class="ic">' + ICO_HTML["dir"] + '</span><span class="nm">' + esc(i.name) + '</span></button>'
-    ).join("");
-    // 文件也列出来(灰色不可点),让用户看见这层到底有什么
-    html += files.map(i =>
-      '<div class="dpick-item file" title="' + esc(i.name) + '">'
-      + '<span class="ic">' + ICO_HTML[fileKind(i.name, false)] + '</span>'
-      + '<span class="nm">' + esc(i.name) + '</span></div>'
-    ).join("");
-    if (!dirs.length){
-      html += strmHere
-        ? '<div class="empty" style="padding:12px;text-align:center;color:var(--muted)">本层没有子目录,但有 ' + strmHere + ' 个 .strm 文件 —— 直接点「选择此目录」即可</div>'
-        : '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">此目录没有子目录,也没有 .strm 文件</div>';
-    } else if (strmHere){
-      html += '<div class="empty" style="padding:8px;text-align:center;color:var(--muted)">本层还有 ' + strmHere + ' 个 .strm 文件(会随任务一起扫到)</div>';
-    }
-    $("dpickList").innerHTML = html;
-    $("dpickList").querySelectorAll(".dpick-item[data-id]").forEach(b => b.addEventListener("click", () => {
-      dpickNav(b.dataset.id, dpick.path ? dpick.path + "/" + b.dataset.name : b.dataset.name,
-        dpick.stack.concat([{ id: b.dataset.id, name: b.dataset.name }]));
-    }));
-    const up = $("dpickList").querySelector(".dpick-up");
-    if (up) up.addEventListener("click", () => {
-      const st = dpick.stack.slice(0, -1);
-      dpickNav(st.length ? st[st.length - 1].id : "", st.map(x => x.name).join("/"), st);
-    });
+    dpickRenderList();
   }).catch(err => {
     $("dpickList").innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">加载失败:' + esc(err.message) + '</div>';
   });
+}
+function startDpickNewFolder(){
+  if (!dpick.accountId){ toast("请先选择存储账号", true); return; }
+  dpick.creating = true;
+  dpick.creatingCommitting = false;
+  dpickRenderList();
+  const inp = $("dpickNewFolderInput");
+  if (inp){
+    inp.value = "新建文件夹";
+    inp.focus();
+    try { inp.select(); } catch(e){}
+  }
+  const list = $("dpickList");
+  if (list) list.scrollTop = 0;
+}
+function cancelDpickNewFolder(){
+  if (dpick.creatingCommitting) return;
+  dpick.creating = false;
+  dpick.creatingCommitting = false;
+  dpickRenderList();
+}
+async function commitDpickNewFolder(){
+  if (dpick.creatingCommitting) return;
+  const inp = $("dpickNewFolderInput");
+  if (!inp) return;
+  const name = String(inp.value || "").trim();
+  if (!name){ toast("请输入文件夹名称", true); inp.focus(); return; }
+  if (/[\\/:*?"<>|]/.test(name)){ toast("文件夹名不能包含 \\ / : * ? \" < > |", true); inp.focus(); return; }
+  dpick.creatingCommitting = true;
+  inp.disabled = true;
+  try {
+    await api("/api/litepan/create-folder", Object.assign({}, creds(), {
+      account_id: Number(dpick.accountId) || 0,
+      parent_id: dpick.parentId || "",
+      name: name
+    }));
+    dpick.creating = false;
+    dpick.creatingCommitting = false;
+    toast("已新建文件夹:" + name);
+    dpickNav(dpick.parentId, dpick.path, dpick.stack);
+  } catch (err) {
+    dpick.creatingCommitting = false;
+    if (inp) inp.disabled = false;
+    toast("新建失败:" + err.message, true);
+  }
+}
+function bindDpickNewFolderInput(){
+  const inp = $("dpickNewFolderInput");
+  if (!inp) return;
+  inp.focus();
+  inp.addEventListener("keydown", ev => {
+    if (ev.key === "Enter"){ ev.preventDefault(); ev.stopPropagation(); commitDpickNewFolder(); }
+    else if (ev.key === "Escape"){ ev.preventDefault(); ev.stopPropagation(); cancelDpickNewFolder(); }
+  });
+  const row = inp.closest(".dpick-new-row");
+  if (!row) return;
+  const ok = row.querySelector(".rename-ok");
+  const cancel = row.querySelector(".rename-cancel");
+  if (ok) ok.addEventListener("click", ev => { ev.stopPropagation(); commitDpickNewFolder(); });
+  if (cancel) cancel.addEventListener("click", ev => { ev.stopPropagation(); cancelDpickNewFolder(); });
 }
 async function openNetdiskPicker(kind){
   dpick.target = kind;
@@ -3578,6 +3659,7 @@ async function openNetdiskPicker(kind){
   $("dpickOv").classList.add("show");
   $("dpickList").innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">加载中…</div>';
   dpick.stack = []; dpick.path = ""; dpick.parentId = ""; dpick.items = []; dpick.filter = "";
+  dpick.creating = false; dpick.creatingCommitting = false;
   $("dpickSearch").value = "";
   $("dpickCrumbs").innerHTML = dpickCrumbsHtml();
   $("dpickCur").textContent = "当前:根目录";
@@ -3633,18 +3715,8 @@ $("dpickSearch").addEventListener("input", e => {
   clearTimeout(dpickSearchTimer);
   dpickSearchTimer = setTimeout(() => dpickNav(dpick.parentId, dpick.path, dpick.stack), 200);
 });
-$("dpickNewFolder").addEventListener("click", async () => {
-  const name = String(prompt("新文件夹名称") || "").trim();
-  if (!name) return;
-  try {
-    await api("/api/litepan/create-folder", Object.assign({}, creds(), {
-      account_id: Number(dpick.accountId) || 0,
-      parent_id: dpick.parentId || "",
-      name: name
-    }));
-    toast("已新建文件夹:" + name);
-    dpickNav(dpick.parentId, dpick.path, dpick.stack);
-  } catch (err) { toast("新建失败:" + err.message, true); }
+$("dpickNewFolder").addEventListener("click", () => {
+  startDpickNewFolder();
 });
 /* ---------- 云下载记录 / 离线任务 ---------- */
 const OTASK_DONE = ["success","completed","failed","error","canceled","cancelled","removed"];
