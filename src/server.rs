@@ -11984,8 +11984,8 @@ pub(crate) async fn create_subscription_folder_target(
 }
 
 
-/// 在默认订阅下载文件夹下创建风格文件夹（可选再建作者文件夹），返回可提交下载任务的目录目标。
-/// 风格文件夹优先于自动匹配文件夹；只有全新订阅且勾选风格时调用。
+/// 在默认订阅下载文件夹下创建一级文件夹（可选）与作者文件夹，返回可提交下载任务的目录目标。
+/// 一级文件夹 / 作者文件夹优先于自动匹配文件夹；只有全新订阅且勾选对应选项时调用。
 pub(crate) async fn ensure_subscription_style_folder(
     st: &AppState,
     style_name: &str,
@@ -11993,7 +11993,7 @@ pub(crate) async fn ensure_subscription_style_folder(
 ) -> Result<Value, String> {
     let base = st.subscriptions.default_target();
     if !base.is_object() {
-        return Err("请先设置默认订阅下载文件夹，设置后才能创建风格文件夹".into());
+        return Err("请先设置默认订阅下载文件夹，设置后才能创建一级文件夹或作者文件夹".into());
     }
     let acc_id = base
         .get("account_id")
@@ -12003,7 +12003,7 @@ pub(crate) async fn ensure_subscription_style_folder(
         })
         .unwrap_or(0);
     if acc_id == 0 || acc_id == -1 {
-        return Err("默认订阅下载文件夹账号无效，无法创建风格文件夹".into());
+        return Err("默认订阅下载文件夹账号无效，无法创建一级文件夹或作者文件夹".into());
     }
     let acc_name = base
         .get("account_name")
@@ -12018,11 +12018,14 @@ pub(crate) async fn ensure_subscription_style_folder(
         .replace('\\', "/")
         .trim_matches('/')
         .to_string();
-    let style = sanitize_folder_name(style_name);
-    if !path.is_empty() {
-        path.push('/');
+    let style = style_name.trim();
+    if !style.is_empty() {
+        let style = sanitize_folder_name(style);
+        if !path.is_empty() {
+            path.push('/');
+        }
+        path.push_str(&style);
     }
-    path.push_str(&style);
     if let Some(author) = author_name.map(str::trim).filter(|x| !x.is_empty()) {
         path.push('/');
         path.push_str(&sanitize_folder_name(author));
@@ -12170,7 +12173,7 @@ async fn subscription_styles_post(
             let items = st.subscriptions.remove_style(raw_name).map_err(bad)?;
             Ok(ok(json!({"ok": true, "items": items, "deleted": true, "name": raw_name})))
         }
-        _ => Err(bad("无效的风格操作")),
+        _ => Err(bad("无效的一级文件夹操作")),
     }
 }
 

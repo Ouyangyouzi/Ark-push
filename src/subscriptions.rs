@@ -181,23 +181,23 @@ pub fn parse_no_video_cleanup_update(v: &Value) -> Result<Option<NoVideoCleanup>
     NoVideoCleanup::from_value(&Value::Object(obj)).map(Some)
 }
 
-/// 风格名会作为文件夹名使用；拒绝空值、路径分隔符与 Windows 非法字符。
+/// 一级文件夹名会作为文件夹名使用；拒绝空值、路径分隔符与 Windows 非法字符。
 pub fn normalize_style_name(raw: &str) -> Result<String, String> {
     let name = raw.trim();
     if name.is_empty() {
-        return Err("风格名不能为空".into());
+        return Err("一级文件夹名不能为空".into());
     }
     if name.chars().count() > 40 {
-        return Err("风格名不能超过 40 个字符".into());
+        return Err("一级文件夹名不能超过 40 个字符".into());
     }
     if name == "." || name == ".." || name.starts_with('.') || name.ends_with('.') {
-        return Err("风格名不能以点开头或结尾".into());
+        return Err("一级文件夹名不能以点开头或结尾".into());
     }
     if name
         .chars()
         .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
     {
-        return Err("风格名不能包含 \\ / : * ? \" < > | 等路径字符".into());
+        return Err("一级文件夹名不能包含 \\ / : * ? \" < > | 等路径字符".into());
     }
     Ok(name.to_string())
 }
@@ -319,10 +319,10 @@ pub struct Subscription {
     /// Optional folder picked from automatic match candidates (auto mode).
     #[serde(default)]
     pub preferred_target: Value,
-    /// 选中的风格文件夹（仅全新订阅有效；优先于自动匹配，低于手动选择文件夹）。
+    /// 选中的一级文件夹（仅全新订阅有效；优先于自动匹配，低于手动选择文件夹）。
     #[serde(default)]
     pub style_name: String,
-    /// 勾选风格后，在风格文件夹下再按作者名创建子文件夹。
+    /// 开启后在（一级文件夹下或无一级文件夹时直接）按作者名创建子文件夹。
     #[serde(default)]
     pub create_author_folder: bool,
     #[serde(default)]
@@ -699,13 +699,13 @@ impl SubscriptionStore {
         let items = {
             let mut history = self.style_history.write();
             let Some(idx) = history.iter().position(|x| x == old) else {
-                return Err("风格不存在".into());
+                return Err("一级文件夹不存在".into());
             };
             if old == new_name {
                 return Ok(history.clone());
             }
             if history.iter().any(|x| x == &new_name) {
-                return Err("该风格名已存在".into());
+                return Err("该一级文件夹名已存在".into());
             }
             history[idx] = new_name.clone();
             history.clone()
@@ -736,7 +736,7 @@ impl SubscriptionStore {
             let before = history.len();
             history.retain(|x| x != name);
             if history.len() == before {
-                return Err("风格不存在".into());
+                return Err("一级文件夹不存在".into());
             }
             history.clone()
         };
@@ -1235,9 +1235,8 @@ impl SubscriptionStore {
         } else {
             String::new()
         };
-        let create_author_folder = mode == "full"
-            && !style_name.is_empty()
-            && bool_value(v.get("create_author_folder"));
+        let create_author_folder =
+            mode == "full" && bool_value(v.get("create_author_folder"));
 
         let (author_name, posts) = self
             .fetch_all_posts(&author_id, &author_url, &base)
@@ -1412,14 +1411,15 @@ impl SubscriptionStore {
         } else {
             String::new()
         };
-        let create_author_folder = !style_name.is_empty()
-            && if v.get("create_author_folder").is_some() {
+        let create_author_folder = if mode == "full" {
+            if v.get("create_author_folder").is_some() {
                 bool_value(v.get("create_author_folder"))
-            } else if style_name == existing.style_name {
-                existing.create_author_folder
             } else {
-                false
-            };
+                existing.create_author_folder
+            }
+        } else {
+            false
+        };
         let target = if folder_mode == "manual" {
             let t = v.get("target").cloned().unwrap_or_else(|| existing.target.clone());
             if !t.is_object() {
@@ -1687,17 +1687,17 @@ async fn resolve_subscription_target(
     }
     if sub.mode == "full" {
         let style = sub.style_name.trim();
-        if !style.is_empty() {
-            let author = if sub.create_author_folder {
-                let a = sub.author_name.trim();
-                Some(if a.is_empty() {
-                    sub.folder_name.as_str()
-                } else {
-                    a
-                })
+        let author = if sub.create_author_folder {
+            let a = sub.author_name.trim();
+            Some(if a.is_empty() {
+                sub.folder_name.as_str()
             } else {
-                None
-            };
+                a
+            })
+        } else {
+            None
+        };
+        if !style.is_empty() || author.is_some() {
             return crate::server::ensure_subscription_style_folder(st, style, author).await;
         }
     }
