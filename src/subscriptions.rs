@@ -1,0 +1,975 @@
+use crate::config::now_secs;
+use crate::server::AppState;
+use parking_lot::RwLock;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+const CHECK_INTERVAL_SECS: i64 = 180;
+const WORKER_TICK_SECS: u64 = 5;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SubPost {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub task_id: String,
+    #[serde(default)]
+    pub error: String,
+    #[serde(default)]
+    pub finished_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Subscription {
+    pub id: String,
+    pub author_url: String,
+    pub author_id: String,
+    pub author_name: String,
+    pub title: String,
+    /// "full" = download all historical posts oldest->newest then follow updates;
+    /// "resume" = skip existing posts, only download newly published posts.
+    pub mode: String,
+    #[serde(default)]
+    pub enabled: bool,
+    /// "auto" = title-prefix folder matching using current match scope;
+    /// "manual" = fixed target folder chosen by user.
+    pub folder_mode: String,
+    #[serde(default)]
+    pub auto_create_folder: bool,
+    #[serde(default)]
+    pub folder_name: String,
+    #[serde(default)]
+    pub target: Value,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+    #[serde(default)]
+    pub last_checked_at: i64,
+    #[serde(default)]
+    pub last_error: String,
+    #[serde(default)]
+    pub last_task_id: String,
+    #[serde(default)]
+    pub current_task_id: String,
+    #[serde(default)]
+    pub current: Option<SubPost>,
+    #[serde(default)]
+    pub pending: Vec<SubPost>,
+    #[serde(default)]
+    pub seen_ids: Vec<String>,
+    #[serde(default)]
+    pub downloaded_count: i64,
+    #[serde(default)]
+    pub skipped_count: i64,
+    #[serde(default)]
+    pub error_count: i64,
+    #[serde(default)]
+    pub last_downloaded_at: i64,
+    #[serde(default)]
+    pub recent: Vec<SubPost>,
+}
+
+impl Subscription {
+    pub fn to_public_json(&self) -> Value {
+        let mut v = serde_json::to_value(self).unwrap_or_else(|_| json!({}));
+        if let Some(o) = v.as_object_mut() {
+            let pending_count = self.pending.len() + usize::from(self.current.is_some());
+            o.insert("pending_count".into(), json!(pending_count));
+            o.insert("seen_count".into(), json!(self.seen_ids.len()));
+            o.insert("total_count".into(), json!(self.seen_ids.len()));
+            o.remove("seen_ids");
+            o.remove("pending");
+            o.insert(
+                "queue_preview".into(),
+                json!(self
+                    .pending
+                    .iter()
+                    .take(5)
+                    .map(|p| json!({"id": p.id, "title": p.title, "status": p.status}))
+                    .collect::<Vec<_>>()),
+            );
+        }
+        v
+    }
+}
+
+pub struct SubscriptionStore {
+    path: PathBuf,
+    items: RwLock<Vec<Subscription>>,
+    http: reqwest::Client,
+}
+
+impl SubscriptionStore {
+    pub fn new(state_dir: &str) -> Self {
+        let path = PathBuf::from(state_dir).join("subscriptions.json");
+        let items = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Vec<Subscription>>(&b).ok())
+            .unwrap_or_default();
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(25))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self {
+            path,
+            items: RwLock::new(items),
+            http,
+        }
+    }
+
+    fn save_locked(&self, items: &[Subscription]) {
+        let raw = match serde_json::to_vec(items) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!("subscriptions serialize failed: {e}");
+                return;
+            }
+        };
+        if let Err(e) = crate::util::atomic_write(&self.path, &raw, None) {
+            tracing::error!("subscriptions save failed: {e}");
+        }
+    }
+
+    pub fn list(&self) -> Vec<Subscription> {
+        self.items.read().clone()
+    }
+
+    pub fn get(&self, id: &str) -> Option<Subscription> {
+        self.items.read().iter().find(|s| s.id == id).cloned()
+    }
+
+    fn find_by_author(&self, author_url: &str) -> Option<Subscription> {
+        self.items
+            .read()
+            .iter()
+            .find(|s| s.author_url == author_url)
+            .cloned()
+    }
+
+    fn mutate<F: FnOnce(&mut Subscription)>(&self, id: &str, f: F) -> Option<Subscription> {
+        let mut items = self.items.write();
+        let idx = items.iter().position(|s| s.id == id)?;
+        f(&mut items[idx]);
+        items[idx].updated_at = now_secs();
+        let out = items[idx].clone();
+        self.save_locked(&items);
+        Some(out)
+    }
+
+    pub fn remove(&self, id: &str) -> Option<Subscription> {
+        let mut items = self.items.write();
+        let idx = items.iter().position(|s| s.id == id)?;
+        let removed = items.remove(idx);
+        self.save_locked(&items);
+        Some(removed)
+    }
+
+    pub fn toggle(&self, id: &str) -> Option<Subscription> {
+        self.mutate(id, |s| {
+            s.enabled = !s.enabled;
+            s.last_error.clear();
+        })
+    }
+
+    pub fn trigger_check(&self, id: &str) -> Option<Subscription> {
+        self.mutate(id, |s| {
+            s.last_checked_at = 0;
+        })
+    }
+
+    async fn fetch_page(&self, author_url: &str, page: u32) -> Result<Option<String>, String> {
+        let url = if page <= 1 {
+            author_url.to_string()
+        } else {
+            format!("{}/page/{}/", author_url.trim_end_matches('/'), page)
+        };
+        let resp = self
+            .http
+            .get(&url)
+            .header(reqwest::header::USER_AGENT, USER_AGENT)
+            .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header(reqwest::header::ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9")
+            .send()
+            .await
+            .map_err(|e| format!("请求作者主页失败: {e}"))?;
+        let status = resp.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(format!("作者主页返回 HTTP {}", status.as_u16()));
+        }
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| format!("读取作者主页失败: {e}"))?;
+        Ok(Some(text))
+    }
+
+    async fn fetch_article_html(&self, url: &str) -> Result<String, String> {
+        let resp = self
+            .http
+            .get(url)
+            .header(reqwest::header::USER_AGENT, USER_AGENT)
+            .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header(reqwest::header::ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9")
+            .send()
+            .await
+            .map_err(|e| format!("请求文章页面失败: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("文章页面返回 HTTP {}", resp.status().as_u16()));
+        }
+        resp.text()
+            .await
+            .map_err(|e| format!("读取文章页面失败: {e}"))
+    }
+
+    async fn fetch_all_posts(
+        &self,
+        author_id: &str,
+        author_url: &str,
+        base: &str,
+    ) -> Result<(String, Vec<SubPost>), String> {
+        let first_html = self
+            .fetch_page(author_url, 1)
+            .await?
+            .ok_or_else(|| "作者主页不存在（HTTP 404）".to_string())?;
+        let author_name = parse_author_name(&first_html);
+        let mut all: Vec<SubPost> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for page in 1..=60u32 {
+            let html = if page == 1 {
+                first_html.clone()
+            } else {
+                match self.fetch_page(author_url, page).await? {
+                    Some(h) => h,
+                    None => break,
+                }
+            };
+            let posts = parse_author_posts(&html, base);
+            if posts.is_empty() {
+                break;
+            }
+            for p in posts {
+                if seen.insert(p.id.clone()) {
+                    all.push(p);
+                }
+            }
+            if !html.contains(&format!("/page/{}/", page + 1)) {
+                break;
+            }
+        }
+        if all.is_empty() {
+            return Err(format!(
+                "作者主页（{}）没有找到文章，请确认链接是海角网作者主页",
+                author_id
+            ));
+        }
+        Ok((author_name, all))
+    }
+
+    async fn fetch_new_posts(
+        &self,
+        author_url: &str,
+        base: &str,
+        seen: &HashSet<String>,
+    ) -> Result<Vec<SubPost>, String> {
+        let mut out: Vec<SubPost> = Vec::new();
+        for page in 1..=30u32 {
+            let Some(html) = self.fetch_page(author_url, page).await? else {
+                break;
+            };
+            let posts = parse_author_posts(&html, base);
+            if posts.is_empty() {
+                break;
+            }
+            let mut all_seen = true;
+            for p in posts {
+                if seen.contains(&p.id) {
+                    continue;
+                }
+                all_seen = false;
+                out.push(p);
+            }
+            if all_seen {
+                break;
+            }
+            if !html.contains(&format!("/page/{}/", page + 1)) {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    async fn fetch_article_video(&self, url: &str) -> Result<Option<(String, String)>, String> {
+        let html = self.fetch_article_html(url).await?;
+        Ok(parse_article_video(&html))
+    }
+
+    pub async fn preview_author(&self, raw_url: &str) -> Result<Value, String> {
+        let (author_id, author_url, base) = parse_author_url(raw_url)?;
+        let (author_name, posts) = self
+            .fetch_all_posts(&author_id, &author_url, &base)
+            .await?;
+        let existing = self.find_by_author(&author_url);
+        Ok(json!({
+            "author_id": author_id,
+            "author_url": author_url,
+            "author_name": author_name,
+            "posts_count": posts.len(),
+            "latest": posts.iter().take(5).map(|p| json!({"id": p.id, "url": p.url, "title": p.title})).collect::<Vec<_>>(),
+            "first": posts.last().map(|p| json!({"id": p.id, "title": p.title})),
+            "existing": existing.map(|s| s.to_public_json()),
+        }))
+    }
+
+    pub async fn create(&self, st: &AppState, v: &Value) -> Result<Subscription, String> {
+        let raw_url = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
+        if raw_url.is_empty() {
+            return Err("请填写作者主页链接".into());
+        }
+        let (author_id, author_url, base) = parse_author_url(raw_url)?;
+        if self.find_by_author(&author_url).is_some() {
+            return Err("该作者已存在订阅，请先删除现有订阅后再重新添加".into());
+        }
+        let mode_raw = v
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("resume")
+            .trim()
+            .to_ascii_lowercase();
+        let mode = match mode_raw.as_str() {
+            "full" | "all" | "new" | "全新" => "full",
+            "resume" | "continue" | "now" | "续接" => "resume",
+            _ => return Err("订阅模式无效（full=全新订阅，resume=续接订阅）".into()),
+        };
+        let folder_mode = match v
+            .get("folder_mode")
+            .and_then(Value::as_str)
+            .unwrap_or("auto")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "manual" => "manual",
+            _ => "auto",
+        };
+        let auto_create_folder = bool_value(v.get("auto_create_folder"));
+        let mut folder_name = v
+            .get("folder_name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        let (author_name, posts) = self
+            .fetch_all_posts(&author_id, &author_url, &base)
+            .await?;
+        if folder_name.is_empty() {
+            folder_name = author_name.clone();
+        }
+
+        let target = if folder_mode == "manual" {
+            let t = v.get("target").cloned().unwrap_or(Value::Null);
+            if !t.is_object() {
+                return Err("手动指定文件夹时请选择保存目录".into());
+            }
+            let acc_id = t
+                .get("account_id")
+                .and_then(|x| {
+                    x.as_i64()
+                        .or_else(|| x.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+                })
+                .unwrap_or(0);
+            if acc_id == 0 || acc_id == -1 {
+                return Err("手动保存账号无效（请选择本地硬盘或网盘引擎账号）".into());
+            }
+            let acc_name = t
+                .get("account_name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let path = t
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .replace('\\', "/")
+                .trim_matches('/')
+                .to_string();
+            let create_flag = bool_value(t.get("create_folder"))
+                || bool_value(v.get("create_manual_folder"));
+            if create_flag {
+                crate::server::ensure_folder_path_target(st, acc_id, &acc_name, &path).await?;
+            } else {
+                crate::server::resolve_download_target(
+                    st,
+                    &json!({
+                        "account_id": acc_id,
+                        "account_name": acc_name,
+                        "path": path,
+                    }),
+                )
+                .await?;
+            }
+            json!({
+                "account_id": acc_id,
+                "account_name": acc_name,
+                "path": path,
+            })
+        } else {
+            Value::Null
+        };
+
+        let now = now_secs();
+        let seen_ids: Vec<String> = posts.iter().map(|p| p.id.clone()).collect();
+        let pending = if mode == "full" {
+            let mut q = posts.clone();
+            q.reverse();
+            for p in &mut q {
+                p.status = "pending".into();
+            }
+            q
+        } else {
+            Vec::new()
+        };
+        let sub = Subscription {
+            id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
+            author_url: author_url.clone(),
+            author_id,
+            author_name: author_name.clone(),
+            title: author_name,
+            mode: mode.to_string(),
+            enabled: true,
+            folder_mode: folder_mode.to_string(),
+            auto_create_folder,
+            folder_name,
+            target,
+            created_at: now,
+            updated_at: now,
+            last_checked_at: now,
+            last_error: String::new(),
+            last_task_id: String::new(),
+            current_task_id: String::new(),
+            current: None,
+            pending,
+            seen_ids,
+            downloaded_count: 0,
+            skipped_count: 0,
+            error_count: 0,
+            last_downloaded_at: 0,
+            recent: Vec::new(),
+        };
+        {
+            let mut items = self.items.write();
+            if items.iter().any(|s| s.author_url == author_url) {
+                return Err("该作者已存在订阅".into());
+            }
+            items.push(sub.clone());
+            self.save_locked(&items);
+        }
+        Ok(sub)
+    }
+
+    pub async fn update_config(
+        &self,
+        st: &AppState,
+        id: &str,
+        v: &Value,
+    ) -> Result<Subscription, String> {
+        let Some(existing) = self.get(id) else {
+            return Err("订阅不存在".into());
+        };
+        let folder_mode = match v
+            .get("folder_mode")
+            .and_then(Value::as_str)
+            .unwrap_or(&existing.folder_mode)
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "manual" => "manual",
+            _ => "auto",
+        };
+        let auto_create_folder = if v.get("auto_create_folder").is_some() {
+            bool_value(v.get("auto_create_folder"))
+        } else {
+            existing.auto_create_folder
+        };
+        let folder_name = v
+            .get("folder_name")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| existing.folder_name.clone());
+        let target = if folder_mode == "manual" {
+            let t = v.get("target").cloned().unwrap_or_else(|| existing.target.clone());
+            if !t.is_object() {
+                return Err("手动指定文件夹时请选择保存目录".into());
+            }
+            let acc_id = t
+                .get("account_id")
+                .and_then(|x| {
+                    x.as_i64()
+                        .or_else(|| x.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+                })
+                .unwrap_or(0);
+            if acc_id == 0 || acc_id == -1 {
+                return Err("手动保存账号无效（请选择本地硬盘或网盘引擎账号）".into());
+            }
+            let acc_name = t
+                .get("account_name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let path = t
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .replace('\\', "/")
+                .trim_matches('/')
+                .to_string();
+            let create_flag = bool_value(t.get("create_folder"))
+                || bool_value(v.get("create_manual_folder"));
+            if create_flag {
+                crate::server::ensure_folder_path_target(st, acc_id, &acc_name, &path).await?;
+            } else {
+                crate::server::resolve_download_target(
+                    st,
+                    &json!({
+                        "account_id": acc_id,
+                        "account_name": acc_name,
+                        "path": path,
+                    }),
+                )
+                .await?;
+            }
+            json!({
+                "account_id": acc_id,
+                "account_name": acc_name,
+                "path": path,
+            })
+        } else {
+            Value::Null
+        };
+        self.mutate(id, |s| {
+            s.folder_mode = folder_mode.to_string();
+            s.auto_create_folder = auto_create_folder;
+            s.folder_name = folder_name;
+            s.target = target;
+            s.last_error.clear();
+        })
+        .ok_or_else(|| "订阅不存在".to_string())
+    }
+}
+
+fn bool_value(v: Option<&Value>) -> bool {
+    match v {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        Some(Value::String(s)) => {
+            matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
+        }
+        _ => false,
+    }
+}
+
+fn decode_html_entities(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+}
+
+pub fn parse_author_url(_raw: &str) -> Result<(String, String, String), String> {
+    Err("内置爬虫解析已移除".into())
+}
+
+pub fn parse_author_name(_html: &str) -> String {
+    String::new()
+}
+
+pub fn parse_author_posts(_html: &str, _base: &str) -> Vec<SubPost> {
+    Vec::new()
+}
+
+fn decode_js_url(raw: &str) -> String {
+    String::from(raw.trim())
+}
+
+pub fn parse_article_video(_html: &str) -> Option<(String, String)> {
+    None
+}
+
+pub fn build_title_prefixes(title: &str) -> Vec<String> {
+    let raw = title.trim();
+    let raw = raw.trim_start_matches(|c: char| {
+        c.is_whitespace()
+            || "\"'“”‘’【】[]()（）《》<>·.,，。:：!！?？-_|/\\".contains(c)
+    });
+    let raw = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out: Vec<String> = Vec::new();
+    for n in [2usize, 3, 4, 5] {
+        if chars.len() < n {
+            continue;
+        }
+        let p: String = chars[..n].iter().collect();
+        let p = p.trim().to_string();
+        if p.chars().count() >= 2 && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    if out.is_empty() && !raw.is_empty() {
+        out.push(raw.to_string());
+    }
+    out
+}
+
+async fn resolve_subscription_target(
+    st: &Arc<AppState>,
+    sub: &Subscription,
+    title: &str,
+) -> Result<Value, String> {
+    if sub.folder_mode == "manual" {
+        if !sub.target.is_object() {
+            return Err("未配置手动保存文件夹".into());
+        }
+        return crate::server::resolve_download_target(st, &sub.target).await;
+    }
+    let mut prefixes = build_title_prefixes(title);
+    let author_name = sub.author_name.trim();
+    if !author_name.is_empty() && !prefixes.iter().any(|p| p == author_name) {
+        prefixes.push(author_name.to_string());
+    }
+    let (items, errors) =
+        crate::server::match_folders_core(st, &prefixes, 0, 8, false, "", None).await;
+    for it in items {
+        let aid = it.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+        if aid == 0 || aid == -1 {
+            continue;
+        }
+        let spec = json!({
+            "account_id": aid,
+            "account_name": it.get("account_name").and_then(Value::as_str).unwrap_or(""),
+            "parent_id": it.get("parent_id").cloned().unwrap_or(json!("")),
+            "path": it.get("path").and_then(Value::as_str).unwrap_or(""),
+        });
+        if let Ok(target) = crate::server::resolve_download_target(st, &spec).await {
+            return Ok(target);
+        }
+    }
+    if sub.auto_create_folder {
+        let name = if sub.folder_name.trim().is_empty() {
+            sub.author_name.as_str()
+        } else {
+            sub.folder_name.trim()
+        };
+        return crate::server::create_subscription_folder_target(st, name).await;
+    }
+    let hint = if errors.is_empty() {
+        String::new()
+    } else {
+        format!("（{}）", errors.join("; "))
+    };
+    Err(format!(
+        "未找到匹配文件夹且未开启自动新建文件夹{}",
+        hint
+    ))
+}
+
+fn finish_current(st: &Arc<AppState>, sub_id: &str, success: bool, err: &str) {
+    let now = now_secs();
+    let _ = st.subscriptions.mutate(sub_id, |s| {
+        let mut post = s
+            .current
+            .take()
+            .or_else(|| s.pending.first().cloned());
+        s.current_task_id.clear();
+        if let Some(p) = post.as_mut() {
+            p.finished_at = now;
+            if success {
+                p.status = "completed".into();
+                p.error.clear();
+                s.downloaded_count += 1;
+                s.last_downloaded_at = now;
+                s.last_error.clear();
+            } else {
+                p.status = "error".into();
+                p.error = if err.is_empty() {
+                    "下载失败".to_string()
+                } else {
+                    err.to_string()
+                };
+                s.error_count += 1;
+                s.last_error = format!("{}: {}", p.title, p.error);
+            }
+            if let Some(pos) = s.pending.iter().position(|x| x.id == p.id) {
+                s.pending.remove(pos);
+            }
+            s.recent.insert(0, p.clone());
+            s.recent.truncate(20);
+        }
+    });
+}
+
+fn finish_early(st: &Arc<AppState>, sub_id: &str, status: &str, msg: &str) {
+    let now = now_secs();
+    let _ = st.subscriptions.mutate(sub_id, |s| {
+        let mut post = s
+            .current
+            .take()
+            .or_else(|| s.pending.first().cloned());
+        s.current_task_id.clear();
+        if let Some(p) = post.as_mut() {
+            p.finished_at = now;
+            p.status = status.to_string();
+            p.error = msg.to_string();
+            if status == "skipped" {
+                s.skipped_count += 1;
+            } else {
+                s.error_count += 1;
+            }
+            s.last_error = format!("{}: {}", p.title, msg);
+            if let Some(pos) = s.pending.iter().position(|x| x.id == p.id) {
+                s.pending.remove(pos);
+            }
+            s.recent.insert(0, p.clone());
+            s.recent.truncate(20);
+        }
+    });
+}
+
+async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
+    let _ = st.subscriptions.mutate(&sub.id, |s| {
+        if let Some(front) = s.pending.first_mut() {
+            if front.id == post.id {
+                front.status = "resolving".into();
+            }
+        }
+        let mut cur = post.clone();
+        cur.status = "resolving".into();
+        s.current = Some(cur);
+        s.last_error.clear();
+    });
+    let article = match st.subscriptions.fetch_article_video(&post.url).await {
+        Ok(Some(info)) => info,
+        Ok(None) => {
+            finish_early(st, &sub.id, "skipped", "文章中没有可下载的视频");
+            return;
+        }
+        Err(e) => {
+            finish_early(st, &sub.id, "error", &e);
+            return;
+        }
+    };
+    let title = if post.title.trim().is_empty() {
+        article.1.clone()
+    } else {
+        post.title.clone()
+    };
+    let target = match resolve_subscription_target(st, sub, &title).await {
+        Ok(t) => t,
+        Err(e) => {
+            finish_early(st, &sub.id, "error", &e);
+            return;
+        }
+    };
+    let origin = url::Url::parse(&post.url)
+        .ok()
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| format!("{}://{}", u.scheme(), h))
+        })
+        .unwrap_or_default();
+    let payload = json!({
+        "url": article.0,
+        "title": title,
+        "referer": post.url,
+        "origin": origin,
+        "user_agent": USER_AGENT,
+    });
+    match st.downloader.submit(&payload, &target) {
+        Ok(task_id) => {
+            let _ = st.subscriptions.mutate(&sub.id, |s| {
+                s.last_task_id = task_id.clone();
+                s.current_task_id = task_id.clone();
+                if let Some(cur) = s.current.as_mut() {
+                    cur.task_id = task_id.clone();
+                    cur.status = "downloading".into();
+                }
+                if let Some(front) = s.pending.first_mut() {
+                    if front.id == post.id {
+                        front.task_id = task_id;
+                        front.status = "downloading".into();
+                    }
+                }
+            });
+        }
+        Err(e) => {
+            finish_early(st, &sub.id, "error", &format!("提交下载任务失败: {e}"));
+        }
+    }
+}
+
+async fn worker_tick(st: &Arc<AppState>) {
+    let subs = st.subscriptions.list();
+    for sub in subs {
+        if !sub.enabled {
+            continue;
+        }
+        if !sub.current_task_id.is_empty() {
+            let task_id = sub.current_task_id.clone();
+            let task = st.downloader.get(&task_id);
+            let status = task
+                .as_ref()
+                .and_then(|t| t.get("status"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if status == "completed" {
+                finish_current(st, &sub.id, true, "");
+            } else if status == "error" || status == "cancelled" {
+                let err = task
+                    .as_ref()
+                    .and_then(|t| t.get("error"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("下载失败")
+                    .to_string();
+                finish_current(st, &sub.id, false, &err);
+            } else if task.is_none() {
+                finish_current(st, &sub.id, false, "下载任务不存在");
+            } else {
+                continue;
+            }
+        }
+        let Some(mut sub) = st.subscriptions.get(&sub.id) else {
+            continue;
+        };
+        if !sub.enabled {
+            continue;
+        }
+        let now = now_secs();
+        let due = sub.last_checked_at == 0 || now - sub.last_checked_at >= CHECK_INTERVAL_SECS;
+        if due {
+            let base = match parse_author_url(&sub.author_url) {
+                Ok((_, _, base)) => base,
+                Err(_) => continue,
+            };
+            let seen: HashSet<String> = sub.seen_ids.iter().cloned().collect();
+            match st
+                .subscriptions
+                .fetch_new_posts(&sub.author_url, &base, &seen)
+                .await
+            {
+                Ok(new_posts) => {
+                    let _ = st.subscriptions.mutate(&sub.id, |s| {
+                        s.last_checked_at = now;
+                        if new_posts.is_empty() {
+                            return;
+                        }
+                        let mut queued: Vec<SubPost> = Vec::new();
+                        for mut p in new_posts {
+                            if s.seen_ids.iter().any(|id| id == &p.id) {
+                                continue;
+                            }
+                            s.seen_ids.push(p.id.clone());
+                            p.status = "pending".into();
+                            queued.push(p);
+                        }
+                        if s.mode == "full" {
+                            queued.reverse();
+                            s.pending.extend(queued);
+                        } else {
+                            queued.extend(std::mem::take(&mut s.pending));
+                            s.pending = queued;
+                        }
+                    });
+                }
+                Err(e) => {
+                    let _ = st.subscriptions.mutate(&sub.id, |s| {
+                        s.last_checked_at = now;
+                        s.last_error = format!("检查更新失败: {e}");
+                    });
+                }
+            }
+        }
+        let Some(sub2) = st.subscriptions.get(&sub.id) else {
+            continue;
+        };
+        if !sub2.enabled
+            || !sub2.current_task_id.is_empty()
+            || sub2.current.is_some()
+            || sub2.pending.is_empty()
+        {
+            continue;
+        }
+        let post = sub2.pending[0].clone();
+        start_post(st, &sub2, post).await;
+        sub.last_error.clear();
+    }
+}
+
+pub fn spawn_worker(st: Arc<AppState>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(WORKER_TICK_SECS));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            worker_tick(&st).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_author_url_and_posts() {
+        let (id, url, base) = parse_author_url("https://www.hjw01.com/author/309691/new/").unwrap();
+        assert_eq!(id, "309691");
+        assert_eq!(url, "https://www.hjw01.com/author/309691/new/");
+        assert_eq!(base, "https://www.hjw01.com");
+        let html = r#"
+            <a href="/archives/199663/" title="亲生母子 真实母子 测试标题" >x</a>
+            <a href="/archives/199663/" title="重复链接">x</a>
+            <a href="/archives/198112/" title="第二条 &amp; 内容">x</a>
+        "#;
+        let posts = parse_author_posts(html, &base);
+        assert_eq!(posts.len(), 2);
+        assert_eq!(posts[0].id, "199663");
+        assert_eq!(posts[0].url, "https://www.hjw01.com/archives/199663/");
+        assert_eq!(posts[1].title, "第二条 & 内容");
+    }
+
+    #[test]
+    fn parses_article_video_and_prefixes() {
+        let html = r#"<title>亲生母子 测试 | 海角网</title>"video":{"url":"https:\/\/hls.example.com\/a\/b.m3u8?auth_key=1&v=3","pic":""}"#;
+        let (url, title) = parse_article_video(html).unwrap();
+        assert_eq!(url, "https://hls.example.com/a/b.m3u8?auth_key=1&v=3");
+        assert!(title.contains("亲生母子"));
+        let prefixes = build_title_prefixes("亲生母子 测试");
+        assert_eq!(prefixes[0], "亲生");
+        assert_eq!(prefixes[1], "亲生母");
+        assert_eq!(prefixes[2], "亲生母子");
+    }
+}
