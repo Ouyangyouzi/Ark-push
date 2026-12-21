@@ -54,6 +54,9 @@ pub struct Subscription {
     pub folder_name: String,
     #[serde(default)]
     pub target: Value,
+    /// Optional folder picked from automatic match candidates (auto mode).
+    #[serde(default)]
+    pub preferred_target: Value,
     #[serde(default)]
     pub created_at: i64,
     #[serde(default)]
@@ -189,8 +192,18 @@ impl Subscription {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct SubscriptionSettingsFile {
+    #[serde(default)]
+    default_target: Value,
+    #[serde(default)]
+    updated_at: i64,
+}
+
 pub struct SubscriptionStore {
     path: PathBuf,
+    settings_path: PathBuf,
+    default_target: RwLock<Value>,
     items: RwLock<Vec<Subscription>>,
     http: reqwest::Client,
 }
@@ -198,6 +211,16 @@ pub struct SubscriptionStore {
 impl SubscriptionStore {
     pub fn new(state_dir: &str) -> Self {
         let path = PathBuf::from(state_dir).join("subscriptions.json");
+        let settings_path = PathBuf::from(state_dir).join("subscription_settings.json");
+        let settings: SubscriptionSettingsFile = std::fs::read(&settings_path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<SubscriptionSettingsFile>(&b).ok())
+            .unwrap_or_default();
+        let default_target = if settings.default_target.is_object() {
+            settings.default_target
+        } else {
+            Value::Null
+        };
         let mut items = std::fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Vec<Subscription>>(&b).ok())
@@ -214,9 +237,58 @@ impl SubscriptionStore {
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             path,
+            settings_path,
+            default_target: RwLock::new(default_target),
             items: RwLock::new(items),
             http,
         }
+    }
+
+    pub fn default_target(&self) -> Value {
+        self.default_target.read().clone()
+    }
+
+    pub fn is_default_configured(&self) -> bool {
+        self.default_target.read().is_object()
+    }
+
+    fn save_settings_locked(&self, target: &Value) {
+        let file = SubscriptionSettingsFile {
+            default_target: target.clone(),
+            updated_at: now_secs(),
+        };
+        let raw = match serde_json::to_vec(&file) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!("subscription settings serialize failed: {e}");
+                return;
+            }
+        };
+        if let Err(e) = crate::util::atomic_write(&self.settings_path, &raw, None) {
+            tracing::error!("subscription settings save failed: {e}");
+        }
+    }
+
+    pub async fn set_default_target(
+        &self,
+        st: &AppState,
+        raw: &Value,
+    ) -> Result<Value, String> {
+        if raw.is_null() {
+            *self.default_target.write() = Value::Null;
+            self.save_settings_locked(&Value::Null);
+            return Ok(Value::Null);
+        }
+        let normalized = normalize_target_spec(
+            st,
+            raw,
+            "默认订阅下载文件夹",
+            bool_value(raw.get("create_folder")),
+        )
+        .await?;
+        *self.default_target.write() = normalized.clone();
+        self.save_settings_locked(&normalized);
+        Ok(normalized)
     }
 
     fn save_locked(&self, items: &[Subscription]) {
@@ -266,10 +338,37 @@ impl SubscriptionStore {
         Some(removed)
     }
 
-    pub fn toggle(&self, id: &str) -> Option<Subscription> {
+    pub fn start(&self, id: &str) -> Option<Subscription> {
         self.mutate(id, |s| {
-            s.enabled = !s.enabled;
+            s.enabled = true;
+            s.last_checked_at = 0;
             s.last_error.clear();
+        })
+    }
+
+    pub fn stop(&self, id: &str) -> Option<Subscription> {
+        self.mutate(id, |s| {
+            s.enabled = false;
+            s.last_error.clear();
+            let current = s.current.take();
+            s.current_task_id.clear();
+            for p in &mut s.pending {
+                if matches!(p.status.as_str(), "downloading" | "resolving" | "queued" | "running") {
+                    p.status = "pending".into();
+                    p.task_id.clear();
+                    p.error.clear();
+                    p.finished_at = 0;
+                }
+            }
+            if let Some(mut cur) = current {
+                if !s.pending.iter().any(|p| p.id == cur.id) {
+                    cur.status = "pending".into();
+                    cur.task_id.clear();
+                    cur.error.clear();
+                    cur.finished_at = 0;
+                    s.pending.insert(0, cur);
+                }
+            }
         })
     }
 
@@ -430,6 +529,9 @@ impl SubscriptionStore {
         if raw_url.is_empty() {
             return Err("请填写作者主页链接".into());
         }
+        if !self.is_default_configured() {
+            return Err("请先设置默认订阅下载文件夹，设置后才能添加或使用订阅下载".into());
+        }
         let (author_id, author_url, base) = parse_author_url(raw_url)?;
         if self.find_by_author(&author_url).is_some() {
             return Err("该作者已存在订阅，请先删除现有订阅后再重新添加".into());
@@ -463,6 +565,17 @@ impl SubscriptionStore {
             .unwrap_or("")
             .trim()
             .to_string();
+
+        let preferred_target = if folder_mode == "auto" {
+            let raw_pref = v.get("preferred_target").cloned().unwrap_or(Value::Null);
+            if raw_pref.is_object() {
+                normalize_target_spec(st, &raw_pref, "固定保存文件夹", false).await?
+            } else {
+                Value::Null
+            }
+        } else {
+            Value::Null
+        };
 
         let (author_name, posts) = self
             .fetch_all_posts(&author_id, &author_url, &base)
@@ -542,11 +655,12 @@ impl SubscriptionStore {
             author_name: author_name.clone(),
             title: author_name,
             mode: mode.to_string(),
-            enabled: true,
+            enabled: false,
             folder_mode: folder_mode.to_string(),
             auto_create_folder,
             folder_name,
             target,
+            preferred_target,
             created_at: now,
             updated_at: now,
             last_checked_at: now,
@@ -583,6 +697,9 @@ impl SubscriptionStore {
         let Some(existing) = self.get(id) else {
             return Err("订阅不存在".into());
         };
+        if !self.is_default_configured() {
+            return Err("请先设置默认订阅下载文件夹，设置后才能修改或使用订阅下载".into());
+        }
         let mode = match v.get("mode").and_then(Value::as_str) {
             Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
                 "full" | "all" | "new" | "全新" => "full".to_string(),
@@ -664,6 +781,18 @@ impl SubscriptionStore {
         } else {
             Value::Null
         };
+        let preferred_target = if folder_mode == "manual" {
+            Value::Null
+        } else if v.get("preferred_target").is_some() {
+            let raw_pref = v.get("preferred_target").cloned().unwrap_or(Value::Null);
+            if raw_pref.is_object() {
+                normalize_target_spec(st, &raw_pref, "固定保存文件夹", false).await?
+            } else {
+                Value::Null
+            }
+        } else {
+            existing.preferred_target.clone()
+        };
         let mut backfill: Vec<SubPost> = Vec::new();
         if mode == "full" && existing.mode != "full" {
             // Switching an existing subscription to 全新订阅: queue all posts that are
@@ -704,10 +833,82 @@ impl SubscriptionStore {
             s.auto_create_folder = auto_create_folder;
             s.folder_name = folder_name;
             s.target = target;
+            s.preferred_target = preferred_target;
             s.last_error.clear();
         })
         .ok_or_else(|| "订阅不存在".to_string())
     }
+}
+
+async fn normalize_target_spec(
+    st: &AppState,
+    t: &Value,
+    label: &str,
+    allow_create: bool,
+) -> Result<Value, String> {
+    if !t.is_object() {
+        return Err(format!("{label}格式无效，请选择文件夹"));
+    }
+    let acc_id = t
+        .get("account_id")
+        .and_then(|x| {
+            x.as_i64()
+                .or_else(|| x.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+        })
+        .unwrap_or(0);
+    if acc_id == 0 || acc_id == -1 {
+        return Err(format!("{label}账号无效（请选择本地硬盘或网盘引擎账号）"));
+    }
+    let acc_name = t
+        .get("account_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let path = t
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    let parent_id = t
+        .get("parent_id")
+        .map(|v| match v {
+            Value::String(s) => s.trim().to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => String::new(),
+        })
+        .unwrap_or_default();
+    let resolved = if allow_create {
+        crate::server::ensure_folder_path_target(st, acc_id, &acc_name, &path).await?
+    } else {
+        crate::server::resolve_download_target(
+            st,
+            &json!({
+                "account_id": acc_id,
+                "account_name": acc_name,
+                "parent_id": parent_id,
+                "path": path,
+            }),
+        )
+        .await?
+    };
+    let resolved_name = resolved
+        .get("account_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let resolved_parent = resolved
+        .get("parent_id")
+        .cloned()
+        .unwrap_or(Value::Null);
+    Ok(json!({
+        "account_id": acc_id,
+        "account_name": if acc_name.is_empty() { resolved_name } else { acc_name },
+        "parent_id": resolved_parent,
+        "path": path,
+    }))
 }
 
 fn bool_value(v: Option<&Value>) -> bool {
@@ -870,6 +1071,9 @@ async fn resolve_subscription_target(
         }
         return crate::server::resolve_download_target(st, &sub.target).await;
     }
+    if sub.preferred_target.is_object() {
+        return crate::server::resolve_download_target(st, &sub.preferred_target).await;
+    }
     let mut prefixes = build_title_prefixes(title);
     let author_name = sub.author_name.trim();
     if !author_name.is_empty() && !prefixes.iter().any(|p| p == author_name) {
@@ -892,6 +1096,12 @@ async fn resolve_subscription_target(
             return Ok(target);
         }
     }
+    let default_target = st.subscriptions.default_target();
+    if default_target.is_object() {
+        return crate::server::resolve_download_target(st, &default_target)
+            .await
+            .map_err(|e| format!("默认订阅下载文件夹不可用: {e}"));
+    }
     if sub.auto_create_folder {
         let name = if sub.folder_name.trim().is_empty() {
             sub.author_name.as_str()
@@ -906,7 +1116,7 @@ async fn resolve_subscription_target(
         format!("（{}）", errors.join("; "))
     };
     Err(format!(
-        "未找到匹配文件夹且未开启自动新建文件夹{}",
+        "未找到匹配文件夹且未设置默认订阅下载文件夹{}",
         hint
     ))
 }
@@ -975,6 +1185,19 @@ fn finish_early(st: &Arc<AppState>, sub_id: &str, status: &str, msg: &str) {
     });
 }
 
+fn post_is_active(st: &Arc<AppState>, sub_id: &str, post_id: &str) -> bool {
+    st.subscriptions
+        .get(sub_id)
+        .map(|s| {
+            s.enabled
+                && s.current
+                    .as_ref()
+                    .map(|c| c.id == post_id)
+                    .unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
 async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
     let _ = st.subscriptions.mutate(&sub.id, |s| {
         if let Some(front) = s.pending.first_mut() {
@@ -990,22 +1213,39 @@ async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
     let article = match st.subscriptions.fetch_article_video(&post.url).await {
         Ok(Some(info)) => info,
         Ok(None) => {
+            if !post_is_active(st, &sub.id, &post.id) {
+                return;
+            }
             finish_early(st, &sub.id, "skipped", "文章中没有可下载的视频");
             return;
         }
         Err(e) => {
+            if !post_is_active(st, &sub.id, &post.id) {
+                return;
+            }
             finish_early(st, &sub.id, "error", &e);
             return;
         }
     };
+    if !post_is_active(st, &sub.id, &post.id) {
+        return;
+    }
     let title = if post.title.trim().is_empty() {
         article.1.clone()
     } else {
         post.title.clone()
     };
     let target = match resolve_subscription_target(st, sub, &title).await {
-        Ok(t) => t,
+        Ok(t) => {
+            if !post_is_active(st, &sub.id, &post.id) {
+                return;
+            }
+            t
+        }
         Err(e) => {
+            if !post_is_active(st, &sub.id, &post.id) {
+                return;
+            }
             finish_early(st, &sub.id, "error", &e);
             return;
         }
@@ -1026,7 +1266,21 @@ async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
     });
     match st.downloader.submit(&payload, &target) {
         Ok(task_id) => {
+            let mut cancelled_race = false;
             let _ = st.subscriptions.mutate(&sub.id, |s| {
+                let still_current = s.enabled
+                    && s.current
+                        .as_ref()
+                        .map(|c| c.id == post.id && c.task_id.is_empty())
+                        .unwrap_or(false);
+                if !still_current {
+                    cancelled_race = true;
+                    if let Some(front) = s.pending.iter_mut().find(|p| p.id == post.id) {
+                        front.status = "pending".into();
+                        front.task_id.clear();
+                    }
+                    return;
+                }
                 s.last_task_id = task_id.clone();
                 s.current_task_id = task_id.clone();
                 if let Some(cur) = s.current.as_mut() {
@@ -1035,11 +1289,14 @@ async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
                 }
                 if let Some(front) = s.pending.first_mut() {
                     if front.id == post.id {
-                        front.task_id = task_id;
+                        front.task_id = task_id.clone();
                         front.status = "downloading".into();
                     }
                 }
             });
+            if cancelled_race {
+                st.downloader.cancel(&task_id);
+            }
         }
         Err(e) => {
             finish_early(st, &sub.id, "error", &format!("提交下载任务失败: {e}"));
@@ -1048,6 +1305,9 @@ async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
 }
 
 async fn worker_tick(st: &Arc<AppState>) {
+    if !st.subscriptions.is_default_configured() {
+        return;
+    }
     let subs = st.subscriptions.list();
     for sub in subs {
         if !sub.enabled {
@@ -1213,6 +1473,7 @@ mod tests {
             auto_create_folder: false,
             folder_name: "测试作者".into(),
             target: Value::Null,
+            preferred_target: Value::Null,
             created_at: 1,
             updated_at: 1,
             last_checked_at: 1,

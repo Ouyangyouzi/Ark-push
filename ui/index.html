@@ -1406,6 +1406,34 @@
   .sub-badge.warn{color:#d8b45a;border-color:rgba(216,180,90,.4);background:rgba(216,180,90,.1)}
   .sub-badge.err{color:#e08b8b;border-color:rgba(224,139,139,.4);background:rgba(224,139,139,.1)}
   .sub-err{color:var(--err);font-size:12px;margin-top:4px;word-break:break-word}
+  .sub-default-path{margin-top:10px;padding:10px 12px;border:1px solid var(--line-soft);border-radius:10px;background:var(--glass-2);font-size:12.5px;color:var(--muted);word-break:break-word}
+  .sub-match-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+  .sub-cand-list{display:flex;flex-direction:column;gap:7px;margin-bottom:7px}
+  .sub-cand{display:flex;align-items:flex-start;gap:9px;width:100%;padding:9px 10px;border:1px solid var(--line-soft);border-radius:10px;background:var(--glass-2);color:var(--text);text-align:left;cursor:pointer;font:inherit;transition:border-color .15s,background .15s}
+  .sub-cand:hover{border-color:var(--chip-on-line);background:var(--btn-hov-bg)}
+  .sub-cand.on{border-color:var(--chip-on-line);background:var(--chip-on-bg);box-shadow:inset 0 0 0 1px var(--chip-on-line)}
+  .sub-cand-radio{flex:none;width:14px;height:14px;margin-top:2px;border-radius:50%;border:1.5px solid var(--muted-2);position:relative}
+  .sub-cand.on .sub-cand-radio{border-color:var(--accent)}
+  .sub-cand.on .sub-cand-radio::after{content:"";position:absolute;inset:2px;border-radius:50%;background:var(--accent)}
+  .sub-cand-body{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+  .sub-cand-body b{font-size:12.5px;font-weight:650;line-height:1.45;word-break:break-word}
+  .sub-cand-body small{font-size:11px;color:var(--muted-2);word-break:break-word}
+  .sub-cand-tag{display:inline-block;margin-left:5px;padding:0 6px;border-radius:999px;font-size:10.5px;color:var(--accent);border:1px solid var(--chip-on-line);background:var(--chip-on-bg);vertical-align:middle}
+  .sub-list-gated .sub-card{opacity:.62}
+  .sub-prefix-chips{display:flex;flex-wrap:wrap;gap:7px;margin:6px 0 9px}
+  .sub-prefix-chip{padding:4px 12px;border-radius:999px;border:1px solid var(--line-soft);background:var(--glass-2);color:var(--muted);font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;transition:border-color .15s,background .15s,color .15s}
+  .sub-prefix-chip:hover{color:var(--text);border-color:var(--chip-on-line)}
+  .sub-prefix-chip.on{color:var(--chip-on-text);border-color:var(--chip-on-line);background:var(--chip-on-bg)}
+  .sub-match-status{margin:4px 0 8px;font-size:12.5px;line-height:1.6;color:var(--muted)}
+  .sub-match-status.ok{color:#4fc48a}
+  .sub-match-status.warn{color:#e0b45a}
+  .sub-target-box{margin-top:10px;padding:10px 12px;border:1px solid var(--line-soft);border-radius:10px;background:var(--glass-2);font-size:12.5px;line-height:1.7;color:var(--muted);word-break:break-word}
+  .sub-target-box.on{border-color:rgba(79,196,138,.42);background:rgba(79,196,138,.08);color:#8fe3b6}
+  .sub-target-box b{display:block;color:var(--text);font-weight:650;margin-top:2px}
+  .sub-target-box .hint{display:block;margin-top:3px}
+  .sub-manual-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .sub-manual-panel{display:flex;flex-direction:column;gap:8px;margin-top:9px;padding-top:9px;border-top:1px dashed var(--line-soft)}
+  .sub-card-actions .btn:disabled{opacity:.45;cursor:not-allowed}
   .sub-badge.run{color:#6aa6ff;border-color:rgba(106,166,255,.4);background:rgba(106,166,255,.1)}
   .sub-choice-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   @media(max-width:560px){.sub-choice-grid{grid-template-columns:1fr}}
@@ -2512,12 +2540,24 @@
         <div class="settings-card">
           <div class="svc-head">
             <div style="flex:1;min-width:0">
+              <h3>默认订阅下载文件夹 <span id="subDefaultBadge" class="sub-badge warn">未设置</span></h3>
+              <div class="desc" style="margin-left:39px">必须先设置默认订阅下载文件夹，才能添加和启用订阅下载。自动匹配不到文件夹时，或订阅没有手动指定文件夹时，作品会自动下载到这个默认文件夹。</div>
+            </div>
+            <div class="records-toolbar-right">
+              <button class="btn sm primary" type="button" id="subDefaultPick">选择默认文件夹…</button>
+            </div>
+          </div>
+          <div class="sub-default-path" id="subDefaultPath">尚未设置默认订阅下载文件夹（未设置前无法添加订阅）</div>
+        </div>
+        <div class="settings-card" style="margin-top:14px">
+          <div class="svc-head">
+            <div style="flex:1;min-width:0">
               <h3>订阅下载</h3>
-              <div class="desc" style="margin-left:39px">订阅海角网作者主页，后台按作品顺序逐个自动下载。点击「＋ 添加订阅」为每个链接单独选择订阅模式与保存模式；点击订阅卡片上的「编辑模式」可随时修改该订阅的模式。</div>
+              <div class="desc" style="margin-left:39px">订阅海角网作者主页，后台按作品顺序逐个自动下载。添加订阅后默认未启用，点击列表里的「启用」后才开始自动下载，「停止」会立即停止当前下载。</div>
             </div>
             <div class="records-toolbar-right">
               <button class="btn sm ghost" type="button" id="btnSubRefresh">刷新</button>
-              <button class="btn sm primary" type="button" id="btnSubAdd">＋ 添加订阅</button>
+              <button class="btn sm primary" type="button" id="btnSubAdd" disabled title="请先设置默认订阅下载文件夹">＋ 添加订阅</button>
             </div>
           </div>
           <div class="tiles" id="subOverviewTiles" style="margin-top:12px"></div>
@@ -2526,7 +2566,7 @@
           <div class="svc-head">
             <div style="flex:1;min-width:0">
               <h3>订阅列表</h3>
-              <div class="desc" style="margin-left:39px">每位作者独立保存订阅模式与保存文件夹。全新订阅从第一篇开始按顺序下载全部历史；续接订阅只下载订阅后新发布的作品。新任务会出现在「记录 → M3U8记录」和「记录 → 订阅下载记录」里。</div>
+              <div class="desc" style="margin-left:39px">每位作者独立保存订阅模式与匹配结果，添加后默认不启用。列表边上提供「启用」「停止」按钮：启用后才自动检查更新并按顺序下载，停止会立即取消当前下载任务并保留队列。新任务会出现在「记录 → M3U8记录」和「记录 → 订阅下载记录」里。</div>
             </div>
           </div>
           <div id="subList" class="sub-list"><div class="empty">加载中…</div></div>
@@ -2534,7 +2574,7 @@
         </div>
       </div>
 
-      <!-- 订阅模式弹窗：为单个作者链接选择订阅模式与保存模式 -->
+      <!-- 订阅模式弹窗：自动匹配文件夹默认采用，标题前缀候选 + 候选文件夹 + 手动选择 -->
       <div class="modal-ov" id="subModalOv">
         <div class="modal-card" style="width:min(680px,94vw)">
           <div class="modal-head">
@@ -2549,7 +2589,7 @@
                   <input id="subUrl" type="text" autocomplete="off">
                   <button class="btn sm ghost" type="button" id="subPreviewBtn">读取作者</button>
                 </div>
-                <div class="hint" id="subPreviewHint">粘贴海角网作者主页链接（形如 https://www.hjw01.com/author/数字/new/），点击「读取作者」可预览作者与作品数。</div>
+                <div class="hint" id="subPreviewHint">粘贴海角网作者主页链接（形如 https://www.hjw01.com/author/数字/new/），点击「读取作者」可预览作者与作品数，并自动匹配文件夹。</div>
               </div>
               <div class="field" style="grid-column:1/-1;display:none" id="subPreviewCardBox">
                 <div class="sub-preview-card" id="subPreviewCard"></div>
@@ -2567,34 +2607,32 @@
                   </button>
                 </div>
               </div>
-              <div class="field" style="grid-column:1/-1">
-                <label>保存模式</label>
-                <div class="sub-choice-grid" id="subFolderChoices">
-                  <button type="button" class="sub-choice" data-sub-folder="auto">
-                    <b>自动匹配文件夹</b>
-                    <span>沿用「M3U8 推送」里的自动文件夹匹配搜索范围（卷搜索 / 全局搜索），按作品标题前缀匹配文件夹。</span>
-                  </button>
-                  <button type="button" class="sub-choice" data-sub-folder="manual">
-                    <b>手动指定文件夹</b>
-                    <span>为这个订阅单独指定存储账号与保存目录，之后该作者的所有作品都保存到这个目录。</span>
-                  </button>
+              <div class="field sub-opt-box" style="grid-column:1/-1" id="subMatchBox">
+                <div class="sub-match-head">
+                  <label style="margin:0">自动匹配文件夹 <span class="hint" style="font-weight:400">（默认采用）</span></label>
+                  <button class="btn sm ghost" type="button" id="subMatchRefresh">🔄 刷新匹配</button>
                 </div>
-              </div>
-              <div class="field sub-opt-box" style="grid-column:1/-1" id="subAutoOpts">
-                <label style="display:inline-flex;align-items:center;gap:6px;font-weight:600"><input type="checkbox" id="subAutoCreate"> 匹配不到文件夹时自动新建文件夹</label>
-                <div class="input-btn" style="margin-top:8px">
-                  <input id="subFolderName" type="text" autocomplete="off" style="max-width:340px">
-                </div>
+                <div class="hint">标题前缀候选（点击切换检索关键词）</div>
+                <div class="sub-prefix-chips" id="subPrefixChips"></div>
+                <div class="sub-match-status" id="subMatchStatus">读取作者后自动匹配后端文件夹…</div>
+                <div class="sub-cand-list" id="subCandList"></div>
+                <div class="hint" id="subMatchHint"></div>
                 <div class="hint" id="subScopeHint">正在读取自动文件夹匹配搜索范围…</div>
-              </div>
-              <div class="field sub-opt-box" style="grid-column:1/-1;display:none" id="subManualOpts">
-                <label>手动保存文件夹</label>
-                <div class="input-btn">
-                  <input id="subTargetPath" type="text" readonly>
-                  <button class="btn sm primary" type="button" id="subTargetPick">选择文件夹…</button>
+                <div class="hint" id="subDefaultNote">正在读取默认订阅下载文件夹…</div>
+                <div class="sub-target-box" id="subTargetBox">读取作者后显示保存位置。</div>
+                <div class="sub-manual-row">
+                  <button class="btn sm ghost" type="button" id="subManualToggle">📁 手动选择文件夹</button>
+                  <span class="hint" id="subManualHint">自动匹配不到时可手动指定保存文件夹</span>
                 </div>
-                <label style="display:inline-flex;align-items:center;gap:6px;font-weight:500;margin-top:8px"><input type="checkbox" id="subManualCreate"> 目录不存在时自动新建文件夹</label>
-                <div class="hint">选择器中可点击「新建文件夹」手动创建目录；勾选自动新建后，目录不存在时也会自动创建。</div>
+                <div class="sub-manual-panel" id="subManualOpts" style="display:none">
+                  <div class="input-btn">
+                    <input id="subTargetPath" type="text" readonly>
+                    <button class="btn sm primary" type="button" id="subTargetPick">选择文件夹…</button>
+                    <button class="btn sm ghost" type="button" id="subManualClear">改回自动匹配</button>
+                  </div>
+                  <label style="display:inline-flex;align-items:center;gap:6px;font-weight:500"><input type="checkbox" id="subManualCreate"> 目录不存在时自动新建文件夹</label>
+                  <div class="hint">选择器中可点击「新建文件夹」手动创建目录；勾选自动新建后，目录不存在时也会自动创建。</div>
+                </div>
               </div>
             </div>
             <div class="sub" id="subModalHint" style="margin-top:10px"></div>
@@ -3470,7 +3508,7 @@ $("btnCleanupScopeSave").addEventListener("click", async () => {
 /* ---------- 网盘目录选择悬浮窗 ---------- */
 const dpick = { target: null, accountId: 0, parentId: "", path: "", stack: [], items: [], filter: "", creating: false, creatingCommitting: false };
 async function loadPickerAccounts(kind){
-  if (kind !== "dl_save" && kind !== "dl_scope" && kind !== "sub_target"){
+  if (kind !== "dl_save" && kind !== "dl_scope" && kind !== "sub_target" && kind !== "sub_default"){
     const d = await api("/api/litepan/accounts", creds());
     return d.accounts || [];
   }
@@ -3501,7 +3539,7 @@ async function loadPickerAccounts(kind){
   if (localStatus && localStatus.configured){
     add({ id: -2, name: localStatus.name || (localStatus.account && localStatus.account.name) || "本地存储", native_local: true, driver: "localfs" });
   }
-  if (kind === "dl_scope" || kind === "sub_target") return out.filter(a => a.id !== -1);
+  if (kind === "dl_scope" || kind === "sub_target" || kind === "sub_default") return out.filter(a => a.id !== -1);
   return out;
 }
 function dpickCrumbsHtml(){
@@ -3649,12 +3687,14 @@ async function openNetdiskPicker(kind){
     dl_save: "选择下载保存文件夹",
     dl_scope: "选择固定匹配搜索卷（目录）",
     sub_target: "选择订阅保存文件夹（可新建文件夹）",
+    sub_default: "选择默认订阅下载文件夹",
     move: "移动到…(选择目标目录)", copy: "复制到…(选择目标目录)" };
   $("dpickTitle").textContent = titles[kind] || "选择网盘目录";
   $("dpickOk").textContent = kind === "move" ? "移动到此处目录"
     : kind === "copy" ? "复制到此处目录"
     : kind === "dl_scope" ? "固定在此目录搜索"
     : kind === "sub_target" ? "保存到当前目录"
+    : kind === "sub_default" ? "设为默认订阅下载文件夹"
     : (kind === "cloud_dl" || kind === "dl_save") ? "保存到当前目录" : "选择此目录";
   $("dpickOv").classList.add("show");
   $("dpickList").innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">加载中…</div>';
@@ -3688,8 +3728,8 @@ async function openNetdiskPicker(kind){
       $("dpickAcc").disabled = false;
     }
     $("dpickAcc").value = String(dpick.accountId);
-    if (kind === "dl_save" || kind === "dl_scope" || kind === "sub_target"){
-      const saved = (kind === "dl_save" ? dlTargetCache : kind === "dl_scope" ? (dlScopeCache && dlScopeCache.volume) : subTargetCache) || {};
+    if (kind === "dl_save" || kind === "dl_scope" || kind === "sub_target" || kind === "sub_default"){
+      const saved = (kind === "dl_save" ? dlTargetCache : kind === "dl_scope" ? (dlScopeCache && dlScopeCache.volume) : kind === "sub_default" ? (subSettingsCache && subSettingsCache.default_target) : subTargetCache) || {};
       let opened = false;
       if (saved.path && String(saved.account_id) === String(dpick.accountId)) {
         try {
@@ -4583,8 +4623,33 @@ $("dpickOk").addEventListener("click", async () => {
     const path = dpick.path || "";
     subTargetCache = { account_id: accountId, account_name: accountName, parent_id: dpick.parentId || "", path };
     $("subTargetPath").value = accountName + " / " + (path || "根目录");
+    if (subModalState){
+      subModalState.folderMode = "manual";
+      if (typeof renderSubTargetBox === "function") renderSubTargetBox();
+    }
     $("dpickOv").classList.remove("show");
     toast("订阅保存文件夹已选择:" + accountName + " / " + (path || "根目录"));
+    return;
+  }
+  if (dpick.target === "sub_default"){
+    const accountId = Number(dpick.accountId) || 0;
+    const accountName = dpickAccName();
+    const path = dpick.path || "";
+    try {
+      const d = await api("/api/subscriptions/settings", {
+        target: {
+          account_id: accountId,
+          account_name: accountName,
+          parent_id: dpick.parentId || "",
+          path
+        }
+      });
+      subSettingsCache = { configured: !!d.configured, default_target: d.default_target || null };
+      renderSubDefaultSetting();
+      renderSubscriptions();
+      $("dpickOv").classList.remove("show");
+      toast("默认订阅下载文件夹已设置:" + accountName + " / " + (path || "根目录"));
+    } catch(err){ toast("保存默认文件夹失败:" + err.message, true); }
     return;
   }
   if (!dpick.path){ toast("请先进入要选择的目录(根目录不能直接选)", true); return; }
@@ -7810,7 +7875,7 @@ function subRecordStatusInfo(status, task){
   return [status ? String(status) : "未知", "off"];
 }
 function subGroupStatusInfo(g){
-  if (!g.enabled) return ["已暂停", "warn"];
+  if (!g.enabled) return ["未启用", "warn"];
   if (g.status === "downloading"){
     const task = g.current_task || null;
     if (task && String(task.status || "").toLowerCase() === "error") return ["失败", "err"];
@@ -9498,6 +9563,7 @@ let subTargetCache = null;
 let subPanelBusy = false;
 let subModalState = null;
 let subPreviewSeq = 0;
+let subSettingsCache = { configured: false, default_target: null };
 
 function subModeLabel(mode){ return mode === "full" ? "全新订阅" : "续接订阅"; }
 function subScopeLabel(scope){
@@ -9507,6 +9573,47 @@ function subScopeLabel(scope){
   }
   return "全局搜索（跨全部存储账号与本地硬盘）";
 }
+function subDefaultTargetLabel(t){
+  if (!t || !t.account_id) return "未设置";
+  return (t.account_name || ("账号 " + t.account_id)) + " / " + (t.path || "根目录");
+}
+function subNormalizeTarget(it){
+  if (!it) return null;
+  const aid = Number(it.account_id);
+  if (!Number.isFinite(aid) || aid === 0) return null;
+  return {
+    account_id: aid,
+    account_name: String(it.account_name || (aid === -2 ? "本地硬盘" : ("账号 #" + aid))),
+    parent_id: it.parent_id != null ? String(it.parent_id) : "",
+    path: String(it.path || "").replace(/^\/+|\/+$/g, ""),
+    name: String(it.name || "")
+  };
+}
+function subSameTarget(a, b){
+  return !!a && !!b && Number(a.account_id) === Number(b.account_id) && String(a.path || "") === String(b.path || "");
+}
+function subBuildTitlePrefixes(title){
+  let raw = String(title || "").trim();
+  raw = raw.replace(/^[\s"'“”‘’【】\[\]()（）《》<>·.,，。:：!！?？\-_|/\\]+/, "").replace(/\s+/g, " ").trim();
+  if (!raw) return [];
+  const chars = Array.from(raw);
+  const out = [];
+  for (const n of [2, 3, 4, 5]) {
+    if (chars.length < n) continue;
+    const p = chars.slice(0, n).join("").trim();
+    if (p.length >= 2 && !out.includes(p)) out.push(p);
+  }
+  if (!out.length) out.push(raw);
+  return out;
+}
+function subPrefixesForPreview(pv){
+  const title = (pv && pv.latest && pv.latest.length && pv.latest[0].title)
+    || (pv && pv.first && pv.first.title) || "";
+  const out = subBuildTitlePrefixes(title);
+  const author = String((pv && pv.author_name) || "").trim();
+  if (author && !out.includes(author)) out.push(author);
+  return out.slice(0, 8);
+}
 async function loadSubScopeHint(){
   try {
     const d = await api("/api/downloader/settings");
@@ -9514,18 +9621,58 @@ async function loadSubScopeHint(){
     const scope = dlScopeCache || { mode: "global", volume: null };
     const el = $("subScopeHint");
     if (el){
-      const base = scope.mode === "volume" && scope.volume
-        ? "匹配不到时自动新建的文件夹会建在该卷目录下。"
-        : "匹配不到时自动新建的文件夹会建在当前 M3U8 下载保存位置。";
-      el.textContent = "当前自动文件夹匹配搜索范围：" + subScopeLabel(scope) + "；" + base;
+      el.textContent = "自动文件夹匹配搜索范围：" + subScopeLabel(scope) + "；按作品标题前缀匹配，匹配不到时自动使用默认订阅下载文件夹。";
     }
   } catch(e){
     const el = $("subScopeHint");
     if (el) el.textContent = "读取自动文件夹匹配搜索范围失败:" + e.message;
   }
 }
+function subRenderDefaultNote(){
+  const el = $("subDefaultNote");
+  if (!el) return;
+  const configured = !!(subSettingsCache && subSettingsCache.configured);
+  if (configured){
+    el.style.color = "";
+    el.textContent = "默认订阅下载文件夹：" + subDefaultTargetLabel(subSettingsCache.default_target) + "（匹配不到时自动保存到这里）";
+  } else {
+    el.style.color = "var(--err)";
+    el.textContent = "尚未设置默认订阅下载文件夹：请先关闭弹窗并在订阅下载页面设置后才能使用订阅下载。";
+  }
+}
+function renderSubDefaultSetting(){
+  const configured = !!(subSettingsCache && subSettingsCache.configured && subSettingsCache.default_target);
+  const badge = $("subDefaultBadge");
+  if (badge){
+    badge.textContent = configured ? "已设置" : "未设置";
+    badge.className = "sub-badge " + (configured ? "on" : "warn");
+  }
+  const pathEl = $("subDefaultPath");
+  if (pathEl){
+    pathEl.textContent = configured
+      ? ("当前默认订阅下载文件夹：" + subDefaultTargetLabel(subSettingsCache.default_target))
+      : "尚未设置默认订阅下载文件夹（未设置前无法添加订阅）";
+  }
+  const pick = $("subDefaultPick");
+  if (pick) pick.textContent = configured ? "更换默认文件夹…" : "选择默认文件夹…";
+  const addBtn = $("btnSubAdd");
+  if (addBtn){
+    addBtn.disabled = !configured;
+    addBtn.title = configured ? "" : "请先设置默认订阅下载文件夹";
+  }
+  subRenderDefaultNote();
+}
+async function loadSubscriptionSettings(){
+  try {
+    const d = await api("/api/subscriptions/settings");
+    subSettingsCache = { configured: !!d.configured, default_target: d.default_target || null };
+  } catch(e){
+    subSettingsCache = { configured: false, default_target: null };
+  }
+  renderSubDefaultSetting();
+}
 function subStatusInfo(s){
-  if (!s.enabled) return ["已暂停", "warn"];
+  if (!s.enabled) return ["未启用", "warn"];
   const task = s.task || null;
   if (s.current){
     if (task){
@@ -9540,7 +9687,8 @@ function subStatusInfo(s){
   return ["监控中", "on"];
 }
 async function loadSubscriptionsPanel(){
-  await Promise.all([loadSubscriptions(false), loadSubScopeHint()]);
+  await Promise.all([loadSubscriptionSettings(), loadSubScopeHint()]);
+  await loadSubscriptions(false);
   if (!subPollTimer){
     subPollTimer = setInterval(() => {
       if (enhTab !== "subs") return;
@@ -9575,6 +9723,7 @@ function subTime(ts){
 function renderSubscriptions(){
   const box = $("subList");
   if (!box) return;
+  const configured = !!(subSettingsCache && subSettingsCache.configured);
   const list = subListCache;
   const hint = $("subListHint");
   const enabledCount = list.filter(s => s.enabled).length;
@@ -9584,17 +9733,24 @@ function renderSubscriptions(){
   if (tiles){
     tiles.innerHTML =
       '<div class="tile"><b>' + list.length + '</b><span>订阅作者</span></div>'
-      + '<div class="tile"><b style="color:#4fc48a">' + enabledCount + '</b><span>启用中</span></div>'
+      + '<div class="tile"><b style="color:#4fc48a">' + enabledCount + '</b><span>已启用</span></div>'
       + '<div class="tile"><b style="color:#6aa6ff">' + pendingCount + '</b><span>待处理作品</span></div>'
       + '<div class="tile"><b>' + downloadedCount + '</b><span>累计已下载</span></div>';
   }
+  box.classList.toggle("sub-list-gated", !configured);
   if (hint){
-    hint.textContent = list.length
-      ? ("共 " + list.length + " 个订阅 · 启用 " + enabledCount + " 个 · 每 5 秒自动刷新 · 点击「编辑模式」可为单个订阅修改订阅模式或保存模式")
-      : "";
+    if (!configured){
+      hint.textContent = "请先在上方选择默认订阅下载文件夹；设置完成后才能添加、启用和管理订阅下载。";
+    } else if (list.length){
+      hint.textContent = "共 " + list.length + " 个订阅 · 已启用 " + enabledCount + " 个 · 每 5 秒自动刷新 · 添加后默认未启用，点击「启用」开始自动下载，「停止」立即停止当前下载";
+    } else {
+      hint.textContent = "";
+    }
   }
   if (!list.length){
-    box.innerHTML = '<div class="empty">还没有订阅；点击右上角「＋ 添加订阅」，粘贴作者主页链接并选择订阅模式与保存模式</div>';
+    box.innerHTML = configured
+      ? '<div class="empty">还没有订阅；点击右上角「＋ 添加订阅」，粘贴作者主页链接并选择订阅模式；添加后默认未启用，需点击「启用」才开始下载</div>'
+      : '<div class="empty">请先在上方选择默认订阅下载文件夹，设置后才能添加订阅</div>';
     return;
   }
   box.innerHTML = list.map(s => {
@@ -9604,7 +9760,9 @@ function renderSubscriptions(){
     const status = subStatusInfo(s);
     const folderText = s.folder_mode === "manual"
       ? ("手动：" + ((s.target && s.target.account_name) || "存储账号") + " / " + ((s.target && s.target.path) || "根目录"))
-      : ("自动匹配" + (s.auto_create_folder ? (" · 无匹配时新建「" + (s.folder_name || s.author_name || "作者名") + "」") : ""));
+      : (s.preferred_target && s.preferred_target.account_id
+          ? ("自动匹配 · 已选固定文件夹：" + ((s.preferred_target.account_name) || "存储账号") + " / " + (s.preferred_target.path || "根目录"))
+          : ("自动匹配" + (configured ? (" · 匹配不到用默认文件夹：" + subDefaultTargetLabel(subSettingsCache.default_target)) : "")));
     const currentText = s.current
       ? ('<div>当前作品：<b>' + esc(s.current.title || s.current.id) + '</b></div>')
       : "";
@@ -9617,7 +9775,14 @@ function renderSubscriptions(){
           return '<span class="sub-badge ' + cls + '" title="' + esc(r.error || "") + '">' + esc((r.title || r.id || "").slice(0, 28)) + ' · ' + label + '</span>';
         }).join(" ") + '</div>'
       : "";
-    return '<div class="sub-card" data-sub-id="' + esc(s.id) + '">'
+    const sid = esc(s.id);
+    const disabledGate = configured ? "" : " disabled";
+    const startBtn = '<button class="btn sm primary" type="button" data-sub-start="' + sid + '"' + (enabled || !configured ? " disabled" : "") + '>启用</button>';
+    const stopBtn = '<button class="btn sm ghost" type="button" data-sub-stop="' + sid + '"' + (enabled ? "" : " disabled") + '>停止</button>';
+    const editBtn = '<button class="btn sm ghost" type="button" data-sub-edit="' + sid + '"' + disabledGate + '>编辑模式</button>';
+    const checkBtn = '<button class="btn sm ghost" type="button" data-sub-check="' + sid + '"' + (enabled && configured ? "" : " disabled") + '>立即检查</button>';
+    const delBtn = '<button class="btn sm ghost" type="button" data-sub-del="' + sid + '" style="color:var(--err)">删除</button>';
+    return '<div class="sub-card" data-sub-id="' + sid + '">'
       + '<div class="sub-card-head">'
       + '<div style="min-width:0;flex:1">'
       + '<div class="sub-card-title"><a href="' + esc(s.author_url || "#") + '" target="_blank" rel="noopener">' + esc(s.author_name || s.title || "未命名作者") + '</a>'
@@ -9629,12 +9794,7 @@ function renderSubscriptions(){
       + '<div>上次检查：' + esc(subTime(s.last_checked_at)) + ' · 作者ID：' + esc(s.author_id || "") + '</div>'
       + currentText + recentHtml + errText
       + '</div></div>'
-      + '<div class="sub-card-actions">'
-      + '<button class="btn sm primary" type="button" data-sub-edit="' + esc(s.id) + '">编辑模式</button>'
-      + '<button class="btn sm ghost" type="button" data-sub-check="' + esc(s.id) + '">立即检查</button>'
-      + '<button class="btn sm ghost" type="button" data-sub-toggle="' + esc(s.id) + '">' + (enabled ? "暂停" : "启用") + '</button>'
-      + '<button class="btn sm ghost" type="button" data-sub-del="' + esc(s.id) + '" style="color:var(--err)">删除</button>'
-      + '</div></div>';
+      + '<div class="sub-card-actions">' + startBtn + stopBtn + editBtn + checkBtn + delBtn + '</div></div>';
   }).join("");
 }
 function subFindById(id){
@@ -9646,19 +9806,198 @@ function subRenderModalChoices(){
   document.querySelectorAll("#subModeChoices [data-sub-mode]").forEach(b => {
     b.classList.toggle("on", b.dataset.subMode === st.mode);
   });
-  document.querySelectorAll("#subFolderChoices [data-sub-folder]").forEach(b => {
-    b.classList.toggle("on", b.dataset.subFolder === st.folderMode);
-  });
-  const manual = st.folderMode === "manual";
-  $("subAutoOpts").style.display = manual ? "none" : "";
-  $("subManualOpts").style.display = manual ? "" : "none";
+}
+function renderSubPrefixes(){
+  const st = subModalState;
+  const box = $("subPrefixChips");
+  if (!st || !box) return;
+  const prefixes = Array.isArray(st.prefixes) ? st.prefixes : [];
+  if (!prefixes.length){
+    box.innerHTML = '<span class="hint">暂无标题前缀，将使用默认订阅下载文件夹</span>';
+    return;
+  }
+  box.innerHTML = prefixes.map((p, idx) =>
+    '<button type="button" class="sub-prefix-chip' + (p === st.activePrefix ? " on" : "") + '" data-sub-prefix="' + idx + '">' + esc(p) + '</button>'
+  ).join("");
+}
+function renderSubCandidates(){
+  const st = subModalState;
+  const box = $("subCandList");
+  if (!st || !box) return;
+  const items = Array.isArray(st.candidates) ? st.candidates : [];
+  const hintEl = $("subMatchHint");
+  if (!items.length){
+    box.innerHTML = "";
+    if (hintEl) hintEl.textContent = "";
+    return;
+  }
+  box.innerHTML = items.map((it, idx) => {
+    const t = subNormalizeTarget(it);
+    if (!t) return "";
+    const on = subSameTarget(st.preferred, t);
+    const label = it.name || t.path.split("/").pop() || t.path || "文件夹";
+    const pref = it.matched_prefix ? '<span class="sub-cand-tag">' + esc(it.matched_prefix) + '</span>' : '';
+    return '<button type="button" class="sub-cand' + (on ? " on" : "") + '" data-sub-cand="' + idx + '">'
+      + '<span class="sub-cand-radio"></span>'
+      + '<span class="sub-cand-body"><b>' + esc(label) + pref + '</b>'
+      + '<small>' + esc(t.account_name + " · " + (t.path || "根目录")) + '</small></span></button>';
+  }).join("");
+  if (hintEl) hintEl.textContent = "点击候选可固定保存到该文件夹；不选则按每篇作品标题自动匹配，匹配不到时使用默认文件夹";
+}
+function renderSubTargetBox(){
+  const st = subModalState;
+  const box = $("subTargetBox");
+  if (!st || !box) return;
+  if (st.folderMode === "manual" && subTargetCache && subTargetCache.account_id){
+    box.className = "sub-target-box on";
+    box.innerHTML = '已手动选择保存文件夹<b>' + esc((subTargetCache.account_name || ("账号 " + subTargetCache.account_id)) + " / " + (subTargetCache.path || "根目录")) + '</b>';
+    return;
+  }
+  if (st.preferred){
+    box.className = "sub-target-box on";
+    box.innerHTML = '已选择候选文件夹（固定保存）<b>' + esc(st.preferred.account_name + " / " + (st.preferred.path || "根目录")) + '</b>';
+    return;
+  }
+  const first = (st.candidates || []).map(subNormalizeTarget).find(Boolean);
+  if (first){
+    box.className = "sub-target-box";
+    box.innerHTML = '自动匹配文件夹<b>' + esc(first.account_name + " / " + (first.path || "根目录")) + '</b><span class="hint">不固定候选：按每篇作品标题自动匹配，匹配不到时使用默认订阅下载文件夹。</span>';
+  } else {
+    box.className = "sub-target-box";
+    const def = subSettingsCache.configured ? subDefaultTargetLabel(subSettingsCache.default_target) : "未设置";
+    box.innerHTML = '匹配不到文件夹时使用默认订阅下载文件夹<b>' + esc(def) + '</b>';
+  }
+}
+async function subAutoMatch(){
+  const st = subModalState;
+  if (!st) return;
+  const seq = ++st.matchSeq;
+  const statusEl = $("subMatchStatus");
+  const btn = $("subMatchRefresh");
+  if (btn) btn.disabled = true;
+  const list = (st.prefixes || []).slice().reverse();
+  if (!list.length){
+    st.candidates = [];
+    if (statusEl){ statusEl.className = "sub-match-status warn"; statusEl.textContent = "没有可用的标题前缀；将自动使用默认订阅下载文件夹。"; }
+    renderSubCandidates();
+    renderSubTargetBox();
+    if (btn) btn.disabled = false;
+    return;
+  }
+  if (statusEl){ statusEl.className = "sub-match-status"; statusEl.textContent = "正在按标题前缀自动匹配后端文件夹…"; }
+  const candBox = $("subCandList");
+  if (candBox) candBox.innerHTML = '<div class="hint">正在匹配…</div>';
+  try {
+    let found = [];
+    let foundPrefix = "";
+    for (const pref of list){
+      if (subModalState !== st || seq !== st.matchSeq) return;
+      const d = await api("/api/downloader/match-folders", { prefixes: [pref], limit: 40 });
+      if (subModalState !== st || seq !== st.matchSeq) return;
+      const items = Array.isArray(d.items) ? d.items : [];
+      if (items.length){ found = items; foundPrefix = pref; break; }
+    }
+    if (subModalState !== st || seq !== st.matchSeq) return;
+    if (foundPrefix) st.activePrefix = foundPrefix;
+    st.candidates = found;
+    renderSubPrefixes();
+    renderSubCandidates();
+    renderSubTargetBox();
+    if (statusEl){
+      if (found.length){
+        statusEl.className = "sub-match-status ok";
+        statusEl.textContent = "已匹配「" + (foundPrefix || st.activePrefix) + "」" + found.length + " 个候选文件夹，请选择保存位置（不选则自动匹配，匹配不到时使用默认文件夹）：";
+      } else {
+        statusEl.className = "sub-match-status warn";
+        statusEl.textContent = "没找到匹配「" + ((st.prefixes && st.prefixes[st.prefixes.length - 1]) || "") + "」的文件夹，将自动使用默认订阅下载文件夹；可换前缀或手动选择文件夹。";
+      }
+    }
+  } catch(e){
+    if (subModalState !== st || seq !== st.matchSeq) return;
+    st.candidates = [];
+    renderSubCandidates();
+    renderSubPrefixes();
+    renderSubTargetBox();
+    if (statusEl){ statusEl.className = "sub-match-status warn"; statusEl.textContent = "匹配文件夹失败：" + e.message + "；将自动使用默认订阅下载文件夹。"; }
+  } finally {
+    if (subModalState === st && btn) btn.disabled = false;
+  }
+}
+async function subMatchWithPrefix(pref){
+  const st = subModalState;
+  if (!st) return;
+  const seq = ++st.matchSeq;
+  st.activePrefix = pref;
+  renderSubPrefixes();
+  const statusEl = $("subMatchStatus");
+  const btn = $("subMatchRefresh");
+  const candBox = $("subCandList");
+  if (btn) btn.disabled = true;
+  if (statusEl){ statusEl.className = "sub-match-status"; statusEl.textContent = "正在检索「" + pref + "」匹配的后端文件夹…"; }
+  if (candBox) candBox.innerHTML = '<div class="hint">正在匹配…</div>';
+  try {
+    const d = await api("/api/downloader/match-folders", { prefixes: [pref], limit: 40 });
+    if (subModalState !== st || seq !== st.matchSeq) return;
+    const items = Array.isArray(d.items) ? d.items : [];
+    st.candidates = items;
+    renderSubCandidates();
+    renderSubTargetBox();
+    if (statusEl){
+      if (items.length){
+        statusEl.className = "sub-match-status ok";
+        statusEl.textContent = "已匹配「" + pref + "」" + items.length + " 个候选文件夹，请选择保存位置（不选则自动匹配，匹配不到时使用默认文件夹）：";
+      } else {
+        statusEl.className = "sub-match-status warn";
+        statusEl.textContent = "没找到匹配「" + pref + "」的文件夹，将自动使用默认订阅下载文件夹；可换前缀或手动选择文件夹。";
+      }
+    }
+  } catch(e){
+    if (subModalState !== st || seq !== st.matchSeq) return;
+    st.candidates = [];
+    renderSubCandidates();
+    renderSubTargetBox();
+    if (statusEl){ statusEl.className = "sub-match-status warn"; statusEl.textContent = "匹配文件夹失败：" + e.message + "；将自动使用默认订阅下载文件夹。"; }
+  } finally {
+    if (subModalState === st && btn) btn.disabled = false;
+  }
+}
+async function subMatchForEdit(sub){
+  const st = subModalState;
+  if (!st || String(st.id) !== String(sub.id)) return;
+  try {
+    const d = await api("/api/subscriptions/preview", { url: sub.author_url });
+    if (subModalState !== st) return;
+    st.preview = d.preview || {};
+    st.prefixes = subPrefixesForPreview(st.preview);
+    st.activePrefix = st.prefixes.length ? st.prefixes[st.prefixes.length - 1] : "";
+    renderSubPrefixes();
+    await subAutoMatch();
+  } catch(_) {
+    if (subModalState !== st) return;
+    st.prefixes = [sub.author_name || sub.title || ""].filter(Boolean);
+    st.activePrefix = st.prefixes[0] || "";
+    renderSubPrefixes();
+    await subAutoMatch();
+  }
 }
 async function openSubModal(sub){
+  if (!subSettingsCache.configured){
+    toast("请先设置默认订阅下载文件夹，设置后才能使用订阅下载", true);
+    return;
+  }
   const editing = !!sub;
+  const pref = editing && sub.preferred_target && sub.preferred_target.account_id
+    ? subNormalizeTarget(sub.preferred_target) : null;
   subModalState = {
     id: editing ? String(sub.id) : null,
     mode: editing && sub.mode === "full" ? "full" : "resume",
     folderMode: editing && sub.folder_mode === "manual" ? "manual" : "auto",
+    preferred: pref,
+    prefixes: [],
+    activePrefix: "",
+    candidates: [],
+    preview: null,
+    matchSeq: 0,
     submitting: false
   };
   subPreviewSeq++;
@@ -9670,8 +10009,16 @@ async function openSubModal(sub){
   $("subUrl").readOnly = editing;
   $("subPreviewBtn").style.display = editing ? "none" : "";
   $("subPreviewHint").textContent = editing
-    ? "编辑订阅时仅修改该订阅的订阅模式与保存模式，作者主页链接保持不变。"
-    : "粘贴海角网作者主页链接（形如 https://www.hjw01.com/author/数字/new/），点击「读取作者」可预览作者与作品数。";
+    ? "编辑订阅时修改该订阅的订阅模式、匹配文件夹与保存模式，作者主页链接保持不变。"
+    : "粘贴海角网作者主页链接（形如 https://www.hjw01.com/author/数字/new/），点击「读取作者」可预览作者与作品数，并自动匹配文件夹。";
+  $("subPrefixChips").innerHTML = "";
+  $("subCandList").innerHTML = editing ? "" : '<div class="hint">读取作者后自动列出可选择的文件夹…</div>';
+  $("subMatchHint").textContent = "";
+  $("subMatchStatus").className = "sub-match-status";
+  $("subMatchStatus").textContent = editing ? "正在读取作者并匹配文件夹…" : "读取作者后自动匹配后端文件夹…";
+  $("subTargetBox").className = "sub-target-box";
+  $("subTargetBox").textContent = editing ? "正在读取保存位置…" : "读取作者后显示保存位置。";
+  $("subManualOpts").style.display = "none";
   if (editing){
     $("subPreviewCardBox").style.display = "";
     $("subPreviewCard").innerHTML =
@@ -9679,8 +10026,6 @@ async function openSubModal(sub){
       + '<span>' + subModeLabel(sub.mode) + '</span>'
       + '<span>作者ID：' + esc(sub.author_id || "") + '</span></div>'
       + '<div class="sub-preview-latest">链接：' + esc(sub.author_url || "") + '</div>';
-    $("subAutoCreate").checked = !!sub.auto_create_folder;
-    $("subFolderName").value = sub.folder_name || sub.author_name || "";
     if (sub.folder_mode === "manual" && sub.target && sub.target.account_id){
       subTargetCache = {
         account_id: Number(sub.target.account_id),
@@ -9689,6 +10034,7 @@ async function openSubModal(sub){
         path: sub.target.path || ""
       };
       $("subTargetPath").value = (subTargetCache.account_name || ("账号 " + subTargetCache.account_id)) + " / " + (subTargetCache.path || "根目录");
+      $("subManualOpts").style.display = "";
     } else {
       subTargetCache = null;
       $("subTargetPath").value = "";
@@ -9696,18 +10042,24 @@ async function openSubModal(sub){
   } else {
     $("subPreviewCardBox").style.display = "none";
     $("subPreviewCard").innerHTML = "";
-    $("subAutoCreate").checked = false;
-    $("subFolderName").value = "";
     subTargetCache = null;
     $("subTargetPath").value = "";
   }
   $("subManualCreate").checked = false;
+  subRenderDefaultNote();
   subRenderModalChoices();
+  renderSubTargetBox();
   $("subModalOv").classList.add("show");
   loadSubScopeHint();
-  if (!editing) $("subUrl").focus();
+  if (editing){
+    subMatchForEdit(sub);
+  } else {
+    $("subUrl").focus();
+  }
 }
 function closeSubModal(){
+  subPreviewSeq++;
+  if (subModalState) subModalState.matchSeq = (subModalState.matchSeq || 0) + 1;
   $("subModalOv").classList.remove("show");
   subModalState = null;
 }
@@ -9720,12 +10072,13 @@ async function subPreviewAuthor(){
   const hint = $("subPreviewHint");
   const btn = $("subPreviewBtn");
   btn.disabled = true;
-  hint.textContent = "正在读取作者主页…";
+  hint.textContent = "正在读取作者主页并匹配文件夹…";
   $("subPreviewCardBox").style.display = "none";
   try {
     const d = await api("/api/subscriptions/preview", { url });
     if (seq !== subPreviewSeq || !subModalState || subModalState.id) return;
     const pv = d.preview || {};
+    subModalState.preview = pv;
     const latestTitle = pv.latest && pv.latest.length ? (pv.latest[0].title || "") : "";
     const firstTitle = pv.first ? (pv.first.title || "") : "";
     $("subPreviewCardBox").style.display = "";
@@ -9735,10 +10088,14 @@ async function subPreviewAuthor(){
       + (pv.existing ? '<span class="sub-badge warn">该作者已有订阅</span>' : '') + '</div>'
       + (latestTitle ? '<div class="sub-preview-latest">最新：' + esc(latestTitle) + '</div>' : '')
       + '<div class="sub-preview-latest">第一篇：' + esc(firstTitle || "—") + '</div>';
-    if (!$("subFolderName").value.trim()) $("subFolderName").value = pv.author_name || "";
     hint.textContent = pv.existing
       ? "该作者已有订阅；如需修改请关闭弹窗后在订阅列表点击「编辑模式」。"
       : ("读取成功：共 " + (Number(pv.posts_count) || 0) + " 篇作品。");
+    if (subModalState === null || seq !== subPreviewSeq) return;
+    subModalState.prefixes = subPrefixesForPreview(pv);
+    subModalState.activePrefix = subModalState.prefixes.length ? subModalState.prefixes[subModalState.prefixes.length - 1] : "";
+    renderSubPrefixes();
+    await subAutoMatch();
   } catch(e){
     if (seq !== subPreviewSeq) return;
     hint.textContent = "读取失败：" + e.message;
@@ -9750,6 +10107,10 @@ async function subPreviewAuthor(){
 async function subSubmitModal(){
   const st = subModalState;
   if (!st || st.submitting) return;
+  if (!subSettingsCache.configured){
+    toast("请先设置默认订阅下载文件夹，设置后才能使用订阅下载", true);
+    return;
+  }
   const editing = !!st.id;
   let url = "";
   if (!editing){
@@ -9757,10 +10118,10 @@ async function subSubmitModal(){
     if (!url){ toast("请填写作者主页链接", true); return; }
     if (!/^https?:\/\//i.test(url)){ toast("链接需以 http:// 或 https:// 开头", true); return; }
   }
-  const folderMode = st.folderMode === "manual" ? "manual" : "auto";
+  const manualMode = st.folderMode === "manual";
   let target = null;
-  if (folderMode === "manual"){
-    if (!subTargetCache || !subTargetCache.account_id){ toast("请先选择手动保存文件夹", true); return; }
+  if (manualMode){
+    if (!subTargetCache || !subTargetCache.account_id){ toast("请先选择手动保存文件夹，或点击「改回自动匹配」", true); return; }
     target = {
       account_id: Number(subTargetCache.account_id),
       account_name: subTargetCache.account_name || "",
@@ -9769,11 +10130,18 @@ async function subSubmitModal(){
       create_folder: !!$("subManualCreate").checked
     };
   }
+  const preferred = !manualMode && st.preferred ? {
+    account_id: Number(st.preferred.account_id),
+    account_name: st.preferred.account_name || "",
+    parent_id: st.preferred.parent_id || "",
+    path: st.preferred.path || ""
+  } : null;
   const payload = {
     mode: st.mode === "full" ? "full" : "resume",
-    folder_mode: folderMode,
-    auto_create_folder: !!$("subAutoCreate").checked,
-    folder_name: String($("subFolderName").value || "").trim(),
+    folder_mode: manualMode ? "manual" : "auto",
+    auto_create_folder: false,
+    folder_name: "",
+    preferred_target: preferred,
     target: target
   };
   if (!editing) payload.url = url;
@@ -9788,7 +10156,7 @@ async function subSubmitModal(){
       ? await api("/api/subscriptions/" + encodeURIComponent(st.id) + "/update", payload)
       : await api("/api/subscriptions", payload);
     const it = d.item || {};
-    toast(editing ? "订阅模式已保存" : ("订阅已添加：" + (it.author_name || "作者")));
+    toast(editing ? "订阅设置已保存" : ("订阅已添加：" + (it.author_name || "作者") + "（默认未启用，请点击「启用」开始自动下载）"));
     closeSubModal();
     await loadSubscriptions(false);
   } catch(e){
@@ -9801,6 +10169,11 @@ async function subSubmitModal(){
 }
 $("btnSubAdd").addEventListener("click", () => openSubModal(null));
 $("btnSubRefresh").addEventListener("click", () => loadSubscriptionsPanel());
+$("subDefaultPick").addEventListener("click", () => {
+  const t = (subSettingsCache && subSettingsCache.default_target) || {};
+  dpick.accountId = Number(t.account_id) || 0;
+  openNetdiskPicker("sub_default");
+});
 $("subModalClose").addEventListener("click", closeSubModal);
 $("subModalCancel").addEventListener("click", closeSubModal);
 $("subModalOv").addEventListener("mousedown", e => { if (e.target === $("subModalOv")) closeSubModal(); });
@@ -9812,26 +10185,87 @@ document.querySelectorAll("#subModeChoices [data-sub-mode]").forEach(b => b.addE
   subModalState.mode = b.dataset.subMode === "full" ? "full" : "resume";
   subRenderModalChoices();
 }));
-document.querySelectorAll("#subFolderChoices [data-sub-folder]").forEach(b => b.addEventListener("click", () => {
-  if (!subModalState) return;
-  subModalState.folderMode = b.dataset.subFolder === "manual" ? "manual" : "auto";
-  subRenderModalChoices();
-}));
 $("subPreviewBtn").addEventListener("click", subPreviewAuthor);
 $("subUrl").addEventListener("keydown", e => {
   if (e.key === "Enter"){ e.preventDefault(); subPreviewAuthor(); }
 });
 $("subUrl").addEventListener("input", () => {
-  if (subModalState && !subModalState.id) $("subPreviewCardBox").style.display = "none";
+  if (subModalState && !subModalState.id){
+    $("subPreviewCardBox").style.display = "none";
+    subModalState.prefixes = [];
+    subModalState.activePrefix = "";
+    subModalState.candidates = [];
+    subModalState.preferred = null;
+    renderSubPrefixes();
+    renderSubCandidates();
+    renderSubTargetBox();
+    $("subMatchStatus").className = "sub-match-status";
+    $("subMatchStatus").textContent = "读取作者后自动匹配后端文件夹…";
+  }
+});
+$("subMatchRefresh").addEventListener("click", () => { if (subModalState) subAutoMatch(); });
+$("subPrefixChips").addEventListener("click", e => {
+  const btn = e.target.closest("[data-sub-prefix]");
+  if (!btn || !subModalState) return;
+  const pref = subModalState.prefixes[Number(btn.dataset.subPrefix)];
+  if (pref) subMatchWithPrefix(pref);
+});
+$("subCandList").addEventListener("click", e => {
+  const btn = e.target.closest("[data-sub-cand]");
+  if (!btn || !subModalState) return;
+  const it = (subModalState.candidates || [])[Number(btn.dataset.subCand)];
+  const t = subNormalizeTarget(it);
+  if (!t) return;
+  subModalState.folderMode = "auto";
+  subModalState.preferred = subSameTarget(subModalState.preferred, t) ? null : t;
+  renderSubCandidates();
+  renderSubTargetBox();
+});
+$("subManualToggle").addEventListener("click", () => {
+  const box = $("subManualOpts");
+  box.style.display = box.style.display === "none" ? "" : "none";
+  if (box.style.display !== "none" && subModalState){
+    const t = (subTargetCache && subTargetCache.account_id) ? subTargetCache : (subSettingsCache.default_target || null);
+    if (t && t.account_id) dpick.accountId = Number(t.account_id) || 0;
+  }
+});
+$("subManualClear").addEventListener("click", () => {
+  if (!subModalState) return;
+  subModalState.folderMode = "auto";
+  subTargetCache = null;
+  $("subTargetPath").value = "";
+  $("subManualCreate").checked = false;
+  $("subManualOpts").style.display = "none";
+  renderSubTargetBox();
 });
 $("subTargetPick").addEventListener("click", () => {
-  dpick.accountId = Number(subTargetCache && subTargetCache.account_id) || 0;
+  dpick.accountId = Number(subTargetCache && subTargetCache.account_id) || Number((subSettingsCache.default_target && subSettingsCache.default_target.account_id) || 0);
   openNetdiskPicker("sub_target");
 });
 $("subModalSubmit").addEventListener("click", subSubmitModal);
 $("subList").addEventListener("click", async e => {
+  const startEl = e.target.closest("[data-sub-start]");
+  if (startEl){
+    if (!subSettingsCache.configured){ toast("请先设置默认订阅下载文件夹", true); return; }
+    try {
+      await api("/api/subscriptions/" + encodeURIComponent(startEl.dataset.subStart) + "/start", {});
+      toast("订阅已启用，开始自动下载");
+      loadSubscriptions(true);
+    } catch(err){ toast("启用失败：" + err.message, true); }
+    return;
+  }
+  const stopEl = e.target.closest("[data-sub-stop]");
+  if (stopEl){
+    try {
+      await api("/api/subscriptions/" + encodeURIComponent(stopEl.dataset.subStop) + "/stop", {});
+      toast("订阅已停止，当前下载已取消");
+      loadSubscriptions(true);
+    } catch(err){ toast("停止失败：" + err.message, true); }
+    return;
+  }
   const editEl = e.target.closest("[data-sub-edit]");
   if (editEl){
+    if (!subSettingsCache.configured){ toast("请先设置默认订阅下载文件夹", true); return; }
     const it = subFindById(editEl.dataset.subEdit);
     if (it) openSubModal(it);
     return;
@@ -9840,12 +10274,6 @@ $("subList").addEventListener("click", async e => {
   if (checkEl){
     try { await api("/api/subscriptions/" + encodeURIComponent(checkEl.dataset.subCheck) + "/check", {}); toast("已触发检查更新"); loadSubscriptions(true); }
     catch(err){ toast("检查失败：" + err.message, true); }
-    return;
-  }
-  const toggleEl = e.target.closest("[data-sub-toggle]");
-  if (toggleEl){
-    try { await api("/api/subscriptions/" + encodeURIComponent(toggleEl.dataset.subToggle) + "/toggle", {}); toast("订阅状态已更新"); loadSubscriptions(true); }
-    catch(err){ toast("操作失败：" + err.message, true); }
     return;
   }
   const delEl = e.target.closest("[data-sub-del]");
