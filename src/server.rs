@@ -1103,9 +1103,12 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/downloader/tasks/{id}/file", get(downloader_file))
         .route("/api/subscriptions", get(subscriptions_list).post(subscriptions_create))
         .route("/api/subscriptions/preview", post(subscriptions_preview))
+        .route("/api/subscriptions/settings", get(subscription_settings_get).post(subscription_settings_post))
         .route("/api/subscriptions/records", get(subscription_records))
         .route("/api/subscriptions/{id}", delete(subscription_delete))
         .route("/api/subscriptions/{id}/toggle", post(subscription_toggle))
+        .route("/api/subscriptions/{id}/start", post(subscription_start))
+        .route("/api/subscriptions/{id}/stop", post(subscription_stop))
         .route("/api/subscriptions/{id}/check", post(subscription_check))
         .route("/api/subscriptions/{id}/update", post(subscription_update))
         .route("/api/plugins", get(plugins_list))
@@ -11976,6 +11979,29 @@ pub(crate) async fn create_subscription_folder_target(
 }
 
 
+async fn subscription_settings_get(State(st): State<Arc<AppState>>) -> Response {
+    let target = st.subscriptions.default_target();
+    ok(json!({
+        "ok": true,
+        "configured": target.is_object(),
+        "default_target": target,
+    }))
+}
+
+async fn subscription_settings_post(
+    State(st): State<Arc<AppState>>,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    let raw = v.get("target").cloned().unwrap_or(Value::Null);
+    let target = st.subscriptions.set_default_target(&st, &raw).await.map_err(bad)?;
+    Ok(ok(json!({
+        "ok": true,
+        "configured": target.is_object(),
+        "default_target": target,
+    })))
+}
+
 async fn subscription_records(State(st): State<Arc<AppState>>) -> Response {
     let items: Vec<Value> = st
         .subscriptions
@@ -12031,7 +12057,36 @@ async fn subscriptions_preview(State(st): State<Arc<AppState>>, body: Bytes) -> 
     if raw.is_empty() {
         return Err(bad("请填写作者主页链接"));
     }
-    let preview = st.subscriptions.preview_author(raw).await.map_err(bad)?;
+    let mut preview = st.subscriptions.preview_author(raw).await.map_err(bad)?;
+    let title = preview
+        .get("latest")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(|p| p.get("title"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            preview
+                .get("first")
+                .and_then(|p| p.get("title"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("");
+    let author_name = preview
+        .get("author_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let mut prefixes = crate::subscriptions::build_title_prefixes(title);
+    if !author_name.is_empty() && !prefixes.iter().any(|p| p == author_name) {
+        prefixes.push(author_name.to_string());
+    }
+    let (candidates, match_errors) = match_folders_core(&st, &prefixes, 0, 12, false, "", None).await;
+    if let Some(o) = preview.as_object_mut() {
+        o.insert("match_candidates".into(), json!(candidates));
+        o.insert("match_errors".into(), json!(match_errors));
+        o.insert("default_target".into(), st.subscriptions.default_target());
+        o.insert("default_configured".into(), json!(st.subscriptions.is_default_configured()));
+    }
     Ok(ok(json!({"ok": true, "preview": preview})))
 }
 
@@ -12065,8 +12120,61 @@ async fn subscription_delete(State(st): State<Arc<AppState>>, Path(id): Path<Str
 }
 
 async fn subscription_toggle(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
-    match st.subscriptions.toggle(&id) {
+    let Some(existing) = st.subscriptions.get(&id) else {
+        return ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response();
+    };
+    if existing.enabled {
+        let task_id = existing.current_task_id.clone();
+        match st.subscriptions.stop(&id) {
+            Some(sub) => {
+                if !task_id.is_empty() {
+                    st.downloader.cancel(&task_id);
+                }
+                ok(json!({"ok": true, "item": sub.to_public_json()}))
+            }
+            None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
+        }
+    } else {
+        if !st.subscriptions.is_default_configured() {
+            return ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "请先设置默认订阅下载文件夹，设置后才能启用订阅下载",
+            )
+            .into_response();
+        }
+        match st.subscriptions.start(&id) {
+            Some(sub) => ok(json!({"ok": true, "item": sub.to_public_json()})),
+            None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
+        }
+    }
+}
+
+async fn subscription_start(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    if !st.subscriptions.is_default_configured() {
+        return ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "请先设置默认订阅下载文件夹，设置后才能启用订阅下载",
+        )
+        .into_response();
+    }
+    match st.subscriptions.start(&id) {
         Some(sub) => ok(json!({"ok": true, "item": sub.to_public_json()})),
+        None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
+    }
+}
+
+async fn subscription_stop(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    let Some(before) = st.subscriptions.get(&id) else {
+        return ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response();
+    };
+    let task_id = before.current_task_id.clone();
+    match st.subscriptions.stop(&id) {
+        Some(sub) => {
+            if !task_id.is_empty() {
+                st.downloader.cancel(&task_id);
+            }
+            ok(json!({"ok": true, "item": sub.to_public_json()}))
+        }
         None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
     }
 }
