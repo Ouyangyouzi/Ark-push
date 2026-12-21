@@ -1742,6 +1742,63 @@
     .sub-rec-actions{width:100%;justify-content:flex-start;margin-left:0;padding-left:36px}
   }
 
+  /* ========== v0.1.126：记录自动清理设置 / M3U8 文件夹折叠 ========== */
+  .rec-cleanup-bar{margin:0 0 12px;padding:10px 12px;border:1px solid var(--line-soft);border-radius:12px;
+    background:var(--glass);display:flex;flex-direction:column;gap:8px}
+  .rec-cleanup-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+  .rec-cleanup-title{font-size:12px;font-weight:700;color:var(--text);white-space:nowrap}
+  .rec-cleanup-bar select,.rec-cleanup-bar input[type="number"]{padding:5px 8px;border:1px solid var(--line);
+    border-radius:8px;background:var(--glass-2);color:var(--text);font-size:12px;outline:none}
+  .rec-cleanup-bar select{max-width:330px}
+  .rec-cleanup-bar input[type="number"]{width:68px;text-align:center}
+  .rec-cleanup-bar select:focus,.rec-cleanup-bar input[type="number"]:focus{border-color:var(--accent);
+    box-shadow:0 0 0 3px var(--accent-soft)}
+  .rec-cleanup-bar input:disabled,.rec-cleanup-bar button:disabled{opacity:.45;cursor:not-allowed}
+  .rec-cleanup-limit{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap}
+  .rec-cleanup-presets{display:inline-flex;gap:4px;flex-wrap:wrap}
+  .rec-cleanup-presets button{padding:3px 8px;border:1px solid var(--line-soft);border-radius:999px;
+    background:var(--glass-2);color:var(--muted);font-size:11px;cursor:pointer;line-height:1.5}
+  .rec-cleanup-presets button:hover{border-color:var(--chip-on-line);color:var(--accent);background:var(--chip-on-bg)}
+  .rec-cleanup-presets button.on{border-color:var(--chip-on-line);color:var(--chip-on-text);background:var(--chip-on-bg)}
+  .rec-cleanup-hint{font-size:11.5px;color:var(--muted-2);line-height:1.5;word-break:break-word}
+  .rec-switch{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;white-space:nowrap}
+  .rec-switch input{width:15px;height:15px;accent-color:var(--accent)}
+  .m3u8-rec-group{border:1px solid var(--line-soft);border-radius:12px;background:var(--glass);overflow:hidden;margin-bottom:10px}
+  .m3u8-rec-group-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;cursor:pointer;user-select:none}
+  .m3u8-rec-group-head:hover{background:var(--btn-hov-bg)}
+  .rec-fold-arrow{flex:none;width:16px;color:var(--muted-2);font-size:13px;transition:transform .15s ease}
+  .m3u8-rec-group.open .rec-fold-arrow{transform:rotate(90deg)}
+  .m3u8-rec-folder{font-size:13px;color:var(--accent);font-weight:700;word-break:break-word;min-width:0}
+  .rec-group-count{font-size:11.5px;color:var(--muted);white-space:nowrap}
+  .rec-latest{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;flex:1 1 240px;
+    padding-left:8px;border-left:1px dashed var(--line-soft);font-size:11.5px;color:var(--muted-2)}
+  .rec-latest-tag{color:var(--muted-2);white-space:nowrap}
+  .rec-latest b{color:var(--text);font-weight:600;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rec-latest-time{white-space:nowrap}
+  .m3u8-rec-group-body{border-top:1px solid var(--line-soft);padding:8px 10px 10px;background:rgba(0,0,0,.06)}
+  .m3u8-rec-group-body[hidden]{display:none}
+  .m3u8-rec-group-body .upload-table-wrap{border:0;background:transparent;border-radius:0}
+  @media(max-width:760px){
+    .rec-cleanup-bar select{max-width:100%;width:100%}
+    .rec-latest{flex-basis:100%;padding-left:0;border-left:0}
+    .rec-latest b{max-width:160px}
+  }
+  .sub-panel-settings-card{padding:15px 18px;margin-bottom:14px}
+  .sub-panel-settings-card .sub-list-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .sub-panel-settings-card .sub-list-head-copy{flex:1;min-width:180px}
+  .sub-panel-settings-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:11px}
+  .sub-panel-field{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--line-soft);border-radius:11px;background:var(--glass-2);font-size:12px;color:var(--muted)}
+  .sub-panel-field > label{font-size:11.5px;color:var(--muted);font-weight:600}
+  .sub-panel-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .sub-panel-row select,.sub-panel-row input[type="number"]{padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--glass);color:var(--text);font-size:12px;outline:none}
+  .sub-panel-row input[type="number"]{width:64px;text-align:center}
+  .sub-panel-row select{min-width:0;flex:1}
+  .sub-panel-row select:focus,.sub-panel-row input[type="number"]:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .sub-panel-row select:disabled,.sub-panel-row input[type="number"]:disabled{opacity:.45}
+  .sub-panel-check{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;color:var(--text);font-size:12px;cursor:pointer}
+  .sub-panel-check input{width:15px;height:15px;accent-color:var(--accent)}
+  @media(max-width:900px){.sub-panel-settings-grid{grid-template-columns:1fr}}
+
 </style>
 </head>
 <body>
@@ -2077,6 +2134,25 @@
               <input id="m3u8ManualTitle" class="m3u8-manual-title" type="text" placeholder="标题 / 文件名(可选)" autocomplete="off">
               <button class="btn sm primary" type="button" id="btnM3u8ManualPush">开始下载</button>
             </div>
+            <div class="rec-cleanup-bar" id="m3u8RetentionBar" data-dirty="0">
+              <div class="rec-cleanup-line">
+                <span class="rec-cleanup-title">记录自动清理</span>
+                <select id="m3u8RecordRetentionMode" aria-label="M3U8 记录自动清理模式">
+                  <option value="global">全局：全部记录合计保留最近 N 条</option>
+                  <option value="per_user">按用户：每个作者分别保留最近 N 条</option>
+                  <option value="off">不自动清理</option>
+                </select>
+                <label class="rec-cleanup-limit">保留 <input id="m3u8RecordRetentionLimit" type="number" min="1" max="1000" step="1" value="50" aria-label="M3U8 记录保留条数"> 条</label>
+                <div class="rec-cleanup-presets" aria-label="快捷保留条数">
+                  <button type="button" data-m3u8-retention-preset="20">20</button>
+                  <button type="button" data-m3u8-retention-preset="50">50</button>
+                  <button type="button" data-m3u8-retention-preset="100">100</button>
+                  <button type="button" data-m3u8-retention-preset="200">200</button>
+                </div>
+                <button class="btn sm primary" type="button" id="btnM3u8RetentionSave">保存清理设置</button>
+              </div>
+              <div class="rec-cleanup-hint" id="m3u8RetentionHint">全局合计最多保留最近 50 条；按用户时每个作者分别保留；只清理记录不删除视频文件</div>
+            </div>
             <div class="tiles" id="m3u8RecordTiles"></div>
             <div class="upload-records-filters" id="m3u8RecordFilters">
               <button class="chip on" type="button" data-m3u8-filter="all">全部</button>
@@ -2093,6 +2169,41 @@
               <div class="records-toolbar-right">
                 <button class="btn sm ghost" id="btnSubRecordsRefresh" type="button">刷新</button>
               </div>
+            </div>
+            <div class="rec-cleanup-bar" id="subRecordsSettingsBar" data-dirty="0">
+              <div class="rec-cleanup-line">
+                <span class="rec-cleanup-title">记录自动清理</span>
+                <select id="subRecordRetentionMode" aria-label="订阅记录自动清理模式">
+                  <option value="global">全局：全部订阅记录合计保留最近 N 条</option>
+                  <option value="per_user">按用户：每个作者最多保留最近 N 条</option>
+                  <option value="off">不自动清理</option>
+                </select>
+                <label class="rec-cleanup-limit">保留 <input id="subRecordRetentionLimit" type="number" min="1" max="1000" step="1" value="50" aria-label="订阅记录保留条数"> 条</label>
+                <div class="rec-cleanup-presets" aria-label="快捷保留条数">
+                  <button type="button" data-sub-retention-preset="20">20</button>
+                  <button type="button" data-sub-retention-preset="50">50</button>
+                  <button type="button" data-sub-retention-preset="100">100</button>
+                  <button type="button" data-sub-retention-preset="200">200</button>
+                </div>
+              </div>
+              <div class="rec-cleanup-line">
+                <span class="rec-cleanup-title">无视频记录</span>
+                <label class="rec-switch"><input type="checkbox" id="subNoVideoAutoDelete" checked> 到期自动删除</label>
+                <label class="rec-cleanup-limit">删除时间 <input id="subNoVideoDeleteValue" type="number" min="1" max="525600" step="1" value="20" aria-label="无视频记录删除时间"> <select id="subNoVideoDeleteUnit" aria-label="无视频记录删除时间单位"><option value="minutes">分钟</option><option value="hours">小时</option><option value="days">天</option></select></label>
+                <div class="rec-cleanup-presets" aria-label="快捷删除时间">
+                  <button type="button" data-sub-novideo-preset="20:minutes">20分钟</button>
+                  <button type="button" data-sub-novideo-preset="30:minutes">30分钟</button>
+                  <button type="button" data-sub-novideo-preset="1:hours">1小时</button>
+                  <button type="button" data-sub-novideo-preset="1:days">1天</button>
+                  <button type="button" data-sub-novideo-preset="2:days">2天</button>
+                </div>
+              </div>
+              <div class="rec-cleanup-line">
+                <span class="rec-cleanup-title">订阅失败重试</span>
+                <label class="rec-cleanup-limit">自动重试 <input id="subRecordMaxRetries" type="number" min="0" max="10" step="1" value="2" aria-label="订阅下载失败重试次数"> 次</label>
+                <button class="btn sm primary" type="button" id="btnSubRecordSettingsSave">保存订阅设置</button>
+              </div>
+              <div class="rec-cleanup-hint" id="subRecordsSettingsHint"></div>
             </div>
             <div class="tiles" id="subRecordTiles"></div>
             <div id="subRecordsList"><div class="empty">加载中…</div></div>
@@ -2872,6 +2983,49 @@
               <div class="sub-default-foot">
                 <span class="hint">未设置时，添加订阅会先引导选择</span>
                 <button class="btn sm primary" type="button" id="subDefaultPick">选择默认文件夹…</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-card sub-panel-settings-card" id="subPanelSettingsCard" data-dirty="0">
+            <div class="sub-list-head">
+              <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></span>
+              <div class="sub-list-head-copy">
+                <h3>订阅下载设置</h3>
+                <div class="hint" id="subPanelSettingsHint">设置订阅下载失败自动重试次数、无视频跳过记录自动删除时间，以及订阅记录自动清理（全局 / 按用户）。保存后立即生效。</div>
+              </div>
+              <button class="btn sm primary" type="button" id="btnSubPanelSettingsSave">保存订阅设置</button>
+            </div>
+            <div class="sub-panel-settings-grid">
+              <div class="sub-panel-field">
+                <label for="subPanelMaxRetries">订阅下载失败自动重试</label>
+                <div class="sub-panel-row">
+                  <input id="subPanelMaxRetries" type="number" min="0" max="10" step="1" value="2" aria-label="订阅下载失败自动重试次数">
+                  <span>次（0 关闭）</span>
+                </div>
+              </div>
+              <div class="sub-panel-field">
+                <label>无视频跳过记录</label>
+                <div class="sub-panel-row">
+                  <label class="sub-panel-check"><input type="checkbox" id="subPanelNoVideoAutoDelete" checked> 到期自动删除</label>
+                  <input id="subPanelNoVideoDeleteValue" type="number" min="1" max="525600" step="1" value="20" aria-label="无视频记录删除时间">
+                  <select id="subPanelNoVideoDeleteUnit" aria-label="无视频记录删除时间单位">
+                    <option value="minutes">分钟</option>
+                    <option value="hours">小时</option>
+                    <option value="days">天</option>
+                  </select>
+                </div>
+              </div>
+              <div class="sub-panel-field">
+                <label>记录自动清理（全局 / 按用户）</label>
+                <div class="sub-panel-row">
+                  <select id="subPanelRetentionMode" aria-label="订阅记录自动清理模式">
+                    <option value="global">全局合计保留最近 N 条</option>
+                    <option value="per_user">每个作者分别保留最近 N 条</option>
+                    <option value="off">不自动清理</option>
+                  </select>
+                  <input id="subPanelRetentionLimit" type="number" min="1" max="1000" step="1" value="50" aria-label="订阅记录保留条数">
+                </div>
               </div>
             </div>
           </div>
@@ -7259,12 +7413,290 @@ let m3u8RecordFilter = "all";
 let m3u8RecordsTimer = null;
 let m3u8RecordsLoading = false;
 let m3u8RecordsLast = null;
+let m3u8RecordsExpanded = new Set();
 let subRecords = [];
 let subRecordsLast = null;
 let subRecordsLoading = false;
 let subRecordsTimer = null;
 let subRecordsExpanded = new Set();
 let pendingSubRecordFocus = null;
+
+// ---------------- v0.1.126 记录自动清理 / 无视频清理 / 订阅重试设置 ----------------
+function normalizeRetention(raw){
+  const r = raw && typeof raw === "object" ? raw : {};
+  const mode = ["global", "per_user", "off"].includes(String(r.mode || "")) ? String(r.mode) : "global";
+  const n = parseInt(r.limit, 10);
+  return { mode, limit: Number.isFinite(n) ? Math.max(1, Math.min(1000, n)) : 50 };
+}
+function retentionText(raw){
+  const r = normalizeRetention(raw);
+  if (r.mode === "off") return "不自动清理";
+  if (r.mode === "per_user") return "按用户（每个作者）最多保留最近 " + r.limit + " 条";
+  return "全局合计最多保留最近 " + r.limit + " 条";
+}
+function noVideoUnitLabel(unit){
+  if (unit === "days") return "天";
+  if (unit === "hours") return "小时";
+  return "分钟";
+}
+function normalizeNoVideoCleanup(raw){
+  const o = raw && typeof raw === "object" ? raw : {};
+  const auto = o.auto_delete !== false && o.auto_delete !== 0 && o.auto_delete !== "0";
+  let unit = String(o.unit || "minutes");
+  if (!["minutes", "hours", "days"].includes(unit)) unit = "minutes";
+  let value = parseInt(o.value, 10);
+  if (!Number.isFinite(value) || value < 1) value = 20;
+  return { auto_delete: auto, value, unit };
+}
+function updateM3u8RetentionHint(){
+  const bar = $("m3u8RetentionBar");
+  if (!bar) return;
+  const modeEl = $("m3u8RecordRetentionMode");
+  const limitEl = $("m3u8RecordRetentionLimit");
+  const mode = modeEl ? modeEl.value : "global";
+  const limit = Math.max(1, Math.min(1000, parseInt(limitEl && limitEl.value, 10) || 50));
+  if (limitEl) limitEl.disabled = mode === "off";
+  const hint = $("m3u8RetentionHint");
+  if (hint){
+    hint.textContent = mode === "off"
+      ? "不自动清理 M3U8 记录；所有记录都会保留"
+      : (mode === "per_user"
+        ? "按用户（作者）分别清理：每个作者最多保留最近 " + limit + " 条已完成记录，超出后自动删除旧记录（不删除视频文件）"
+        : "全局合计最多保留最近 " + limit + " 条已完成记录，超出后自动删除旧记录（不删除视频文件）");
+  }
+  bar.querySelectorAll("[data-m3u8-retention-preset]").forEach(b => {
+    b.classList.toggle("on", String(limit) === b.dataset.m3u8RetentionPreset && mode !== "off");
+  });
+}
+function syncM3u8RetentionControls(raw){
+  const bar = $("m3u8RetentionBar");
+  if (!bar || bar.dataset.dirty === "1") return;
+  const r = normalizeRetention(raw);
+  const modeEl = $("m3u8RecordRetentionMode");
+  const limitEl = $("m3u8RecordRetentionLimit");
+  if (modeEl) modeEl.value = r.mode;
+  if (limitEl) limitEl.value = String(r.limit);
+  updateM3u8RetentionHint();
+}
+function markM3u8RetentionDirty(){
+  const bar = $("m3u8RetentionBar");
+  if (bar) bar.dataset.dirty = "1";
+  updateM3u8RetentionHint();
+}
+async function saveM3u8RetentionSettings(){
+  const bar = $("m3u8RetentionBar");
+  const modeEl = $("m3u8RecordRetentionMode");
+  const limitEl = $("m3u8RecordRetentionLimit");
+  const mode = modeEl ? modeEl.value : "global";
+  const limit = parseInt(limitEl && limitEl.value, 10);
+  if (mode !== "off" && (!Number.isFinite(limit) || limit < 1 || limit > 1000)){
+    toast("保留条数需在 1 ~ 1000 之间", true);
+    return;
+  }
+  const btn = $("btnM3u8RetentionSave");
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/downloader/settings", { record_retention: { mode, limit: Number.isFinite(limit) ? limit : 50 } });
+    if (bar) bar.dataset.dirty = "0";
+    toast("M3U8 记录自动清理设置已保存");
+    await loadM3u8Records(false);
+  } catch(err){
+    toast("保存清理设置失败：" + err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+function normalizeSubMaxRetries(raw){
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) ? Math.max(0, Math.min(10, n)) : 2;
+}
+function updateSubSettingsHint(){
+  const bar = $("subRecordsSettingsBar");
+  if (!bar) return;
+  const modeEl = $("subRecordRetentionMode");
+  const limitEl = $("subRecordRetentionLimit");
+  const mode = modeEl ? modeEl.value : "global";
+  const limit = Math.max(1, Math.min(1000, parseInt(limitEl && limitEl.value, 10) || 50));
+  if (limitEl) limitEl.disabled = mode === "off";
+  const autoEl = $("subNoVideoAutoDelete");
+  const auto = autoEl ? autoEl.checked : true;
+  const nvValueEl = $("subNoVideoDeleteValue");
+  const nvUnitEl = $("subNoVideoDeleteUnit");
+  const nvValue = Math.max(1, parseInt(nvValueEl && nvValueEl.value, 10) || 20);
+  const nvUnit = nvUnitEl ? nvUnitEl.value : "minutes";
+  if (nvValueEl) nvValueEl.disabled = !auto;
+  if (nvUnitEl) nvUnitEl.disabled = !auto;
+  bar.querySelectorAll("[data-sub-retention-preset]").forEach(b => {
+    b.classList.toggle("on", String(limit) === b.dataset.subRetentionPreset && mode !== "off");
+  });
+  bar.querySelectorAll("[data-sub-novideo-preset]").forEach(b => {
+    b.disabled = !auto;
+    const parts = String(b.dataset.subNovideoPreset || "").split(":");
+    b.classList.toggle("on", auto && String(nvValue) === parts[0] && nvUnit === parts[1]);
+  });
+  const hint = $("subRecordsSettingsHint");
+  if (hint){
+    hint.textContent = "记录清理：" + retentionText({ mode, limit })
+      + " · 无视频记录：" + (auto ? ("检测到无视频后 " + nvValue + noVideoUnitLabel(nvUnit) + "自动删除") : "保留不自动删除")
+      + " · 订阅下载失败自动重试 " + normalizeSubMaxRetries($("subRecordMaxRetries")?.value) + " 次";
+  }
+}
+function syncSubSettingsControls(cfg){
+  const bar = $("subRecordsSettingsBar");
+  if (!bar || bar.dataset.dirty === "1") return;
+  const c = cfg && typeof cfg === "object" ? cfg : {};
+  const r = normalizeRetention(c.record_retention);
+  const modeEl = $("subRecordRetentionMode");
+  const limitEl = $("subRecordRetentionLimit");
+  if (modeEl) modeEl.value = r.mode;
+  if (limitEl) limitEl.value = String(r.limit);
+  const nv = normalizeNoVideoCleanup(c.no_video_cleanup && typeof c.no_video_cleanup === "object"
+    ? c.no_video_cleanup
+    : { auto_delete: c.no_video_auto_delete, value: c.no_video_delete_value, unit: c.no_video_delete_unit });
+  const autoEl = $("subNoVideoAutoDelete");
+  if (autoEl) autoEl.checked = nv.auto_delete;
+  const nvValueEl = $("subNoVideoDeleteValue");
+  const nvUnitEl = $("subNoVideoDeleteUnit");
+  if (nvValueEl) nvValueEl.value = String(Math.min(525600, nv.value));
+  if (nvUnitEl) nvUnitEl.value = nv.unit;
+  const retriesEl = $("subRecordMaxRetries");
+  if (retriesEl) retriesEl.value = String(normalizeSubMaxRetries(c.max_retries != null ? c.max_retries : 2));
+  updateSubSettingsHint();
+}
+function markSubSettingsDirty(){
+  const bar = $("subRecordsSettingsBar");
+  if (bar) bar.dataset.dirty = "1";
+  updateSubSettingsHint();
+}
+async function saveSubRecordSettings(){
+  const bar = $("subRecordsSettingsBar");
+  const mode = $("subRecordRetentionMode")?.value || "global";
+  const limit = parseInt($("subRecordRetentionLimit")?.value, 10);
+  if (mode !== "off" && (!Number.isFinite(limit) || limit < 1 || limit > 1000)){
+    toast("订阅记录保留条数需在 1 ~ 1000 之间", true);
+    return;
+  }
+  const auto = $("subNoVideoAutoDelete")?.checked !== false;
+  const nvValue = parseInt($("subNoVideoDeleteValue")?.value, 10);
+  const nvUnit = $("subNoVideoDeleteUnit")?.value || "minutes";
+  const nvMax = nvUnit === "days" ? 365 : (nvUnit === "hours" ? 8760 : 525600);
+  if (auto && (!Number.isFinite(nvValue) || nvValue < 1 || nvValue > nvMax)){
+    toast("无视频记录删除时间需在 1 ~ " + nvMax + " " + noVideoUnitLabel(nvUnit) + "之间", true);
+    return;
+  }
+  const retriesRaw = $("subRecordMaxRetries")?.value;
+  const retries = parseInt(retriesRaw, 10);
+  if (!Number.isFinite(retries) || retries < 0 || retries > 10){
+    toast("订阅下载自动重试次数需在 0 ~ 10 之间", true);
+    return;
+  }
+  const btn = $("btnSubRecordSettingsSave");
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/subscriptions/settings", {
+      record_retention: { mode, limit: Number.isFinite(limit) ? limit : 50 },
+      no_video_cleanup: { auto_delete: auto, value: Number.isFinite(nvValue) ? nvValue : 20, unit: nvUnit },
+      max_retries: retries
+    });
+    if (bar) bar.dataset.dirty = "0";
+    toast("订阅下载设置已保存");
+    await loadSubRecords(false);
+  } catch(err){
+    toast("保存订阅设置失败：" + err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function syncSubPanelNoVideoControls(){
+  const auto = $("subPanelNoVideoAutoDelete")?.checked !== false;
+  ["subPanelNoVideoDeleteValue", "subPanelNoVideoDeleteUnit"].forEach(id => {
+    const el = $(id);
+    if (el) el.disabled = !auto;
+  });
+}
+function syncSubPanelSettings(cfg){
+  const card = $("subPanelSettingsCard");
+  if (!card || card.dataset.dirty === "1") return;
+  const c = cfg && typeof cfg === "object" ? cfg : {};
+  const ret = normalizeRetention(c.record_retention);
+  const modeEl = $("subPanelRetentionMode");
+  const limitEl = $("subPanelRetentionLimit");
+  if (modeEl) modeEl.value = ret.mode;
+  if (limitEl) {
+    limitEl.value = String(ret.limit);
+    limitEl.disabled = ret.mode === "off";
+  }
+  const nv = normalizeNoVideoCleanup(c.no_video_cleanup && typeof c.no_video_cleanup === "object"
+    ? c.no_video_cleanup
+    : { auto_delete: c.no_video_auto_delete, value: c.no_video_delete_value, unit: c.no_video_delete_unit });
+  const autoEl = $("subPanelNoVideoAutoDelete");
+  if (autoEl) autoEl.checked = nv.auto_delete;
+  const nvValueEl = $("subPanelNoVideoDeleteValue");
+  const nvUnitEl = $("subPanelNoVideoDeleteUnit");
+  if (nvValueEl) nvValueEl.value = String(Math.min(525600, nv.value));
+  if (nvUnitEl) nvUnitEl.value = nv.unit;
+  const retriesEl = $("subPanelMaxRetries");
+  if (retriesEl) retriesEl.value = String(normalizeSubMaxRetries(c.max_retries != null ? c.max_retries : 2));
+  syncSubPanelNoVideoControls();
+}
+function markSubPanelDirty(){
+  const card = $("subPanelSettingsCard");
+  if (card) card.dataset.dirty = "1";
+  const mode = $("subPanelRetentionMode")?.value || "global";
+  const limitEl = $("subPanelRetentionLimit");
+  if (limitEl) limitEl.disabled = mode === "off";
+  syncSubPanelNoVideoControls();
+}
+async function saveSubPanelSettings(){
+  const card = $("subPanelSettingsCard");
+  const mode = $("subPanelRetentionMode")?.value || "global";
+  const limit = parseInt($("subPanelRetentionLimit")?.value, 10);
+  if (mode !== "off" && (!Number.isFinite(limit) || limit < 1 || limit > 1000)){
+    toast("订阅记录保留条数需在 1 ~ 1000 之间", true);
+    return;
+  }
+  const auto = $("subPanelNoVideoAutoDelete")?.checked !== false;
+  const nvValue = parseInt($("subPanelNoVideoDeleteValue")?.value, 10);
+  const nvUnit = $("subPanelNoVideoDeleteUnit")?.value || "minutes";
+  const nvMax = nvUnit === "days" ? 365 : (nvUnit === "hours" ? 8760 : 525600);
+  if (auto && (!Number.isFinite(nvValue) || nvValue < 1 || nvValue > nvMax)){
+    toast("无视频记录删除时间需在 1 ~ " + nvMax + " " + noVideoUnitLabel(nvUnit) + "之间", true);
+    return;
+  }
+  const retries = parseInt($("subPanelMaxRetries")?.value, 10);
+  if (!Number.isFinite(retries) || retries < 0 || retries > 10){
+    toast("订阅下载自动重试次数需在 0 ~ 10 之间", true);
+    return;
+  }
+  const btn = $("btnSubPanelSettingsSave");
+  if (btn) btn.disabled = true;
+  try {
+    const d = await api("/api/subscriptions/settings", {
+      record_retention: { mode, limit: Number.isFinite(limit) ? limit : 50 },
+      no_video_cleanup: { auto_delete: auto, value: Number.isFinite(nvValue) ? nvValue : 20, unit: nvUnit },
+      max_retries: retries
+    });
+    if (card) card.dataset.dirty = "0";
+    if (d){
+      subSettingsCache = Object.assign({}, subSettingsCache, {
+        configured: !!d.configured,
+        default_target: d.default_target || null,
+        record_retention: d.record_retention,
+        no_video_cleanup: d.no_video_cleanup,
+        max_retries: d.max_retries
+      });
+      syncSubPanelSettings(d);
+      syncSubSettingsControls(d);
+    }
+    toast("订阅下载设置已保存");
+  } catch(err){
+    toast("保存订阅设置失败：" + err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 const RECORD_TAB_SUBS = {
   push: "云盘记录 · 云盘推送记录",
   upload: "云盘记录 · 云盘上传记录",
@@ -8011,6 +8443,7 @@ async function loadM3u8Records(silent){
     const d = await api("/api/downloader/tasks");
     m3u8Records = Array.isArray(d.tasks) ? d.tasks : [];
     m3u8RecordsLast = d;
+    syncM3u8RetentionControls(d.record_retention);
     const s = d.stats || {};
     const active = ["queued", "downloading", "merging", "uploading"].reduce((n, k) => n + (Number(s[k]) || 0), 0);
     const cntEl = $("recordM3u8Cnt");
@@ -8055,7 +8488,8 @@ function renderM3u8Records(){
     const bits = [];
     if (d.download_dir) bits.push("后端默认下载目录：" + d.download_dir);
     if (d.max_retries != null) bits.push("任务失败自动重试次数：" + Number(d.max_retries));
-    bits.push("点击任意记录可跳转到保存所在的文件夹");
+    bits.push("记录自动清理：" + retentionText(d.record_retention));
+    bits.push("同一保存文件夹自动折叠：文件夹名旁显示最近下载的一条记录，点击文件夹行展开全部记录；点击任意记录可跳转到保存所在的文件夹");
     note.textContent = bits.join(" · ");
   }
   if (!rows.length){
@@ -8064,7 +8498,32 @@ function renderM3u8Records(){
       : "暂无 M3U8 下载记录；用油猴脚本推送，或在上方手动粘贴 m3u8 链接提交任务后会显示在这里") + '</div>';
     return;
   }
-  const html = rows.map(t => {
+
+  const groupMap = new Map();
+  rows.forEach(t => {
+    const dir = m3u8TaskDirLabel(t);
+    let key = String(t.folder_key || "").trim();
+    if (!key) key = "dir:" + (dir !== "—" ? dir : "unknown");
+    let folderName = String(t.folder_name || "").trim();
+    if (!folderName){
+      if (dir !== "—"){
+        const parts = dir.split("/").filter(Boolean);
+        folderName = parts[parts.length - 1] || dir;
+      } else {
+        folderName = "根目录";
+      }
+    }
+    if (!groupMap.has(key)) groupMap.set(key, { key, folderName, items: [] });
+    groupMap.get(key).items.push(t);
+  });
+  const groups = Array.from(groupMap.values());
+  groups.forEach(g => {
+    g.items.sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0)
+      || String(b.id || "").localeCompare(String(a.id || "")));
+  });
+  groups.sort((a, b) => (Number(b.items[0].created_at) || 0) - (Number(a.items[0].created_at) || 0));
+
+  const rowHtml = t => {
     const st = m3u8StatusInfo(t);
     const pct = Math.max(0, Math.min(100, Math.round(Number(t.progress) || 0)));
     const isActive = m3u8RecordIsActive(t);
@@ -8073,6 +8532,7 @@ function renderM3u8Records(){
     if (t.uploaded) subBits.push("已上传到 " + (t.target_account_name || "网盘") + (t.remote_path ? " / " + t.remote_path : ""));
     else if (t.target_kind === "engine") subBits.push("下载后上传网盘");
     else subBits.push("M3U8 下载");
+    if (t.author_name) subBits.push("作者：" + t.author_name);
     subBits.push(sizeTxt);
     if (t.status === "downloading" && Number(t.speed) > 0) subBits.push(fmtDlSize(t.speed) + "/s");
     if (Number(t.retries) > 0) subBits.push("已自动重试 " + Number(t.retries) + " 次");
@@ -8097,16 +8557,59 @@ function renderM3u8Records(){
         + fileLink
         + '<button class="btn sm ghost" type="button" data-m3u8-del="' + esc(t.id) + '" style="color:var(--err)">删除</button>'
       + '</div></td></tr>';
-  }).join("");
-  wrap.innerHTML = '<div class="upload-table-wrap"><table class="upload-table m3u8-table">'
-    + '<colgroup><col><col style="width:164px"><col style="width:150px"><col style="width:212px"></colgroup>'
-    + '<thead><tr><th>文件</th><th>保存位置 / 账号</th><th>状态 / 进度</th><th style="text-align:right">操作</th></tr></thead>'
-    + '<tbody>' + html + '</tbody></table></div>';
+  };
+
+  wrap.innerHTML = groups.map(g => {
+    const open = m3u8RecordsExpanded.has(g.key);
+    const latest = g.items[0] || {};
+    const lst = m3u8StatusInfo(latest);
+    const lpct = Math.max(0, Math.min(100, Math.round(Number(latest.progress) || 0)));
+    const latestName = latest.file_name || latest.title || "(未命名)";
+    const latestState = lst[0] + (String(latest.status || "").toLowerCase() === "downloading" ? " " + lpct + "%" : "");
+    return '<div class="m3u8-rec-group' + (open ? ' open' : '') + '" data-m3u8-group="' + esc(g.key) + '">'
+      + '<div class="m3u8-rec-group-head" data-m3u8-group-toggle="' + esc(g.key) + '" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">'
+      + '<span class="rec-fold-arrow">▸</span>'
+      + '<span class="m3u8-rec-folder">📁 ' + esc(g.folderName) + '</span>'
+      + '<span class="rec-latest"><span class="rec-latest-tag">最近下载</span><b title="' + esc(latestName) + '">' + esc(latestName) + '</b><span class="badge ' + lst[1] + '">' + esc(latestState) + '</span><span class="rec-latest-time">' + esc(m3u8RecordTime(latest)) + '</span></span>'
+      + '<span class="rec-group-count">共 ' + g.items.length + ' 条</span>'
+      + '</div>'
+      + '<div class="m3u8-rec-group-body"' + (open ? '' : ' hidden') + '>'
+      + '<div class="upload-table-wrap"><table class="upload-table m3u8-table">'
+      + '<colgroup><col><col style="width:164px"><col style="width:150px"><col style="width:212px"></colgroup>'
+      + '<thead><tr><th>文件</th><th>保存位置 / 账号</th><th>状态 / 进度</th><th style="text-align:right">操作</th></tr></thead>'
+      + '<tbody>' + g.items.map(rowHtml).join('') + '</tbody></table></div>'
+      + '</div></div>';
+  }).join('');
 }
+$("m3u8RecordsList").addEventListener("keydown", e => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const groupToggle = e.target.closest("[data-m3u8-group-toggle]");
+  if (!groupToggle) return;
+  e.preventDefault();
+  groupToggle.click();
+});
 document.querySelectorAll("#m3u8RecordFilters [data-m3u8-filter]").forEach(b => b.addEventListener("click", () => {
   m3u8RecordFilter = b.dataset.m3u8Filter;
   renderM3u8Records();
 }));
+$("m3u8RetentionBar").addEventListener("change", e => {
+  if (e.target && (e.target.id === "m3u8RecordRetentionMode" || e.target.id === "m3u8RecordRetentionLimit")) markM3u8RetentionDirty();
+});
+$("m3u8RetentionBar").addEventListener("input", e => {
+  if (e.target && e.target.id === "m3u8RecordRetentionLimit") markM3u8RetentionDirty();
+});
+$("m3u8RetentionBar").addEventListener("click", e => {
+  const preset = e.target.closest("[data-m3u8-retention-preset]");
+  if (preset){
+    const modeEl = $("m3u8RecordRetentionMode");
+    if (modeEl && modeEl.value === "off") modeEl.value = "global";
+    const limitEl = $("m3u8RecordRetentionLimit");
+    if (limitEl) limitEl.value = preset.dataset.m3u8RetentionPreset;
+    markM3u8RetentionDirty();
+    return;
+  }
+  if (e.target.closest("#btnM3u8RetentionSave")) saveM3u8RetentionSettings();
+});
 $("btnM3u8RecordsRefresh").addEventListener("click", () => loadM3u8Records(false));
 $("btnM3u8ManualPush").addEventListener("click", async () => {
   const url = String($("m3u8ManualUrl").value || "").trim();
@@ -8132,6 +8635,15 @@ $("btnM3u8ManualPush").addEventListener("click", async () => {
   });
 });
 $("m3u8RecordsList").addEventListener("click", async e => {
+  const groupToggle = e.target.closest("[data-m3u8-group-toggle]");
+  if (groupToggle){
+    const key = String(groupToggle.getAttribute("data-m3u8-group-toggle") || "");
+    if (!key) return;
+    if (m3u8RecordsExpanded.has(key)) m3u8RecordsExpanded.delete(key);
+    else m3u8RecordsExpanded.add(key);
+    renderM3u8Records();
+    return;
+  }
   const cancelEl = e.target.closest("[data-m3u8-cancel]");
   if (cancelEl){
     const id = cancelEl.dataset.m3u8Cancel;
@@ -8227,6 +8739,7 @@ async function loadSubRecords(silent){
     const d = await api("/api/subscriptions/records");
     subRecords = Array.isArray(d.items) ? d.items : [];
     subRecordsLast = d;
+    syncSubSettingsControls(d);
     const activeCount = subRecords.reduce((n, g) => n + (Number(g.pending_count) || 0), 0);
     const cntEl = $("recordSubCnt");
     if (cntEl) cntEl.textContent = activeCount > 0 ? String(activeCount) : "";
@@ -8377,9 +8890,19 @@ function renderSubRecords(){
   }
   const note = $("subRecordsNote");
   if (note){
+    const d = subRecordsLast || {};
+    const nv = normalizeNoVideoCleanup(d.no_video_cleanup && typeof d.no_video_cleanup === "object"
+      ? d.no_video_cleanup
+      : { auto_delete: d.no_video_auto_delete, value: d.no_video_delete_value, unit: d.no_video_delete_unit });
+    const retryCount = normalizeSubMaxRetries(d.max_retries != null ? d.max_retries : 2);
+    const settingBits = [
+      "记录自动清理：" + retentionText(d.record_retention),
+      "无视频记录：" + (nv.auto_delete ? ("检测到无视频后 " + nv.value + noVideoUnitLabel(nv.unit) + "自动删除") : "保留不自动删除"),
+      "订阅下载失败自动重试：" + retryCount + " 次"
+    ];
     note.textContent = groups.length
-      ? ("共 " + groups.length + " 位订阅作者 · 共 " + totalRecords + " 条下载记录 · 每位作者按作品顺序逐个下载 · 点击作者名展开/收起 · 每 3 秒自动刷新")
-      : "提示：添加订阅并开始下载后，这里会按作者名分组显示每一条作品下载记录。";
+      ? ("共 " + groups.length + " 位订阅作者 · 共 " + totalRecords + " 条下载记录 · 每位作者按作品顺序逐个下载 · 点击作者名展开/收起 · 每 3 秒自动刷新 · " + settingBits.join(" · "))
+      : ("提示：添加订阅并开始下载后，这里会按作者名分组显示每一条作品下载记录。当前设置：" + settingBits.join(" · "));
   }
   if (!groups.length){
     wrap.innerHTML = '<div class="empty">暂无订阅下载记录；请先在「增强功能 → 订阅下载」添加作者订阅</div>';
@@ -8450,6 +8973,40 @@ function renderSubRecords(){
   }).join("");
   applySubRecordFocus(wrap);
 }
+$("subRecordsSettingsBar").addEventListener("change", e => {
+  if (!e.target) return;
+  if (["subRecordRetentionMode", "subRecordRetentionLimit", "subNoVideoAutoDelete", "subNoVideoDeleteValue", "subNoVideoDeleteUnit", "subRecordMaxRetries"].includes(e.target.id)){
+    markSubSettingsDirty();
+  }
+});
+$("subRecordsSettingsBar").addEventListener("input", e => {
+  if (!e.target) return;
+  if (["subRecordRetentionLimit", "subNoVideoDeleteValue", "subRecordMaxRetries"].includes(e.target.id)) markSubSettingsDirty();
+});
+$("subRecordsSettingsBar").addEventListener("click", e => {
+  const preset = e.target.closest("[data-sub-retention-preset]");
+  if (preset){
+    const modeEl = $("subRecordRetentionMode");
+    if (modeEl && modeEl.value === "off") modeEl.value = "global";
+    const limitEl = $("subRecordRetentionLimit");
+    if (limitEl) limitEl.value = preset.dataset.subRetentionPreset;
+    markSubSettingsDirty();
+    return;
+  }
+  const nvPreset = e.target.closest("[data-sub-novideo-preset]");
+  if (nvPreset){
+    const parts = String(nvPreset.dataset.subNovideoPreset || "").split(":");
+    const autoEl = $("subNoVideoAutoDelete");
+    if (autoEl) autoEl.checked = true;
+    const valueEl = $("subNoVideoDeleteValue");
+    const unitEl = $("subNoVideoDeleteUnit");
+    if (valueEl) valueEl.value = parts[0] || "20";
+    if (unitEl) unitEl.value = parts[1] || "minutes";
+    markSubSettingsDirty();
+    return;
+  }
+  if (e.target.closest("#btnSubRecordSettingsSave")) saveSubRecordSettings();
+});
 $("subRecordsList").addEventListener("click", async e => {
   if (e.target.closest("a")) return;
   const stopEl = e.target.closest("[data-subrec-stop]");
@@ -10186,7 +10743,14 @@ function renderSubDefaultSetting(){
 async function loadSubscriptionSettings(){
   try {
     const d = await api("/api/subscriptions/settings");
-    subSettingsCache = { configured: !!d.configured, default_target: d.default_target || null };
+    subSettingsCache = {
+      configured: !!d.configured,
+      default_target: d.default_target || null,
+      record_retention: d.record_retention,
+      no_video_cleanup: d.no_video_cleanup,
+      max_retries: d.max_retries
+    };
+    syncSubPanelSettings(d);
   } catch(e){
     subSettingsCache = { configured: false, default_target: null };
   }
@@ -10724,6 +11288,13 @@ async function subSubmitModal(){
 }
 $("btnSubAdd").addEventListener("click", () => openSubModal(null));
 $("btnSubRefresh").addEventListener("click", () => loadSubscriptionsPanel());
+$("subPanelSettingsCard")?.addEventListener("change", e => {
+  if (e.target && e.target.id && e.target.id.startsWith("subPanel")) markSubPanelDirty();
+});
+$("subPanelSettingsCard")?.addEventListener("input", e => {
+  if (e.target && ["subPanelRetentionLimit", "subPanelNoVideoDeleteValue", "subPanelMaxRetries"].includes(e.target.id)) markSubPanelDirty();
+});
+$("btnSubPanelSettingsSave")?.addEventListener("click", saveSubPanelSettings);
 $("subDefaultPick").addEventListener("click", () => openSubDefaultPicker(false));
 $("subModalClose").addEventListener("click", closeSubModal);
 $("subModalCancel").addEventListener("click", closeSubModal);

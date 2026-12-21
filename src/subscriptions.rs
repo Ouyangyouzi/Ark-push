@@ -1,4 +1,6 @@
 use crate::config::now_secs;
+use crate::downloader::DEFAULT_MAX_RETRIES;
+use crate::record_retention::RecordRetention;
 use crate::server::AppState;
 use parking_lot::RwLock;
 use regex::Regex;
@@ -31,6 +33,245 @@ pub struct SubPost {
     pub error: String,
     #[serde(default)]
     pub finished_at: i64,
+    /// 最近一次下载任务的元数据快照；即使 M3U8 记录被自动清理，订阅记录仍可打开目录/播放。
+    #[serde(default)]
+    pub task_snapshot: Value,
+}
+
+/// 订阅下载里「无视频跳过」记录的自动清理设置。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NoVideoCleanup {
+    #[serde(default = "default_no_video_auto_delete")]
+    pub auto_delete: bool,
+    #[serde(default = "default_no_video_value")]
+    pub value: i64,
+    #[serde(default = "default_no_video_unit")]
+    pub unit: String,
+}
+
+fn default_no_video_auto_delete() -> bool { true }
+fn default_no_video_value() -> i64 { 20 }
+fn default_no_video_unit() -> String { "minutes".to_string() }
+
+impl Default for NoVideoCleanup {
+    fn default() -> Self {
+        Self { auto_delete: true, value: 20, unit: "minutes".to_string() }
+    }
+}
+
+fn normalize_no_video_unit(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "minute" | "minutes" | "min" | "m" | "分钟" => Some("minutes"),
+        "hour" | "hours" | "h" | "小时" | "时" => Some("hours"),
+        "day" | "days" | "d" | "天" | "日" => Some("days"),
+        _ => None,
+    }
+}
+
+fn parse_i64_value(raw: &Value) -> Option<i64> {
+    raw.as_i64().or_else(|| raw.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+}
+
+fn parse_bool_value(raw: &Value) -> Option<bool> {
+    match raw {
+        Value::Bool(b) => Some(*b),
+        Value::Number(n) => Some(n.as_i64().unwrap_or(0) != 0),
+        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "on" | "yes" | "enable" | "enabled" => Some(true),
+            "0" | "false" | "off" | "no" | "disable" | "disabled" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+impl NoVideoCleanup {
+    pub fn normalized(mut self) -> Self {
+        let unit = normalize_no_video_unit(&self.unit).unwrap_or("minutes");
+        self.unit = unit.to_string();
+        let max = match unit {
+            "days" => 365,
+            "hours" => 24 * 365,
+            _ => 60 * 24 * 365,
+        };
+        self.value = self.value.clamp(1, max);
+        self
+    }
+
+    pub fn delay_secs(&self) -> i64 {
+        let r = self.clone().normalized();
+        r.value * match r.unit.as_str() {
+            "days" => 86_400,
+            "hours" => 3_600,
+            _ => 60,
+        }
+    }
+
+    pub fn to_value(&self) -> Value {
+        json!({
+            "auto_delete": self.auto_delete,
+            "value": self.value,
+            "unit": self.unit,
+            "delay_seconds": self.delay_secs(),
+        })
+    }
+
+    pub fn from_value(raw: &Value) -> Result<Self, String> {
+        match raw {
+            Value::Null => Ok(Self::default()),
+            Value::Object(o) => {
+                let auto_delete = o
+                    .get("auto_delete")
+                    .or_else(|| o.get("enabled"))
+                    .or_else(|| o.get("delete"))
+                    .and_then(parse_bool_value)
+                    .unwrap_or(true);
+                let value = o
+                    .get("value")
+                    .or_else(|| o.get("delay_value"))
+                    .or_else(|| o.get("delete_value"))
+                    .and_then(parse_i64_value)
+                    .unwrap_or(20);
+                if !(1..=60 * 24 * 365).contains(&value) {
+                    return Err("无视频记录删除时间需为正整数".into());
+                }
+                let raw_unit = o
+                    .get("unit")
+                    .or_else(|| o.get("delay_unit"))
+                    .or_else(|| o.get("delete_unit"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("minutes");
+                let unit = normalize_no_video_unit(raw_unit)
+                    .ok_or_else(|| "删除时间单位仅支持 minutes / hours / days".to_string())?;
+                Ok(Self { auto_delete, value, unit: unit.to_string() }.normalized())
+            }
+            _ => Err("无视频记录清理设置格式无效".into()),
+        }
+    }
+}
+
+pub fn parse_no_video_cleanup_update(v: &Value) -> Result<Option<NoVideoCleanup>, String> {
+    for key in ["no_video_cleanup", "skipped_cleanup", "no_video_record_cleanup"] {
+        if let Some(raw) = v.get(key) {
+            if raw.is_null() {
+                return Ok(Some(NoVideoCleanup::default()));
+            }
+            return NoVideoCleanup::from_value(raw).map(Some);
+        }
+    }
+    let auto = v
+        .get("no_video_auto_delete")
+        .or_else(|| v.get("skip_auto_delete"))
+        .or_else(|| v.get("no_video_delete_enabled"));
+    let value = v
+        .get("no_video_delete_value")
+        .or_else(|| v.get("no_video_delay_value"))
+        .or_else(|| v.get("skip_delete_value"));
+    let unit = v
+        .get("no_video_delete_unit")
+        .or_else(|| v.get("no_video_delay_unit"))
+        .or_else(|| v.get("skip_delete_unit"));
+    if auto.is_none() && value.is_none() && unit.is_none() {
+        return Ok(None);
+    }
+    let mut obj = serde_json::Map::new();
+    if let Some(x) = auto { obj.insert("auto_delete".into(), x.clone()); }
+    if let Some(x) = value { obj.insert("value".into(), x.clone()); }
+    if let Some(x) = unit { obj.insert("unit".into(), x.clone()); }
+    NoVideoCleanup::from_value(&Value::Object(obj)).map(Some)
+}
+
+fn sub_active_count(s: &Subscription) -> usize {
+    let mut ids: HashSet<&str> = s.pending.iter().map(|p| p.id.as_str()).collect();
+    if let Some(cur) = &s.current {
+        ids.insert(cur.id.as_str());
+    }
+    ids.len()
+}
+
+/// 按设置清理订阅历史记录（只删除已完成/失败/跳过历史，不删除未完成队列）。
+fn prune_records_items(items: &mut [Subscription], retention: &RecordRetention) -> usize {
+    if retention.is_off() {
+        return 0;
+    }
+    let limit = retention.limit.clamp(1, 1000);
+    if retention.mode == "per_user" {
+        let mut deleted = 0usize;
+        for s in items.iter_mut() {
+            let allowed = limit.saturating_sub(sub_active_count(s));
+            if s.history.len() > allowed {
+                let cut = s.history.len() - allowed;
+                let removed: HashSet<String> = s.history.drain(..cut).map(|p| p.id).collect();
+                deleted += cut;
+                s.recent.retain(|p| !removed.contains(&p.id));
+            }
+            let live: HashSet<String> = s.history.iter().map(|p| p.id.clone()).collect();
+            s.recent.retain(|p| live.contains(&p.id));
+        }
+        return deleted;
+    }
+    let active_total: usize = items.iter().map(sub_active_count).sum();
+    let allowed = limit.saturating_sub(active_total);
+    let total_history: usize = items.iter().map(|s| s.history.len()).sum();
+    if total_history <= allowed {
+        return 0;
+    }
+    let excess = total_history - allowed;
+    let mut entries: Vec<(i64, usize, usize, String)> = Vec::new();
+    for (si, s) in items.iter().enumerate() {
+        for (hi, p) in s.history.iter().enumerate() {
+            entries.push((p.finished_at, si, hi, p.id.clone()));
+        }
+    }
+    entries.sort_by_key(|(ts, si, hi, _)| (*ts, *si, *hi));
+    let mut remove_by_sub: Vec<HashSet<String>> = vec![HashSet::new(); items.len()];
+    for (_, si, _, id) in entries.into_iter().take(excess) {
+        remove_by_sub[si].insert(id);
+    }
+    let mut deleted = 0usize;
+    for (si, s) in items.iter_mut().enumerate() {
+        if remove_by_sub[si].is_empty() {
+            continue;
+        }
+        let before = s.history.len();
+        s.history.retain(|p| !remove_by_sub[si].contains(&p.id));
+        deleted += before - s.history.len();
+        let live: HashSet<String> = s.history.iter().map(|p| p.id.clone()).collect();
+        s.recent.retain(|p| live.contains(&p.id));
+    }
+    deleted
+}
+
+fn purge_no_video_items(items: &mut [Subscription], cfg: &NoVideoCleanup, now: i64) -> usize {
+    if !cfg.auto_delete {
+        return 0;
+    }
+    let delay = cfg.delay_secs();
+    let mut deleted = 0usize;
+    for s in items.iter_mut() {
+        let is_expired = |p: &SubPost| {
+            p.status.eq_ignore_ascii_case("skipped")
+                && p.finished_at > 0
+                && now.saturating_sub(p.finished_at) >= delay
+        };
+        let mut removed_ids: HashSet<String> = HashSet::new();
+        let before = s.history.len();
+        s.history.retain(|p| {
+            if is_expired(p) {
+                removed_ids.insert(p.id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        let removed_history = before - s.history.len();
+        if removed_history > 0 {
+            s.skipped_count = (s.skipped_count - removed_history as i64).max(0);
+            deleted += removed_history;
+        }
+        s.recent.retain(|p| !is_expired(p) && !removed_ids.contains(&p.id));
+    }
+    deleted
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,6 +388,7 @@ impl Subscription {
                     "task_id": p.task_id,
                     "error": p.error,
                     "finished_at": p.finished_at,
+                    "task_snapshot": p.task_snapshot,
                 })
             })
             .collect();
@@ -197,6 +439,12 @@ struct SubscriptionSettingsFile {
     #[serde(default)]
     default_target: Value,
     #[serde(default)]
+    record_retention: Value,
+    #[serde(default)]
+    no_video_cleanup: Value,
+    #[serde(default)]
+    max_retries: Value,
+    #[serde(default)]
     updated_at: i64,
 }
 
@@ -204,6 +452,9 @@ pub struct SubscriptionStore {
     path: PathBuf,
     settings_path: PathBuf,
     default_target: RwLock<Value>,
+    record_retention: RwLock<RecordRetention>,
+    no_video_cleanup: RwLock<NoVideoCleanup>,
+    max_retries: RwLock<usize>,
     items: RwLock<Vec<Subscription>>,
     http: reqwest::Client,
 }
@@ -221,6 +472,20 @@ impl SubscriptionStore {
         } else {
             Value::Null
         };
+        let record_retention = if settings.record_retention.is_object() {
+            RecordRetention::from_value(&settings.record_retention).unwrap_or_default()
+        } else {
+            RecordRetention::default()
+        };
+        let no_video_cleanup = if settings.no_video_cleanup.is_object() {
+            NoVideoCleanup::from_value(&settings.no_video_cleanup).unwrap_or_default()
+        } else {
+            NoVideoCleanup::default()
+        };
+        let max_retries = parse_i64_value(&settings.max_retries)
+            .filter(|n| (0..=10).contains(n))
+            .map(|n| n as usize)
+            .unwrap_or(DEFAULT_MAX_RETRIES);
         let mut items = std::fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Vec<Subscription>>(&b).ok())
@@ -235,13 +500,19 @@ impl SubscriptionStore {
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        Self {
+        let store = Self {
             path,
             settings_path,
             default_target: RwLock::new(default_target),
+            record_retention: RwLock::new(record_retention),
+            no_video_cleanup: RwLock::new(no_video_cleanup),
+            max_retries: RwLock::new(max_retries),
             items: RwLock::new(items),
             http,
-        }
+        };
+        store.prune_all();
+        store.purge_expired_skipped();
+        store
     }
 
     pub fn default_target(&self) -> Value {
@@ -252,9 +523,12 @@ impl SubscriptionStore {
         self.default_target.read().is_object()
     }
 
-    fn save_settings_locked(&self, target: &Value) {
+    fn persist_settings(&self) {
         let file = SubscriptionSettingsFile {
-            default_target: target.clone(),
+            default_target: self.default_target.read().clone(),
+            record_retention: self.record_retention.read().to_value(),
+            no_video_cleanup: self.no_video_cleanup.read().to_value(),
+            max_retries: json!(*self.max_retries.read()),
             updated_at: now_secs(),
         };
         let raw = match serde_json::to_vec(&file) {
@@ -269,6 +543,81 @@ impl SubscriptionStore {
         }
     }
 
+    pub fn record_retention(&self) -> RecordRetention {
+        self.record_retention.read().clone()
+    }
+
+    pub fn set_record_retention(&self, retention: RecordRetention) -> usize {
+        let retention = retention.normalized();
+        *self.record_retention.write() = retention.clone();
+        let deleted = {
+            let mut items = self.items.write();
+            let d = prune_records_items(&mut items, &retention);
+            if d > 0 {
+                self.save_locked(&items);
+            }
+            d
+        };
+        self.persist_settings();
+        tracing::info!(
+            "subscription record retention set to {} ({}), pruned {} old records",
+            retention.summary(),
+            retention.mode,
+            deleted
+        );
+        deleted
+    }
+
+    pub fn prune_all(&self) -> usize {
+        let retention = self.record_retention();
+        if retention.is_off() {
+            return 0;
+        }
+        let mut items = self.items.write();
+        let deleted = prune_records_items(&mut items, &retention);
+        if deleted > 0 {
+            self.save_locked(&items);
+        }
+        deleted
+    }
+
+    pub fn no_video_cleanup(&self) -> NoVideoCleanup {
+        self.no_video_cleanup.read().clone()
+    }
+
+    pub fn set_no_video_cleanup(&self, cfg: NoVideoCleanup) -> usize {
+        let cfg = cfg.normalized();
+        *self.no_video_cleanup.write() = cfg;
+        self.persist_settings();
+        self.purge_expired_skipped()
+    }
+
+    pub fn purge_expired_skipped(&self) -> usize {
+        let cfg = self.no_video_cleanup();
+        if !cfg.auto_delete {
+            return 0;
+        }
+        let now = now_secs();
+        let mut items = self.items.write();
+        let removed = purge_no_video_items(&mut items, &cfg, now);
+        if removed > 0 {
+            self.save_locked(&items);
+            tracing::info!("purged {removed} expired no-video subscription records");
+        }
+        removed
+    }
+
+    pub fn max_retries(&self) -> usize {
+        *self.max_retries.read()
+    }
+
+    pub fn set_max_retries(&self, retries: usize) {
+        let retries = retries.min(10);
+        *self.max_retries.write() = retries;
+        self.persist_settings();
+        tracing::info!("subscription max retries set to {retries}");
+    }
+
     pub async fn set_default_target(
         &self,
         st: &AppState,
@@ -276,7 +625,7 @@ impl SubscriptionStore {
     ) -> Result<Value, String> {
         if raw.is_null() {
             *self.default_target.write() = Value::Null;
-            self.save_settings_locked(&Value::Null);
+            self.persist_settings();
             return Ok(Value::Null);
         }
         let normalized = normalize_target_spec(
@@ -287,7 +636,7 @@ impl SubscriptionStore {
         )
         .await?;
         *self.default_target.write() = normalized.clone();
-        self.save_settings_locked(&normalized);
+        self.persist_settings();
         Ok(normalized)
     }
 
@@ -451,6 +800,7 @@ impl SubscriptionStore {
             post.task_id.clear();
             post.error.clear();
             post.finished_at = 0;
+            post.task_snapshot = Value::Null;
             s.pending.insert(0, post);
             s.last_error.clear();
             s.updated_at = now;
@@ -1121,8 +1471,9 @@ async fn resolve_subscription_target(
     ))
 }
 
-fn finish_current(st: &Arc<AppState>, sub_id: &str, success: bool, err: &str) {
+fn finish_current(st: &Arc<AppState>, sub_id: &str, success: bool, err: &str, task: Option<&Value>) {
     let now = now_secs();
+    let snapshot = task.filter(|v| v.is_object()).cloned().unwrap_or(Value::Null);
     let _ = st.subscriptions.mutate(sub_id, |s| {
         let mut post = s
             .current
@@ -1131,6 +1482,7 @@ fn finish_current(st: &Arc<AppState>, sub_id: &str, success: bool, err: &str) {
         s.current_task_id.clear();
         if let Some(p) = post.as_mut() {
             p.finished_at = now;
+            p.task_snapshot = snapshot.clone();
             if success {
                 p.status = "completed".into();
                 p.error.clear();
@@ -1155,6 +1507,7 @@ fn finish_current(st: &Arc<AppState>, sub_id: &str, success: bool, err: &str) {
             s.recent.truncate(20);
         }
     });
+    st.subscriptions.prune_all();
 }
 
 fn finish_early(st: &Arc<AppState>, sub_id: &str, status: &str, msg: &str) {
@@ -1169,6 +1522,7 @@ fn finish_early(st: &Arc<AppState>, sub_id: &str, status: &str, msg: &str) {
             p.finished_at = now;
             p.status = status.to_string();
             p.error = msg.to_string();
+            p.task_snapshot = Value::Null;
             if status == "skipped" {
                 s.skipped_count += 1;
             } else {
@@ -1183,6 +1537,8 @@ fn finish_early(st: &Arc<AppState>, sub_id: &str, status: &str, msg: &str) {
             s.recent.truncate(20);
         }
     });
+    st.subscriptions.prune_all();
+    st.subscriptions.purge_expired_skipped();
 }
 
 fn post_is_active(st: &Arc<AppState>, sub_id: &str, post_id: &str) -> bool {
@@ -1263,6 +1619,8 @@ async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
         "referer": post.url,
         "origin": origin,
         "user_agent": USER_AGENT,
+        "author_name": sub.author_name,
+        "max_retries": st.subscriptions.max_retries(),
     });
     match st.downloader.submit(&payload, &target) {
         Ok(task_id) => {
@@ -1305,6 +1663,7 @@ async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
 }
 
 async fn worker_tick(st: &Arc<AppState>) {
+    st.subscriptions.purge_expired_skipped();
     if !st.subscriptions.is_default_configured() {
         return;
     }
@@ -1322,7 +1681,7 @@ async fn worker_tick(st: &Arc<AppState>) {
                 .and_then(Value::as_str)
                 .unwrap_or("");
             if status == "completed" {
-                finish_current(st, &sub.id, true, "");
+                finish_current(st, &sub.id, true, "", task.as_ref());
             } else if status == "error" || status == "cancelled" {
                 let err = task
                     .as_ref()
@@ -1330,9 +1689,9 @@ async fn worker_tick(st: &Arc<AppState>) {
                     .and_then(Value::as_str)
                     .unwrap_or("下载失败")
                     .to_string();
-                finish_current(st, &sub.id, false, &err);
+                finish_current(st, &sub.id, false, &err, task.as_ref());
             } else if task.is_none() {
-                finish_current(st, &sub.id, false, "下载任务不存在");
+                finish_current(st, &sub.id, false, "下载任务不存在", None);
             } else {
                 continue;
             }
@@ -1460,6 +1819,7 @@ mod tests {
             task_id: String::new(),
             error: String::new(),
             finished_at: 0,
+            task_snapshot: Value::Null,
         };
         let sub = Subscription {
             id: "s1".into(),
@@ -1544,6 +1904,7 @@ mod tests {
             task_id: String::new(),
             error: error.into(),
             finished_at: 100,
+            task_snapshot: Value::Null,
         }
     }
 
@@ -1591,5 +1952,50 @@ mod tests {
         assert_eq!(out.pending[0].id, "9");
         assert_eq!(out.pending[0].status, "pending");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn record_retention_global_and_per_author() {
+        let a = test_sub("a", true, None, vec![], (1..=4).map(|i| { let mut p = test_post(&format!("a{i}"), "completed", ""); p.finished_at = i; p }).collect());
+        let mut b = test_sub("b", true, None, vec![], (1..=4).map(|i| { let mut p = test_post(&format!("b{i}"), "completed", ""); p.finished_at = 10 + i; p }).collect());
+        b.author_name = "作者B".into();
+        let mut items = vec![a, b];
+        let per = RecordRetention { mode: "per_user".into(), limit: 2 };
+        assert_eq!(prune_records_items(&mut items, &per), 4);
+        assert_eq!(items[0].history.len(), 2);
+        assert_eq!(items[0].history[0].id, "a3");
+        assert_eq!(items[1].history.len(), 2);
+        assert_eq!(items[1].history[1].id, "b4");
+        let global = RecordRetention { mode: "global".into(), limit: 3 };
+        assert_eq!(prune_records_items(&mut items, &global), 1);
+        assert_eq!(items[0].history.len() + items[1].history.len(), 3);
+        assert!(items[0].history.iter().all(|p| p.id != "a3"));
+    }
+
+    #[test]
+    fn no_video_cleanup_only_removes_expired_skipped_and_respects_switch() {
+        let mut skip = test_post("skip1", "skipped", "");
+        skip.finished_at = 1000;
+        let mut done = test_post("done1", "completed", "");
+        done.finished_at = 900;
+        let mut sub = test_sub("s", true, None, vec![], vec![done, skip]);
+        sub.skipped_count = 1;
+        let mut items = vec![sub];
+        let cfg = NoVideoCleanup { auto_delete: true, value: 20, unit: "minutes".into() };
+        assert_eq!(purge_no_video_items(&mut items, &cfg, 1000 + 19 * 60), 0);
+        assert_eq!(purge_no_video_items(&mut items, &cfg, 1000 + 20 * 60), 1);
+        assert_eq!(items[0].history.len(), 1);
+        assert_eq!(items[0].skipped_count, 0);
+
+        let mut skip2 = test_post("skip2", "skipped", "");
+        skip2.finished_at = 1000;
+        let sub2 = test_sub("s2", true, None, vec![], vec![skip2]);
+        let mut items2 = vec![sub2];
+        let off = NoVideoCleanup { auto_delete: false, value: 1, unit: "minutes".into() };
+        assert_eq!(purge_no_video_items(&mut items2, &off, 999_999), 0);
+        assert_eq!(items2[0].history.len(), 1);
+
+        let parsed = parse_no_video_cleanup_update(&json!({"no_video_cleanup": {"auto_delete": true, "value": 2, "unit": "days"}})).unwrap().unwrap();
+        assert_eq!(parsed.delay_secs(), 2 * 86400);
     }
 }

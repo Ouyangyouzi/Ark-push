@@ -15,6 +15,7 @@ mod organize;
 mod pan115;
 mod pending;
 mod playback;
+mod record_retention;
 mod search;
 mod search_fts;
 mod server;
@@ -129,12 +130,21 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         .filter(|n| (0..=10).contains(n))
         .map(|n| n as usize)
         .unwrap_or(downloader::DEFAULT_MAX_RETRIES);
+    let initial_record_retention = state
+        .get_setting("downloader_record_retention", Value::Null);
+    let initial_record_retention = if initial_record_retention.is_object() {
+        record_retention::RecordRetention::from_value(&initial_record_retention)
+            .unwrap_or_default()
+    } else {
+        record_retention::RecordRetention::default()
+    };
     let downloader = Arc::new(downloader::DownloadStore::new(
         cfg.clone(),
         pool.clone(),
         initial_concurrency,
         initial_max_retries,
     )?);
+    downloader.set_record_retention(initial_record_retention);
     let subscriptions = Arc::new(subscriptions::SubscriptionStore::new(&cfg.state_dir));
     let actors = Arc::new(actors::ActorService::new(
         state.clone(),

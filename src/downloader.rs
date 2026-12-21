@@ -1,5 +1,6 @@
 use crate::config::Config;
 use crate::litepan::LitePanPool;
+use crate::record_retention::RecordRetention;
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
@@ -25,6 +26,7 @@ pub struct DownloadStore {
     cancels: Mutex<HashMap<String, Arc<Notify>>>,
     reserved_paths: Mutex<std::collections::HashSet<PathBuf>>,
     max_retries: AtomicUsize,
+    record_retention: Mutex<RecordRetention>,
 }
 
 struct PathReservation {
@@ -130,11 +132,71 @@ fn value_id_str(v: Option<&Value>) -> Option<String> {
     }
 }
 
+/// M3U8 记录按保存文件夹折叠：返回稳定的文件夹分组 key 和展示名称。
+fn task_folder_meta(
+    kind: &str,
+    account_id: i64,
+    account_name: &str,
+    target_path: &str,
+    save_dir: &str,
+) -> (String, String) {
+    let norm_path = target_path
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    let path_base = norm_path
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .last()
+        .unwrap_or("")
+        .to_string();
+    let dir_clean = save_dir.replace('\\', "/").trim_matches('/').to_string();
+    let dir_base = dir_clean
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .last()
+        .unwrap_or("")
+        .to_string();
+    let name = if !path_base.is_empty() {
+        path_base
+    } else if kind == "engine" && !account_name.trim().is_empty() {
+        format!("{} / 根目录", account_name.trim())
+    } else if !dir_base.is_empty() {
+        dir_base
+    } else {
+        "根目录".to_string()
+    };
+    let key = if kind == "engine" && account_id > 0 {
+        format!("engine:{account_id}:{norm_path}")
+    } else if kind == "local" && account_id == -2 {
+        format!("local:{account_id}:{norm_path}")
+    } else if !dir_clean.is_empty() {
+        format!("dir:{dir_clean}")
+    } else {
+        format!("dir:{norm_path}")
+    };
+    (key, name)
+}
+
 fn row_to_json(row: &Row<'_>) -> rusqlite::Result<Value> {
     let id: String = row.get("id")?;
     let target_raw: String = row.get("target_json").unwrap_or_default();
     let target: Value = serde_json::from_str(&target_raw).unwrap_or_else(|_| json!({}));
     let remote_path: String = row.get("remote_path").unwrap_or_default();
+    let save_dir: String = row.get("save_dir")?;
+    let target_kind = target.get("kind").and_then(Value::as_str).unwrap_or("");
+    let target_account_id = target.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+    let target_account_name = target.get("account_name").and_then(Value::as_str).unwrap_or("");
+    let target_path = target.get("path").and_then(Value::as_str).unwrap_or("");
+    let (folder_key, folder_name) = task_folder_meta(
+        target_kind,
+        target_account_id,
+        target_account_name,
+        target_path,
+        &save_dir,
+    );
+    let author_name: String = row.get::<_, String>("author_name").unwrap_or_default();
+    let task_max_retries: i64 = row.get::<_, i64>("max_retries").unwrap_or(-1);
     Ok(json!({
         "id": id,
         "url": row.get::<_, String>("url")?,
@@ -152,15 +214,82 @@ fn row_to_json(row: &Row<'_>) -> rusqlite::Result<Value> {
         "started_at": row.get::<_, i64>("started_at")?,
         "finished_at": row.get::<_, i64>("finished_at")?,
         "file_url": if remote_path.is_empty() { format!("/api/downloader/tasks/{id}/file") } else { String::new() },
-        "save_dir": row.get::<_, String>("save_dir")?,
-        "target_kind": target.get("kind").and_then(Value::as_str).unwrap_or(""),
-        "target_account_id": target.get("account_id").and_then(Value::as_i64).unwrap_or(0),
-        "target_account_name": target.get("account_name").and_then(Value::as_str).unwrap_or(""),
-        "target_path": target.get("path").and_then(Value::as_str).unwrap_or(""),
+        "save_dir": save_dir,
+        "target_kind": target_kind,
+        "target_account_id": target_account_id,
+        "target_account_name": target_account_name,
+        "target_path": target_path,
+        "folder_key": folder_key,
+        "folder_name": folder_name,
+        "author_name": author_name,
         "remote_path": remote_path,
         "uploaded": !remote_path.is_empty(),
         "retries": row.get::<_, i64>("retries").unwrap_or(0),
+        "max_retries": task_max_retries,
     }))
+}
+
+/// 自动清理超出保留条数的已完成/失败/取消记录，只删除记录行，不删除已下载的视频文件。
+fn prune_records_locked(conn: &Connection, retention: &RecordRetention) -> usize {
+    if retention.is_off() {
+        return 0;
+    }
+    let limit = retention.limit.clamp(1, 1000) as i64;
+    if retention.mode == "per_user" {
+        let authors: Vec<String> = conn
+            .prepare("SELECT DISTINCT COALESCE(TRIM(author_name), '') FROM download_tasks")
+            .and_then(|mut stmt| {
+                stmt.query_map([], |r| r.get::<_, String>(0))
+                    .map(|it| it.filter_map(Result::ok).collect())
+            })
+            .unwrap_or_default();
+        let mut deleted = 0usize;
+        for author in authors {
+            let active: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM download_tasks WHERE COALESCE(TRIM(author_name), '')=?1 AND status NOT IN ('completed','error','cancelled')",
+                    params![author],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let allowed = (limit - active.max(0)).max(0);
+            let n = conn
+                .execute(
+                    "DELETE FROM download_tasks
+                     WHERE COALESCE(TRIM(author_name), '')=?1
+                       AND status IN ('completed','error','cancelled')
+                       AND id NOT IN (
+                         SELECT id FROM download_tasks
+                         WHERE COALESCE(TRIM(author_name), '')=?1
+                           AND status IN ('completed','error','cancelled')
+                         ORDER BY created_at DESC, id DESC LIMIT ?2
+                       )",
+                    params![author, allowed],
+                )
+                .unwrap_or(0);
+            deleted += n;
+        }
+        return deleted;
+    }
+    let active: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM download_tasks WHERE status NOT IN ('completed','error','cancelled')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let allowed = (limit - active.max(0)).max(0);
+    conn.execute(
+        "DELETE FROM download_tasks
+         WHERE status IN ('completed','error','cancelled')
+           AND id NOT IN (
+             SELECT id FROM download_tasks
+             WHERE status IN ('completed','error','cancelled')
+             ORDER BY created_at DESC, id DESC LIMIT ?1
+           )",
+        params![allowed],
+    )
+    .unwrap_or(0)
 }
 
 fn sanitize_file_name(title: &str) -> String {
@@ -367,6 +496,8 @@ impl DownloadStore {
                 target_json TEXT NOT NULL DEFAULT '',
                 remote_path TEXT NOT NULL DEFAULT '',
                 retries INTEGER NOT NULL DEFAULT 0,
+                author_name TEXT NOT NULL DEFAULT '',
+                max_retries INTEGER NOT NULL DEFAULT -1,
                 created_at INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL DEFAULT 0,
                 started_at INTEGER NOT NULL DEFAULT 0,
@@ -404,6 +535,18 @@ impl DownloadStore {
                 [],
             );
         }
+        if !cols.iter().any(|c| c == "author_name") {
+            let _ = conn.execute(
+                "ALTER TABLE download_tasks ADD COLUMN author_name TEXT NOT NULL DEFAULT ''",
+                [],
+            );
+        }
+        if !cols.iter().any(|c| c == "max_retries") {
+            let _ = conn.execute(
+                "ALTER TABLE download_tasks ADD COLUMN max_retries INTEGER NOT NULL DEFAULT -1",
+                [],
+            );
+        }
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
             .build()
@@ -426,6 +569,7 @@ impl DownloadStore {
             cancels: Mutex::new(HashMap::new()),
             reserved_paths: Mutex::new(std::collections::HashSet::new()),
             max_retries: AtomicUsize::new(max_retries),
+            record_retention: Mutex::new(RecordRetention::default()),
         })
     }
 
@@ -471,6 +615,18 @@ impl DownloadStore {
             .to_string();
         let user_agent = field("user_agent");
         let audio_url = field("audio_url");
+        let mut author_name = field("author_name");
+        if author_name.is_empty() {
+            author_name = field("author");
+        }
+        let task_max_retries: i64 = payload
+            .get("max_retries")
+            .and_then(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            })
+            .filter(|n| (0..=10).contains(n))
+            .unwrap_or(-1);
         let target_json = serde_json::to_string(target).unwrap_or_else(|_| "{}".to_string());
         let target_kind = target.get("kind").and_then(Value::as_str).unwrap_or("local_dir");
         let save_dir = if target_kind == "engine" {
@@ -484,8 +640,8 @@ impl DownloadStore {
         {
             let conn = self.conn.lock();
             conn.execute(
-                "INSERT INTO download_tasks(id,url,title,file_name,status,referer,origin,cookie,user_agent,audio_url,save_dir,target_json,created_at,updated_at)
-                 VALUES (?1,?2,?3,?4,'queued',?5,?6,?7,?8,?9,?10,?11,?12,?12)",
+                "INSERT INTO download_tasks(id,url,title,file_name,status,referer,origin,cookie,user_agent,audio_url,save_dir,target_json,author_name,max_retries,created_at,updated_at)
+                 VALUES (?1,?2,?3,?4,'queued',?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14)",
                 params![
                     id,
                     url,
@@ -498,10 +654,13 @@ impl DownloadStore {
                     audio_url,
                     save_dir,
                     target_json,
+                    author_name,
+                    task_max_retries,
                     now
                 ],
             )
             .map_err(|e| e.to_string())?;
+            self.prune_conn(&conn);
         }
         self.spawn_run(id.clone());
         Ok(id)
@@ -535,24 +694,62 @@ impl DownloadStore {
         tracing::info!("downloader max retries set to {}", retries);
     }
 
+    pub fn record_retention(&self) -> RecordRetention {
+        self.record_retention.lock().clone()
+    }
+
+    pub fn set_record_retention(&self, retention: RecordRetention) -> usize {
+        let retention = retention.normalized();
+        {
+            *self.record_retention.lock() = retention.clone();
+        }
+        let deleted = {
+            let conn = self.conn.lock();
+            prune_records_locked(&conn, &retention)
+        };
+        tracing::info!(
+            "downloader record retention set to {} (mode={}, limit={}), pruned {} old records",
+            retention.summary(),
+            retention.mode,
+            retention.limit,
+            deleted
+        );
+        deleted
+    }
+
+    fn prune_conn(&self, conn: &Connection) -> usize {
+        let retention = self.record_retention.lock().clone();
+        prune_records_locked(conn, &retention)
+    }
+
+    fn prune_now(&self) -> usize {
+        let retention = self.record_retention.lock().clone();
+        if retention.is_off() {
+            return 0;
+        }
+        let conn = self.conn.lock();
+        prune_records_locked(&conn, &retention)
+    }
+
     /// 容器异常重启后：未完成任务自动恢复；中断过的下载任务消耗一次重试额度后自动重新开始。
     pub fn resume_after_restart(self: &Arc<Self>) {
         let now = chrono::Utc::now().timestamp();
-        let max_retries = self.max_retries() as i64;
-        let rows: Vec<(String, String, i64, String)> = {
+        let global_max_retries = self.max_retries() as i64;
+        let rows: Vec<(String, String, i64, String, i64)> = {
             let conn = self.conn.lock();
             let Ok(mut stmt) = conn.prepare(
-                "SELECT id, status, retries, output_path FROM download_tasks WHERE status IN ('queued','downloading','merging','uploading') ORDER BY created_at ASC, id ASC",
+                "SELECT id, status, retries, output_path, max_retries FROM download_tasks WHERE status IN ('queued','downloading','merging','uploading') ORDER BY created_at ASC, id ASC",
             ) else {
                 return;
             };
             stmt.query_map([], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2).unwrap_or(0), r.get(3).unwrap_or_default()))
+                Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2).unwrap_or(0), r.get(3).unwrap_or_default(), r.get::<_, i64>(4).unwrap_or(-1)))
             })
             .map(|it| it.filter_map(Result::ok).collect())
             .unwrap_or_default()
         };
-        for (id, status, retries, output_path) in rows {
+        for (id, status, retries, output_path, task_max_retries) in rows {
+            let max_retries = if task_max_retries >= 0 { task_max_retries } else { global_max_retries };
             let interrupted = status != "queued";
             if interrupted {
                 if retries >= max_retries {
@@ -592,6 +789,7 @@ impl DownloadStore {
             }
             self.spawn_run(id);
         }
+        self.prune_now();
     }
 
     pub fn get(&self, id: &str) -> Option<Value> {
@@ -609,7 +807,7 @@ impl DownloadStore {
     pub fn list(&self) -> Vec<Value> {
         let conn = self.conn.lock();
         let Ok(mut stmt) =
-            conn.prepare("SELECT * FROM download_tasks ORDER BY created_at DESC, id DESC LIMIT 200")
+            conn.prepare("SELECT * FROM download_tasks ORDER BY created_at DESC, id DESC LIMIT 5000")
         else {
             return Vec::new();
         };
@@ -662,6 +860,9 @@ impl DownloadStore {
         };
         if let Some(n) = self.cancels.lock().get(id) {
             n.notify_one();
+        }
+        if changed {
+            self.prune_now();
         }
         changed
     }
@@ -759,28 +960,30 @@ impl DownloadStore {
             "UPDATE download_tasks SET status='completed', progress=100, size=?1, speed=0, error='', updated_at=?2, finished_at=?2 WHERE id=?3 AND status IN ('downloading','uploading')",
             params![size.max(0), now, id],
         );
+        self.prune_conn(&conn);
     }
 
     /// 任务失败时按设置自动重试：返回 true 表示已重新排队，运行循环会再次尝试。
     fn fail_or_retry(&self, id: &str, message: &str) -> bool {
         let now = chrono::Utc::now().timestamp();
-        let max_retries = self.max_retries() as i64;
+        let global_max_retries = self.max_retries() as i64;
         let conn = self.conn.lock();
-        let row: Option<(String, i64)> = conn
+        let row: Option<(String, i64, i64)> = conn
             .query_row(
-                "SELECT status, retries FROM download_tasks WHERE id=?1",
+                "SELECT status, retries, max_retries FROM download_tasks WHERE id=?1",
                 params![id],
-                |r| Ok((r.get(0)?, r.get::<_, i64>(1).unwrap_or(0))),
+                |r| Ok((r.get(0)?, r.get::<_, i64>(1).unwrap_or(0), r.get::<_, i64>(2).unwrap_or(-1))),
             )
             .optional()
             .ok()
             .flatten();
-        let Some((status, retries)) = row else {
+        let Some((status, retries, task_max_retries)) = row else {
             return false;
         };
         if !matches!(status.as_str(), "queued" | "downloading" | "uploading") {
             return false;
         }
+        let max_retries = if task_max_retries >= 0 { task_max_retries } else { global_max_retries };
         if retries < max_retries {
             let next = retries + 1;
             let _ = conn.execute(
@@ -801,6 +1004,7 @@ impl DownloadStore {
                 "UPDATE download_tasks SET status='error', error=?1, speed=0, updated_at=?2, finished_at=?2 WHERE id=?3 AND status=?4",
                 params![final_msg, now, id, status],
             );
+            self.prune_conn(&conn);
             false
         }
     }
@@ -821,6 +1025,7 @@ impl DownloadStore {
             "UPDATE download_tasks SET status='completed', progress=100, size=?1, speed=0, error='', output_path='', remote_path=?2, updated_at=?3, finished_at=?3 WHERE id=?4 AND status IN ('downloading','uploading')",
             params![size.max(0), remote_path, now, id],
         );
+        self.prune_conn(&conn);
     }
 
     fn mark_cancelled(&self, id: &str) {
@@ -830,6 +1035,7 @@ impl DownloadStore {
             "UPDATE download_tasks SET status='cancelled', error='已取消', speed=0, updated_at=?1, finished_at=?1 WHERE id=?2 AND status IN ('queued','downloading','uploading')",
             params![now, id],
         );
+        self.prune_conn(&conn);
     }
 
     async fn upload_to_engine(
@@ -1393,4 +1599,90 @@ pub fn validate_save_dir(raw: &str) -> Result<String, String> {
         Err(e) => return Err(format!("目录不可写: {e}")),
     }
     Ok(real.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod record_retention_tests {
+    use super::*;
+    use crate::record_retention::RecordRetention;
+
+    fn setup() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE download_tasks (
+                id TEXT PRIMARY KEY,
+                status TEXT NOT NULL DEFAULT 'queued',
+                author_name TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL DEFAULT 0
+            );",
+        )
+        .unwrap();
+        conn
+    }
+
+    fn add(conn: &Connection, id: &str, status: &str, author: &str, created: i64) {
+        conn.execute(
+            "INSERT INTO download_tasks(id,status,author_name,created_at) VALUES (?1,?2,?3,?4)",
+            params![id, status, author, created],
+        )
+        .unwrap();
+    }
+
+    fn ids(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare("SELECT id FROM download_tasks ORDER BY created_at DESC, id DESC")
+            .unwrap();
+        stmt.query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect()
+    }
+
+    #[test]
+    fn global_keeps_recent_finished_and_preserves_active() {
+        let conn = setup();
+        for i in 0..5 {
+            add(&conn, &format!("old{i}"), "completed", "A", i);
+        }
+        add(&conn, "active", "downloading", "B", 99);
+        let r = RecordRetention { mode: "global".into(), limit: 3 };
+        let deleted = prune_records_locked(&conn, &r);
+        assert_eq!(deleted, 3);
+        let left = ids(&conn);
+        assert!(left.contains(&"active".to_string()));
+        assert_eq!(left.len(), 3);
+        assert!(left.contains(&"old4".to_string()));
+        assert!(left.contains(&"old3".to_string()));
+    }
+
+    #[test]
+    fn per_user_keeps_limit_for_each_author() {
+        let conn = setup();
+        for i in 0..4 {
+            add(&conn, &format!("a{i}"), "completed", "作者A", i);
+        }
+        for i in 0..4 {
+            add(&conn, &format!("b{i}"), "error", "作者B", 10 + i);
+        }
+        add(&conn, "c0", "completed", "", 30);
+        let r = RecordRetention { mode: "per_user".into(), limit: 2 };
+        let deleted = prune_records_locked(&conn, &r);
+        assert_eq!(deleted, 4);
+        let left = ids(&conn);
+        assert_eq!(left.len(), 5);
+        assert!(left.contains(&"a3".to_string()) && left.contains(&"a2".to_string()) && !left.contains(&"a0".to_string()));
+        assert!(left.contains(&"b3".to_string()) && left.contains(&"b2".to_string()) && !left.contains(&"b1".to_string()));
+        assert!(left.contains(&"c0".to_string()));
+    }
+
+    #[test]
+    fn off_never_deletes() {
+        let conn = setup();
+        for i in 0..5 {
+            add(&conn, &format!("t{i}"), "completed", "A", i);
+        }
+        let r = RecordRetention { mode: "off".into(), limit: 2 };
+        assert_eq!(prune_records_locked(&conn, &r), 0);
+        assert_eq!(ids(&conn).len(), 5);
+    }
 }
