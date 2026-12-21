@@ -116,10 +116,24 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         .filter(|n| (1..=8).contains(n))
         .map(|n| n as usize)
         .unwrap_or(cfg.download_concurrency);
+    let initial_max_retries = state
+        .get_setting("downloader_max_retries", Value::Null)
+        .as_i64()
+        .or_else(|| {
+            state
+                .get_str("downloader_max_retries", "")
+                .trim()
+                .parse::<i64>()
+                .ok()
+        })
+        .filter(|n| (0..=10).contains(n))
+        .map(|n| n as usize)
+        .unwrap_or(downloader::DEFAULT_MAX_RETRIES);
     let downloader = Arc::new(downloader::DownloadStore::new(
         cfg.clone(),
         pool.clone(),
         initial_concurrency,
+        initial_max_retries,
     )?);
     let subscriptions = Arc::new(subscriptions::SubscriptionStore::new(&cfg.state_dir));
     let actors = Arc::new(actors::ActorService::new(
@@ -162,6 +176,8 @@ async fn cmd_serve(cfg: Config) -> anyhow::Result<()> {
     delete_sync::spawn(st.clone());
     server::spawn_netcache_sync(st.clone());
     server::resume_auto_pending(&st);
+    st.downloader.resume_after_restart();
+    st.subscriptions.recover_after_restart();
     subscriptions::spawn_worker(st.clone());
     let app = server::build_router(st.clone());
     let addr = format!("0.0.0.0:{}", cfg.http_port);

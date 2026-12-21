@@ -1714,6 +1714,34 @@
     .dl-runtime-card>[data-ffmpeg-install]{margin-left:0}
   }
 
+
+  /* ========== v0.1.125：失败重试设置 / 订阅记录操作 / 最近完成跳转 ========== */
+  .dl-duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+  #dlMaxRetries{width:58px;height:32px;padding:0 4px;border:0;background:transparent;box-shadow:none!important;
+    text-align:center;font-size:14px;font-weight:700;color:var(--text);outline:none}
+  .dl-duo .dl-conc-row .btn{flex:0 0 auto}
+  @media(max-width:760px){.dl-duo{grid-template-columns:1fr}}
+
+  .sub-recent-link{cursor:pointer;font-family:inherit;text-align:left;
+    transition:filter var(--dur-1),border-color var(--dur-1),background var(--dur-1)}
+  .sub-recent-link:hover{filter:brightness(1.12);border-color:var(--chip-on-line)}
+
+  .sub-rec-author{flex-wrap:wrap}
+  .sub-rec-main{flex:1 1 320px}
+  .sub-rec-record{flex-wrap:wrap}
+  .sub-rec-author-right{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap;flex:0 0 auto;margin-left:auto}
+  .sub-rec-author-right .btn{padding:4px 10px;font-size:11.5px;border-radius:9px}
+  .sub-rec-actions{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap;flex:0 0 auto;margin-left:auto}
+  .sub-rec-actions .btn{padding:4px 9px;font-size:11.5px;line-height:1.4;border-radius:8px;white-space:nowrap}
+  .sub-rec-actions .btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+  .sub-rec-retry-note{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;
+    border:1px solid rgba(245,192,74,.28);background:rgba(245,192,74,.07);color:var(--warn);font-size:10.5px;line-height:1.5}
+  .sub-rec-record.sub-rec-focus{background:var(--chip-on-bg);box-shadow:inset 3px 0 0 var(--accent);border-radius:8px}
+  .sub-rec-group.sub-rec-focus{border-color:var(--chip-on-line);box-shadow:0 0 0 3px var(--accent-soft)}
+  @media(max-width:760px){
+    .sub-rec-actions{width:100%;justify-content:flex-start;margin-left:0;padding-left:36px}
+  }
+
 </style>
 </head>
 <body>
@@ -2737,7 +2765,7 @@
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
                 <div class="enh-card-copy">
                   <div class="enh-card-title">保存与并发</div>
-                  <div class="enh-card-sub">设置默认保存位置，以及同时执行的任务数量</div>
+                  <div class="enh-card-sub">设置默认保存位置、同时执行的任务数量与失败重试次数</div>
                 </div>
               </div>
               <div class="dl-field-block">
@@ -2749,19 +2777,32 @@
                 <div class="hint" id="dlSaveDirHint">驱动器与「存储账号」一致（如 115网盘、本地硬盘），进入文件夹后点「保存到当前目录」即生效。</div>
               </div>
               <div class="dl-divider"></div>
-              <div class="dl-field-block">
-                <div class="dl-field-label"><span>同时下载任务数</span><em>1–8</em></div>
-                <div class="dl-conc-row">
-                  <div class="dl-number-wrap">
-                    <input id="dlConcurrency" type="number" min="1" max="8" step="1" value="2">
-                    <span>个任务</span>
+              <div class="dl-duo">
+                <div class="dl-field-block">
+                  <div class="dl-field-label"><span>同时下载任务数</span><em>1–8</em></div>
+                  <div class="dl-conc-row">
+                    <div class="dl-number-wrap">
+                      <input id="dlConcurrency" type="number" min="1" max="8" step="1" value="2">
+                      <span>个任务</span>
+                    </div>
+                    <button class="btn sm" type="button" id="btnDlSaveConcurrency">保存并发数</button>
                   </div>
-                  <button class="btn sm" type="button" id="btnDlSaveConcurrency">保存并发数</button>
-                  <span class="dl-inline-hint">保存后立即生效，无需重启容器</span>
+                  <div class="hint">保存后立即生效，无需重启容器；超出并发数的任务排队等待，当前下载不中断。</div>
                 </div>
-                <div class="hint">超出并发数的任务会排队等待；当前正在执行的下载不会被中断。</div>
+                <div class="dl-field-block">
+                  <div class="dl-field-label"><span>任务失败重试次数</span><em>0–10</em></div>
+                  <div class="dl-conc-row">
+                    <div class="dl-number-wrap">
+                      <input id="dlMaxRetries" type="number" min="0" max="10" step="1" value="2">
+                      <span>次</span>
+                    </div>
+                    <button class="btn sm" type="button" id="btnDlSaveRetries">保存重试次数</button>
+                  </div>
+                  <div class="hint">下载失败、上传失败或容器异常重启中断时自动重新开始；默认 2 次，设为 0 关闭。</div>
+                </div>
               </div>
             </div>
+
 
             <div class="settings-card enh-card">
               <div class="enh-card-head">
@@ -7223,6 +7264,7 @@ let subRecordsLast = null;
 let subRecordsLoading = false;
 let subRecordsTimer = null;
 let subRecordsExpanded = new Set();
+let pendingSubRecordFocus = null;
 const RECORD_TAB_SUBS = {
   push: "云盘记录 · 云盘推送记录",
   upload: "云盘记录 · 云盘上传记录",
@@ -8012,6 +8054,7 @@ function renderM3u8Records(){
   if (note){
     const bits = [];
     if (d.download_dir) bits.push("后端默认下载目录：" + d.download_dir);
+    if (d.max_retries != null) bits.push("任务失败自动重试次数：" + Number(d.max_retries));
     bits.push("点击任意记录可跳转到保存所在的文件夹");
     note.textContent = bits.join(" · ");
   }
@@ -8032,6 +8075,7 @@ function renderM3u8Records(){
     else subBits.push("M3U8 下载");
     subBits.push(sizeTxt);
     if (t.status === "downloading" && Number(t.speed) > 0) subBits.push(fmtDlSize(t.speed) + "/s");
+    if (Number(t.retries) > 0) subBits.push("已自动重试 " + Number(t.retries) + " 次");
     subBits.push(m3u8RecordTime(t));
     const baseName = String(t.file_name || "").replace(/\.mp4$/i, "");
     if (t.title && baseName && t.title !== baseName) subBits.push("原标题：" + t.title);
@@ -8152,6 +8196,7 @@ function subRecordStatusInfo(status, task){
   if (s === "cancelled" || s === "canceled") return ["已取消", "off"];
   if (s === "downloading"){
     if (task && String(task.status || "").toLowerCase() === "error") return ["失败", "err"];
+    if (task && String(task.status || "").toLowerCase() === "queued" && Number(task.retries) > 0) return ["自动重试中", "run"];
     if (task) return ["下载中 " + Math.round(Number(task.progress) || 0) + "%", "run"];
     return ["下载中", "run"];
   }
@@ -8164,6 +8209,7 @@ function subGroupStatusInfo(g){
   if (g.status === "downloading"){
     const task = g.current_task || null;
     if (task && String(task.status || "").toLowerCase() === "error") return ["失败", "err"];
+    if (task && String(task.status || "").toLowerCase() === "queued" && Number(task.retries) > 0) return ["自动重试中", "run"];
     if (task) return ["下载中 " + Math.round(Number(task.progress) || 0) + "%", "run"];
     return ["下载中", "run"];
   }
@@ -8192,6 +8238,119 @@ async function loadSubRecords(silent){
       toast("订阅下载记录加载失败：" + err.message, true);
     }
   } finally { subRecordsLoading = false; }
+}
+function findSubRecord(groupId, postId){
+  const g = (subRecords || []).find(x => String(x.id) === String(groupId));
+  if (!g) return null;
+  const r = (g.records || []).find(x => String(x.id) === String(postId));
+  return r ? { group: g, record: r } : null;
+}
+async function playDownloaderTaskFile(task, fallbackTitle){
+  if (!task || String(task.status || "").toLowerCase() !== "completed"){
+    toast("任务尚未完成，暂时不能播放", true);
+    return;
+  }
+  const name = task.file_name || task.title || fallbackTitle || "视频";
+  if (!task.uploaded){
+    if (!task.file_url && !task.id){
+      toast("缺少下载任务信息，无法播放", true);
+      return;
+    }
+    const base = String(task.file_url || ("/api/downloader/tasks/" + encodeURIComponent(task.id || "") + "/file"));
+    openPlayer(base + (base.indexOf("?") >= 0 ? "&" : "?") + "inline=1", name, null, 0);
+    return;
+  }
+  const aid = Number(task.target_account_id) || 0;
+  if (String(task.target_kind || "") === "engine" && aid > 0){
+    if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); switchView("accounts"); return; }
+    toast("正在解析网盘视频地址…");
+    try {
+      const path = String(task.target_path || "").replace(/^\/+|\/+$/g, "");
+      let parentId = "";
+      if (path){
+        const rs = await api("/api/litepan/resolve", Object.assign({}, creds(), { account_id: aid, path }));
+        parentId = rs.parent_id || "";
+      }
+      const d = await api("/api/litepan/list", Object.assign({}, creds(), { account_id: aid, parent_id: parentId, path }));
+      const remoteName = String(task.remote_path || "").split("/").filter(Boolean).pop() || task.file_name || name;
+      const items = Array.isArray(d.items) ? d.items : [];
+      const item = items.find(x => !x.is_dir && (x.name === remoteName || x.name === task.file_name || x.name === name))
+        || items.find(x => !x.is_dir && isPlayable(x.name));
+      if (!item){ toast("网盘目录里未找到视频文件：" + remoteName, true); return; }
+      const p = await api("/api/litepan/play", Object.assign({}, creds(), { account_id: aid, file_id: item.id, name: item.name }));
+      if (!p.ok) throw new Error(p.error || "解析播放地址失败");
+      openPlayer(p.url, item.name, { id: item.id, name: item.name, path: path ? (path + "/" + item.name) : item.name, account_id: aid }, aid);
+    } catch(err){
+      toast("播放失败：" + err.message, true);
+    }
+    return;
+  }
+  toast("该任务保存在网盘，但没有可用的播放位置信息", true);
+}
+function openSubDownloadRecord(subId, postId){
+  subId = String(subId || "");
+  postId = String(postId || "");
+  if (subId) subRecordsExpanded.add(subId);
+  pendingSubRecordFocus = { subId, postId };
+  recordTab = "subrecords";
+  switchView("pending");
+}
+function applySubRecordFocus(wrap){
+  const pf = pendingSubRecordFocus;
+  if (!pf || !wrap) return;
+  pendingSubRecordFocus = null;
+  let groupEl = null;
+  wrap.querySelectorAll("[data-subrec-group]").forEach(el => {
+    if (String(el.dataset.subrecGroup || "") === String(pf.subId)) groupEl = el;
+  });
+  if (!groupEl) return;
+  let target = null;
+  if (pf.postId){
+    groupEl.querySelectorAll(".sub-rec-record[data-subrec-post]").forEach(row => {
+      if (String(row.dataset.subrecPost || "") === String(pf.postId)) target = row;
+    });
+  }
+  const el = target || groupEl;
+  el.classList.add("sub-rec-focus");
+  try { el.scrollIntoView({ block: "center", behavior: "smooth" }); }
+  catch(e){ try { el.scrollIntoView(); } catch(_){} }
+  setTimeout(() => { try { el.classList.remove("sub-rec-focus"); } catch(_){} }, 2800);
+}
+async function subRecordStop(groupId, btn){
+  if (!groupId) return;
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/subscriptions/" + encodeURIComponent(groupId) + "/stop", {});
+    toast("订阅已暂停，当前下载已取消并保留队列");
+    await loadSubRecords(true);
+  } catch(err){
+    toast("暂停失败：" + err.message, true);
+    if (btn) btn.disabled = false;
+  }
+}
+async function subRecordStart(groupId, btn){
+  if (!groupId) return;
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/subscriptions/" + encodeURIComponent(groupId) + "/start", {});
+    toast("订阅已启用，继续按顺序下载");
+    await loadSubRecords(true);
+  } catch(err){
+    toast("启用失败：" + err.message, true);
+    if (btn) btn.disabled = false;
+  }
+}
+async function subRecordRetry(groupId, postId, btn){
+  if (!groupId || !postId) return;
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/subscriptions/" + encodeURIComponent(groupId) + "/records/" + encodeURIComponent(postId) + "/retry", {});
+    toast("已重新加入下载队列，稍后自动重试");
+    await loadSubRecords(true);
+  } catch(err){
+    toast("重试失败：" + err.message, true);
+    if (btn) btn.disabled = false;
+  }
 }
 function renderSubRecords(){
   const wrap = $("subRecordsList");
@@ -8224,6 +8383,7 @@ function renderSubRecords(){
   }
   if (!groups.length){
     wrap.innerHTML = '<div class="empty">暂无订阅下载记录；请先在「增强功能 → 订阅下载」添加作者订阅</div>';
+    pendingSubRecordFocus = null;
     return;
   }
   wrap.innerHTML = groups.map(g => {
@@ -8236,24 +8396,44 @@ function renderSubRecords(){
       ? ("手动 · " + ((g.target && g.target.account_name) || "存储账号") + " / " + ((g.target && g.target.path) || "根目录"))
       : ("自动匹配" + (g.auto_create_folder ? (" · 无匹配时新建「" + (g.folder_name || g.author_name || "作者名") + "」") : ""));
     const rowsHtml = records.length ? records.map(r => {
-      const st = subRecordStatusInfo(r.status, String(r.status || "").toLowerCase() === "downloading" ? g.current_task : null);
+      const rawStatus = String(r.status || "").toLowerCase();
+      const recTask = r.task && typeof r.task === "object" ? r.task : null;
+      const st = subRecordStatusInfo(r.status, recTask || (rawStatus === "downloading" ? g.current_task : null));
       const err = r.error ? '<span class="upload-err">' + esc(r.error) + '</span>' : "";
       let time = "";
       if (r.finished_at) time = "完成时间：" + subRecordTime(r.finished_at);
-      else if (String(r.status || "").toLowerCase() === "pending") time = "等待按顺序下载";
-      else if (String(r.status || "").toLowerCase() === "resolving") time = "正在解析视频地址";
-      else if (String(r.status || "").toLowerCase() === "downloading") time = "正在下载";
+      else if (rawStatus === "pending") time = "等待按顺序下载";
+      else if (rawStatus === "resolving") time = "正在解析视频地址";
+      else if (rawStatus === "downloading") time = "正在下载";
       const titleText = r.title || r.id || "(未命名)";
       const titleHtml = r.url
         ? '<a href="' + esc(r.url) + '" target="_blank" rel="noopener" title="打开原作品页面">' + esc(titleText) + '</a>'
         : esc(titleText);
-      return '<div class="sub-rec-record">'
+      const retries = Number(recTask && recTask.retries) || 0;
+      const retryNote = retries > 0 ? '<span class="sub-rec-retry-note">已自动重试 ' + retries + ' 次</span>' : "";
+      const taskStatus = recTask ? String(recTask.status || "").toLowerCase() : "";
+      const canPlay = rawStatus === "completed" && recTask && taskStatus === "completed";
+      const canRetry = rawStatus === "error" || rawStatus === "skipped" || rawStatus === "cancelled" || rawStatus === "canceled";
+      const canPause = g.enabled && (rawStatus === "downloading" || rawStatus === "resolving");
+      const actions = [];
+      if (recTask) actions.push('<button class="btn sm ghost" type="button" data-subrec-dir="' + esc(id) + '" data-subrec-row="' + esc(r.id) + '">打开目录</button>');
+      if (canPlay) actions.push('<button class="btn sm primary" type="button" data-subrec-play="' + esc(id) + '" data-subrec-row="' + esc(r.id) + '">播放</button>');
+      if (canRetry) actions.push('<button class="btn sm ghost" type="button" data-subrec-retry="' + esc(id) + '" data-subrec-row="' + esc(r.id) + '">重试</button>');
+      if (canPause) actions.push('<button class="btn sm ghost" type="button" data-subrec-stop="' + esc(id) + '">暂停</button>');
+      const actionsHtml = actions.length ? '<div class="sub-rec-actions">' + actions.join("") + '</div>' : "";
+      return '<div class="sub-rec-record" data-subrec-post="' + esc(r.id) + '">'
         + '<span class="sub-rec-order">' + (Number(r.order) || 0) + '</span>'
         + '<div class="sub-rec-main"><div class="sub-rec-title">' + titleHtml + '</div>'
         + '<div class="sub-rec-sub"><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span>'
         + (time ? '<span>' + esc(time) + '</span>' : '')
-        + '</div>' + err + '</div></div>';
+        + retryNote
+        + '</div>' + err + '</div>'
+        + actionsHtml
+        + '</div>';
     }).join("") : '<div class="empty" style="padding:16px">该订阅还没有作品记录</div>';
+    const groupBtn = g.enabled
+      ? '<button class="btn sm ghost" type="button" data-subrec-stop="' + esc(id) + '">暂停订阅</button>'
+      : '<button class="btn sm primary" type="button" data-subrec-start="' + esc(id) + '">启用订阅</button>';
     return '<div class="sub-rec-group' + (open ? ' open' : '') + '" data-subrec-group="' + esc(id) + '">'
       + '<div class="sub-rec-author" data-subrec-toggle="' + esc(id) + '" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">'
       + '<span class="sub-rec-arrow">▸</span>'
@@ -8263,16 +8443,49 @@ function renderSubRecords(){
       + '<div class="sub-rec-author-meta">已下载 ' + (Number(g.downloaded_count) || 0) + ' · 待处理 ' + (Number(g.pending_count) || 0) + ' · 跳过 ' + (Number(g.skipped_count) || 0) + ' · 失败 ' + (Number(g.error_count) || 0) + ' · 共 ' + records.length + ' 条</div>'
       + (g.last_error ? '<div class="sub-rec-error">' + esc(g.last_error) + '</div>' : '')
       + '</div>'
-      + '<span class="badge ' + gs[1] + '">' + esc(gs[0]) + '</span>'
+      + '<div class="sub-rec-author-right"><span class="badge ' + gs[1] + '">' + esc(gs[0]) + '</span>' + groupBtn + '</div>'
       + '</div>'
       + '<div class="sub-rec-records"' + (open ? '' : ' hidden') + '>' + rowsHtml + '</div>'
       + '</div>';
   }).join("");
+  applySubRecordFocus(wrap);
 }
-$("subRecordsList").addEventListener("click", e => {
+$("subRecordsList").addEventListener("click", async e => {
   if (e.target.closest("a")) return;
+  const stopEl = e.target.closest("[data-subrec-stop]");
+  if (stopEl){
+    await subRecordStop(stopEl.dataset.subrecStop || "", stopEl);
+    return;
+  }
+  const startEl = e.target.closest("[data-subrec-start]");
+  if (startEl){
+    await subRecordStart(startEl.dataset.subrecStart || "", startEl);
+    return;
+  }
+  const retryEl = e.target.closest("[data-subrec-retry]");
+  if (retryEl){
+    await subRecordRetry(retryEl.dataset.subrecRetry || "", retryEl.dataset.subrecRow || "", retryEl);
+    return;
+  }
+  const dirEl = e.target.closest("[data-subrec-dir]");
+  if (dirEl){
+    const hit = findSubRecord(dirEl.dataset.subrecDir || "", dirEl.dataset.subrecRow || "");
+    if (!hit || !hit.record.task){ toast("该记录还没有下载任务，没有可打开的目录", true); return; }
+    await openM3u8RecordDir(hit.record.task);
+    return;
+  }
+  const playEl = e.target.closest("[data-subrec-play]");
+  if (playEl){
+    const hit = findSubRecord(playEl.dataset.subrecPlay || "", playEl.dataset.subrecRow || "");
+    if (!hit || !hit.record.task){ toast("该记录没有可播放的下载文件", true); return; }
+    if (playEl.disabled) return;
+    playEl.disabled = true;
+    try { await playDownloaderTaskFile(hit.record.task, hit.record.title || ""); }
+    finally { playEl.disabled = false; }
+    return;
+  }
   const t = e.target.closest("[data-subrec-toggle]");
-  if (!t) return;
+  if (!t || e.target.closest("button")) return;
   const id = String(t.dataset.subrecToggle || "");
   if (!id) return;
   if (subRecordsExpanded.has(id)) subRecordsExpanded.delete(id);
@@ -8281,6 +8494,7 @@ $("subRecordsList").addEventListener("click", e => {
 });
 $("subRecordsList").addEventListener("keydown", e => {
   if (e.key !== "Enter" && e.key !== " ") return;
+  if (e.target.closest("button")) return;
   const t = e.target.closest("[data-subrec-toggle]");
   if (!t) return;
   e.preventDefault();
@@ -9163,6 +9377,7 @@ async function loadDownloaderSettings(){
     renderDownloaderScope();
     $("dlSaveDir").value = d.save_dir || "";
     $("dlConcurrency").value = d.concurrency || 2;
+    $("dlMaxRetries").value = d.max_retries != null ? d.max_retries : 2;
     $("dlSaveDirHint").textContent = "当前保存位置:" + (d.save_dir || d.default_dir || "")
       + " · 驱动器与「存储账号」一致，点「选择文件夹…」选好后自动保存";
     $("dlSettingsStatus").textContent = "";
@@ -9239,6 +9454,20 @@ $("btnDlSaveConcurrency").addEventListener("click", async () => {
     $("dlConcurrency").value = d.concurrency || n;
     $("dlSettingsStatus").textContent = "同时下载任务数已保存:" + (d.concurrency || n);
     toast("同时下载任务数已保存并生效:" + (d.concurrency || n));
+  } catch(e){
+    toast("保存失败:" + e.message, true);
+  } finally { btn.disabled = false; }
+});
+$("btnDlSaveRetries").addEventListener("click", async () => {
+  const n = parseInt($("dlMaxRetries").value, 10);
+  if (!Number.isFinite(n) || n < 0 || n > 10){ toast("任务失败重试次数需在 0 ~ 10 之间", true); return; }
+  const btn = $("btnDlSaveRetries");
+  btn.disabled = true;
+  try {
+    const d = await api("/api/downloader/settings", { max_retries: n });
+    $("dlMaxRetries").value = d.max_retries != null ? d.max_retries : n;
+    $("dlSettingsStatus").textContent = "任务失败重试次数已保存:" + (d.max_retries != null ? d.max_retries : n);
+    toast("任务失败重试次数已保存:" + (d.max_retries != null ? d.max_retries : n));
   } catch(e){
     toast("保存失败:" + e.message, true);
   } finally { btn.disabled = false; }
@@ -10079,7 +10308,8 @@ function renderSubscriptions(){
       ? '<div class="sub-recent"><span class="sub-meta-k">最近</span>' + recent.map(r => {
           const cls = r.status === "completed" ? "on" : r.status === "skipped" ? "warn" : "err";
           const label = r.status === "completed" ? "已完成" : r.status === "skipped" ? "无视频跳过" : "失败";
-          return '<span class="sub-badge ' + cls + '" title="' + esc(r.error || "") + '">' + esc((r.title || r.id || "").slice(0, 28)) + ' · ' + label + '</span>';
+          const tip = (r.status === "completed" ? "已完成，点击跳转到订阅下载记录" : "点击跳转到订阅下载记录") + (r.error ? "：" + r.error : "");
+          return '<button type="button" class="sub-badge ' + cls + ' sub-recent-link" data-sub-open-record="' + esc(s.id) + '" data-sub-record-post="' + esc(r.id || "") + '" title="' + esc(tip) + '">' + esc((r.title || r.id || "").slice(0, 28)) + ' · ' + label + '</button>';
         }).join("") + '</div>'
       : "";
     const sid = esc(s.id);
@@ -10565,6 +10795,12 @@ $("subTargetPick").addEventListener("click", () => {
 });
 $("subModalSubmit").addEventListener("click", subSubmitModal);
 $("subList").addEventListener("click", async e => {
+  const openRecEl = e.target.closest("[data-sub-open-record]");
+  if (openRecEl){
+    e.preventDefault();
+    openSubDownloadRecord(openRecEl.dataset.subOpenRecord, openRecEl.dataset.subRecordPost || "");
+    return;
+  }
   const startEl = e.target.closest("[data-sub-start]");
   if (startEl){
     if (!subSettingsCache.configured){ toast("请先设置默认订阅下载文件夹", true); return; }

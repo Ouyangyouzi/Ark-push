@@ -378,6 +378,89 @@ impl SubscriptionStore {
         })
     }
 
+    /// 容器异常重启：当前作品仍在解析/尚未提交下载任务时，重新放回队列头等待自动开始。
+    pub fn recover_after_restart(&self) {
+        let mut items = self.items.write();
+        let mut changed = false;
+        for s in items.iter_mut() {
+            if !s.enabled {
+                continue;
+            }
+            if s.current.is_some() && s.current_task_id.is_empty() {
+                if let Some(mut cur) = s.current.take() {
+                    cur.status = "pending".into();
+                    cur.task_id.clear();
+                    cur.error.clear();
+                    cur.finished_at = 0;
+                    s.pending.retain(|p| p.id != cur.id);
+                    s.pending.insert(0, cur);
+                    s.last_error.clear();
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.save_locked(&items);
+        }
+    }
+
+    /// 重试订阅记录里的失败/跳过作品：移除旧记录并重新放回待下载队列头。
+    pub fn retry_record(&self, id: &str, post_id: &str) -> Result<Subscription, String> {
+        let mut items = self.items.write();
+        let idx = items
+            .iter()
+            .position(|s| s.id == id)
+            .ok_or_else(|| "订阅不存在".to_string())?;
+        let now = now_secs();
+        let out = {
+            let s = &mut items[idx];
+            if !s.enabled {
+                return Err("订阅未启用，请先启用订阅后再重试".into());
+            }
+            if let Some(cur) = &s.current {
+                if cur.id == post_id {
+                    return Err("该作品正在处理中，无需重试".into());
+                }
+            }
+            if s.pending.iter().any(|p| p.id == post_id) {
+                return Err("该作品已在排队中".into());
+            }
+            let old = s
+                .history
+                .iter()
+                .find(|p| p.id == post_id)
+                .cloned()
+                .or_else(|| s.recent.iter().find(|p| p.id == post_id).cloned())
+                .ok_or_else(|| "下载记录不存在".to_string())?;
+            let status = old.status.to_ascii_lowercase();
+            if status == "completed" {
+                return Err("已完成的记录无需重试".into());
+            }
+            if matches!(status.as_str(), "pending" | "resolving" | "downloading") {
+                return Err("该作品正在处理中".into());
+            }
+            s.history.retain(|p| p.id != post_id);
+            s.recent.retain(|p| p.id != post_id);
+            if status == "skipped" {
+                s.skipped_count = (s.skipped_count - 1).max(0);
+            } else {
+                s.error_count = (s.error_count - 1).max(0);
+            }
+            let mut post = old;
+            post.status = "pending".into();
+            post.task_id.clear();
+            post.error.clear();
+            post.finished_at = 0;
+            s.pending.insert(0, post);
+            s.last_error.clear();
+            s.updated_at = now;
+            s.clone()
+        };
+        self.save_locked(&items);
+        drop(items);
+        Ok(out)
+    }
+
     async fn fetch_page(&self, author_url: &str, page: u32) -> Result<Option<String>, String> {
         let url = if page <= 1 {
             author_url.to_string()
@@ -1500,5 +1583,96 @@ mod tests {
         assert_eq!(v["pending_count"], 3);
         assert_eq!(v["status"], "downloading");
         assert_eq!(sub.to_public_json()["pending_count"], 3);
+    }
+
+    fn test_sub(id: &str, enabled: bool, current: Option<SubPost>, pending: Vec<SubPost>, history: Vec<SubPost>) -> Subscription {
+        Subscription {
+            id: id.into(),
+            author_url: "https://www.hjw01.com/author/1/new/".into(),
+            author_id: "1".into(),
+            author_name: "测试作者".into(),
+            title: "测试作者".into(),
+            mode: "full".into(),
+            enabled,
+            folder_mode: "auto".into(),
+            auto_create_folder: false,
+            folder_name: "测试作者".into(),
+            target: Value::Null,
+            preferred_target: Value::Null,
+            created_at: 1,
+            updated_at: 1,
+            last_checked_at: 1,
+            last_error: String::new(),
+            last_task_id: String::new(),
+            current_task_id: String::new(),
+            current,
+            pending,
+            seen_ids: vec![],
+            downloaded_count: 0,
+            skipped_count: 0,
+            error_count: 0,
+            last_downloaded_at: 0,
+            recent: vec![],
+            history,
+        }
+    }
+
+    fn test_post(id: &str, status: &str, error: &str) -> SubPost {
+        SubPost {
+            id: id.into(),
+            url: format!("https://www.hjw01.com/archives/{id}/"),
+            title: format!("作品{id}"),
+            date: String::new(),
+            status: status.into(),
+            task_id: String::new(),
+            error: error.into(),
+            finished_at: 100,
+        }
+    }
+
+    #[test]
+    fn retry_record_requeues_failed_and_rejects_completed() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-retry-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut sub = test_sub(
+            "s1",
+            true,
+            None,
+            vec![],
+            vec![test_post("1", "completed", ""), test_post("2", "error", "失败")],
+        );
+        sub.error_count = 1;
+        sub.recent = vec![test_post("2", "error", "失败"), test_post("1", "completed", "")];
+        std::fs::write(dir.join("subscriptions.json"), serde_json::to_vec(&vec![sub]).unwrap()).unwrap();
+        let store = SubscriptionStore::new(dir.to_str().unwrap());
+        let out = store.retry_record("s1", "2").unwrap();
+        assert_eq!(out.pending.len(), 1);
+        assert_eq!(out.pending[0].id, "2");
+        assert_eq!(out.pending[0].status, "pending");
+        assert_eq!(out.error_count, 0);
+        assert_eq!(out.history.len(), 1);
+        assert!(store.retry_record("s1", "1").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recover_after_restart_requeues_resolving_current() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-recover-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sub = test_sub(
+            "s2",
+            true,
+            Some(test_post("9", "resolving", "")),
+            vec![test_post("9", "resolving", "")],
+            vec![],
+        );
+        std::fs::write(dir.join("subscriptions.json"), serde_json::to_vec(&vec![sub]).unwrap()).unwrap();
+        let store = SubscriptionStore::new(dir.to_str().unwrap());
+        store.recover_after_restart();
+        let out = store.get("s2").unwrap();
+        assert!(out.current.is_none());
+        assert_eq!(out.pending[0].id, "9");
+        assert_eq!(out.pending[0].status, "pending");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
