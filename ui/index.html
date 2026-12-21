@@ -1799,7 +1799,7 @@
   .sub-panel-check input{width:15px;height:15px;accent-color:var(--accent)}
   @media(max-width:900px){.sub-panel-settings-grid{grid-template-columns:1fr}}
 
-  /* ========== v0.1.127：记录勾选/批量删除、风格设置 ========== */
+  /* ========== v0.1.127：记录勾选/批量删除、一级文件夹设置 ========== */
   .m3u8-table .col-check{width:34px;text-align:center;padding:8px 4px!important}
   .m3u8-table .col-check .pcheck,.m3u8-group-check .pcheck,.sub-rec-group-check .pcheck,.sub-rec-check .pcheck{width:15px;height:15px;cursor:pointer;accent-color:var(--accent)}
   .m3u8-group-check{display:inline-flex;align-items:center;justify-content:center;flex:none;padding:2px;margin-right:-3px}
@@ -1840,6 +1840,32 @@
   .sub-style-edit:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--focus-ring)}
   #subStyleHistory .hint{font-size:11.5px;line-height:1.5}
   #subStyleHint{margin-top:6px;font-size:11.5px;line-height:1.5}
+
+  /* ========== v0.1.128：一级文件夹设置 / 订阅下载设置弹窗 / 表头全选 ========== */
+  .records-selall[hidden]{display:none}
+  .sub-style-add-row input[type="text"]{flex:0 1 170px;width:170px;min-width:110px;max-width:45%}
+  .m3u8-head-check{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:2px;vertical-align:middle}
+  .m3u8-head-check .pcheck{width:15px;height:15px;cursor:pointer;accent-color:var(--accent)}
+  .sub-settings-entry-card .sub-default-path{min-height:0}
+  .sub-settings-modal-card{width:min(820px,94vw);max-height:92vh}
+  .sub-settings-modal-body{display:flex;flex-direction:column;gap:12px}
+  .sub-settings-section{padding:14px 16px;border:1px solid var(--line-soft);border-radius:12px;background:var(--glass-2)}
+  .sub-settings-modal-body .sub-panel-settings-card{padding:14px 16px;margin-bottom:0;border:1px solid var(--line-soft);border-radius:12px;background:var(--glass-2)}
+  .sub-settings-modal-body .sub-panel-settings-card .sub-list-head{margin-bottom:10px}
+  .sub-settings-modal-body .sub-default-path{margin-top:10px;min-height:0}
+  .sub-settings-modal-body .sub-default-foot{margin-top:9px}
+  .sub-settings-modal-foot{align-items:center;justify-content:flex-end;flex-wrap:wrap}
+  .sub-settings-modal-foot .hint{flex:1;min-width:180px;margin:0;font-size:11.5px;line-height:1.45}
+  .sub-settings-modal-body .sub-panel-settings-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sub-settings-modal-body .sub-panel-field:nth-child(3){grid-column:1/-1}
+  @media(max-width:760px){
+    .sub-style-add-row input[type="text"]{max-width:100%;flex:1 1 140px}
+    .sub-settings-modal-foot .hint{flex-basis:100%}
+  }
+  @media(max-width:900px){
+    .sub-settings-modal-body .sub-panel-settings-grid{grid-template-columns:1fr}
+    .sub-settings-modal-body .sub-panel-field:nth-child(3){grid-column:auto}
+  }
 
 </style>
 </head>
@@ -2202,7 +2228,7 @@
               <button class="chip" type="button" data-m3u8-filter="folded">折叠记录</button>
               <button class="chip" type="button" data-m3u8-filter="done">已完成</button>
               <button class="chip" type="button" data-m3u8-filter="failed">失败 / 已取消</button>
-              <label class="records-selall"><input type="checkbox" class="pcheck" id="m3u8RecordsSelectAll"> 全选</label>
+              <label class="records-selall" id="m3u8RecordsToolbarSelectAll" hidden><input type="checkbox" class="pcheck" id="m3u8RecordsSelectAll"> 全选</label>
               <span class="records-selinfo" id="m3u8RecordsSelInfo"></span>
               <button class="btn sm ghost" id="btnM3u8RecordsDeleteSelected" type="button" disabled>删除选中</button>
             </div>
@@ -3022,61 +3048,18 @@
               <div class="tiles sub-overview" id="subOverviewTiles"></div>
             </div>
 
-            <div class="settings-card sub-default-card">
+            <div class="settings-card sub-default-card sub-settings-entry-card" id="subSettingsEntryCard">
               <div class="sub-default-head">
-                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></span>
                 <div class="sub-default-copy">
-                  <h3>默认订阅下载文件夹 <span id="subDefaultBadge" class="sub-badge warn">未设置</span></h3>
-                  <div class="sub-default-desc">自动匹配不到文件夹，或未手动指定位置时，作品会保存到这里。</div>
+                  <h3>订阅下载设置 <span id="subSettingsEntryBadge" class="sub-badge warn">读取中</span></h3>
+                  <div class="sub-default-desc">默认订阅下载文件夹、失败重试、无视频记录清理和记录自动清理统一在这里设置。</div>
                 </div>
               </div>
-              <div class="sub-default-path" id="subDefaultPath">尚未设置默认订阅下载文件夹（点击「＋ 添加订阅」会先弹出选择）</div>
+              <div class="sub-default-path" id="subSettingsSummary">正在读取订阅下载设置…</div>
               <div class="sub-default-foot">
-                <span class="hint">未设置时，添加订阅会先引导选择</span>
-                <button class="btn sm primary" type="button" id="subDefaultPick">选择默认文件夹…</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="settings-card sub-panel-settings-card" id="subPanelSettingsCard" data-dirty="0">
-            <div class="sub-list-head">
-              <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></span>
-              <div class="sub-list-head-copy">
-                <h3>订阅下载设置</h3>
-                <div class="hint" id="subPanelSettingsHint">设置订阅下载失败自动重试次数、无视频跳过记录自动删除时间，以及订阅记录自动清理（全局 / 按用户）。保存后立即生效。</div>
-              </div>
-              <button class="btn sm primary" type="button" id="btnSubPanelSettingsSave">保存订阅设置</button>
-            </div>
-            <div class="sub-panel-settings-grid">
-              <div class="sub-panel-field">
-                <label for="subPanelMaxRetries">订阅下载失败自动重试</label>
-                <div class="sub-panel-row">
-                  <input id="subPanelMaxRetries" type="number" min="0" max="10" step="1" value="2" aria-label="订阅下载失败自动重试次数">
-                  <span>次（0 关闭）</span>
-                </div>
-              </div>
-              <div class="sub-panel-field">
-                <label>无视频跳过记录</label>
-                <div class="sub-panel-row">
-                  <label class="sub-panel-check"><input type="checkbox" id="subPanelNoVideoAutoDelete" checked> 到期自动删除</label>
-                  <input id="subPanelNoVideoDeleteValue" type="number" min="1" max="525600" step="1" value="20" aria-label="无视频记录删除时间">
-                  <select id="subPanelNoVideoDeleteUnit" aria-label="无视频记录删除时间单位">
-                    <option value="minutes">分钟</option>
-                    <option value="hours">小时</option>
-                    <option value="days">天</option>
-                  </select>
-                </div>
-              </div>
-              <div class="sub-panel-field">
-                <label>记录自动清理（全局 / 按用户）</label>
-                <div class="sub-panel-row">
-                  <select id="subPanelRetentionMode" aria-label="订阅记录自动清理模式">
-                    <option value="global">全局合计保留最近 N 条</option>
-                    <option value="per_user">每个作者分别保留最近 N 条</option>
-                    <option value="off">不自动清理</option>
-                  </select>
-                  <input id="subPanelRetentionLimit" type="number" min="1" max="1000" step="1" value="50" aria-label="订阅记录保留条数">
-                </div>
+                <span class="hint" id="subSettingsEntryHint">默认文件夹、重试与自动清理统一管理</span>
+                <button class="btn sm primary" type="button" id="btnSubSettingsOpen">打开订阅下载设置</button>
               </div>
             </div>
           </div>
@@ -3090,6 +3073,78 @@
               </div>
             </div>
             <div id="subList" class="sub-list"><div class="empty">加载中…</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 订阅下载设置二级弹窗：统一管理默认订阅下载文件夹与订阅下载设置 -->
+      <div class="modal-ov" id="subSettingsOv">
+        <div class="modal-card sub-settings-modal-card">
+          <div class="modal-head">
+            <b>订阅下载设置</b>
+            <button class="modal-x" id="subSettingsClose" type="button" title="关闭">✕</button>
+          </div>
+          <div class="modal-body sub-settings-modal-body">
+            <div class="sub-settings-section">
+              <div class="sub-default-head">
+                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+                <div class="sub-default-copy">
+                  <h3>默认订阅下载文件夹 <span id="subDefaultBadge" class="sub-badge warn">未设置</span></h3>
+                  <div class="sub-default-desc">自动匹配不到文件夹，或未手动指定位置时，作品会保存到这里。</div>
+                </div>
+              </div>
+              <div class="sub-default-path" id="subDefaultPath">尚未设置默认订阅下载文件夹（点击「＋ 添加订阅」会先弹出选择）</div>
+              <div class="sub-default-foot">
+                <span class="hint">未设置时，添加订阅会先引导选择</span>
+                <button class="btn sm primary" type="button" id="subDefaultPick">选择默认文件夹…</button>
+              </div>
+            </div>
+            <div class="sub-panel-settings-card" id="subPanelSettingsCard" data-dirty="0">
+              <div class="sub-list-head">
+                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></span>
+                <div class="sub-list-head-copy">
+                  <h3>重试与记录清理</h3>
+                  <div class="hint" id="subPanelSettingsHint">设置订阅下载失败自动重试次数、无视频跳过记录自动删除时间，以及订阅记录自动清理（全局 / 按用户）。保存后立即生效。</div>
+                </div>
+              </div>
+              <div class="sub-panel-settings-grid">
+                <div class="sub-panel-field">
+                  <label for="subPanelMaxRetries">订阅下载失败自动重试</label>
+                  <div class="sub-panel-row">
+                    <input id="subPanelMaxRetries" type="number" min="0" max="10" step="1" value="2" aria-label="订阅下载失败自动重试次数">
+                    <span>次（0 关闭）</span>
+                  </div>
+                </div>
+                <div class="sub-panel-field">
+                  <label>无视频跳过记录</label>
+                  <div class="sub-panel-row">
+                    <label class="sub-panel-check"><input type="checkbox" id="subPanelNoVideoAutoDelete" checked> 到期自动删除</label>
+                    <input id="subPanelNoVideoDeleteValue" type="number" min="1" max="525600" step="1" value="20" aria-label="无视频记录删除时间">
+                    <select id="subPanelNoVideoDeleteUnit" aria-label="无视频记录删除时间单位">
+                      <option value="minutes">分钟</option>
+                      <option value="hours">小时</option>
+                      <option value="days">天</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="sub-panel-field">
+                  <label>记录自动清理（全局 / 按用户）</label>
+                  <div class="sub-panel-row">
+                    <select id="subPanelRetentionMode" aria-label="订阅记录自动清理模式">
+                      <option value="global">全局合计保留最近 N 条</option>
+                      <option value="per_user">每个作者分别保留最近 N 条</option>
+                      <option value="off">不自动清理</option>
+                    </select>
+                    <input id="subPanelRetentionLimit" type="number" min="1" max="1000" step="1" value="50" aria-label="订阅记录保留条数">
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="modal-foot sub-settings-modal-foot">
+            <span class="hint">默认订阅下载文件夹选择后立即保存；其余订阅下载设置点击「保存订阅设置」后生效。</span>
+            <button class="btn sm ghost" type="button" id="subSettingsCancel">关闭</button>
+            <button class="btn sm primary" type="button" id="btnSubPanelSettingsSave">保存订阅设置</button>
           </div>
         </div>
       </div>
@@ -3163,14 +3218,14 @@
             </div>
             <div class="sub-opt-box sub-style-box" id="subStyleBox">
               <div class="sub-style-head">
-                <label>风格设置 <span class="hint">（勾选后优先于自动匹配文件夹；仅全新订阅生效）</span></label>
+                <label>一级文件夹设置 <span class="hint">（勾选后优先于自动匹配文件夹；仅全新订阅生效）</span></label>
               </div>
               <div class="sub-style-add-row">
-                <input id="subStyleInput" type="text" autocomplete="off" maxlength="40" placeholder="输入风格名，如：熟女">
-                <button class="btn sm ghost" type="button" id="subStyleAdd">＋ 添加风格</button>
-                <label class="sub-style-author" title="勾选风格后自动开启：在风格文件夹下再按作者名建子文件夹"><input type="checkbox" id="subAuthorFolder" disabled> 添加作者文件夹</label>
+                <input id="subStyleInput" type="text" autocomplete="off" maxlength="40" placeholder="输入一级文件夹名">
+                <button class="btn sm ghost" type="button" id="subStyleAdd">＋ 添加一级文件夹</button>
+                <label class="sub-style-author" title="未勾选一级文件夹时也可开启：直接按作者名新建文件夹并保存到作者文件夹"><input type="checkbox" id="subAuthorFolder" disabled> 添加作者文件夹</label>
               </div>
-              <div class="sub-style-list" id="subStyleHistory"><span class="hint">正在读取风格历史…</span></div>
+              <div class="sub-style-list" id="subStyleHistory"><span class="hint">正在读取一级文件夹历史…</span></div>
               <div class="hint" id="subStyleHint"></div>
             </div>
             <div class="sub" id="subModalHint" style="margin-top:8px"></div>
@@ -5182,7 +5237,7 @@ $("dpickOk").addEventListener("click", async () => {
           path
         }
       });
-      subSettingsCache = { configured: !!d.configured, default_target: d.default_target || null };
+      subSettingsCache = Object.assign({}, subSettingsCache, d || {});
       renderSubDefaultSetting();
       renderSubscriptions();
       $("dpickOv").classList.remove("show");
@@ -7754,6 +7809,8 @@ async function saveSubPanelSettings(){
       });
       syncSubPanelSettings(d);
       syncSubSettingsControls(d);
+      renderSubDefaultSetting();
+      renderSubscriptions();
     }
     toast("订阅下载设置已保存");
   } catch(err){
@@ -8561,10 +8618,13 @@ function m3u8RecordRowHtml(t){
       + '<button class="btn sm ghost" type="button" data-m3u8-del="' + esc(id) + '" style="color:var(--err)">删除</button>'
     + '</div></td></tr>';
 }
-function m3u8RecordTableHtml(rowsHtml){
+function m3u8RecordTableHtml(rowsHtml, groupKey){
+  const headCheck = groupKey != null
+    ? '<label class="m3u8-head-check" title="全选该文件夹记录"><input type="checkbox" class="pcheck" data-m3u8-select-all="group" data-m3u8-select-group="' + esc(groupKey) + '" aria-label="全选该文件夹记录"></label>'
+    : '<label class="m3u8-head-check" title="全选当前列表"><input type="checkbox" class="pcheck" data-m3u8-select-all="all" aria-label="全选"></label>';
   return '<div class="upload-table-wrap"><table class="upload-table m3u8-table">'
     + '<colgroup><col style="width:34px"><col><col style="width:164px"><col style="width:150px"><col style="width:212px"></colgroup>'
-    + '<thead><tr><th class="col-check"></th><th>文件</th><th>保存位置 / 账号</th><th>状态 / 进度</th><th style="text-align:right">操作</th></tr></thead>'
+    + '<thead><tr><th class="col-check">' + headCheck + '</th><th>文件</th><th>保存位置 / 账号</th><th>状态 / 进度</th><th style="text-align:right">操作</th></tr></thead>'
     + '<tbody>' + rowsHtml + '</tbody></table></div>';
 }
 function updateM3u8RecordSelectionUI(){
@@ -8602,6 +8662,20 @@ function updateM3u8RecordSelectionUI(){
     const onCount = boxes.filter(x => x.checked).length;
     cb.checked = boxes.length > 0 && onCount === boxes.length;
     cb.indeterminate = onCount > 0 && onCount < boxes.length;
+  });
+  wrap.querySelectorAll('[data-m3u8-select-all="all"]').forEach(cb => {
+    cb.checked = total > 0 && selectedCount === total;
+    cb.indeterminate = selectedCount > 0 && selectedCount < total;
+    cb.disabled = total === 0;
+  });
+  wrap.querySelectorAll('[data-m3u8-select-all="group"]').forEach(cb => {
+    const g = cb.closest("[data-m3u8-group]");
+    if (!g) return;
+    const boxes = [...g.querySelectorAll("[data-m3u8-check]")];
+    const onCount = boxes.filter(x => x.checked).length;
+    cb.checked = boxes.length > 0 && onCount === boxes.length;
+    cb.indeterminate = onCount > 0 && onCount < boxes.length;
+    cb.disabled = boxes.length === 0;
   });
 }
 async function deleteSelectedM3u8Records(){
@@ -8653,6 +8727,8 @@ function renderM3u8Records(){
   document.querySelectorAll("#m3u8RecordFilters [data-m3u8-filter]").forEach(b => {
     b.classList.toggle("on", b.dataset.m3u8Filter === f);
   });
+  const toolbarSelectAll = $("m3u8RecordsToolbarSelectAll");
+  if (toolbarSelectAll) toolbarSelectAll.hidden = !folded;
   const note = $("m3u8RecordsNote");
   if (note){
     const bits = [];
@@ -8724,7 +8800,7 @@ function renderM3u8Records(){
       + '<span class="rec-group-count">共 ' + g.items.length + ' 条</span>'
       + '</div>'
       + '<div class="m3u8-rec-group-body"' + (open ? '' : ' hidden') + '>'
-      + m3u8RecordTableHtml(g.items.map(m3u8RecordRowHtml).join(""))
+      + m3u8RecordTableHtml(g.items.map(m3u8RecordRowHtml).join(""), g.key)
       + '</div></div>';
   }).join("");
   updateM3u8RecordSelectionUI();
@@ -8754,6 +8830,25 @@ $("btnM3u8RecordsDeleteSelected").addEventListener("click", deleteSelectedM3u8Re
 $("m3u8RecordsList").addEventListener("change", e => {
   const cb = e.target.closest("input[type=checkbox]");
   if (!cb) return;
+  if (cb.dataset.m3u8SelectAll === "all"){
+    m3u8RecordVisibleIds.forEach(id => {
+      if (cb.checked) m3u8RecordsSelected.add(id);
+      else m3u8RecordsSelected.delete(id);
+    });
+    updateM3u8RecordSelectionUI();
+    return;
+  }
+  if (cb.dataset.m3u8SelectAll === "group"){
+    const g = cb.closest("[data-m3u8-group]");
+    if (!g) return;
+    g.querySelectorAll("[data-m3u8-check]").forEach(x => {
+      const id = String(x.dataset.m3u8Check || "");
+      if (cb.checked) m3u8RecordsSelected.add(id);
+      else m3u8RecordsSelected.delete(id);
+    });
+    updateM3u8RecordSelectionUI();
+    return;
+  }
   if (cb.dataset.m3u8Check != null){
     const id = String(cb.dataset.m3u8Check || "");
     if (cb.checked) m3u8RecordsSelected.add(id);
@@ -9189,10 +9284,13 @@ function renderSubRecords(){
     const records = Array.isArray(g.records) ? g.records : [];
     const modeLabel = g.mode === "full" ? "全新订阅" : "续接订阅";
     const styleName = String(g.style_name || "").trim();
+    const authorActive = g.mode === "full" && !!g.create_author_folder;
     const folder = g.folder_mode === "manual"
       ? ("手动 · " + ((g.target && g.target.account_name) || "存储账号") + " / " + ((g.target && g.target.path) || "根目录"))
-      : (g.mode === "full" && styleName
-          ? ("风格「" + styleName + (g.create_author_folder ? "/作者名" : "") + "」")
+      : (g.mode === "full" && (styleName || authorActive)
+          ? (styleName
+              ? ("一级文件夹「" + styleName + (authorActive ? "/作者名" : "") + "」")
+              : ("作者文件夹「" + (g.author_name || "作者名") + "」"))
           : ("自动匹配" + (g.auto_create_folder ? (" · 无匹配时新建「" + (g.folder_name || g.author_name || "作者名") + "」") : "")));
     const rowsHtml = records.length ? records.map(r => {
       const rawStatus = String(r.status || "").toLowerCase();
@@ -11028,7 +11126,7 @@ function subRenderDefaultNote(){
     el.textContent = "默认订阅下载文件夹：" + subDefaultTargetLabel(subSettingsCache.default_target) + "（匹配不到时自动保存到这里）";
   } else {
     el.style.color = "var(--err)";
-    el.textContent = "尚未设置默认订阅下载文件夹：请先关闭弹窗并在订阅下载页面设置后才能使用订阅下载。";
+    el.textContent = "尚未设置默认订阅下载文件夹：请先在订阅下载设置中设置后才能使用订阅下载。";
   }
 }
 function openSubDefaultPicker(continueAdd){
@@ -11057,7 +11155,46 @@ function renderSubDefaultSetting(){
     addBtn.disabled = false;
     addBtn.title = configured ? "" : "首次使用：点击后先选择默认订阅下载文件夹";
   }
+  renderSubSettingsEntry();
   subRenderDefaultNote();
+}
+function renderSubSettingsEntry(){
+  const badge = $("subSettingsEntryBadge");
+  const summary = $("subSettingsSummary");
+  const hint = $("subSettingsEntryHint");
+  const cache = subSettingsCache || {};
+  const configured = !!(cache.configured && cache.default_target);
+  if (badge){
+    badge.textContent = configured ? "已设置" : "未设置";
+    badge.className = "sub-badge " + (configured ? "on" : "warn");
+  }
+  if (!summary) return;
+  const bits = [];
+  bits.push(configured
+    ? ("默认文件夹：" + subDefaultTargetLabel(cache.default_target))
+    : "默认文件夹：未设置");
+  const ret = normalizeRetention(cache.record_retention);
+  const nv = normalizeNoVideoCleanup(cache.no_video_cleanup && typeof cache.no_video_cleanup === "object" ? cache.no_video_cleanup : {});
+  const retries = normalizeSubMaxRetries(cache.max_retries != null ? cache.max_retries : 2);
+  bits.push("失败重试 " + retries + " 次");
+  bits.push("无视频记录 " + (nv.auto_delete ? (nv.value + noVideoUnitLabel(nv.unit) + "后自动删除") : "保留"));
+  bits.push("记录清理：" + (ret.mode === "off" ? "不自动清理" : (ret.mode === "per_user" ? "每作者保留 " + ret.limit + " 条" : "全局保留 " + ret.limit + " 条")));
+  summary.textContent = bits.join(" · ");
+  if (hint) hint.textContent = configured ? "默认文件夹、重试与自动清理统一管理" : "请先打开设置选择默认订阅下载文件夹";
+}
+async function openSubSettingsModal(){
+  const ov = $("subSettingsOv");
+  if (!ov) return;
+  const card = $("subPanelSettingsCard");
+  if (card) card.dataset.dirty = "0";
+  try { await loadSubscriptionSettings(); } catch(_){}
+  syncSubPanelSettings(subSettingsCache || {});
+  renderSubDefaultSetting();
+  ov.classList.add("show");
+}
+function closeSubSettingsModal(){
+  const ov = $("subSettingsOv");
+  if (ov) ov.classList.remove("show");
 }
 async function loadSubscriptionSettings(){
   try {
@@ -11181,16 +11318,16 @@ function renderSubscriptions(){
     const folderMode = manualFolder ? "手动指定" : "自动匹配";
     const styleName = String(s.style_name || "").trim();
     const styleActive = mode === "full" && !!styleName;
-    const styleText = styleActive
-      ? ("风格文件夹「" + styleName + (s.create_author_folder ? " / 作者文件夹" : "") + "」")
-      : "";
+    const authorActive = mode === "full" && !!s.create_author_folder;
     const folderValue = manualFolder
       ? (((s.target && s.target.account_name) || "存储账号") + " / " + ((s.target && s.target.path) || "根目录"))
       : (styleActive
-          ? (styleText + " 优先于自动匹配" + (s.create_author_folder ? "（保存到作者子文件夹）" : ""))
-          : (s.preferred_target && s.preferred_target.account_id
-              ? ("固定到 " + ((s.preferred_target.account_name) || "存储账号") + " / " + (s.preferred_target.path || "根目录"))
-              : ("匹配不到时用默认文件夹" + (configured ? "：" + subDefaultTargetLabel(subSettingsCache.default_target) : ""))));
+          ? (("一级文件夹「" + styleName + (authorActive ? " / 作者文件夹" : "") + "」") + " 优先于自动匹配" + (authorActive ? "（保存到作者子文件夹）" : ""))
+          : (authorActive
+              ? ("作者文件夹「" + authorName + "」直接保存（优先于自动匹配）")
+              : (s.preferred_target && s.preferred_target.account_id
+                  ? ("固定到 " + ((s.preferred_target.account_name) || "存储账号") + " / " + (s.preferred_target.path || "根目录"))
+                  : ("匹配不到时用默认文件夹" + (configured ? "：" + subDefaultTargetLabel(subSettingsCache.default_target) : "")))));
     const currentText = s.current
       ? ('<div class="sub-current"><span class="sub-live-dot"></span><span>当前作品</span><b>' + esc(s.current.title || s.current.id) + '</b></div>')
       : "";
@@ -11258,9 +11395,8 @@ function updateSubStyleControls(){
   if (box) box.classList.toggle("off", !full);
   const author = $("subAuthorFolder");
   if (author){
-    const can = full && !!st.styleName;
-    author.disabled = !can;
-    author.checked = can && !!st.createAuthorFolder;
+    author.disabled = !full;
+    author.checked = full && !!st.createAuthorFolder;
   }
   const addBtn = $("subStyleAdd");
   if (addBtn) addBtn.disabled = !full;
@@ -11269,17 +11405,21 @@ function updateSubStyleControls(){
   const hint = $("subStyleHint");
   if (!hint) return;
   if (!full){
-    hint.textContent = "当前为续接订阅：风格设置仅全新订阅生效；切换到「全新订阅」后可勾选风格文件夹。";
+    hint.textContent = "当前为续接订阅：一级文件夹设置仅全新订阅生效；切换到「全新订阅」后可勾选一级文件夹或作者文件夹。";
     return;
   }
-  if (!st.styleName){
-    hint.textContent = "未勾选风格：自动匹配到文件夹时优先使用匹配文件夹；匹配不到时保存到默认订阅下载文件夹。";
+  if (!st.styleName && !st.createAuthorFolder){
+    hint.textContent = "未勾选一级文件夹：自动匹配到文件夹时优先使用匹配文件夹；匹配不到时保存到默认订阅下载文件夹。";
+    return;
+  }
+  if (!st.styleName && st.createAuthorFolder){
+    hint.textContent = "未勾选一级文件夹但已开启作者文件夹：新任务会直接创建「作者名」文件夹并保存到作者文件夹；手动选择文件夹时仍以手动选择为准。";
     return;
   }
   if (st.createAuthorFolder){
-    hint.textContent = "已勾选风格「" + st.styleName + "」并开启作者文件夹：新任务会自动创建「" + st.styleName + "/作者名」目录并优先保存到作者文件夹；手动选择文件夹时仍以手动选择为准。";
+    hint.textContent = "已勾选一级文件夹「" + st.styleName + "」并开启作者文件夹：新任务会自动创建「" + st.styleName + "/作者名」目录并优先保存到作者文件夹；手动选择文件夹时仍以手动选择为准。";
   } else {
-    hint.textContent = "已勾选风格「" + st.styleName + "」：新任务会自动创建「" + st.styleName + "」目录并优先保存到该风格文件夹；手动选择文件夹时仍以手动选择为准。";
+    hint.textContent = "已勾选一级文件夹「" + st.styleName + "」：新任务会自动创建「" + st.styleName + "」目录并优先保存到该一级文件夹；手动选择文件夹时仍以手动选择为准。";
   }
 }
 function renderSubStyleHistory(){
@@ -11291,7 +11431,7 @@ function renderSubStyleHistory(){
   const list = names.slice();
   if (st.styleName && !list.includes(st.styleName)) list.unshift(st.styleName);
   if (!list.length){
-    box.innerHTML = '<span class="hint">暂无历史风格；在上方输入风格名后点击「添加风格」，会新建风格文件夹并保存到这里，下次可直接勾选。</span>';
+    box.innerHTML = '<span class="hint">暂无历史一级文件夹；在上方输入一级文件夹名后点击「添加一级文件夹」，会新建文件夹并保存到这里，下次可直接勾选。</span>';
   } else {
     box.innerHTML = list.map(name => {
       const checked = st.styleName === name;
@@ -11299,12 +11439,12 @@ function renderSubStyleHistory(){
       if (subStyleEditing === name && inHistory && full){
         return '<div class="sub-style-item editing" data-sub-style-item="' + esc(name) + '">'
           + '<span class="sub-style-name" style="max-width:90px;color:var(--muted);font-weight:600">' + esc(name) + '</span>'
-          + '<input class="sub-style-edit" type="text" maxlength="40" value="' + esc(name) + '" data-sub-style-edit-input="' + esc(name) + '" aria-label="新的风格名">'
+          + '<input class="sub-style-edit" type="text" maxlength="40" value="' + esc(name) + '" data-sub-style-edit-input="' + esc(name) + '" aria-label="新的一级文件夹名">'
           + '<span class="sub-style-item-actions"><button type="button" data-sub-style-rename-save="' + esc(name) + '">保存</button><button type="button" data-sub-style-rename-cancel="1">取消</button></span>'
           + '</div>';
       }
       return '<div class="sub-style-item' + (checked ? ' on' : '') + '" data-sub-style-item="' + esc(name) + '">'
-        + '<label title="' + (full ? '勾选后使用该风格文件夹' : '仅全新订阅可使用风格文件夹') + '"><input type="checkbox" class="pcheck" data-sub-style-check="' + esc(name) + '"' + (checked ? ' checked' : '') + (full ? '' : ' disabled') + '><span class="sub-style-name">' + esc(name) + '</span></label>'
+        + '<label title="' + (full ? '勾选后使用该一级文件夹' : '仅全新订阅可使用一级文件夹') + '"><input type="checkbox" class="pcheck" data-sub-style-check="' + esc(name) + '"' + (checked ? ' checked' : '') + (full ? '' : ' disabled') + '><span class="sub-style-name">' + esc(name) + '</span></label>'
         + (inHistory
             ? '<span class="sub-style-item-actions"><button type="button" data-sub-style-rename="' + esc(name) + '"' + (full ? '' : ' disabled') + '>改名</button><button type="button" class="del" data-sub-style-del="' + esc(name) + '"' + (full ? '' : ' disabled') + '>删除</button></span>'
             : '<span class="hint" style="font-size:10.5px">当前订阅</span>')
@@ -11324,17 +11464,17 @@ async function loadSubStyles(){
   } catch(e){
     if (subModalState && !subStyleList.length){
       const box = $("subStyleHistory");
-      if (box) box.innerHTML = '<span class="hint">读取风格历史失败：' + esc(e.message) + '</span>';
+      if (box) box.innerHTML = '<span class="hint">读取一级文件夹历史失败：' + esc(e.message) + '</span>';
     }
   } finally { subStylesLoading = false; }
 }
 async function subAddStyle(){
   const st = subModalState;
   if (!st) return;
-  if (st.mode !== "full"){ toast("风格设置仅全新订阅生效，请先选择全新订阅", true); return; }
+  if (st.mode !== "full"){ toast("一级文件夹设置仅全新订阅生效，请先选择全新订阅", true); return; }
   const input = $("subStyleInput");
   const raw = String(input && input.value || "").trim();
-  if (!raw){ toast("请输入风格名", true); if (input) input.focus(); return; }
+  if (!raw){ toast("请输入一级文件夹名", true); if (input) input.focus(); return; }
   const btn = $("subStyleAdd");
   if (btn) btn.disabled = true;
   try {
@@ -11348,13 +11488,13 @@ async function subAddStyle(){
       if (input) input.value = "";
       renderSubStyleHistory();
       if (d.folder_created === false && d.folder_error){
-        toast("已保存风格「" + st.styleName + "」，但新建文件夹失败：" + d.folder_error, true);
+        toast("已保存一级文件夹「" + st.styleName + "」，但新建文件夹失败：" + d.folder_error, true);
       } else {
-        toast(d.added === false ? ("风格已存在，已勾选：" + st.styleName) : ("已添加风格并新建文件夹：" + st.styleName));
+        toast(d.added === false ? ("一级文件夹已存在，已勾选：" + st.styleName) : ("已添加一级文件夹并新建文件夹：" + st.styleName));
       }
     }
   } catch(e){
-    toast("添加风格失败：" + e.message, true);
+    toast("添加一级文件夹失败：" + e.message, true);
     if (input) input.focus();
   } finally {
     if (btn && subModalState === st) btn.disabled = st.mode !== "full";
@@ -11375,10 +11515,10 @@ async function subSaveStyleRename(oldName){
     if (subModalState === st && oldSelected) st.styleName = newName;
     subStyleEditing = "";
     renderSubStyleHistory();
-    if (d.folder_created === false && d.folder_error) toast("风格已改名为「" + newName + "」，但新建文件夹失败：" + d.folder_error, true);
-    else toast("风格已改名为：" + newName);
+    if (d.folder_created === false && d.folder_error) toast("一级文件夹已改名为「" + newName + "」，但新建文件夹失败：" + d.folder_error, true);
+    else toast("一级文件夹已改名为：" + newName);
   } catch(e){
-    toast("改名失败：" + e.message, true);
+    toast("一级文件夹改名失败：" + e.message, true);
     const inp = document.querySelector("[data-sub-style-edit-input]");
     if (inp) inp.focus();
   }
@@ -11387,8 +11527,8 @@ async function subDeleteStyle(name){
   const st = subModalState;
   if (!st) return;
   const ok = await showConfirmDialog({
-    title: "删除风格历史",
-    message: "从风格历史中删除「" + name + "」？不会删除已下载的文件；已有订阅仍会继续使用该风格文件夹。",
+    title: "删除一级文件夹历史",
+    message: "从一级文件夹历史中删除「" + name + "」？不会删除已下载的文件；已有订阅仍会继续使用该文件夹。",
     okText: "删除",
     danger: true
   });
@@ -11399,12 +11539,11 @@ async function subDeleteStyle(name){
     if (subSettingsCache) subSettingsCache.style_history = subStyleList.slice();
     if (subModalState === st && st.styleName === name){
       st.styleName = "";
-      st.createAuthorFolder = false;
     }
     subStyleEditing = "";
     renderSubStyleHistory();
-    toast("已从风格历史删除：" + name);
-  } catch(e){ toast("删除风格失败：" + e.message, true); }
+    toast("已从一级文件夹历史删除：" + name);
+  } catch(e){ toast("删除一级文件夹失败：" + e.message, true); }
 }
 function renderSubPrefixes(){
   const st = subModalState;
@@ -11603,7 +11742,7 @@ async function openSubModal(sub){
     preview: null,
     matchSeq: 0,
     styleName: editing ? String(sub.style_name || "").trim() : "",
-    createAuthorFolder: editing ? (!!sub.create_author_folder && !!(sub.style_name || "").trim()) : false,
+    createAuthorFolder: editing ? !!sub.create_author_folder : false,
     submitting: false
   };
   subStyleEditing = "";
@@ -11756,7 +11895,7 @@ async function subSubmitModal(){
     preferred_target: preferred,
     target: target,
     style_name: styleName,
-    create_author_folder: fullMode && !!styleName && !!st.createAuthorFolder
+    create_author_folder: fullMode && !!st.createAuthorFolder
   };
   if (!editing) payload.url = url;
   const btn = $("subModalSubmit");
@@ -11791,6 +11930,16 @@ $("subPanelSettingsCard")?.addEventListener("input", e => {
 });
 $("btnSubPanelSettingsSave")?.addEventListener("click", saveSubPanelSettings);
 $("subDefaultPick").addEventListener("click", () => openSubDefaultPicker(false));
+$("btnSubSettingsOpen")?.addEventListener("click", openSubSettingsModal);
+$("subSettingsClose")?.addEventListener("click", closeSubSettingsModal);
+$("subSettingsCancel")?.addEventListener("click", closeSubSettingsModal);
+$("subSettingsOv")?.addEventListener("mousedown", e => { if (e.target === $("subSettingsOv")) closeSubSettingsModal(); });
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (!$("subSettingsOv")?.classList.contains("show")) return;
+  if ($("dpickOv")?.classList.contains("show")) return;
+  closeSubSettingsModal();
+});
 $("subModalClose").addEventListener("click", closeSubModal);
 $("subModalCancel").addEventListener("click", closeSubModal);
 $("subModalOv").addEventListener("mousedown", e => { if (e.target === $("subModalOv")) closeSubModal(); });
@@ -11808,7 +11957,7 @@ $("subStyleInput")?.addEventListener("keydown", e => {
 });
 $("subAuthorFolder")?.addEventListener("change", e => {
   if (!subModalState) return;
-  subModalState.createAuthorFolder = !!e.target.checked && !!subModalState.styleName;
+  subModalState.createAuthorFolder = !!e.target.checked;
   updateSubStyleControls();
 });
 $("subStyleHistory")?.addEventListener("change", e => {
@@ -11820,7 +11969,6 @@ $("subStyleHistory")?.addEventListener("change", e => {
     subModalState.createAuthorFolder = true;
   } else if (subModalState.styleName === name){
     subModalState.styleName = "";
-    subModalState.createAuthorFolder = false;
   }
   subStyleEditing = "";
   renderSubStyleHistory();
