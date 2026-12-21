@@ -1520,6 +1520,200 @@
   .api-key-usage code{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
     font-size:11.5px;color:var(--text);background:var(--glass-3);padding:1px 5px;border-radius:5px}
 
+
+  /* ========== 增强功能：M3U8 推送 / 订阅下载 页面重排 ========== */
+  .enh-dash{display:flex;flex-direction:column;gap:14px;min-width:0}
+  .enh-dash .settings-card{min-width:0}
+  .enh-hero{position:relative;overflow:hidden;padding:18px 20px}
+  .enh-hero::after{content:"";position:absolute;right:-58px;top:-86px;width:220px;height:220px;border-radius:50%;
+    background:radial-gradient(circle,rgba(124,140,255,.17),transparent 68%);pointer-events:none}
+  html[data-theme="light"] .enh-hero::after{background:radial-gradient(circle,rgba(84,104,255,.11),transparent 68%)}
+  .enh-hero-main{position:relative;z-index:1;display:flex;align-items:flex-start;gap:13px;min-width:0}
+  .enh-hero-ic{width:42px;height:42px;flex:0 0 42px;border-radius:13px;display:inline-flex;align-items:center;justify-content:center;
+    background:var(--accent-grad);color:#fff;
+    box-shadow:0 6px 18px rgba(124,140,255,.30),inset 0 1px 0 rgba(255,255,255,.35)}
+  .enh-hero-ic svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .enh-hero-copy{flex:1;min-width:0}
+  .enh-hero-copy h3{margin:0;font-size:17px;font-weight:750;line-height:1.35;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .enh-hero-desc{margin-top:4px;color:var(--muted);font-size:12.5px;line-height:1.6;max-width:760px}
+  .enh-hero-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;flex:0 0 auto}
+  .enh-grid-2{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,.88fr);gap:14px;align-items:stretch}
+  .enh-card{padding:18px 20px}
+  .enh-card-head{display:flex;align-items:flex-start;gap:11px;margin-bottom:14px}
+  .enh-card-head .card-ic,.sub-list-head .card-ic,.sub-default-head .card-ic{width:34px;height:34px;flex:0 0 34px;border-radius:10px}
+  .enh-card-copy{min-width:0;flex:1}
+  .enh-card-title{font-size:14.5px;font-weight:700;line-height:1.4;color:var(--text)}
+  .enh-card-sub{margin-top:2px;font-size:11.5px;color:var(--muted-2);line-height:1.5}
+
+  .dl-field-block{min-width:0}
+  .dl-field-label{display:flex;align-items:center;gap:7px;margin-bottom:7px;font-size:12.5px;font-weight:650;color:var(--text)}
+  .dl-field-label em{font-style:normal;font-weight:500;font-size:11px;color:var(--muted-2)}
+  .dl-pill{margin-left:auto;padding:1px 8px;border:1px solid var(--line);border-radius:999px;background:var(--glass-2);
+    color:var(--muted);font-size:10.5px;font-weight:550;white-space:nowrap}
+  .dl-field-block .hint{margin-top:6px;font-size:11.5px;line-height:1.5;color:var(--muted-2)}
+  .dl-divider{height:1px;background:var(--line-soft);margin:15px 0}
+  .dl-path-row{gap:8px}
+  .dl-path-row input{height:40px;padding:8px 12px;font-size:12.5px;font-weight:550;color:var(--text);
+    background:var(--glass-2);text-overflow:ellipsis;cursor:default}
+  .dl-path-row .btn{height:40px;padding:0 14px;border-radius:11px}
+  .dl-conc-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .dl-number-wrap{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 10px 0 4px;border:1px solid var(--line);
+    border-radius:11px;background:var(--glass-2)}
+  .dl-number-wrap:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-ring)}
+  #dlConcurrency{width:58px;height:32px;padding:0 4px;border:0;background:transparent;box-shadow:none!important;
+    text-align:center;font-size:14px;font-weight:700;color:var(--text);outline:none}
+  .dl-number-wrap>span{font-size:11.5px;color:var(--muted);white-space:nowrap}
+  .dl-conc-row .btn{height:40px;padding:0 14px;border-radius:11px}
+  .dl-inline-hint{font-size:11px;color:var(--muted-2)}
+  .dl-scope-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .dl-scope-seg{display:grid;grid-template-columns:1fr 1fr;gap:3px;flex:1 1 190px;min-width:170px;
+    padding:3px;border:1px solid var(--line);border-radius:12px;background:var(--glass-2)}
+  .dl-scope-seg .btn{width:100%;padding:7px 10px;border:1px solid transparent;border-radius:9px;
+    background:transparent;box-shadow:none;color:var(--muted);justify-content:center}
+  .dl-scope-seg .btn:hover{background:var(--btn-hov-bg);color:var(--text);transform:none}
+  .dl-scope-seg .btn.primary{background:var(--accent-grad);border-color:transparent;color:#fff;
+    box-shadow:0 3px 10px rgba(124,140,255,.28),inset 0 1px 0 rgba(255,255,255,.25)}
+  .dl-scope-bar>#dlScopePickBtn{height:36px;padding:0 12px;border-radius:10px}
+  .dl-scope-state{display:flex;align-items:flex-start;gap:8px;margin-top:10px;padding:9px 11px;
+    border:1px solid var(--line-soft);border-radius:10px;background:var(--glass-2);
+    font-size:12px;line-height:1.55;color:var(--text);word-break:break-word}
+  .dl-scope-state #dlScopeCurrent{flex:1;min-width:0}
+  .dl-scope-dot{width:7px;height:7px;flex:0 0 7px;margin-top:5px;border-radius:50%;background:var(--accent);
+    box-shadow:0 0 0 3px var(--accent-soft)}
+  .dl-note{display:flex;align-items:flex-start;gap:8px;margin-top:12px;padding:9px 11px;border-radius:10px;
+    border:1px solid var(--line-soft);background:var(--accent-soft);color:var(--muted);
+    font-size:11.5px;line-height:1.55}
+  .dl-note::before{content:"i";flex:0 0 16px;width:16px;height:16px;margin-top:1px;border-radius:50%;
+    display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;font-style:normal;
+    color:var(--accent);border:1px solid var(--chip-on-line);background:var(--glass)}
+  .dl-save-status{display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;
+    border:1px solid rgba(61,220,151,.32);background:rgba(61,220,151,.08);
+    color:var(--text);font-size:12.5px;line-height:1.55;word-break:break-word}
+  .dl-save-status::before{content:"";width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--ok);
+    box-shadow:0 0 0 3px rgba(61,220,151,.15)}
+  .dl-save-status:empty{display:none}
+  .dl-runtime-card{display:flex;align-items:center;gap:12px;padding:14px 18px}
+  .dl-runtime-ic{width:36px;height:36px;flex:0 0 36px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;
+    color:var(--ok);background:rgba(61,220,151,.09);border:1px solid rgba(61,220,151,.28)}
+  html[data-theme="light"] .dl-runtime-ic{color:#14875b;background:rgba(20,135,91,.08);border-color:rgba(20,135,91,.25)}
+  .dl-runtime-ic svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .dl-runtime-copy{flex:1;min-width:0}
+  .dl-runtime-copy b{display:block;font-size:13.5px;line-height:1.4}
+  .dl-runtime-copy .sub{margin-top:1px;font-size:12px;line-height:1.5}
+  .dl-runtime-copy .hint{font-size:11.5px;line-height:1.5}
+  .dl-runtime-card>[data-ffmpeg-install]{flex:0 0 auto}
+
+  .sub-top-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(300px,.65fr);gap:14px;align-items:stretch}
+  .sub-overview-card{display:flex;flex-direction:column;justify-content:space-between}
+  .sub-overview.tiles{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0 0}
+  .sub-overview .tile{padding:10px 12px;border-radius:11px;background:var(--glass-2);
+    box-shadow:inset 0 1px 0 var(--glass-hi);transition:border-color var(--dur-1)}
+  .sub-overview .tile:hover{transform:none;border-color:var(--line)}
+  .sub-overview .tile b{font-size:21px;line-height:1.2;font-weight:750}
+  .sub-overview .tile span{display:block;margin-top:1px;font-size:11.5px}
+  .sub-overview .t-ok{color:#4fc48a}
+  .sub-overview .t-run{color:#6aa6ff}
+  html[data-theme="light"] .sub-overview .t-ok{color:#14875b}
+  html[data-theme="light"] .sub-overview .t-run{color:#3b6fe0}
+  .sub-default-card{display:flex;flex-direction:column;padding:18px 20px}
+  .sub-default-head{display:flex;align-items:flex-start;gap:11px}
+  .sub-default-copy{min-width:0;flex:1}
+  .sub-default-copy h3{margin:0;font-size:14px;font-weight:700;line-height:1.45;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .sub-default-desc{margin-top:3px;font-size:11.5px;color:var(--muted-2);line-height:1.5}
+  .sub-default-path{display:block;flex:1;min-height:46px;margin-top:12px;padding:11px 12px;
+    border:1px solid var(--line-soft);border-radius:11px;background:var(--glass-2);
+    color:var(--text);font-size:12.5px;line-height:1.55;word-break:break-word}
+  .sub-default-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:11px}
+  .sub-default-foot .hint{margin:0;font-size:11px;line-height:1.45}
+  .sub-default-foot .btn{flex:0 0 auto}
+  .sub-list-card{padding:18px 20px}
+  .sub-list-head{display:flex;align-items:flex-start;gap:11px;margin-bottom:13px}
+  .sub-list-head-copy{min-width:0;flex:1}
+  .sub-list-head h3{margin:0;font-size:15px;font-weight:700;line-height:1.4;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .sub-count-pill{display:inline-flex;align-items:center;padding:1px 8px;border:1px solid var(--line);
+    border-radius:999px;background:var(--glass-2);color:var(--muted);font-size:10.5px;font-weight:550;white-space:nowrap}
+  .sub-list-head .hint{margin-top:2px;font-size:11.5px;line-height:1.5}
+  .sub-list{padding-top:12px;border-top:1px solid var(--line-soft)}
+  .sub-list .empty{padding:34px 20px;margin:0;border-radius:12px;font-size:12.5px;line-height:1.7}
+  .sub-badge{display:inline-flex;align-items:center;margin-left:0;padding:2px 8px;border-radius:999px;
+    border:1px solid var(--line);background:var(--glass-2);color:var(--muted);
+    font-size:10.5px;font-weight:600;line-height:1.45;vertical-align:middle;white-space:nowrap}
+  .sub-badge.on{color:#4fc48a;border-color:rgba(79,196,138,.4);background:rgba(79,196,138,.1)}
+  .sub-badge.warn{color:#d8b45a;border-color:rgba(216,180,90,.4);background:rgba(216,180,90,.1)}
+  .sub-badge.err{color:#e08b8b;border-color:rgba(224,139,139,.4);background:rgba(224,139,139,.1)}
+  .sub-badge.run{color:#6aa6ff;border-color:rgba(106,166,255,.4);background:rgba(106,166,255,.1)}
+  .sub-badge.mode.on{color:var(--chip-on-text);border-color:var(--chip-on-line);background:var(--chip-on-bg)}
+  .sub-badge.folder{font-weight:550;color:var(--muted-2);border-color:var(--line-soft);background:var(--glass)}
+  html[data-theme="light"] .sub-badge.on{color:#14875b;border-color:rgba(20,135,91,.32);background:rgba(20,135,91,.08)}
+  html[data-theme="light"] .sub-badge.warn{color:#8a6410;border-color:rgba(138,100,16,.32);background:rgba(138,100,16,.08)}
+  html[data-theme="light"] .sub-badge.err{color:#a63b3b;border-color:rgba(166,59,59,.32);background:rgba(166,59,59,.08)}
+  html[data-theme="light"] .sub-badge.run{color:#3350c8;border-color:rgba(51,80,200,.3);background:rgba(51,80,200,.08)}
+  .sub-card{display:grid;grid-template-columns:minmax(0,1fr) 192px;gap:16px;padding:14px 16px;
+    border:1px solid var(--line-soft);border-radius:13px;background:var(--glass-2);
+    transition:border-color var(--dur-1),background var(--dur-1)}
+  .sub-card:hover{border-color:var(--line);background:var(--glass)}
+  .sub-card-main{display:flex;align-items:flex-start;gap:12px;min-width:0}
+  .sub-card-avatar{width:38px;height:38px;flex:0 0 38px;border-radius:12px;display:flex;align-items:center;justify-content:center;
+    color:var(--chip-on-text);background:var(--chip-on-bg);border:1px solid var(--chip-on-line);
+    font-size:15px;font-weight:750;line-height:1;box-shadow:inset 0 1px 0 var(--glass-hi)}
+  .sub-card-body{min-width:0;flex:1}
+  .sub-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .sub-card-title{min-width:0;font-size:14px;font-weight:700;line-height:1.45;word-break:break-word}
+  .sub-card-title a{color:var(--text);text-decoration:none}
+  .sub-card-title a:hover{color:var(--accent);text-decoration:underline}
+  .sub-card-tags{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+  .sub-folder-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:12px;line-height:1.55;color:var(--muted)}
+  .sub-meta-k{font-size:11px;color:var(--muted-2);flex:0 0 auto}
+  .sub-folder-val{min-width:0;word-break:break-word}
+  .sub-card-stats{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+  .sub-stat{display:inline-flex;align-items:baseline;gap:4px;padding:3px 8px;border:1px solid var(--line-soft);
+    border-radius:8px;background:var(--glass);line-height:1.3}
+  .sub-stat b{font-size:12.5px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
+  .sub-stat small{font-size:10.5px;color:var(--muted-2)}
+  .sub-stat.hot b{color:#6aa6ff}
+  .sub-stat.bad b{color:var(--err)}
+  .sub-card-foot{display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:8px;font-size:11px;line-height:1.5;color:var(--muted-2)}
+  .sub-card-foot b{font-weight:550;color:var(--muted)}
+  .sub-current{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;padding:7px 9px;
+    border:1px solid rgba(106,166,255,.24);border-radius:9px;background:rgba(106,166,255,.07);
+    font-size:11.5px;line-height:1.5;color:var(--muted)}
+  .sub-current b{color:var(--text);font-weight:600;word-break:break-word}
+  .sub-live-dot{width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:#6aa6ff;box-shadow:0 0 0 3px rgba(106,166,255,.15)}
+  .sub-recent{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:8px}
+  .sub-recent .sub-meta-k{margin-right:1px}
+  .sub-recent .sub-badge{margin-left:0;max-width:100%;white-space:normal;word-break:break-word;font-weight:500;line-height:1.45}
+  .sub-card .sub-err{margin-top:8px;padding:7px 9px;border:1px solid rgba(255,122,122,.24);border-radius:9px;
+    background:rgba(255,122,122,.07);font-size:11.5px;line-height:1.5}
+  .sub-card-actions{display:flex;flex-direction:column;gap:6px;justify-content:center;padding-left:14px;
+    border-left:1px solid var(--line-soft)}
+  .sub-act-group{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .sub-card-actions .btn{width:100%;padding:6px 8px;text-align:center;justify-content:center}
+  .sub-card-actions .sub-del-btn{color:var(--err)}
+  .sub-card-actions .sub-del-btn:hover{border-color:rgba(255,122,122,.38);background:rgba(255,122,122,.09);color:var(--err)}
+  .sub-card-actions .btn:disabled{opacity:.42;cursor:not-allowed;transform:none;box-shadow:none;filter:none}
+  @media(max-width:1040px){
+    .sub-top-grid{grid-template-columns:1fr}
+  }
+  @media(max-width:920px){
+    .enh-grid-2{grid-template-columns:1fr}
+  }
+  @media(max-width:760px){
+    .enh-hero-main{flex-wrap:wrap}
+    .enh-hero-actions{width:100%;justify-content:flex-start;padding-left:55px}
+    .sub-overview.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .sub-card{grid-template-columns:1fr;gap:10px}
+    .sub-card-actions{flex-direction:row;flex-wrap:wrap;align-items:center;padding-left:0;padding-top:10px;
+      border-left:0;border-top:1px solid var(--line-soft)}
+    .sub-act-group{display:flex;gap:6px;flex-wrap:wrap}
+    .sub-card-actions .btn{width:auto;padding:6px 11px}
+    .dl-runtime-card{flex-wrap:wrap}
+    .dl-runtime-card>[data-ffmpeg-install]{margin-left:48px}
+  }
+  @media(max-width:520px){
+    .enh-hero-actions{padding-left:0}
+    .dl-runtime-card>[data-ffmpeg-install]{margin-left:0}
+  }
+
 </style>
 </head>
 <body>
@@ -2526,94 +2720,131 @@
       </div>
 
       <div class="enh-panel hidden" id="enh-panel-m3u8">
-        <div class="settings-card">
-          <div class="svc-head">
-            <div style="flex:1;min-width:0">
-              <h3>M3U8 推送下载</h3>
-              <div class="desc" style="margin-left:39px">油猴脚本登录后可把网页 m3u8 推送到容器，由 FFmpeg 下载并封装为 mp4；这里设置文件保存位置、并发数与自动文件夹匹配搜索范围。手动推送与任务记录已统一放到「记录 → M3U8记录」。</div>
+        <div class="enh-dash">
+          <div class="settings-card enh-hero">
+            <div class="enh-hero-main">
+              <span class="enh-hero-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 20h14"/></svg></span>
+              <div class="enh-hero-copy">
+                <h3>M3U8 推送下载</h3>
+                <div class="enh-hero-desc">油猴脚本登录后可把网页 M3U8 推送到容器，由 FFmpeg 下载并封装为 MP4。这里设置保存位置、并发数与自动文件夹匹配范围；手动推送与任务记录见「记录 → M3U8记录」。</div>
+              </div>
             </div>
           </div>
-          <div class="form-grid">
-            <div class="field" style="grid-column:1/-1">
-              <label>下载保存文件夹</label>
-              <div class="input-btn">
-                <input id="dlSaveDir" type="text" readonly placeholder="点击右侧按钮选择存储账号与文件夹">
-                <button class="btn sm primary" type="button" id="dlSaveDirBrowse">选择文件夹…</button>
-              </div>
-              <div class="hint" id="dlSaveDirHint">驱动器与「存储账号」一致（如 115网盘、本地硬盘），进入文件夹后点「保存到当前目录」即生效。</div>
-            </div>
-            <div class="field" style="grid-column:1/-1">
-              <label>同时下载任务数（1-8）</label>
-              <div class="input-btn">
-                <input id="dlConcurrency" type="number" min="1" max="8" step="1" value="2" style="width:110px">
-                <button class="btn sm primary" type="button" id="btnDlSaveConcurrency">保存并发数</button>
-              </div>
-              <div class="hint">同时执行的 M3U8 下载任务数量；保存后立即生效，无需重启容器，超出数量的任务会排队等待。</div>
-            </div>
-            <div class="field" style="grid-column:1/-1">
-              <label>自动文件夹匹配搜索范围</label>
-              <div class="input-btn" style="flex-wrap:wrap;gap:8px">
-                <button class="btn sm" type="button" id="dlScopeVolBtn" title="只在选定的存储卷/目录内匹配文件夹">卷搜索</button>
-                <button class="btn sm" type="button" id="dlScopeGlobalBtn" title="跨全部存储账号与本地硬盘匹配文件夹">全局搜索</button>
-                <button class="btn sm" type="button" id="dlScopePickBtn">选择卷…</button>
-              </div>
-              <div class="hint" id="dlScopeCurrent">正在读取匹配范围…</div>
-              <div class="hint">卷搜索只固定在所选存储卷/目录下查找标题匹配文件夹；全局搜索跨所有存储账号与本地硬盘查找。保存后油猴推送、刷新匹配都会沿用此设置，手动选择文件夹不受限制。</div>
-            </div>
-          </div>
-          <div class="row" style="margin-top:12px">
-            <span class="sub" id="dlSettingsStatus"></span>
-          </div>
-        </div>
 
-        <div class="settings-card" style="margin-top:14px">
-          <div class="ffmpeg-runtime-bar">
-            <div style="flex:1;min-width:0">
-              <b>FFmpeg 运行时（与海报生成共用）</b>
+          <div class="enh-grid-2">
+            <div class="settings-card enh-card">
+              <div class="enh-card-head">
+                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+                <div class="enh-card-copy">
+                  <div class="enh-card-title">保存与并发</div>
+                  <div class="enh-card-sub">设置默认保存位置，以及同时执行的任务数量</div>
+                </div>
+              </div>
+              <div class="dl-field-block">
+                <div class="dl-field-label"><span>下载保存文件夹</span><span class="dl-pill">选择后自动保存</span></div>
+                <div class="input-btn dl-path-row">
+                  <input id="dlSaveDir" type="text" readonly placeholder="点击右侧按钮选择存储账号与文件夹">
+                  <button class="btn sm primary" type="button" id="dlSaveDirBrowse">选择文件夹…</button>
+                </div>
+                <div class="hint" id="dlSaveDirHint">驱动器与「存储账号」一致（如 115网盘、本地硬盘），进入文件夹后点「保存到当前目录」即生效。</div>
+              </div>
+              <div class="dl-divider"></div>
+              <div class="dl-field-block">
+                <div class="dl-field-label"><span>同时下载任务数</span><em>1–8</em></div>
+                <div class="dl-conc-row">
+                  <div class="dl-number-wrap">
+                    <input id="dlConcurrency" type="number" min="1" max="8" step="1" value="2">
+                    <span>个任务</span>
+                  </div>
+                  <button class="btn sm" type="button" id="btnDlSaveConcurrency">保存并发数</button>
+                  <span class="dl-inline-hint">保存后立即生效，无需重启容器</span>
+                </div>
+                <div class="hint">超出并发数的任务会排队等待；当前正在执行的下载不会被中断。</div>
+              </div>
+            </div>
+
+            <div class="settings-card enh-card">
+              <div class="enh-card-head">
+                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v2"/><circle cx="16" cy="16" r="3.2"/><path d="m18.4 18.4 2.1 2.1"/></svg></span>
+                <div class="enh-card-copy">
+                  <div class="enh-card-title">自动文件夹匹配</div>
+                  <div class="enh-card-sub">推送或刷新匹配时，按作品标题前缀查找后端文件夹</div>
+                </div>
+              </div>
+              <div class="dl-field-block">
+                <div class="dl-field-label"><span>搜索范围</span></div>
+                <div class="dl-scope-bar">
+                  <div class="dl-scope-seg">
+                    <button class="btn sm" type="button" id="dlScopeVolBtn" title="只在选定的存储卷/目录内匹配文件夹">卷搜索</button>
+                    <button class="btn sm primary" type="button" id="dlScopeGlobalBtn" title="跨全部存储账号与本地硬盘匹配文件夹">全局搜索</button>
+                  </div>
+                  <button class="btn sm" type="button" id="dlScopePickBtn">选择卷…</button>
+                </div>
+                <div class="dl-scope-state"><span class="dl-scope-dot" aria-hidden="true"></span><div id="dlScopeCurrent">正在读取匹配范围…</div></div>
+                <div class="hint">卷搜索固定在所选存储卷/目录下查找；全局搜索跨所有存储账号与本地硬盘查找。手动选择文件夹不受此范围限制。</div>
+              </div>
+              <div class="dl-note">搜索范围会沿用到油猴推送与后台刷新匹配；匹配不到时回退到默认订阅下载文件夹。</div>
+            </div>
+          </div>
+
+          <div id="dlSettingsStatus" class="dl-save-status"></div>
+
+          <div class="settings-card dl-runtime-card">
+            <span class="dl-runtime-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m5 0h5"/></svg></span>
+            <div class="dl-runtime-copy">
+              <b>FFmpeg 运行时</b>
               <div class="sub" data-ffmpeg-status>检测中…</div>
-              <div class="hint" data-ffmpeg-progress style="margin-top:4px"></div>
+              <div class="hint" data-ffmpeg-progress style="margin-top:2px"></div>
             </div>
             <button class="btn sm primary" type="button" data-ffmpeg-install>安装 FFmpeg</button>
           </div>
         </div>
-
       </div>
 
       <div class="enh-panel hidden" id="enh-panel-subs">
-        <div class="settings-card">
-          <div class="svc-head">
-            <div style="flex:1;min-width:0">
-              <h3>默认订阅下载文件夹 <span id="subDefaultBadge" class="sub-badge warn">未设置</span></h3>
-              <div class="desc" style="margin-left:39px">首次点击「＋ 添加订阅」会自动弹出选择默认订阅下载文件夹。自动匹配不到文件夹时，或订阅没有手动指定文件夹时，作品会自动下载到这个默认文件夹。</div>
+        <div class="enh-dash">
+          <div class="sub-top-grid">
+            <div class="settings-card enh-hero sub-overview-card">
+              <div class="enh-hero-main">
+                <span class="enh-hero-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg></span>
+                <div class="enh-hero-copy">
+                  <h3>订阅下载</h3>
+                  <div class="enh-hero-desc">订阅海角网作者主页，后台按作品顺序逐个自动下载。添加后默认未启用，点击「启用」开始自动追更；「停止」会立即取消当前下载并保留队列。</div>
+                </div>
+                <div class="enh-hero-actions">
+                  <button class="btn sm ghost" type="button" id="btnSubRefresh">刷新</button>
+                  <button class="btn sm primary" type="button" id="btnSubAdd" title="首次使用会先选择默认订阅下载文件夹">＋ 添加订阅</button>
+                </div>
+              </div>
+              <div class="tiles sub-overview" id="subOverviewTiles"></div>
             </div>
-            <div class="records-toolbar-right">
-              <button class="btn sm primary" type="button" id="subDefaultPick">选择默认文件夹…</button>
+
+            <div class="settings-card sub-default-card">
+              <div class="sub-default-head">
+                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+                <div class="sub-default-copy">
+                  <h3>默认订阅下载文件夹 <span id="subDefaultBadge" class="sub-badge warn">未设置</span></h3>
+                  <div class="sub-default-desc">自动匹配不到文件夹，或未手动指定位置时，作品会保存到这里。</div>
+                </div>
+              </div>
+              <div class="sub-default-path" id="subDefaultPath">尚未设置默认订阅下载文件夹（点击「＋ 添加订阅」会先弹出选择）</div>
+              <div class="sub-default-foot">
+                <span class="hint">未设置时，添加订阅会先引导选择</span>
+                <button class="btn sm primary" type="button" id="subDefaultPick">选择默认文件夹…</button>
+              </div>
             </div>
           </div>
-          <div class="sub-default-path" id="subDefaultPath">尚未设置默认订阅下载文件夹（点击「＋ 添加订阅」会先弹出选择）</div>
-        </div>
-        <div class="settings-card" style="margin-top:14px">
-          <div class="svc-head">
-            <div style="flex:1;min-width:0">
-              <h3>订阅下载</h3>
-              <div class="desc" style="margin-left:39px">订阅海角网作者主页，后台按作品顺序逐个自动下载。添加订阅后默认未启用，点击列表里的「启用」后才开始自动下载，「停止」会立即停止当前下载。</div>
+
+          <div class="settings-card sub-list-card">
+            <div class="sub-list-head">
+              <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span>
+              <div class="sub-list-head-copy">
+                <h3>订阅列表 <span class="sub-count-pill" id="subListCount">0 个订阅</span></h3>
+                <div class="hint sub-list-hint" id="subListHint"></div>
+              </div>
             </div>
-            <div class="records-toolbar-right">
-              <button class="btn sm ghost" type="button" id="btnSubRefresh">刷新</button>
-              <button class="btn sm primary" type="button" id="btnSubAdd" title="首次使用会先选择默认订阅下载文件夹">＋ 添加订阅</button>
-            </div>
+            <div id="subList" class="sub-list"><div class="empty">加载中…</div></div>
           </div>
-          <div class="tiles" id="subOverviewTiles" style="margin-top:12px"></div>
-        </div>
-        <div class="settings-card" style="margin-top:14px">
-          <div class="svc-head">
-            <div style="flex:1;min-width:0">
-              <h3>订阅列表</h3>
-              <div class="desc" style="margin-left:39px">每位作者独立保存订阅模式与匹配结果，添加后默认不启用。列表边上提供「启用」「停止」按钮：启用后才自动检查更新并按顺序下载，停止会立即取消当前下载任务并保留队列。新任务会出现在「记录 → M3U8记录」和「记录 → 订阅下载记录」里。</div>
-            </div>
-          </div>
-          <div id="subList" class="sub-list"><div class="empty">加载中…</div></div>
-          <div class="sub" id="subListHint" style="margin-top:8px"></div>
         </div>
       </div>
 
@@ -9711,8 +9942,8 @@ function renderSubDefaultSetting(){
   const pathEl = $("subDefaultPath");
   if (pathEl){
     pathEl.textContent = configured
-      ? ("当前默认订阅下载文件夹：" + subDefaultTargetLabel(subSettingsCache.default_target))
-      : "尚未设置默认订阅下载文件夹（未设置前无法添加订阅）";
+      ? subDefaultTargetLabel(subSettingsCache.default_target)
+      : "尚未设置（点击「＋ 添加订阅」会先弹出选择）";
   }
   const pick = $("subDefaultPick");
   if (pick) pick.textContent = configured ? "更换默认文件夹…" : "选择默认文件夹…";
@@ -9781,36 +10012,43 @@ function subTime(ts){
   if (!n) return "从未";
   try { return new Date(n * 1000).toLocaleString(); } catch(e){ return "—"; }
 }
+function subAuthorInitial(name){
+  const s = String(name || "").trim();
+  if (!s) return "作";
+  try { return Array.from(s)[0]; } catch(e){ return s.slice(0, 1); }
+}
 function renderSubscriptions(){
   const box = $("subList");
   if (!box) return;
   const configured = !!(subSettingsCache && subSettingsCache.configured);
   const list = subListCache;
   const hint = $("subListHint");
+  const countEl = $("subListCount");
   const enabledCount = list.filter(s => s.enabled).length;
   const pendingCount = list.reduce((n, s) => n + (Number(s.pending_count) || 0), 0);
   const downloadedCount = list.reduce((n, s) => n + (Number(s.downloaded_count) || 0), 0);
+  if (countEl) countEl.textContent = list.length + " 个订阅";
   const tiles = $("subOverviewTiles");
   if (tiles){
     tiles.innerHTML =
       '<div class="tile"><b>' + list.length + '</b><span>订阅作者</span></div>'
-      + '<div class="tile"><b style="color:#4fc48a">' + enabledCount + '</b><span>已启用</span></div>'
-      + '<div class="tile"><b style="color:#6aa6ff">' + pendingCount + '</b><span>待处理作品</span></div>'
+      + '<div class="tile"><b class="t-ok">' + enabledCount + '</b><span>已启用</span></div>'
+      + '<div class="tile"><b class="t-run">' + pendingCount + '</b><span>待处理作品</span></div>'
       + '<div class="tile"><b>' + downloadedCount + '</b><span>累计已下载</span></div>';
   }
   box.classList.toggle("sub-list-gated", !configured);
   if (hint){
     if (!configured){
-      hint.textContent = "请先在上方选择默认订阅下载文件夹；设置完成后才能添加、启用和管理订阅下载。";
+      hint.textContent = "请先设置默认订阅下载文件夹；设置完成后才能添加、启用和管理订阅下载。";
     } else if (list.length){
-      hint.textContent = "共 " + list.length + " 个订阅 · 已启用 " + enabledCount + " 个 · 每 5 秒自动刷新 · 添加后默认未启用，点击「启用」开始自动下载，「停止」立即停止当前下载";
+      hint.textContent = "每 5 秒自动刷新 · 添加后默认未启用，点击「启用」开始自动下载，「停止」立即取消当前下载";
     } else {
-      hint.textContent = "";
+      hint.textContent = "添加作者主页订阅后默认不启用，点击「启用」开始自动下载。";
     }
   }
   if (!list.length){
     box.innerHTML = configured
-      ? '<div class="empty">还没有订阅；点击右上角「＋ 添加订阅」，粘贴作者主页链接并选择订阅模式；添加后默认未启用，需点击「启用」才开始下载</div>'
+      ? '<div class="empty">还没有订阅；点击右上角「＋ 添加订阅」，粘贴作者主页链接并选择订阅模式。<br>添加后默认未启用，需点击「启用」才开始下载</div>'
       : '<div class="empty">尚未设置默认订阅下载文件夹；点击右上角「＋ 添加订阅」会先自动弹出选择默认文件夹</div>';
     return;
   }
@@ -9818,23 +10056,31 @@ function renderSubscriptions(){
     const mode = s.mode === "full" ? "full" : "resume";
     const enabled = !!s.enabled;
     const pending = Number(s.pending_count) || 0;
+    const downloaded = Number(s.downloaded_count) || 0;
+    const skipped = Number(s.skipped_count) || 0;
+    const errors = Number(s.error_count) || 0;
+    const total = Number(s.total_count) || 0;
     const status = subStatusInfo(s);
-    const folderText = s.folder_mode === "manual"
-      ? ("手动：" + ((s.target && s.target.account_name) || "存储账号") + " / " + ((s.target && s.target.path) || "根目录"))
+    const authorName = s.author_name || s.title || "未命名作者";
+    const initial = subAuthorInitial(authorName);
+    const manualFolder = s.folder_mode === "manual";
+    const folderMode = manualFolder ? "手动指定" : "自动匹配";
+    const folderValue = manualFolder
+      ? (((s.target && s.target.account_name) || "存储账号") + " / " + ((s.target && s.target.path) || "根目录"))
       : (s.preferred_target && s.preferred_target.account_id
-          ? ("自动匹配 · 已选固定文件夹：" + ((s.preferred_target.account_name) || "存储账号") + " / " + (s.preferred_target.path || "根目录"))
-          : ("自动匹配" + (configured ? (" · 匹配不到用默认文件夹：" + subDefaultTargetLabel(subSettingsCache.default_target)) : "")));
+          ? ("固定到 " + ((s.preferred_target.account_name) || "存储账号") + " / " + (s.preferred_target.path || "根目录"))
+          : ("匹配不到时用默认文件夹" + (configured ? "：" + subDefaultTargetLabel(subSettingsCache.default_target) : "")));
     const currentText = s.current
-      ? ('<div>当前作品：<b>' + esc(s.current.title || s.current.id) + '</b></div>')
+      ? ('<div class="sub-current"><span class="sub-live-dot"></span><span>当前作品</span><b>' + esc(s.current.title || s.current.id) + '</b></div>')
       : "";
     const errText = s.last_error ? '<div class="sub-err">' + esc(s.last_error) + '</div>' : "";
     const recent = Array.isArray(s.recent) ? s.recent.slice(0, 3) : [];
     const recentHtml = recent.length
-      ? '<div>最近：' + recent.map(r => {
+      ? '<div class="sub-recent"><span class="sub-meta-k">最近</span>' + recent.map(r => {
           const cls = r.status === "completed" ? "on" : r.status === "skipped" ? "warn" : "err";
           const label = r.status === "completed" ? "已完成" : r.status === "skipped" ? "无视频跳过" : "失败";
           return '<span class="sub-badge ' + cls + '" title="' + esc(r.error || "") + '">' + esc((r.title || r.id || "").slice(0, 28)) + ' · ' + label + '</span>';
-        }).join(" ") + '</div>'
+        }).join("") + '</div>'
       : "";
     const sid = esc(s.id);
     const disabledGate = configured ? "" : " disabled";
@@ -9842,20 +10088,33 @@ function renderSubscriptions(){
     const stopBtn = '<button class="btn sm ghost" type="button" data-sub-stop="' + sid + '"' + (enabled ? "" : " disabled") + '>停止</button>';
     const editBtn = '<button class="btn sm ghost" type="button" data-sub-edit="' + sid + '"' + disabledGate + '>编辑模式</button>';
     const checkBtn = '<button class="btn sm ghost" type="button" data-sub-check="' + sid + '"' + (enabled && configured ? "" : " disabled") + '>立即检查</button>';
-    const delBtn = '<button class="btn sm ghost" type="button" data-sub-del="' + sid + '" style="color:var(--err)">删除</button>';
+    const delBtn = '<button class="btn sm ghost sub-del-btn" type="button" data-sub-del="' + sid + '">删除</button>';
     return '<div class="sub-card" data-sub-id="' + sid + '">'
+      + '<div class="sub-card-main">'
+      + '<div class="sub-card-avatar" aria-hidden="true">' + esc(initial) + '</div>'
+      + '<div class="sub-card-body">'
       + '<div class="sub-card-head">'
-      + '<div style="min-width:0;flex:1">'
-      + '<div class="sub-card-title"><a href="' + esc(s.author_url || "#") + '" target="_blank" rel="noopener">' + esc(s.author_name || s.title || "未命名作者") + '</a>'
-      + '<span class="sub-badge ' + (mode === "full" ? "on" : "") + '">' + subModeLabel(mode) + '</span>'
-      + '<span class="sub-badge ' + status[1] + '">' + esc(status[0]) + '</span></div>'
-      + '<div class="sub-card-meta">'
-      + '<div>保存模式：' + esc(folderText) + '</div>'
-      + '<div>已下载 <b>' + (Number(s.downloaded_count) || 0) + '</b> · 待处理 <b>' + pending + '</b> · 跳过 ' + (Number(s.skipped_count) || 0) + ' · 失败 ' + (Number(s.error_count) || 0) + ' · 共发现 ' + (Number(s.total_count) || 0) + '</div>'
-      + '<div>上次检查：' + esc(subTime(s.last_checked_at)) + ' · 作者ID：' + esc(s.author_id || "") + '</div>'
+      + '<div class="sub-card-title"><a href="' + esc(s.author_url || "#") + '" target="_blank" rel="noopener">' + esc(authorName) + '</a></div>'
+      + '<div class="sub-card-tags">'
+      + '<span class="sub-badge mode' + (mode === "full" ? " on" : "") + '">' + subModeLabel(mode) + '</span>'
+      + '<span class="sub-badge ' + status[1] + '">' + esc(status[0]) + '</span>'
+      + '</div></div>'
+      + '<div class="sub-folder-line"><span class="sub-meta-k">保存</span><span class="sub-badge folder">' + folderMode + '</span><span class="sub-folder-val">' + esc(folderValue) + '</span></div>'
+      + '<div class="sub-card-stats">'
+      + '<span class="sub-stat"><b>' + downloaded + '</b><small>已下载</small></span>'
+      + '<span class="sub-stat' + (pending ? " hot" : "") + '"><b>' + pending + '</b><small>待处理</small></span>'
+      + '<span class="sub-stat"><b>' + skipped + '</b><small>跳过</small></span>'
+      + '<span class="sub-stat' + (errors ? " bad" : "") + '"><b>' + errors + '</b><small>失败</small></span>'
+      + '<span class="sub-stat"><b>' + total + '</b><small>共发现</small></span>'
+      + '</div>'
+      + '<div class="sub-card-foot"><span>上次检查 <b>' + esc(subTime(s.last_checked_at)) + '</b></span><span>作者 ID <b>' + esc(s.author_id || "—") + '</b></span></div>'
       + currentText + recentHtml + errText
       + '</div></div>'
-      + '<div class="sub-card-actions">' + startBtn + stopBtn + editBtn + checkBtn + delBtn + '</div></div>';
+      + '<div class="sub-card-actions">'
+      + '<div class="sub-act-group">' + startBtn + stopBtn + '</div>'
+      + '<div class="sub-act-group">' + editBtn + checkBtn + '</div>'
+      + delBtn
+      + '</div></div>';
   }).join("");
 }
 function subFindById(id){
