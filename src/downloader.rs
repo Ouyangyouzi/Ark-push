@@ -5,10 +5,14 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::sync::Notify;
+
+pub const DEFAULT_MAX_RETRIES: usize = 2;
+pub const MAX_RETRIES_CAP: usize = 10;
 
 /// 后端 HLS(m3u8) 下载器：任务持久化在 downloader.db，
 /// 由容器内 FFmpeg 负责实际拉流、AES-128 解密与封装成 mp4。
@@ -20,6 +24,7 @@ pub struct DownloadStore {
     gate: Arc<Gate>,
     cancels: Mutex<HashMap<String, Arc<Notify>>>,
     reserved_paths: Mutex<std::collections::HashSet<PathBuf>>,
+    max_retries: AtomicUsize,
 }
 
 struct PathReservation {
@@ -112,6 +117,11 @@ enum UploadOutcome {
     Err(String),
 }
 
+enum AttemptOutcome {
+    Done,
+    Retry,
+}
+
 fn value_id_str(v: Option<&Value>) -> Option<String> {
     match v? {
         Value::String(s) if !s.is_empty() => Some(s.clone()),
@@ -149,6 +159,7 @@ fn row_to_json(row: &Row<'_>) -> rusqlite::Result<Value> {
         "target_path": target.get("path").and_then(Value::as_str).unwrap_or(""),
         "remote_path": remote_path,
         "uploaded": !remote_path.is_empty(),
+        "retries": row.get::<_, i64>("retries").unwrap_or(0),
     }))
 }
 
@@ -324,7 +335,12 @@ async fn probe_duration(client: &reqwest::Client, inputs: &TaskInputs) -> f64 {
 }
 
 impl DownloadStore {
-    pub fn new(cfg: Config, pool: Arc<LitePanPool>, initial_limit: usize) -> rusqlite::Result<Self> {
+    pub fn new(
+        cfg: Config,
+        pool: Arc<LitePanPool>,
+        initial_limit: usize,
+        initial_max_retries: usize,
+    ) -> rusqlite::Result<Self> {
         std::fs::create_dir_all(&cfg.state_dir).ok();
         let db_path = Path::new(&cfg.state_dir).join("downloader.db");
         let conn = Connection::open(&db_path)?;
@@ -350,6 +366,7 @@ impl DownloadStore {
                 save_dir TEXT NOT NULL DEFAULT '',
                 target_json TEXT NOT NULL DEFAULT '',
                 remote_path TEXT NOT NULL DEFAULT '',
+                retries INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL DEFAULT 0,
                 started_at INTEGER NOT NULL DEFAULT 0,
@@ -381,21 +398,24 @@ impl DownloadStore {
                 [],
             );
         }
-        let now = chrono::Utc::now().timestamp();
-        let _ = conn.execute(
-            "UPDATE download_tasks SET status='error', error='服务重启，任务已中断，请重新推送', updated_at=?1 WHERE status IN ('queued','downloading','merging','uploading')",
-            params![now],
-        );
+        if !cols.iter().any(|c| c == "retries") {
+            let _ = conn.execute(
+                "ALTER TABLE download_tasks ADD COLUMN retries INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
+        }
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         let limit = initial_limit.clamp(1, 8);
+        let max_retries = initial_max_retries.min(MAX_RETRIES_CAP);
         tracing::info!(
-            "downloader store ready: {} (download dir {}, concurrency {})",
+            "downloader store ready: {} (download dir {}, concurrency {}, max retries {})",
             db_path.display(),
             cfg.download_dir_resolved(),
-            limit
+            limit,
+            max_retries
         );
         Ok(Self {
             conn: Mutex::new(conn),
@@ -405,6 +425,7 @@ impl DownloadStore {
             gate: Arc::new(Gate::new(limit)),
             cancels: Mutex::new(HashMap::new()),
             reserved_paths: Mutex::new(std::collections::HashSet::new()),
+            max_retries: AtomicUsize::new(max_retries),
         })
     }
 
@@ -460,8 +481,6 @@ impl DownloadStore {
         };
         let file_name = sanitize_file_name(&title);
         let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
-        let notify = Arc::new(Notify::new());
-        self.cancels.lock().insert(id.clone(), notify.clone());
         {
             let conn = self.conn.lock();
             conn.execute(
@@ -484,12 +503,17 @@ impl DownloadStore {
             )
             .map_err(|e| e.to_string())?;
         }
-        let me = self.clone();
-        let task_id = id.clone();
-        tokio::spawn(async move {
-            me.run(task_id, notify).await;
-        });
+        self.spawn_run(id.clone());
         Ok(id)
+    }
+
+    fn spawn_run(self: &Arc<Self>, id: String) {
+        let notify = Arc::new(Notify::new());
+        self.cancels.lock().insert(id.clone(), notify.clone());
+        let me = self.clone();
+        tokio::spawn(async move {
+            me.run(id, notify).await;
+        });
     }
 
     pub fn concurrency(&self) -> usize {
@@ -499,6 +523,75 @@ impl DownloadStore {
     pub fn set_concurrency(&self, limit: usize) {
         self.gate.set_limit(limit);
         tracing::info!("downloader concurrency set to {}", self.gate.limit());
+    }
+
+    pub fn max_retries(&self) -> usize {
+        self.max_retries.load(Ordering::Relaxed)
+    }
+
+    pub fn set_max_retries(&self, retries: usize) {
+        let retries = retries.min(MAX_RETRIES_CAP);
+        self.max_retries.store(retries, Ordering::Relaxed);
+        tracing::info!("downloader max retries set to {}", retries);
+    }
+
+    /// 容器异常重启后：未完成任务自动恢复；中断过的下载任务消耗一次重试额度后自动重新开始。
+    pub fn resume_after_restart(self: &Arc<Self>) {
+        let now = chrono::Utc::now().timestamp();
+        let max_retries = self.max_retries() as i64;
+        let rows: Vec<(String, String, i64, String)> = {
+            let conn = self.conn.lock();
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT id, status, retries, output_path FROM download_tasks WHERE status IN ('queued','downloading','merging','uploading') ORDER BY created_at ASC, id ASC",
+            ) else {
+                return;
+            };
+            stmt.query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2).unwrap_or(0), r.get(3).unwrap_or_default()))
+            })
+            .map(|it| it.filter_map(Result::ok).collect())
+            .unwrap_or_default()
+        };
+        for (id, status, retries, output_path) in rows {
+            let interrupted = status != "queued";
+            if interrupted {
+                if retries >= max_retries {
+                    let msg = format!("服务重启，任务已中断，已自动重试 {} 次仍失败", retries);
+                    let conn = self.conn.lock();
+                    let _ = conn.execute(
+                        "UPDATE download_tasks SET status='error', error=?1, speed=0, updated_at=?2, finished_at=?2 WHERE id=?3 AND status IN ('queued','downloading','merging','uploading')",
+                        params![msg, now, id],
+                    );
+                    tracing::warn!("[downloader {id}] restart recovery failed after {retries} retries");
+                    continue;
+                }
+                let next = retries + 1;
+                {
+                    let conn = self.conn.lock();
+                    let _ = conn.execute(
+                        "UPDATE download_tasks SET retries=?1, status='queued', progress=0, size=0, speed=0, error='', output_path='', started_at=0, finished_at=0, updated_at=?2 WHERE id=?3 AND status IN ('queued','downloading','merging','uploading')",
+                        params![next, now, id],
+                    );
+                }
+                if !output_path.is_empty() {
+                    let _ = std::fs::remove_file(&output_path);
+                }
+                tracing::warn!(
+                    "[downloader {id}] interrupted by restart ({}), auto retry {}/{}",
+                    status,
+                    next,
+                    max_retries
+                );
+            } else {
+                let conn = self.conn.lock();
+                let _ = conn.execute(
+                    "UPDATE download_tasks SET progress=0, size=0, speed=0, error='', started_at=0, finished_at=0, updated_at=?1 WHERE id=?2 AND status='queued'",
+                    params![now, id],
+                );
+                tracing::info!("[downloader {id}] resuming queued task after restart");
+            }
+            self.spawn_run(id);
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<Value> {
@@ -668,13 +761,48 @@ impl DownloadStore {
         );
     }
 
-    fn finish_error(&self, id: &str, message: &str) {
+    /// 任务失败时按设置自动重试：返回 true 表示已重新排队，运行循环会再次尝试。
+    fn fail_or_retry(&self, id: &str, message: &str) -> bool {
         let now = chrono::Utc::now().timestamp();
+        let max_retries = self.max_retries() as i64;
         let conn = self.conn.lock();
-        let _ = conn.execute(
-            "UPDATE download_tasks SET status='error', error=?1, speed=0, updated_at=?2, finished_at=?2 WHERE id=?3 AND status IN ('queued','downloading','uploading')",
-            params![message, now, id],
-        );
+        let row: Option<(String, i64)> = conn
+            .query_row(
+                "SELECT status, retries FROM download_tasks WHERE id=?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get::<_, i64>(1).unwrap_or(0))),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let Some((status, retries)) = row else {
+            return false;
+        };
+        if !matches!(status.as_str(), "queued" | "downloading" | "uploading") {
+            return false;
+        }
+        if retries < max_retries {
+            let next = retries + 1;
+            let _ = conn.execute(
+                "UPDATE download_tasks SET retries=?1, status='queued', progress=0, size=0, speed=0, error='', output_path='', started_at=0, finished_at=0, updated_at=?2 WHERE id=?3 AND status=?4",
+                params![next, now, id, status],
+            );
+            tracing::warn!(
+                "[downloader {id}] attempt failed ({message}); auto retry {next}/{max_retries}"
+            );
+            true
+        } else {
+            let final_msg = if retries > 0 {
+                format!("{message}（已自动重试 {retries} 次）")
+            } else {
+                message.to_string()
+            };
+            let _ = conn.execute(
+                "UPDATE download_tasks SET status='error', error=?1, speed=0, updated_at=?2, finished_at=?2 WHERE id=?3 AND status=?4",
+                params![final_msg, now, id, status],
+            );
+            false
+        }
     }
 
     fn mark_uploading(&self, id: &str, size: i64) {
@@ -803,23 +931,40 @@ impl DownloadStore {
     }
 
     async fn run(self: Arc<Self>, id: String, cancel: Arc<Notify>) {
-        let permit = self.gate.acquire().await;
-        // 排队期间可能已被取消。
-        match self.get(&id) {
-            Some(t) if t.get("status").and_then(Value::as_str) == Some("queued") => {}
-            _ => {
-                self.cancels.lock().remove(&id);
-                return;
+        loop {
+            let permit = self.gate.acquire().await;
+            let outcome = self.run_once(&id, &cancel).await;
+            drop(permit);
+            match outcome {
+                AttemptOutcome::Retry => {
+                    tokio::select! {
+                        _ = cancel.notified() => {
+                            self.mark_cancelled(&id);
+                            break;
+                        }
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                    }
+                }
+                AttemptOutcome::Done => break,
             }
         }
-        let Some(inputs) = self.load_inputs(&id) else {
-            self.cancels.lock().remove(&id);
-            return;
+        self.cancels.lock().remove(&id);
+    }
+
+    async fn run_once(self: &Arc<Self>, id: &str, cancel: &Arc<Notify>) -> AttemptOutcome {
+        // 排队期间可能已被取消。
+        match self.get(id) {
+            Some(t) if t.get("status").and_then(Value::as_str) == Some("queued") => {}
+            _ => return AttemptOutcome::Done,
+        }
+        let Some(inputs) = self.load_inputs(id) else {
+            return AttemptOutcome::Done;
         };
         let Some(ffmpeg_bin) = crate::ffmpeg::which(&self.cfg.state_dir) else {
-            self.finish_error(&id, "尚未安装 FFmpeg，请在「插件 → FFmpeg 运行时」点击安装后再试");
-            self.cancels.lock().remove(&id);
-            return;
+            if self.fail_or_retry(id, "尚未安装 FFmpeg，请在「插件 → FFmpeg 运行时」点击安装后再试") {
+                return AttemptOutcome::Retry;
+            }
+            return AttemptOutcome::Done;
         };
         let target = inputs.target.clone();
         let target_kind = target.get("kind").and_then(Value::as_str).unwrap_or("local_dir").to_string();
@@ -836,9 +981,10 @@ impl DownloadStore {
             }
         };
         if let Err(e) = tokio::fs::create_dir_all(&dir).await {
-            self.finish_error(&id, &format!("创建下载目录失败: {e}"));
-            self.cancels.lock().remove(&id);
-            return;
+            if self.fail_or_retry(id, &format!("创建下载目录失败: {e}")) {
+                return AttemptOutcome::Retry;
+            }
+            return AttemptOutcome::Done;
         }
         let stem = sanitize_file_name(&inputs.title);
         let out_path = self.reserve_output_path(&dir, &stem, "mp4");
@@ -848,15 +994,18 @@ impl DownloadStore {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| format!("{stem}.mp4"));
         let out_path_str = out_path.to_string_lossy().to_string();
-        self.mark_started(&id, &file_name, &out_path_str);
-        if self.get(&id).and_then(|t| t.get("status").and_then(Value::as_str).map(|s| s != "downloading")).unwrap_or(true) {
-            self.cancels.lock().remove(&id);
-            return;
+        self.mark_started(id, &file_name, &out_path_str);
+        if self
+            .get(id)
+            .and_then(|t| t.get("status").and_then(Value::as_str).map(|s| s != "downloading"))
+            .unwrap_or(true)
+        {
+            return AttemptOutcome::Done;
         }
 
         let total_duration = probe_duration(&self.http, &inputs).await;
         if total_duration > 0.0 {
-            self.set_duration(&id, total_duration);
+            self.set_duration(id, total_duration);
         }
         tracing::info!(
             "[downloader {id}] start: {} -> {} (duration {:.1}s)",
@@ -907,9 +1056,10 @@ impl DownloadStore {
             Ok(c) => c,
             Err(e) => {
                 let _ = tokio::fs::remove_file(&out_path).await;
-                self.finish_error(&id, &format!("启动 FFmpeg 失败: {e}"));
-                self.cancels.lock().remove(&id);
-                return;
+                if self.fail_or_retry(id, &format!("启动 FFmpeg 失败: {e}")) {
+                    return AttemptOutcome::Retry;
+                }
+                return AttemptOutcome::Done;
             }
         };
         let stdout = child.stdout.take();
@@ -990,7 +1140,7 @@ impl DownloadStore {
                                             last_sample = now;
                                         }
                                     }
-                                    self.save_progress(&id, progress, size as i64, speed);
+                                    self.save_progress(id, progress, size as i64, speed);
                                     last_save = now;
                                 }
                             }
@@ -1004,83 +1154,91 @@ impl DownloadStore {
         let stderr_text = stderr_task.await.unwrap_or_default();
         if cancelled {
             let _ = tokio::fs::remove_file(&out_path).await;
-            self.mark_cancelled(&id);
-        } else {
-            let exit_success = matches!(&status, Ok(s) if s.success());
-            let len = tokio::fs::metadata(&out_path)
-                .await
-                .map(|m| m.len())
-                .unwrap_or(0);
-            // FFmpeg +faststart 会在封装完成后重新打开输出文件做 moov 前移；
-            // 某些挂载盘/网络盘偶发打不开自己刚写完的文件（退出码 254），
-            // 此时文件本身仍是完整的 moov 在尾部 mp4，保留它而不是删掉判失败。
-            let faststart_reopen_failed = !exit_success
-                && stderr_text.contains("re-open")
-                && (stderr_text.contains("Unable to re-open")
-                    || stderr_text.contains("for shifting data"));
-            let salvage = faststart_reopen_failed && len > 0 && looks_like_mp4(&out_path).await;
-            if salvage {
-                tracing::warn!(
-                    "[downloader {id}] FFmpeg faststart re-open failed on {}; keeping completed mp4 without faststart ({} bytes)",
-                    out_path.display(),
-                    len
+            self.mark_cancelled(id);
+            return AttemptOutcome::Done;
+        }
+        let exit_success = matches!(&status, Ok(s) if s.success());
+        let len = tokio::fs::metadata(&out_path)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
+        // FFmpeg +faststart 会在封装完成后重新打开输出文件做 moov 前移；
+        // 某些挂载盘/网络盘偶发打不开自己刚写完的文件（退出码 254），
+        // 此时文件本身仍是完整的 moov 在尾部 mp4，保留它而不是删掉判失败。
+        let faststart_reopen_failed = !exit_success
+            && stderr_text.contains("re-open")
+            && (stderr_text.contains("Unable to re-open")
+                || stderr_text.contains("for shifting data"));
+        let salvage = faststart_reopen_failed && len > 0 && looks_like_mp4(&out_path).await;
+        if salvage {
+            tracing::warn!(
+                "[downloader {id}] FFmpeg faststart re-open failed on {}; keeping completed mp4 without faststart ({} bytes)",
+                out_path.display(),
+                len
+            );
+        }
+        if exit_success || salvage {
+            if len == 0 {
+                let _ = tokio::fs::remove_file(&out_path).await;
+                let tail = stderr_tail(&stderr_text);
+                let msg = format!(
+                    "FFmpeg 未生成有效文件{}",
+                    if tail.is_empty() { String::new() } else { format!("：{tail}") }
                 );
-            }
-            if exit_success || salvage {
-                if len == 0 {
-                    let _ = tokio::fs::remove_file(&out_path).await;
-                    let tail = stderr_tail(&stderr_text);
-                    self.finish_error(
-                        &id,
-                        &format!(
-                            "FFmpeg 未生成有效文件{}",
-                            if tail.is_empty() { String::new() } else { format!("：{tail}") }
-                        ),
-                    );
-                } else if is_engine_target {
-                    self.mark_uploading(&id, len as i64);
-                    let outcome = self.upload_to_engine(&target, &out_path, &file_name, &cancel).await;
-                    match outcome {
-                        UploadOutcome::Ok(remote) => {
+                if self.fail_or_retry(id, &msg) {
+                    return AttemptOutcome::Retry;
+                }
+            } else if is_engine_target {
+                self.mark_uploading(id, len as i64);
+                let outcome = self.upload_to_engine(&target, &out_path, &file_name, cancel).await;
+                match outcome {
+                    UploadOutcome::Ok(remote) => {
+                        let _ = tokio::fs::remove_file(&out_path).await;
+                        self.finish_uploaded(id, len as i64, &remote);
+                        tracing::info!("[downloader {id}] uploaded: {remote} ({} bytes)", len);
+                    }
+                    UploadOutcome::Cancelled => {
+                        let _ = tokio::fs::remove_file(&out_path).await;
+                        self.mark_cancelled(id);
+                    }
+                    UploadOutcome::Err(msg) => {
+                        let retry = self.fail_or_retry(
+                            id,
+                            &format!("上传失败: {msg}（本地文件保留在 {}）", out_path.display()),
+                        );
+                        if retry {
                             let _ = tokio::fs::remove_file(&out_path).await;
-                            self.finish_uploaded(&id, len as i64, &remote);
-                            tracing::info!("[downloader {id}] uploaded: {remote} ({} bytes)", len);
-                        }
-                        UploadOutcome::Cancelled => {
-                            let _ = tokio::fs::remove_file(&out_path).await;
-                            self.mark_cancelled(&id);
-                        }
-                        UploadOutcome::Err(msg) => {
-                            self.finish_error(&id, &format!("上传失败: {msg}（本地文件保留在 {}）", out_path.display()));
+                            return AttemptOutcome::Retry;
                         }
                     }
-                } else {
-                    self.finish_completed(&id, len as i64);
-                    tracing::info!("[downloader {id}] completed: {} ({} bytes)", out_path.display(), len);
                 }
             } else {
-                match status {
-                    Ok(s) => {
-                        let _ = tokio::fs::remove_file(&out_path).await;
-                        let tail = stderr_tail(&stderr_text);
-                        let code = s.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".into());
-                        self.finish_error(
-                            &id,
-                            &format!(
-                                "FFmpeg 退出码 {code}{}",
-                                if tail.is_empty() { String::new() } else { format!("：{tail}") }
-                            ),
-                        );
+                self.finish_completed(id, len as i64);
+                tracing::info!("[downloader {id}] completed: {} ({} bytes)", out_path.display(), len);
+            }
+        } else {
+            match status {
+                Ok(s) => {
+                    let _ = tokio::fs::remove_file(&out_path).await;
+                    let tail = stderr_tail(&stderr_text);
+                    let code = s.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".into());
+                    let msg = format!(
+                        "FFmpeg 退出码 {code}{}",
+                        if tail.is_empty() { String::new() } else { format!("：{tail}") }
+                    );
+                    if self.fail_or_retry(id, &msg) {
+                        return AttemptOutcome::Retry;
                     }
-                    Err(e) => {
-                        let _ = tokio::fs::remove_file(&out_path).await;
-                        self.finish_error(&id, &format!("等待 FFmpeg 失败: {e}"));
+                }
+                Err(e) => {
+                    let _ = tokio::fs::remove_file(&out_path).await;
+                    if self.fail_or_retry(id, &format!("等待 FFmpeg 失败: {e}")) {
+                        return AttemptOutcome::Retry;
                     }
                 }
             }
         }
-        self.cancels.lock().remove(&id);
-        drop(permit);
+        AttemptOutcome::Done
     }
 }
 

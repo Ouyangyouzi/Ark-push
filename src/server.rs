@@ -1105,6 +1105,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/subscriptions/preview", post(subscriptions_preview))
         .route("/api/subscriptions/settings", get(subscription_settings_get).post(subscription_settings_post))
         .route("/api/subscriptions/records", get(subscription_records))
+        .route("/api/subscriptions/{id}/records/{post_id}/retry", post(subscription_record_retry))
         .route("/api/subscriptions/{id}", delete(subscription_delete))
         .route("/api/subscriptions/{id}/toggle", post(subscription_toggle))
         .route("/api/subscriptions/{id}/start", post(subscription_start))
@@ -12002,6 +12003,39 @@ async fn subscription_settings_post(
     })))
 }
 
+fn downloader_task_brief(task: &Value) -> Value {
+    json!({
+        "id": task.get("id").cloned().unwrap_or(Value::Null),
+        "status": task.get("status").cloned().unwrap_or(Value::Null),
+        "progress": task.get("progress").cloned().unwrap_or(json!(0)),
+        "speed": task.get("speed").cloned().unwrap_or(json!(0)),
+        "size": task.get("size").cloned().unwrap_or(json!(0)),
+        "error": task.get("error").cloned().unwrap_or(json!("")),
+        "retries": task.get("retries").cloned().unwrap_or(json!(0)),
+    })
+}
+
+fn downloader_task_record(task: &Value) -> Value {
+    let mut out = downloader_task_brief(task);
+    if let Some(o) = out.as_object_mut() {
+        for key in [
+            "file_name",
+            "title",
+            "file_url",
+            "uploaded",
+            "remote_path",
+            "save_dir",
+            "target_kind",
+            "target_account_id",
+            "target_account_name",
+            "target_path",
+        ] {
+            o.insert(key.to_string(), task.get(key).cloned().unwrap_or(Value::Null));
+        }
+    }
+    out
+}
+
 async fn subscription_records(State(st): State<Arc<AppState>>) -> Response {
     let items: Vec<Value> = st
         .subscriptions
@@ -12009,22 +12043,44 @@ async fn subscription_records(State(st): State<Arc<AppState>>) -> Response {
         .into_iter()
         .map(|sub| {
             let mut v = sub.to_records_json();
+            if let Some(records) = v.get_mut("records").and_then(Value::as_array_mut) {
+                for rec in records.iter_mut() {
+                    let tid = rec
+                        .get("task_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    if tid.is_empty() {
+                        continue;
+                    }
+                    if let Some(task) = st.downloader.get(&tid) {
+                        rec["task"] = downloader_task_record(&task);
+                    }
+                }
+            }
             if !sub.current_task_id.is_empty() {
                 if let Some(task) = st.downloader.get(&sub.current_task_id) {
-                    v["current_task"] = json!({
-                        "id": task.get("id").cloned().unwrap_or(Value::Null),
-                        "status": task.get("status").cloned().unwrap_or(Value::Null),
-                        "progress": task.get("progress").cloned().unwrap_or(json!(0)),
-                        "speed": task.get("speed").cloned().unwrap_or(json!(0)),
-                        "size": task.get("size").cloned().unwrap_or(json!(0)),
-                        "error": task.get("error").cloned().unwrap_or(json!("")),
-                    });
+                    v["current_task"] = downloader_task_brief(&task);
                 }
             }
             v
         })
         .collect();
     ok(json!({"ok": true, "items": items}))
+}
+
+async fn subscription_record_retry(
+    State(st): State<Arc<AppState>>,
+    Path((id, post_id)): Path<(String, String)>,
+) -> ApiResult {
+    if !st.subscriptions.is_default_configured() {
+        return Err(bad("请先设置默认订阅下载文件夹，设置后才能重试订阅下载"));
+    }
+    let sub = st
+        .subscriptions
+        .retry_record(&id, &post_id)
+        .map_err(bad)?;
+    Ok(ok(json!({"ok": true, "item": sub.to_public_json()})))
 }
 
 async fn subscriptions_list(State(st): State<Arc<AppState>>) -> Response {
@@ -12035,14 +12091,7 @@ async fn subscriptions_list(State(st): State<Arc<AppState>>) -> Response {
             let mut v = sub.to_public_json();
             if !sub.current_task_id.is_empty() {
                 if let Some(task) = st.downloader.get(&sub.current_task_id) {
-                    v["task"] = json!({
-                        "id": task.get("id").cloned().unwrap_or(Value::Null),
-                        "status": task.get("status").cloned().unwrap_or(Value::Null),
-                        "progress": task.get("progress").cloned().unwrap_or(json!(0)),
-                        "speed": task.get("speed").cloned().unwrap_or(json!(0)),
-                        "size": task.get("size").cloned().unwrap_or(json!(0)),
-                        "error": task.get("error").cloned().unwrap_or(json!("")),
-                    });
+                    v["task"] = downloader_task_brief(&task);
                 }
             }
             v
@@ -12214,6 +12263,7 @@ async fn downloader_settings_get(State(st): State<Arc<AppState>>) -> Response {
         "target": target,
         "default_dir": st.cfg.download_dir_resolved(),
         "concurrency": st.downloader.concurrency(),
+        "max_retries": st.downloader.max_retries(),
         "match_scope": current_match_scope(&st),
         "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(),
     }))
@@ -12223,6 +12273,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
     let v = parse_body(&body)?;
     let mut saved_concurrency: Option<usize> = None;
     let mut saved_scope = false;
+    let mut saved_retries: Option<usize> = None;
     if let Some(raw) = v.get("match_scope") {
         let scope = if raw.is_null() {
             json!({"mode": "global", "volume": Value::Null, "updated_at": now_secs()})
@@ -12276,12 +12327,26 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
         st.downloader.set_concurrency(limit);
         saved_concurrency = Some(limit);
     }
+    if let Some(raw) = v.get("max_retries") {
+        let n = raw
+            .as_i64()
+            .or_else(|| raw.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            .unwrap_or(-1);
+        if !(0..=10).contains(&n) {
+            return Err(bad("任务失败重试次数需在 0 ~ 10 之间"));
+        }
+        let retries = n as usize;
+        st.state.set_setting("downloader_max_retries", json!(retries));
+        st.downloader.set_max_retries(retries);
+        saved_retries = Some(retries);
+    }
     if v.get("account_id").is_none() && v.get("save_dir").is_none() {
-        if saved_concurrency.is_some() || saved_scope {
+        if saved_concurrency.is_some() || saved_scope || saved_retries.is_some() {
             let target = current_download_target(&st);
             return Ok(ok(json!({
                 "ok": true,
                 "concurrency": st.downloader.concurrency(),
+                "max_retries": st.downloader.max_retries(),
                 "target": target,
                 "save_dir": download_target_display(&target),
                 "match_scope": current_match_scope(&st),
@@ -12328,6 +12393,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
                 "target": target,
                 "save_dir": download_target_display(&target),
                 "concurrency": st.downloader.concurrency(),
+                "max_retries": st.downloader.max_retries(),
                 "match_scope": current_match_scope(&st),
             })));
         }
@@ -12364,6 +12430,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
             "target": target,
             "save_dir": download_target_display(&target),
             "concurrency": st.downloader.concurrency(),
+            "max_retries": st.downloader.max_retries(),
             "match_scope": current_match_scope(&st),
         })));
     }
@@ -12389,6 +12456,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
         "target": target,
         "save_dir": canonical,
         "concurrency": st.downloader.concurrency(),
+        "max_retries": st.downloader.max_retries(),
         "match_scope": current_match_scope(&st),
     })))
 }
@@ -12409,6 +12477,7 @@ async fn downloader_list(State(st): State<Arc<AppState>>) -> Response {
         "tasks": st.downloader.list(),
         "stats": st.downloader.stats(),
         "download_dir": st.cfg.download_dir_resolved(),
+        "max_retries": st.downloader.max_retries(),
         "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(),
     }))
 }
@@ -12439,6 +12508,7 @@ async fn downloader_delete(State(st): State<Arc<AppState>>, Path(id): Path<Strin
 async fn downloader_file(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
     let Some(task) = st.downloader.get(&id) else {
@@ -12453,10 +12523,19 @@ async fn downloader_file(
         .and_then(Value::as_str)
         .unwrap_or("video.mp4")
         .to_string();
-    serve_local_download(&path, &name, &headers).await
+    let inline = q
+        .get("inline")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false);
+    serve_local_download(&path, &name, &headers, inline).await
 }
 
-async fn serve_local_download(path: &FsPath, name: &str, headers: &HeaderMap) -> Response {
+async fn serve_local_download(
+    path: &FsPath,
+    name: &str,
+    headers: &HeaderMap,
+    inline: bool,
+) -> Response {
     let meta = match tokio::fs::metadata(path).await {
         Ok(m) if m.is_file() => m,
         Ok(_) => return ApiError::new(StatusCode::BAD_REQUEST, "不是文件").into_response(),
@@ -12502,8 +12581,10 @@ async fn serve_local_download(path: &FsPath, name: &str, headers: &HeaderMap) ->
             format!("bytes {start}-{end}/{total}"),
         );
     }
-    if let Ok(cd) = HeaderValue::from_str(&crate::playback::content_disposition_attachment(name)) {
-        builder = builder.header(header::CONTENT_DISPOSITION, cd);
+    if !inline {
+        if let Ok(cd) = HeaderValue::from_str(&crate::playback::content_disposition_attachment(name)) {
+            builder = builder.header(header::CONTENT_DISPOSITION, cd);
+        }
     }
     builder
         .body(body)
