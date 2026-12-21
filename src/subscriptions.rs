@@ -82,18 +82,26 @@ pub struct Subscription {
     pub last_downloaded_at: i64,
     #[serde(default)]
     pub recent: Vec<SubPost>,
+    /// Full chronological record of every finished/skipped/errored post.
+    #[serde(default)]
+    pub history: Vec<SubPost>,
 }
 
 impl Subscription {
     pub fn to_public_json(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or_else(|_| json!({}));
         if let Some(o) = v.as_object_mut() {
-            let pending_count = self.pending.len() + usize::from(self.current.is_some());
+            let mut pending_ids: HashSet<&str> = self.pending.iter().map(|p| p.id.as_str()).collect();
+            if let Some(cur) = &self.current {
+                pending_ids.insert(cur.id.as_str());
+            }
+            let pending_count = pending_ids.len();
             o.insert("pending_count".into(), json!(pending_count));
             o.insert("seen_count".into(), json!(self.seen_ids.len()));
             o.insert("total_count".into(), json!(self.seen_ids.len()));
             o.remove("seen_ids");
             o.remove("pending");
+            o.remove("history");
             o.insert(
                 "queue_preview".into(),
                 json!(self
@@ -106,6 +114,79 @@ impl Subscription {
         }
         v
     }
+
+    /// Record-page payload: every post of this subscription in the exact order the
+    /// worker processes them (finished history oldest->newest, then current, then queue).
+    pub fn to_records_json(&self) -> Value {
+        let mut seq: Vec<&SubPost> = self.history.iter().collect();
+        let current_id = self.current.as_ref().map(|p| p.id.as_str());
+        if let Some(cur) = &self.current {
+            seq.push(cur);
+        }
+        for p in &self.pending {
+            // pending[0] stays in the queue while it is the current task; do not list it twice.
+            if Some(p.id.as_str()) == current_id {
+                continue;
+            }
+            seq.push(p);
+        }
+        let records: Vec<Value> = seq
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                json!({
+                    "order": i + 1,
+                    "id": p.id,
+                    "url": p.url,
+                    "title": p.title,
+                    "date": p.date,
+                    "status": p.status,
+                    "task_id": p.task_id,
+                    "error": p.error,
+                    "finished_at": p.finished_at,
+                })
+            })
+            .collect();
+        let mut pending_ids: HashSet<&str> = self.pending.iter().map(|p| p.id.as_str()).collect();
+        if let Some(cur) = &self.current {
+            pending_ids.insert(cur.id.as_str());
+        }
+        let pending_count = pending_ids.len();
+        let status = if !self.enabled {
+            "paused"
+        } else if self.current.is_some() {
+            "downloading"
+        } else if !self.pending.is_empty() {
+            "queued"
+        } else {
+            "monitoring"
+        };
+        json!({
+            "id": self.id,
+            "author_id": self.author_id,
+            "author_name": self.author_name,
+            "author_url": self.author_url,
+            "mode": self.mode,
+            "enabled": self.enabled,
+            "status": status,
+            "folder_mode": self.folder_mode,
+            "auto_create_folder": self.auto_create_folder,
+            "folder_name": self.folder_name,
+            "target": self.target,
+            "downloaded_count": self.downloaded_count,
+            "skipped_count": self.skipped_count,
+            "error_count": self.error_count,
+            "pending_count": pending_count,
+            "record_count": records.len(),
+            "history_count": self.history.len(),
+            "last_checked_at": self.last_checked_at,
+            "last_error": self.last_error,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "last_downloaded_at": self.last_downloaded_at,
+            "records": records,
+        })
+    }
 }
 
 pub struct SubscriptionStore {
@@ -117,10 +198,16 @@ pub struct SubscriptionStore {
 impl SubscriptionStore {
     pub fn new(state_dir: &str) -> Self {
         let path = PathBuf::from(state_dir).join("subscriptions.json");
-        let items = std::fs::read(&path)
+        let mut items = std::fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Vec<Subscription>>(&b).ok())
             .unwrap_or_default();
+        // Migrate state written before full history existed: rebuild history from recent (newest-first).
+        for s in &mut items {
+            if s.history.is_empty() && !s.recent.is_empty() {
+                s.history = s.recent.iter().rev().cloned().collect();
+            }
+        }
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(25))
             .build()
@@ -474,6 +561,7 @@ impl SubscriptionStore {
             error_count: 0,
             last_downloaded_at: 0,
             recent: Vec::new(),
+            history: Vec::new(),
         };
         {
             let mut items = self.items.write();
@@ -494,6 +582,14 @@ impl SubscriptionStore {
     ) -> Result<Subscription, String> {
         let Some(existing) = self.get(id) else {
             return Err("订阅不存在".into());
+        };
+        let mode = match v.get("mode").and_then(Value::as_str) {
+            Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
+                "full" | "all" | "new" | "全新" => "full".to_string(),
+                "resume" | "continue" | "now" | "续接" => "resume".to_string(),
+                _ => return Err("订阅模式无效（full=全新订阅，resume=续接订阅）".into()),
+            },
+            None => existing.mode.clone(),
         };
         let folder_mode = match v
             .get("folder_mode")
@@ -568,7 +664,42 @@ impl SubscriptionStore {
         } else {
             Value::Null
         };
+        let mut backfill: Vec<SubPost> = Vec::new();
+        if mode == "full" && existing.mode != "full" {
+            // Switching an existing subscription to 全新订阅: queue all posts that are
+            // neither finished nor already queued, oldest first, before the current queue.
+            let (_, _, base) = parse_author_url(&existing.author_url)?;
+            let (_, posts) = self
+                .fetch_all_posts(&existing.author_id, &existing.author_url, &base)
+                .await?;
+            let mut known: HashSet<String> = existing.history.iter().map(|p| p.id.clone()).collect();
+            if let Some(cur) = &existing.current {
+                known.insert(cur.id.clone());
+            }
+            for p in &existing.pending {
+                known.insert(p.id.clone());
+            }
+            let mut missing: Vec<SubPost> = posts
+                .into_iter()
+                .filter(|p| !known.contains(&p.id))
+                .collect();
+            missing.reverse();
+            for p in &mut missing {
+                p.status = "pending".into();
+            }
+            backfill = missing;
+        }
         self.mutate(id, |s| {
+            s.mode = mode;
+            if !backfill.is_empty() {
+                for p in &backfill {
+                    if !s.seen_ids.iter().any(|x| x == &p.id) {
+                        s.seen_ids.push(p.id.clone());
+                    }
+                }
+                backfill.extend(std::mem::take(&mut s.pending));
+                s.pending = backfill;
+            }
             s.folder_mode = folder_mode.to_string();
             s.auto_create_folder = auto_create_folder;
             s.folder_name = folder_name;
@@ -809,6 +940,7 @@ fn finish_current(st: &Arc<AppState>, sub_id: &str, success: bool, err: &str) {
             if let Some(pos) = s.pending.iter().position(|x| x.id == p.id) {
                 s.pending.remove(pos);
             }
+            s.history.push(p.clone());
             s.recent.insert(0, p.clone());
             s.recent.truncate(20);
         }
@@ -836,6 +968,7 @@ fn finish_early(st: &Arc<AppState>, sub_id: &str, status: &str, msg: &str) {
             if let Some(pos) = s.pending.iter().position(|x| x.id == p.id) {
                 s.pending.remove(pos);
             }
+            s.history.push(p.clone());
             s.recent.insert(0, p.clone());
             s.recent.truncate(20);
         }
@@ -1054,5 +1187,57 @@ mod tests {
         assert_eq!(prefixes[0], "亲生");
         assert_eq!(prefixes[1], "亲生母");
         assert_eq!(prefixes[2], "亲生母子");
+    }
+
+    #[test]
+    fn records_json_orders_history_current_pending() {
+        let mk = |id: &str, title: &str, status: &str| SubPost {
+            id: id.into(),
+            url: format!("https://www.hjw01.com/archives/{id}/"),
+            title: title.into(),
+            date: String::new(),
+            status: status.into(),
+            task_id: String::new(),
+            error: String::new(),
+            finished_at: 0,
+        };
+        let sub = Subscription {
+            id: "s1".into(),
+            author_url: "https://www.hjw01.com/author/1/new/".into(),
+            author_id: "1".into(),
+            author_name: "测试作者".into(),
+            title: "测试作者".into(),
+            mode: "full".into(),
+            enabled: true,
+            folder_mode: "auto".into(),
+            auto_create_folder: false,
+            folder_name: "测试作者".into(),
+            target: Value::Null,
+            created_at: 1,
+            updated_at: 1,
+            last_checked_at: 1,
+            last_error: String::new(),
+            last_task_id: String::new(),
+            current_task_id: String::new(),
+            current: Some(mk("3", "第三篇", "downloading")),
+            pending: vec![mk("3", "第三篇", "downloading"), mk("4", "第四篇", "pending"), mk("5", "第五篇", "pending")],
+            seen_ids: vec![],
+            downloaded_count: 1,
+            skipped_count: 1,
+            error_count: 0,
+            last_downloaded_at: 0,
+            recent: vec![mk("2", "第二篇", "skipped"), mk("1", "第一篇", "completed")],
+            history: vec![mk("1", "第一篇", "completed"), mk("2", "第二篇", "skipped")],
+        };
+        let v = sub.to_records_json();
+        let recs = v["records"].as_array().unwrap();
+        let titles: Vec<&str> = recs.iter().map(|r| r["title"].as_str().unwrap()).collect();
+        assert_eq!(titles, vec!["第一篇", "第二篇", "第三篇", "第四篇", "第五篇"]);
+        assert_eq!(recs[0]["order"], 1);
+        assert_eq!(recs[4]["order"], 5);
+        assert_eq!(v["record_count"], 5);
+        assert_eq!(v["pending_count"], 3);
+        assert_eq!(v["status"], "downloading");
+        assert_eq!(sub.to_public_json()["pending_count"], 3);
     }
 }

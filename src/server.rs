@@ -1103,6 +1103,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/downloader/tasks/{id}/file", get(downloader_file))
         .route("/api/subscriptions", get(subscriptions_list).post(subscriptions_create))
         .route("/api/subscriptions/preview", post(subscriptions_preview))
+        .route("/api/subscriptions/records", get(subscription_records))
         .route("/api/subscriptions/{id}", delete(subscription_delete))
         .route("/api/subscriptions/{id}/toggle", post(subscription_toggle))
         .route("/api/subscriptions/{id}/check", post(subscription_check))
@@ -11974,6 +11975,31 @@ pub(crate) async fn create_subscription_folder_target(
     ensure_folder_path_target(st, aid, &account_name, &rel).await
 }
 
+
+async fn subscription_records(State(st): State<Arc<AppState>>) -> Response {
+    let items: Vec<Value> = st
+        .subscriptions
+        .list()
+        .into_iter()
+        .map(|sub| {
+            let mut v = sub.to_records_json();
+            if !sub.current_task_id.is_empty() {
+                if let Some(task) = st.downloader.get(&sub.current_task_id) {
+                    v["current_task"] = json!({
+                        "id": task.get("id").cloned().unwrap_or(Value::Null),
+                        "status": task.get("status").cloned().unwrap_or(Value::Null),
+                        "progress": task.get("progress").cloned().unwrap_or(json!(0)),
+                        "speed": task.get("speed").cloned().unwrap_or(json!(0)),
+                        "size": task.get("size").cloned().unwrap_or(json!(0)),
+                        "error": task.get("error").cloned().unwrap_or(json!("")),
+                    });
+                }
+            }
+            v
+        })
+        .collect();
+    ok(json!({"ok": true, "items": items}))
+}
 
 async fn subscriptions_list(State(st): State<Arc<AppState>>) -> Response {
     let items = st.subscriptions.list();
