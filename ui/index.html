@@ -1799,6 +1799,48 @@
   .sub-panel-check input{width:15px;height:15px;accent-color:var(--accent)}
   @media(max-width:900px){.sub-panel-settings-grid{grid-template-columns:1fr}}
 
+  /* ========== v0.1.127：记录勾选/批量删除、风格设置 ========== */
+  .m3u8-table .col-check{width:34px;text-align:center;padding:8px 4px!important}
+  .m3u8-table .col-check .pcheck,.m3u8-group-check .pcheck,.sub-rec-group-check .pcheck,.sub-rec-check .pcheck{width:15px;height:15px;cursor:pointer;accent-color:var(--accent)}
+  .m3u8-group-check{display:inline-flex;align-items:center;justify-content:center;flex:none;padding:2px;margin-right:-3px}
+  .upload-table tbody tr.sel{background:var(--chip-on-bg)}
+  .m3u8-rec-group-head .rec-fold-arrow{width:14px}
+  .records-selinfo:empty{display:none}
+  .sub-records-select-bar{margin:0 0 10px}
+  .sub-rec-group-check{display:inline-flex;align-items:center;justify-content:center;flex:none;padding:2px;cursor:pointer}
+  .sub-rec-check{display:inline-flex;align-items:center;justify-content:center;flex:none;padding:2px 0;margin-top:1px;cursor:pointer}
+  .sub-rec-record.sel{background:var(--chip-on-bg);box-shadow:inset 3px 0 0 var(--accent);border-radius:8px}
+  .sub-rec-record.sel.sub-rec-focus{background:var(--chip-on-bg)}
+  .sub-rec-record{padding-left:4px;padding-right:4px}
+  .sub-style-box{margin-top:10px;padding:9px 11px;border:1px solid var(--line-soft);border-radius:11px;background:var(--glass)}
+  .sub-style-box.off{opacity:.58}
+  .sub-style-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+  .sub-style-head>label{font-size:12px;font-weight:650;color:var(--text)}
+  .sub-style-head .hint{font-weight:400;color:var(--muted-2)}
+  .sub-style-add-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .sub-style-add-row input[type="text"]{flex:1 1 150px;min-width:120px;padding:6px 9px;font-size:12px}
+  .sub-style-add-row .btn{padding:5px 9px;font-size:11.5px;white-space:nowrap}
+  .sub-style-author{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap;cursor:pointer;user-select:none}
+  .sub-style-author input{width:15px;height:15px;accent-color:var(--accent)}
+  .sub-style-author input:disabled{opacity:.45;cursor:not-allowed}
+  .sub-style-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+  .sub-style-item{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:3px 5px 3px 8px;border:1px solid var(--line-soft);border-radius:9px;background:var(--glass-2);font-size:12px}
+  .sub-style-item.on{border-color:var(--chip-on-line);background:var(--chip-on-bg)}
+  .sub-style-item>label{display:inline-flex;align-items:center;gap:5px;min-width:0;margin:0;cursor:pointer;user-select:none;font-weight:600;color:var(--text)}
+  .sub-style-item .pcheck{width:14px;height:14px;accent-color:var(--accent);cursor:pointer}
+  .sub-style-item .pcheck:disabled{cursor:not-allowed}
+  .sub-style-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}
+  .sub-style-item-actions{display:inline-flex;align-items:center;gap:1px}
+  .sub-style-item-actions button{border:0;background:transparent;color:var(--muted-2);font-size:10.5px;line-height:1.4;padding:2px 4px;border-radius:5px;cursor:pointer;font-family:inherit}
+  .sub-style-item-actions button:hover:not(:disabled){color:var(--accent);background:var(--btn-hov-bg)}
+  .sub-style-item-actions button.del:hover:not(:disabled){color:var(--err)}
+  .sub-style-item-actions button:disabled{opacity:.4;cursor:not-allowed}
+  .sub-style-item.editing{gap:5px;padding:3px 5px 3px 8px}
+  .sub-style-edit{width:120px;padding:3px 6px;font-size:11.5px;border:1px solid var(--line);border-radius:6px;background:var(--glass);color:var(--text);outline:none}
+  .sub-style-edit:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--focus-ring)}
+  #subStyleHistory .hint{font-size:11.5px;line-height:1.5}
+  #subStyleHint{margin-top:6px;font-size:11.5px;line-height:1.5}
+
 </style>
 </head>
 <body>
@@ -2155,10 +2197,14 @@
             </div>
             <div class="tiles" id="m3u8RecordTiles"></div>
             <div class="upload-records-filters" id="m3u8RecordFilters">
-              <button class="chip on" type="button" data-m3u8-filter="all">全部</button>
+              <button class="chip" type="button" data-m3u8-filter="all">全部</button>
               <button class="chip" type="button" data-m3u8-filter="active">进行中</button>
+              <button class="chip" type="button" data-m3u8-filter="folded">折叠记录</button>
               <button class="chip" type="button" data-m3u8-filter="done">已完成</button>
               <button class="chip" type="button" data-m3u8-filter="failed">失败 / 已取消</button>
+              <label class="records-selall"><input type="checkbox" class="pcheck" id="m3u8RecordsSelectAll"> 全选</label>
+              <span class="records-selinfo" id="m3u8RecordsSelInfo"></span>
+              <button class="btn sm ghost" id="btnM3u8RecordsDeleteSelected" type="button" disabled>删除选中</button>
             </div>
             <div id="m3u8RecordsList"><div class="empty">加载中…</div></div>
             <div class="sub upload-records-note" id="m3u8RecordsNote"></div>
@@ -2204,6 +2250,11 @@
                 <button class="btn sm primary" type="button" id="btnSubRecordSettingsSave">保存订阅设置</button>
               </div>
               <div class="rec-cleanup-hint" id="subRecordsSettingsHint"></div>
+            </div>
+            <div class="upload-records-filters sub-records-select-bar" id="subRecordsSelectBar">
+              <label class="records-selall"><input type="checkbox" class="pcheck" id="subRecordsSelectAll"> 全选</label>
+              <span class="records-selinfo" id="subRecordsSelInfo"></span>
+              <button class="btn sm ghost" id="btnSubRecordsDeleteSelected" type="button" disabled>删除选中</button>
             </div>
             <div class="tiles" id="subRecordTiles"></div>
             <div id="subRecordsList"><div class="empty">加载中…</div></div>
@@ -3109,6 +3160,18 @@
                   </div>
                 </div>
               </div>
+            </div>
+            <div class="sub-opt-box sub-style-box" id="subStyleBox">
+              <div class="sub-style-head">
+                <label>风格设置 <span class="hint">（勾选后优先于自动匹配文件夹；仅全新订阅生效）</span></label>
+              </div>
+              <div class="sub-style-add-row">
+                <input id="subStyleInput" type="text" autocomplete="off" maxlength="40" placeholder="输入风格名，如：熟女">
+                <button class="btn sm ghost" type="button" id="subStyleAdd">＋ 添加风格</button>
+                <label class="sub-style-author" title="勾选风格后自动开启：在风格文件夹下再按作者名建子文件夹"><input type="checkbox" id="subAuthorFolder" disabled> 添加作者文件夹</label>
+              </div>
+              <div class="sub-style-list" id="subStyleHistory"><span class="hint">正在读取风格历史…</span></div>
+              <div class="hint" id="subStyleHint"></div>
             </div>
             <div class="sub" id="subModalHint" style="margin-top:8px"></div>
           </div>
@@ -7414,11 +7477,14 @@ let m3u8RecordsTimer = null;
 let m3u8RecordsLoading = false;
 let m3u8RecordsLast = null;
 let m3u8RecordsExpanded = new Set();
+let m3u8RecordsSelected = new Set();
+let m3u8RecordVisibleIds = [];
 let subRecords = [];
 let subRecordsLast = null;
 let subRecordsLoading = false;
 let subRecordsTimer = null;
 let subRecordsExpanded = new Set();
+let subRecordsSelected = new Map();
 let pendingSubRecordFocus = null;
 
 // ---------------- v0.1.126 记录自动清理 / 无视频清理 / 订阅重试设置 ----------------
@@ -8457,6 +8523,109 @@ async function loadM3u8Records(silent){
     }
   } finally { m3u8RecordsLoading = false; }
 }
+function m3u8RecordRowHtml(t){
+  const st = m3u8StatusInfo(t);
+  const pct = Math.max(0, Math.min(100, Math.round(Number(t.progress) || 0)));
+  const isActive = m3u8RecordIsActive(t);
+  const sizeTxt = Number(t.size) > 0 ? fmtDlSize(t.size) : "未统计";
+  const subBits = [];
+  if (t.uploaded) subBits.push("已上传到 " + (t.target_account_name || "网盘") + (t.remote_path ? " / " + t.remote_path : ""));
+  else if (t.target_kind === "engine") subBits.push("下载后上传网盘");
+  else subBits.push("M3U8 下载");
+  if (t.author_name) subBits.push("作者：" + t.author_name);
+  subBits.push(sizeTxt);
+  if (t.status === "downloading" && Number(t.speed) > 0) subBits.push(fmtDlSize(t.speed) + "/s");
+  if (Number(t.retries) > 0) subBits.push("已自动重试 " + Number(t.retries) + " 次");
+  subBits.push(m3u8RecordTime(t));
+  const baseName = String(t.file_name || "").replace(/\.mp4$/i, "");
+  if (t.title && baseName && t.title !== baseName) subBits.push("原标题：" + t.title);
+  const err = t.error ? '<span class="upload-err" title="' + esc(t.error) + '">' + esc(String(t.error).slice(0, 220)) + '</span>' : "";
+  const dirLabel = m3u8TaskDirLabel(t);
+  const dirHtml = dirLabel !== "—"
+    ? '<button class="download-target" type="button" data-m3u8-open="' + esc(t.id) + '" title="打开所在文件夹">📂 ' + esc(dirLabel) + '</button>'
+    : '<span class="download-target plain">—</span>';
+  const fileLink = t.status === "completed" && !t.uploaded && t.file_url
+    ? '<a class="btn sm ghost" href="' + esc(t.file_url) + '" target="_blank" rel="noopener">下载文件</a>'
+    : "";
+  const id = String(t.id || "");
+  const checked = m3u8RecordsSelected.has(id);
+  return '<tr data-m3u8-row="' + esc(id) + '"' + (checked ? ' class="sel"' : '') + ' style="cursor:pointer" title="点击打开所在文件夹">'
+    + '<td class="col-check"><label style="display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:2px"><input type="checkbox" class="pcheck" data-m3u8-check="' + esc(id) + '"' + (checked ? ' checked' : '') + ' title="选择此记录"></label></td>'
+    + '<td><div class="download-task-name"><b title="' + esc(t.file_name || t.title || "") + '">' + esc(t.file_name || t.title || "(未命名)") + '</b><small>' + esc(subBits.join(" · ")) + '</small>' + err + '</div></td>'
+    + '<td><div class="m3u8-save">' + dirHtml + '<div class="m3u8-save-acc">' + esc(m3u8RecordAccountLabel(t)) + '</div></div></td>'
+    + '<td><div class="m3u8-state"><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span><div class="upload-progress"><div class="bar"><span style="width:' + pct + '%"></span></div><span class="pct">' + pct + '%</span></div></div></td>'
+    + '<td><div class="key-actions">'
+      + '<button class="btn sm ghost" type="button" data-m3u8-open="' + esc(id) + '">打开文件夹</button>'
+      + (isActive ? '<button class="btn sm ghost" type="button" data-m3u8-cancel="' + esc(id) + '">取消</button>' : "")
+      + fileLink
+      + '<button class="btn sm ghost" type="button" data-m3u8-del="' + esc(id) + '" style="color:var(--err)">删除</button>'
+    + '</div></td></tr>';
+}
+function m3u8RecordTableHtml(rowsHtml){
+  return '<div class="upload-table-wrap"><table class="upload-table m3u8-table">'
+    + '<colgroup><col style="width:34px"><col><col style="width:164px"><col style="width:150px"><col style="width:212px"></colgroup>'
+    + '<thead><tr><th class="col-check"></th><th>文件</th><th>保存位置 / 账号</th><th>状态 / 进度</th><th style="text-align:right">操作</th></tr></thead>'
+    + '<tbody>' + rowsHtml + '</tbody></table></div>';
+}
+function updateM3u8RecordSelectionUI(){
+  const visibleSet = new Set(m3u8RecordVisibleIds);
+  for (const id of [...m3u8RecordsSelected]) {
+    if (!visibleSet.has(id)) m3u8RecordsSelected.delete(id);
+  }
+  const selectedCount = m3u8RecordVisibleIds.filter(id => m3u8RecordsSelected.has(id)).length;
+  const total = m3u8RecordVisibleIds.length;
+  const selAll = $("m3u8RecordsSelectAll");
+  if (selAll){
+    selAll.checked = total > 0 && selectedCount === total;
+    selAll.indeterminate = selectedCount > 0 && selectedCount < total;
+    selAll.disabled = total === 0;
+  }
+  const info = $("m3u8RecordsSelInfo");
+  if (info) info.textContent = selectedCount ? ("已选 " + selectedCount + " 条") : "";
+  const btn = $("btnM3u8RecordsDeleteSelected");
+  if (btn){
+    btn.disabled = selectedCount === 0;
+    btn.textContent = selectedCount ? ("删除选中 (" + selectedCount + ")") : "删除选中";
+  }
+  const wrap = $("m3u8RecordsList");
+  if (!wrap) return;
+  wrap.querySelectorAll("[data-m3u8-check]").forEach(cb => {
+    const on = m3u8RecordsSelected.has(String(cb.dataset.m3u8Check || ""));
+    cb.checked = on;
+    const tr = cb.closest("tr");
+    if (tr) tr.classList.toggle("sel", on);
+  });
+  wrap.querySelectorAll("[data-m3u8-group-check]").forEach(cb => {
+    const g = cb.closest("[data-m3u8-group]");
+    if (!g) return;
+    const boxes = [...g.querySelectorAll("[data-m3u8-check]")];
+    const onCount = boxes.filter(x => x.checked).length;
+    cb.checked = boxes.length > 0 && onCount === boxes.length;
+    cb.indeterminate = onCount > 0 && onCount < boxes.length;
+  });
+}
+async function deleteSelectedM3u8Records(){
+  const ids = m3u8RecordVisibleIds.filter(id => m3u8RecordsSelected.has(id));
+  if (!ids.length){ toast("先勾选要删除的 M3U8 记录"); return; }
+  const ok = await showConfirmDialog({
+    title: "删除选中的 M3U8 记录",
+    message: "将删除选中的 " + ids.length + " 条 M3U8 记录；未上传到网盘的本地已下载文件会一并删除，已上传网盘的文件不会删除。",
+    okText: "删除",
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    const d = await api("/api/downloader/tasks/delete", { ids });
+    const done = Number(d && d.deleted);
+    const deletedIds = Array.isArray(d && d.ids) ? d.ids : ids;
+    deletedIds.forEach(id => m3u8RecordsSelected.delete(String(id)));
+    const missing = Array.isArray(d && d.missing) ? d.missing.length : 0;
+    toast("已删除 " + (Number.isFinite(done) ? done : ids.length) + " 条 M3U8 记录" + (missing ? ("，" + missing + " 条已不存在") : ""));
+    loadM3u8Records(false);
+  } catch(err){
+    toast("删除失败：" + err.message, true);
+  }
+}
 function renderM3u8Records(){
   const wrap = $("m3u8RecordsList");
   if (!wrap) return;
@@ -8474,12 +8643,13 @@ function renderM3u8Records(){
   }
   const f = m3u8RecordFilter;
   const rows = m3u8Records.filter(t => {
-    if (f === "all") return true;
+    if (f === "all" || f === "folded") return true;
     if (f === "active") return m3u8RecordIsActive(t);
     if (f === "done") return String(t.status || "").toLowerCase() === "completed";
     if (f === "failed") return m3u8RecordIsFailed(t);
     return true;
   });
+  const folded = f === "folded";
   document.querySelectorAll("#m3u8RecordFilters [data-m3u8-filter]").forEach(b => {
     b.classList.toggle("on", b.dataset.m3u8Filter === f);
   });
@@ -8489,13 +8659,26 @@ function renderM3u8Records(){
     if (d.download_dir) bits.push("后端默认下载目录：" + d.download_dir);
     if (d.max_retries != null) bits.push("任务失败自动重试次数：" + Number(d.max_retries));
     bits.push("记录自动清理：" + retentionText(d.record_retention));
-    bits.push("同一保存文件夹自动折叠：文件夹名旁显示最近下载的一条记录，点击文件夹行展开全部记录；点击任意记录可跳转到保存所在的文件夹");
+    bits.push(folded
+      ? "折叠记录：同一保存文件夹折叠为一组，显示最近下载的一条记录，点击文件夹行展开全部记录"
+      : "全部 / 状态筛选按添加时间展开显示下载记录；点击「折叠记录」可按保存文件夹折叠查看");
+    bits.push("支持勾选或全选后批量删除；点击任意记录可跳转到保存所在的文件夹");
     note.textContent = bits.join(" · ");
   }
   if (!rows.length){
+    m3u8RecordVisibleIds = [];
     wrap.innerHTML = '<div class="empty">' + (m3u8Records.length
-      ? "当前筛选下没有 M3U8 下载记录"
+      ? (folded ? "暂无可折叠的 M3U8 下载记录" : "当前筛选下没有 M3U8 下载记录")
       : "暂无 M3U8 下载记录；用油猴脚本推送，或在上方手动粘贴 m3u8 链接提交任务后会显示在这里") + '</div>';
+    updateM3u8RecordSelectionUI();
+    return;
+  }
+  m3u8RecordVisibleIds = rows.map(t => String(t.id || ""));
+  if (!folded){
+    const sorted = rows.slice().sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0)
+      || String(b.id || "").localeCompare(String(a.id || "")));
+    wrap.innerHTML = m3u8RecordTableHtml(sorted.map(m3u8RecordRowHtml).join(""));
+    updateM3u8RecordSelectionUI();
     return;
   }
 
@@ -8523,42 +8706,6 @@ function renderM3u8Records(){
   });
   groups.sort((a, b) => (Number(b.items[0].created_at) || 0) - (Number(a.items[0].created_at) || 0));
 
-  const rowHtml = t => {
-    const st = m3u8StatusInfo(t);
-    const pct = Math.max(0, Math.min(100, Math.round(Number(t.progress) || 0)));
-    const isActive = m3u8RecordIsActive(t);
-    const sizeTxt = Number(t.size) > 0 ? fmtDlSize(t.size) : "未统计";
-    const subBits = [];
-    if (t.uploaded) subBits.push("已上传到 " + (t.target_account_name || "网盘") + (t.remote_path ? " / " + t.remote_path : ""));
-    else if (t.target_kind === "engine") subBits.push("下载后上传网盘");
-    else subBits.push("M3U8 下载");
-    if (t.author_name) subBits.push("作者：" + t.author_name);
-    subBits.push(sizeTxt);
-    if (t.status === "downloading" && Number(t.speed) > 0) subBits.push(fmtDlSize(t.speed) + "/s");
-    if (Number(t.retries) > 0) subBits.push("已自动重试 " + Number(t.retries) + " 次");
-    subBits.push(m3u8RecordTime(t));
-    const baseName = String(t.file_name || "").replace(/\.mp4$/i, "");
-    if (t.title && baseName && t.title !== baseName) subBits.push("原标题：" + t.title);
-    const err = t.error ? '<span class="upload-err" title="' + esc(t.error) + '">' + esc(String(t.error).slice(0, 220)) + '</span>' : "";
-    const dirLabel = m3u8TaskDirLabel(t);
-    const dirHtml = dirLabel !== "—"
-      ? '<button class="download-target" type="button" data-m3u8-open="' + esc(t.id) + '" title="打开所在文件夹">📂 ' + esc(dirLabel) + '</button>'
-      : '<span class="download-target plain">—</span>';
-    const fileLink = t.status === "completed" && !t.uploaded && t.file_url
-      ? '<a class="btn sm ghost" href="' + esc(t.file_url) + '" target="_blank" rel="noopener">下载文件</a>'
-      : "";
-    return '<tr data-m3u8-row="' + esc(t.id) + '" style="cursor:pointer" title="点击打开所在文件夹">'
-      + '<td><div class="download-task-name"><b title="' + esc(t.file_name || t.title || "") + '">' + esc(t.file_name || t.title || "(未命名)") + '</b><small>' + esc(subBits.join(" · ")) + '</small>' + err + '</div></td>'
-      + '<td><div class="m3u8-save">' + dirHtml + '<div class="m3u8-save-acc">' + esc(m3u8RecordAccountLabel(t)) + '</div></div></td>'
-      + '<td><div class="m3u8-state"><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span><div class="upload-progress"><div class="bar"><span style="width:' + pct + '%"></span></div><span class="pct">' + pct + '%</span></div></div></td>'
-      + '<td><div class="key-actions">'
-        + '<button class="btn sm ghost" type="button" data-m3u8-open="' + esc(t.id) + '">打开文件夹</button>'
-        + (isActive ? '<button class="btn sm ghost" type="button" data-m3u8-cancel="' + esc(t.id) + '">取消</button>' : "")
-        + fileLink
-        + '<button class="btn sm ghost" type="button" data-m3u8-del="' + esc(t.id) + '" style="color:var(--err)">删除</button>'
-      + '</div></td></tr>';
-  };
-
   wrap.innerHTML = groups.map(g => {
     const open = m3u8RecordsExpanded.has(g.key);
     const latest = g.items[0] || {};
@@ -8566,23 +8713,25 @@ function renderM3u8Records(){
     const lpct = Math.max(0, Math.min(100, Math.round(Number(latest.progress) || 0)));
     const latestName = latest.file_name || latest.title || "(未命名)";
     const latestState = lst[0] + (String(latest.status || "").toLowerCase() === "downloading" ? " " + lpct + "%" : "");
+    const groupSelected = g.items.filter(t => m3u8RecordsSelected.has(String(t.id || ""))).length;
+    const groupAll = g.items.length > 0 && groupSelected === g.items.length;
     return '<div class="m3u8-rec-group' + (open ? ' open' : '') + '" data-m3u8-group="' + esc(g.key) + '">'
       + '<div class="m3u8-rec-group-head" data-m3u8-group-toggle="' + esc(g.key) + '" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">'
+      + '<label class="m3u8-group-check" title="全选该文件夹记录"><input type="checkbox" class="pcheck" data-m3u8-group-check="' + esc(g.key) + '"' + (groupAll ? ' checked' : '') + ' aria-label="全选该文件夹记录"></label>'
       + '<span class="rec-fold-arrow">▸</span>'
       + '<span class="m3u8-rec-folder">📁 ' + esc(g.folderName) + '</span>'
       + '<span class="rec-latest"><span class="rec-latest-tag">最近下载</span><b title="' + esc(latestName) + '">' + esc(latestName) + '</b><span class="badge ' + lst[1] + '">' + esc(latestState) + '</span><span class="rec-latest-time">' + esc(m3u8RecordTime(latest)) + '</span></span>'
       + '<span class="rec-group-count">共 ' + g.items.length + ' 条</span>'
       + '</div>'
       + '<div class="m3u8-rec-group-body"' + (open ? '' : ' hidden') + '>'
-      + '<div class="upload-table-wrap"><table class="upload-table m3u8-table">'
-      + '<colgroup><col><col style="width:164px"><col style="width:150px"><col style="width:212px"></colgroup>'
-      + '<thead><tr><th>文件</th><th>保存位置 / 账号</th><th>状态 / 进度</th><th style="text-align:right">操作</th></tr></thead>'
-      + '<tbody>' + g.items.map(rowHtml).join('') + '</tbody></table></div>'
+      + m3u8RecordTableHtml(g.items.map(m3u8RecordRowHtml).join(""))
       + '</div></div>';
-  }).join('');
+  }).join("");
+  updateM3u8RecordSelectionUI();
 }
 $("m3u8RecordsList").addEventListener("keydown", e => {
   if (e.key !== "Enter" && e.key !== " ") return;
+  if (e.target.closest("input,label,button")) return;
   const groupToggle = e.target.closest("[data-m3u8-group-toggle]");
   if (!groupToggle) return;
   e.preventDefault();
@@ -8590,8 +8739,39 @@ $("m3u8RecordsList").addEventListener("keydown", e => {
 });
 document.querySelectorAll("#m3u8RecordFilters [data-m3u8-filter]").forEach(b => b.addEventListener("click", () => {
   m3u8RecordFilter = b.dataset.m3u8Filter;
+  m3u8RecordsSelected.clear();
   renderM3u8Records();
 }));
+$("m3u8RecordsSelectAll").addEventListener("change", e => {
+  const on = !!e.target.checked;
+  m3u8RecordVisibleIds.forEach(id => {
+    if (on) m3u8RecordsSelected.add(id);
+    else m3u8RecordsSelected.delete(id);
+  });
+  updateM3u8RecordSelectionUI();
+});
+$("btnM3u8RecordsDeleteSelected").addEventListener("click", deleteSelectedM3u8Records);
+$("m3u8RecordsList").addEventListener("change", e => {
+  const cb = e.target.closest("input[type=checkbox]");
+  if (!cb) return;
+  if (cb.dataset.m3u8Check != null){
+    const id = String(cb.dataset.m3u8Check || "");
+    if (cb.checked) m3u8RecordsSelected.add(id);
+    else m3u8RecordsSelected.delete(id);
+    updateM3u8RecordSelectionUI();
+    return;
+  }
+  if (cb.dataset.m3u8GroupCheck != null){
+    const g = cb.closest("[data-m3u8-group]");
+    if (!g) return;
+    g.querySelectorAll("[data-m3u8-check]").forEach(x => {
+      const id = String(x.dataset.m3u8Check || "");
+      if (cb.checked) m3u8RecordsSelected.add(id);
+      else m3u8RecordsSelected.delete(id);
+    });
+    updateM3u8RecordSelectionUI();
+  }
+});
 $("m3u8RetentionBar").addEventListener("change", e => {
   if (e.target && (e.target.id === "m3u8RecordRetentionMode" || e.target.id === "m3u8RecordRetentionLimit")) markM3u8RetentionDirty();
 });
@@ -8623,6 +8803,7 @@ $("btnM3u8ManualPush").addEventListener("click", async () => {
     $("m3u8ManualUrl").value = "";
     $("m3u8ManualTitle").value = "";
     m3u8RecordFilter = "all";
+    m3u8RecordsSelected.clear();
     toast("已添加下载任务");
     loadM3u8Records(false);
   } catch(e){
@@ -8635,6 +8816,7 @@ $("btnM3u8ManualPush").addEventListener("click", async () => {
   });
 });
 $("m3u8RecordsList").addEventListener("click", async e => {
+  if (e.target.closest("input,label")) return;
   const groupToggle = e.target.closest("[data-m3u8-group-toggle]");
   if (groupToggle){
     const key = String(groupToggle.getAttribute("data-m3u8-group-toggle") || "");
@@ -8670,6 +8852,7 @@ $("m3u8RecordsList").addEventListener("click", async e => {
     if (!ok) return;
     try {
       await apiDelete("/api/downloader/tasks/" + encodeURIComponent(id));
+      m3u8RecordsSelected.delete(String(id));
       toast("已删除 M3U8 记录");
       loadM3u8Records(false);
     } catch(err){ toast("删除失败：" + err.message, true); }
@@ -8865,6 +9048,95 @@ async function subRecordRetry(groupId, postId, btn){
     if (btn) btn.disabled = false;
   }
 }
+function subRecordSelKey(groupId, postId){
+  return String(groupId || "") + "::" + String(postId || "");
+}
+function updateSubRecordSelectionUI(){
+  const groups = Array.isArray(subRecords) ? subRecords : [];
+  const valid = new Set();
+  let total = 0;
+  groups.forEach(g => {
+    const gid = String(g.id || "");
+    (Array.isArray(g.records) ? g.records : []).forEach(r => {
+      valid.add(subRecordSelKey(gid, r.id));
+      total++;
+    });
+  });
+  for (const k of [...subRecordsSelected.keys()]) {
+    if (!valid.has(k)) subRecordsSelected.delete(k);
+  }
+  let selected = 0;
+  for (const k of valid) if (subRecordsSelected.has(k)) selected++;
+  const selAll = $("subRecordsSelectAll");
+  if (selAll){
+    selAll.checked = total > 0 && selected === total;
+    selAll.indeterminate = selected > 0 && selected < total;
+    selAll.disabled = total === 0;
+  }
+  const info = $("subRecordsSelInfo");
+  if (info) info.textContent = selected ? ("已选 " + selected + " 条") : "";
+  const btn = $("btnSubRecordsDeleteSelected");
+  if (btn){
+    btn.disabled = selected === 0;
+    btn.textContent = selected ? ("删除选中 (" + selected + ")") : "删除选中";
+  }
+  const list = $("subRecordsList");
+  if (!list) return;
+  list.querySelectorAll("[data-subrec-check]").forEach(cb => {
+    const on = subRecordsSelected.has(subRecordSelKey(cb.dataset.subrecCheckGroup, cb.dataset.subrecCheck));
+    cb.checked = on;
+    const row = cb.closest(".sub-rec-record");
+    if (row) row.classList.toggle("sel", on);
+  });
+  list.querySelectorAll("[data-subrec-group-check]").forEach(cb => {
+    const gid = String(cb.dataset.subrecGroupCheck || "");
+    const g = groups.find(x => String(x.id || "") === gid);
+    const recs = g && Array.isArray(g.records) ? g.records : [];
+    let n = 0;
+    recs.forEach(r => { if (subRecordsSelected.has(subRecordSelKey(gid, r.id))) n++; });
+    cb.checked = recs.length > 0 && n === recs.length;
+    cb.indeterminate = n > 0 && n < recs.length;
+    cb.disabled = recs.length === 0;
+  });
+}
+async function deleteSelectedSubRecords(){
+  const groups = Array.isArray(subRecords) ? subRecords : [];
+  const byGroup = new Map();
+  const names = new Map();
+  let total = 0;
+  groups.forEach(g => {
+    const gid = String(g.id || "");
+    names.set(gid, g.author_name || "订阅");
+    (Array.isArray(g.records) ? g.records : []).forEach(r => {
+      if (!subRecordsSelected.has(subRecordSelKey(gid, r.id))) return;
+      if (!byGroup.has(gid)) byGroup.set(gid, []);
+      byGroup.get(gid).push(String(r.id));
+      total++;
+    });
+  });
+  if (!total){ toast("先勾选要删除的订阅下载记录"); return; }
+  const ok = await showConfirmDialog({
+    title: "删除选中的订阅下载记录",
+    message: "将删除选中的 " + total + " 条订阅下载记录（只删除记录，不删除已下载文件；如果包含正在下载或排队的作品，会取消当前下载并从队列移除，之后不会重新补下载）：",
+    okText: "删除",
+    danger: true
+  });
+  if (!ok) return;
+  let done = 0;
+  const errs = [];
+  for (const [gid, ids] of byGroup) {
+    try {
+      const d = await api("/api/subscriptions/" + encodeURIComponent(gid) + "/records/delete", { ids });
+      const n = Number(d && d.deleted);
+      done += Number.isFinite(n) ? n : ids.length;
+      ids.forEach(id => subRecordsSelected.delete(subRecordSelKey(gid, id)));
+    } catch(err){
+      errs.push((names.get(gid) || gid) + "：" + err.message);
+    }
+  }
+  toast("已删除 " + done + " 条订阅记录" + (errs.length ? ("，" + errs.length + " 位作者失败：" + errs[0]) : ""), errs.length > 0);
+  await loadSubRecords(false);
+}
 function renderSubRecords(){
   const wrap = $("subRecordsList");
   if (!wrap) return;
@@ -8907,6 +9179,7 @@ function renderSubRecords(){
   if (!groups.length){
     wrap.innerHTML = '<div class="empty">暂无订阅下载记录；请先在「增强功能 → 订阅下载」添加作者订阅</div>';
     pendingSubRecordFocus = null;
+    updateSubRecordSelectionUI();
     return;
   }
   wrap.innerHTML = groups.map(g => {
@@ -8915,9 +9188,12 @@ function renderSubRecords(){
     const gs = subGroupStatusInfo(g);
     const records = Array.isArray(g.records) ? g.records : [];
     const modeLabel = g.mode === "full" ? "全新订阅" : "续接订阅";
+    const styleName = String(g.style_name || "").trim();
     const folder = g.folder_mode === "manual"
       ? ("手动 · " + ((g.target && g.target.account_name) || "存储账号") + " / " + ((g.target && g.target.path) || "根目录"))
-      : ("自动匹配" + (g.auto_create_folder ? (" · 无匹配时新建「" + (g.folder_name || g.author_name || "作者名") + "」") : ""));
+      : (g.mode === "full" && styleName
+          ? ("风格「" + styleName + (g.create_author_folder ? "/作者名" : "") + "」")
+          : ("自动匹配" + (g.auto_create_folder ? (" · 无匹配时新建「" + (g.folder_name || g.author_name || "作者名") + "」") : "")));
     const rowsHtml = records.length ? records.map(r => {
       const rawStatus = String(r.status || "").toLowerCase();
       const recTask = r.task && typeof r.task === "object" ? r.task : null;
@@ -8944,7 +9220,9 @@ function renderSubRecords(){
       if (canRetry) actions.push('<button class="btn sm ghost" type="button" data-subrec-retry="' + esc(id) + '" data-subrec-row="' + esc(r.id) + '">重试</button>');
       if (canPause) actions.push('<button class="btn sm ghost" type="button" data-subrec-stop="' + esc(id) + '">暂停</button>');
       const actionsHtml = actions.length ? '<div class="sub-rec-actions">' + actions.join("") + '</div>' : "";
-      return '<div class="sub-rec-record" data-subrec-post="' + esc(r.id) + '">'
+      const checked = subRecordsSelected.has(subRecordSelKey(id, r.id));
+      return '<div class="sub-rec-record' + (checked ? ' sel' : '') + '" data-subrec-post="' + esc(r.id) + '">'
+        + '<label class="sub-rec-check" title="选择此记录"><input type="checkbox" class="pcheck" data-subrec-check="' + esc(r.id) + '" data-subrec-check-group="' + esc(id) + '"' + (checked ? ' checked' : '') + ' aria-label="选择此记录"></label>'
         + '<span class="sub-rec-order">' + (Number(r.order) || 0) + '</span>'
         + '<div class="sub-rec-main"><div class="sub-rec-title">' + titleHtml + '</div>'
         + '<div class="sub-rec-sub"><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span>'
@@ -8957,8 +9235,11 @@ function renderSubRecords(){
     const groupBtn = g.enabled
       ? '<button class="btn sm ghost" type="button" data-subrec-stop="' + esc(id) + '">暂停订阅</button>'
       : '<button class="btn sm primary" type="button" data-subrec-start="' + esc(id) + '">启用订阅</button>';
+    const gSelected = records.reduce((n, r) => n + (subRecordsSelected.has(subRecordSelKey(id, r.id)) ? 1 : 0), 0);
+    const gAll = records.length > 0 && gSelected === records.length;
     return '<div class="sub-rec-group' + (open ? ' open' : '') + '" data-subrec-group="' + esc(id) + '">'
       + '<div class="sub-rec-author" data-subrec-toggle="' + esc(id) + '" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">'
+      + '<label class="sub-rec-group-check" title="全选该作者记录"><input type="checkbox" class="pcheck" data-subrec-group-check="' + esc(id) + '"' + (gAll ? ' checked' : '') + (records.length ? '' : ' disabled') + ' aria-label="全选该作者记录"></label>'
       + '<span class="sub-rec-arrow">▸</span>'
       + '<div style="min-width:0;flex:1">'
       + '<div class="sub-rec-author-name">' + esc(g.author_name || "未命名作者") + '</div>'
@@ -8972,7 +9253,42 @@ function renderSubRecords(){
       + '</div>';
   }).join("");
   applySubRecordFocus(wrap);
+  updateSubRecordSelectionUI();
 }
+$("subRecordsSelectAll").addEventListener("change", e => {
+  const on = !!e.target.checked;
+  (Array.isArray(subRecords) ? subRecords : []).forEach(g => {
+    const gid = String(g.id || "");
+    (Array.isArray(g.records) ? g.records : []).forEach(r => {
+      const k = subRecordSelKey(gid, r.id);
+      if (on) subRecordsSelected.set(k, true);
+      else subRecordsSelected.delete(k);
+    });
+  });
+  updateSubRecordSelectionUI();
+});
+$("btnSubRecordsDeleteSelected").addEventListener("click", deleteSelectedSubRecords);
+$("subRecordsList").addEventListener("change", e => {
+  const cb = e.target.closest("input[type=checkbox]");
+  if (!cb) return;
+  if (cb.dataset.subrecGroupCheck != null){
+    const gid = String(cb.dataset.subrecGroupCheck || "");
+    const g = (Array.isArray(subRecords) ? subRecords : []).find(x => String(x.id || "") === gid);
+    const recs = g && Array.isArray(g.records) ? g.records : [];
+    recs.forEach(r => {
+      const k = subRecordSelKey(gid, r.id);
+      if (cb.checked) subRecordsSelected.set(k, true);
+      else subRecordsSelected.delete(k);
+    });
+  } else if (cb.dataset.subrecCheck != null){
+    const k = subRecordSelKey(cb.dataset.subrecCheckGroup, cb.dataset.subrecCheck);
+    if (cb.checked) subRecordsSelected.set(k, true);
+    else subRecordsSelected.delete(k);
+  } else {
+    return;
+  }
+  updateSubRecordSelectionUI();
+});
 $("subRecordsSettingsBar").addEventListener("change", e => {
   if (!e.target) return;
   if (["subRecordRetentionMode", "subRecordRetentionLimit", "subNoVideoAutoDelete", "subNoVideoDeleteValue", "subNoVideoDeleteUnit", "subRecordMaxRetries"].includes(e.target.id)){
@@ -9042,7 +9358,7 @@ $("subRecordsList").addEventListener("click", async e => {
     return;
   }
   const t = e.target.closest("[data-subrec-toggle]");
-  if (!t || e.target.closest("button")) return;
+  if (!t || e.target.closest("button,input,label")) return;
   const id = String(t.dataset.subrecToggle || "");
   if (!id) return;
   if (subRecordsExpanded.has(id)) subRecordsExpanded.delete(id);
@@ -9051,7 +9367,7 @@ $("subRecordsList").addEventListener("click", async e => {
 });
 $("subRecordsList").addEventListener("keydown", e => {
   if (e.key !== "Enter" && e.key !== " ") return;
-  if (e.target.closest("button")) return;
+  if (e.target.closest("button,input")) return;
   const t = e.target.closest("[data-subrec-toggle]");
   if (!t) return;
   e.preventDefault();
@@ -10634,7 +10950,10 @@ let subTargetCache = null;
 let subPanelBusy = false;
 let subModalState = null;
 let subPreviewSeq = 0;
-let subSettingsCache = { configured: false, default_target: null };
+let subStyleList = [];
+let subStyleEditing = "";
+let subStylesLoading = false;
+let subSettingsCache = { configured: false, default_target: null, style_history: [] };
 let subPendingAfterDefault = null;
 
 function subModeLabel(mode){ return mode === "full" ? "全新订阅" : "续接订阅"; }
@@ -10748,8 +11067,10 @@ async function loadSubscriptionSettings(){
       default_target: d.default_target || null,
       record_retention: d.record_retention,
       no_video_cleanup: d.no_video_cleanup,
-      max_retries: d.max_retries
+      max_retries: d.max_retries,
+      style_history: Array.isArray(d.style_history) ? d.style_history : []
     };
+    if (Array.isArray(d.style_history)) subStyleList = d.style_history.slice();
     syncSubPanelSettings(d);
   } catch(e){
     subSettingsCache = { configured: false, default_target: null };
@@ -10772,7 +11093,7 @@ function subStatusInfo(s){
   return ["监控中", "on"];
 }
 async function loadSubscriptionsPanel(){
-  await Promise.all([loadSubscriptionSettings(), loadSubScopeHint()]);
+  await Promise.all([loadSubscriptionSettings(), loadSubScopeHint(), loadSubStyles()]);
   await loadSubscriptions(false);
   if (!subPollTimer){
     subPollTimer = setInterval(() => {
@@ -10858,11 +11179,18 @@ function renderSubscriptions(){
     const initial = subAuthorInitial(authorName);
     const manualFolder = s.folder_mode === "manual";
     const folderMode = manualFolder ? "手动指定" : "自动匹配";
+    const styleName = String(s.style_name || "").trim();
+    const styleActive = mode === "full" && !!styleName;
+    const styleText = styleActive
+      ? ("风格文件夹「" + styleName + (s.create_author_folder ? " / 作者文件夹" : "") + "」")
+      : "";
     const folderValue = manualFolder
       ? (((s.target && s.target.account_name) || "存储账号") + " / " + ((s.target && s.target.path) || "根目录"))
-      : (s.preferred_target && s.preferred_target.account_id
-          ? ("固定到 " + ((s.preferred_target.account_name) || "存储账号") + " / " + (s.preferred_target.path || "根目录"))
-          : ("匹配不到时用默认文件夹" + (configured ? "：" + subDefaultTargetLabel(subSettingsCache.default_target) : "")));
+      : (styleActive
+          ? (styleText + " 优先于自动匹配" + (s.create_author_folder ? "（保存到作者子文件夹）" : ""))
+          : (s.preferred_target && s.preferred_target.account_id
+              ? ("固定到 " + ((s.preferred_target.account_name) || "存储账号") + " / " + (s.preferred_target.path || "根目录"))
+              : ("匹配不到时用默认文件夹" + (configured ? "：" + subDefaultTargetLabel(subSettingsCache.default_target) : ""))));
     const currentText = s.current
       ? ('<div class="sub-current"><span class="sub-live-dot"></span><span>当前作品</span><b>' + esc(s.current.title || s.current.id) + '</b></div>')
       : "";
@@ -10920,6 +11248,163 @@ function subRenderModalChoices(){
   document.querySelectorAll("#subModeChoices [data-sub-mode]").forEach(b => {
     b.classList.toggle("on", b.dataset.subMode === st.mode);
   });
+  renderSubStyleHistory();
+}
+function updateSubStyleControls(){
+  const st = subModalState;
+  if (!st) return;
+  const full = st.mode === "full";
+  const box = $("subStyleBox");
+  if (box) box.classList.toggle("off", !full);
+  const author = $("subAuthorFolder");
+  if (author){
+    const can = full && !!st.styleName;
+    author.disabled = !can;
+    author.checked = can && !!st.createAuthorFolder;
+  }
+  const addBtn = $("subStyleAdd");
+  if (addBtn) addBtn.disabled = !full;
+  const input = $("subStyleInput");
+  if (input) input.disabled = !full;
+  const hint = $("subStyleHint");
+  if (!hint) return;
+  if (!full){
+    hint.textContent = "当前为续接订阅：风格设置仅全新订阅生效；切换到「全新订阅」后可勾选风格文件夹。";
+    return;
+  }
+  if (!st.styleName){
+    hint.textContent = "未勾选风格：自动匹配到文件夹时优先使用匹配文件夹；匹配不到时保存到默认订阅下载文件夹。";
+    return;
+  }
+  if (st.createAuthorFolder){
+    hint.textContent = "已勾选风格「" + st.styleName + "」并开启作者文件夹：新任务会自动创建「" + st.styleName + "/作者名」目录并优先保存到作者文件夹；手动选择文件夹时仍以手动选择为准。";
+  } else {
+    hint.textContent = "已勾选风格「" + st.styleName + "」：新任务会自动创建「" + st.styleName + "」目录并优先保存到该风格文件夹；手动选择文件夹时仍以手动选择为准。";
+  }
+}
+function renderSubStyleHistory(){
+  const st = subModalState;
+  const box = $("subStyleHistory");
+  if (!st || !box) return;
+  const full = st.mode === "full";
+  const names = Array.isArray(subStyleList) ? subStyleList.slice() : [];
+  const list = names.slice();
+  if (st.styleName && !list.includes(st.styleName)) list.unshift(st.styleName);
+  if (!list.length){
+    box.innerHTML = '<span class="hint">暂无历史风格；在上方输入风格名后点击「添加风格」，会新建风格文件夹并保存到这里，下次可直接勾选。</span>';
+  } else {
+    box.innerHTML = list.map(name => {
+      const checked = st.styleName === name;
+      const inHistory = names.includes(name);
+      if (subStyleEditing === name && inHistory && full){
+        return '<div class="sub-style-item editing" data-sub-style-item="' + esc(name) + '">'
+          + '<span class="sub-style-name" style="max-width:90px;color:var(--muted);font-weight:600">' + esc(name) + '</span>'
+          + '<input class="sub-style-edit" type="text" maxlength="40" value="' + esc(name) + '" data-sub-style-edit-input="' + esc(name) + '" aria-label="新的风格名">'
+          + '<span class="sub-style-item-actions"><button type="button" data-sub-style-rename-save="' + esc(name) + '">保存</button><button type="button" data-sub-style-rename-cancel="1">取消</button></span>'
+          + '</div>';
+      }
+      return '<div class="sub-style-item' + (checked ? ' on' : '') + '" data-sub-style-item="' + esc(name) + '">'
+        + '<label title="' + (full ? '勾选后使用该风格文件夹' : '仅全新订阅可使用风格文件夹') + '"><input type="checkbox" class="pcheck" data-sub-style-check="' + esc(name) + '"' + (checked ? ' checked' : '') + (full ? '' : ' disabled') + '><span class="sub-style-name">' + esc(name) + '</span></label>'
+        + (inHistory
+            ? '<span class="sub-style-item-actions"><button type="button" data-sub-style-rename="' + esc(name) + '"' + (full ? '' : ' disabled') + '>改名</button><button type="button" class="del" data-sub-style-del="' + esc(name) + '"' + (full ? '' : ' disabled') + '>删除</button></span>'
+            : '<span class="hint" style="font-size:10.5px">当前订阅</span>')
+        + '</div>';
+    }).join("");
+  }
+  updateSubStyleControls();
+}
+async function loadSubStyles(){
+  if (subStylesLoading) return;
+  subStylesLoading = true;
+  try {
+    const d = await api("/api/subscriptions/styles");
+    subStyleList = Array.isArray(d.items) ? d.items : [];
+    if (subSettingsCache) subSettingsCache.style_history = subStyleList.slice();
+    if (subModalState) renderSubStyleHistory();
+  } catch(e){
+    if (subModalState && !subStyleList.length){
+      const box = $("subStyleHistory");
+      if (box) box.innerHTML = '<span class="hint">读取风格历史失败：' + esc(e.message) + '</span>';
+    }
+  } finally { subStylesLoading = false; }
+}
+async function subAddStyle(){
+  const st = subModalState;
+  if (!st) return;
+  if (st.mode !== "full"){ toast("风格设置仅全新订阅生效，请先选择全新订阅", true); return; }
+  const input = $("subStyleInput");
+  const raw = String(input && input.value || "").trim();
+  if (!raw){ toast("请输入风格名", true); if (input) input.focus(); return; }
+  const btn = $("subStyleAdd");
+  if (btn) btn.disabled = true;
+  try {
+    const d = await api("/api/subscriptions/styles", { action: "add", name: raw });
+    subStyleList = Array.isArray(d.items) ? d.items : subStyleList;
+    if (subSettingsCache) subSettingsCache.style_history = subStyleList.slice();
+    if (subModalState === st){
+      st.styleName = String(d.name || raw).trim();
+      st.createAuthorFolder = true;
+      subStyleEditing = "";
+      if (input) input.value = "";
+      renderSubStyleHistory();
+      if (d.folder_created === false && d.folder_error){
+        toast("已保存风格「" + st.styleName + "」，但新建文件夹失败：" + d.folder_error, true);
+      } else {
+        toast(d.added === false ? ("风格已存在，已勾选：" + st.styleName) : ("已添加风格并新建文件夹：" + st.styleName));
+      }
+    }
+  } catch(e){
+    toast("添加风格失败：" + e.message, true);
+    if (input) input.focus();
+  } finally {
+    if (btn && subModalState === st) btn.disabled = st.mode !== "full";
+  }
+}
+async function subSaveStyleRename(oldName){
+  const st = subModalState;
+  if (!st) return;
+  const input = document.querySelector("[data-sub-style-edit-input]");
+  const raw = String(input && input.value || "").trim();
+  if (!raw || raw === oldName){ subStyleEditing = ""; renderSubStyleHistory(); return; }
+  const oldSelected = st.styleName === oldName;
+  try {
+    const d = await api("/api/subscriptions/styles", { action: "rename", name: oldName, new_name: raw });
+    subStyleList = Array.isArray(d.items) ? d.items : subStyleList;
+    if (subSettingsCache) subSettingsCache.style_history = subStyleList.slice();
+    const newName = String(d.name || raw).trim();
+    if (subModalState === st && oldSelected) st.styleName = newName;
+    subStyleEditing = "";
+    renderSubStyleHistory();
+    if (d.folder_created === false && d.folder_error) toast("风格已改名为「" + newName + "」，但新建文件夹失败：" + d.folder_error, true);
+    else toast("风格已改名为：" + newName);
+  } catch(e){
+    toast("改名失败：" + e.message, true);
+    const inp = document.querySelector("[data-sub-style-edit-input]");
+    if (inp) inp.focus();
+  }
+}
+async function subDeleteStyle(name){
+  const st = subModalState;
+  if (!st) return;
+  const ok = await showConfirmDialog({
+    title: "删除风格历史",
+    message: "从风格历史中删除「" + name + "」？不会删除已下载的文件；已有订阅仍会继续使用该风格文件夹。",
+    okText: "删除",
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    const d = await api("/api/subscriptions/styles", { action: "delete", name });
+    subStyleList = Array.isArray(d.items) ? d.items : subStyleList.filter(x => x !== name);
+    if (subSettingsCache) subSettingsCache.style_history = subStyleList.slice();
+    if (subModalState === st && st.styleName === name){
+      st.styleName = "";
+      st.createAuthorFolder = false;
+    }
+    subStyleEditing = "";
+    renderSubStyleHistory();
+    toast("已从风格历史删除：" + name);
+  } catch(e){ toast("删除风格失败：" + e.message, true); }
 }
 function renderSubPrefixes(){
   const st = subModalState;
@@ -11117,8 +11602,12 @@ async function openSubModal(sub){
     candidates: [],
     preview: null,
     matchSeq: 0,
+    styleName: editing ? String(sub.style_name || "").trim() : "",
+    createAuthorFolder: editing ? (!!sub.create_author_folder && !!(sub.style_name || "").trim()) : false,
     submitting: false
   };
+  subStyleEditing = "";
+  $("subStyleInput").value = "";
   subPreviewSeq++;
   $("subModalTitle").textContent = editing ? "编辑订阅模式" : "添加订阅";
   $("subModalSubmit").textContent = editing ? "保存修改" : "添加订阅";
@@ -11170,6 +11659,7 @@ async function openSubModal(sub){
   renderSubTargetBox();
   $("subModalOv").classList.add("show");
   loadSubScopeHint();
+  loadSubStyles();
   if (editing){
     subMatchForEdit(sub);
   } else {
@@ -11179,6 +11669,7 @@ async function openSubModal(sub){
 function closeSubModal(){
   subPreviewSeq++;
   if (subModalState) subModalState.matchSeq = (subModalState.matchSeq || 0) + 1;
+  subStyleEditing = "";
   $("subModalOv").classList.remove("show");
   subModalState = null;
 }
@@ -11255,13 +11746,17 @@ async function subSubmitModal(){
     parent_id: st.preferred.parent_id || "",
     path: st.preferred.path || ""
   } : null;
+  const fullMode = st.mode === "full";
+  const styleName = fullMode ? String(st.styleName || "").trim() : "";
   const payload = {
-    mode: st.mode === "full" ? "full" : "resume",
+    mode: fullMode ? "full" : "resume",
     folder_mode: manualMode ? "manual" : "auto",
     auto_create_folder: false,
     folder_name: "",
     preferred_target: preferred,
-    target: target
+    target: target,
+    style_name: styleName,
+    create_author_folder: fullMode && !!styleName && !!st.createAuthorFolder
   };
   if (!editing) payload.url = url;
   const btn = $("subModalSubmit");
@@ -11307,6 +11802,58 @@ document.querySelectorAll("#subModeChoices [data-sub-mode]").forEach(b => b.addE
   subModalState.mode = b.dataset.subMode === "full" ? "full" : "resume";
   subRenderModalChoices();
 }));
+$("subStyleAdd")?.addEventListener("click", subAddStyle);
+$("subStyleInput")?.addEventListener("keydown", e => {
+  if (e.key === "Enter"){ e.preventDefault(); subAddStyle(); }
+});
+$("subAuthorFolder")?.addEventListener("change", e => {
+  if (!subModalState) return;
+  subModalState.createAuthorFolder = !!e.target.checked && !!subModalState.styleName;
+  updateSubStyleControls();
+});
+$("subStyleHistory")?.addEventListener("change", e => {
+  const cb = e.target.closest("[data-sub-style-check]");
+  if (!cb || !subModalState) return;
+  const name = String(cb.dataset.subStyleCheck || "");
+  if (cb.checked){
+    subModalState.styleName = name;
+    subModalState.createAuthorFolder = true;
+  } else if (subModalState.styleName === name){
+    subModalState.styleName = "";
+    subModalState.createAuthorFolder = false;
+  }
+  subStyleEditing = "";
+  renderSubStyleHistory();
+});
+$("subStyleHistory")?.addEventListener("click", e => {
+  const renameEl = e.target.closest("[data-sub-style-rename]");
+  if (renameEl){
+    if (!subModalState || subModalState.mode !== "full") return;
+    subStyleEditing = String(renameEl.dataset.subStyleRename || "");
+    renderSubStyleHistory();
+    const inp = document.querySelector("[data-sub-style-edit-input]");
+    if (inp){ inp.focus(); try { inp.select(); } catch(_){} }
+    return;
+  }
+  const saveEl = e.target.closest("[data-sub-style-rename-save]");
+  if (saveEl){
+    subSaveStyleRename(String(saveEl.dataset.subStyleRenameSave || ""));
+    return;
+  }
+  const cancelEl = e.target.closest("[data-sub-style-rename-cancel]");
+  if (cancelEl){ subStyleEditing = ""; renderSubStyleHistory(); return; }
+  const delEl = e.target.closest("[data-sub-style-del]");
+  if (delEl){
+    if (!subModalState || subModalState.mode !== "full") return;
+    subDeleteStyle(String(delEl.dataset.subStyleDel || ""));
+    return;
+  }
+});
+$("subStyleHistory")?.addEventListener("keydown", e => {
+  if (!e.target.closest("[data-sub-style-edit-input]")) return;
+  if (e.key === "Enter"){ e.preventDefault(); subSaveStyleRename(subStyleEditing); }
+  else if (e.key === "Escape"){ e.preventDefault(); subStyleEditing = ""; renderSubStyleHistory(); }
+});
 $("subPreviewBtn").addEventListener("click", subPreviewAuthor);
 $("subUrl").addEventListener("keydown", e => {
   if (e.key === "Enter"){ e.preventDefault(); subPreviewAuthor(); }

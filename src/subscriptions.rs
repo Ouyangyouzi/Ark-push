@@ -181,6 +181,27 @@ pub fn parse_no_video_cleanup_update(v: &Value) -> Result<Option<NoVideoCleanup>
     NoVideoCleanup::from_value(&Value::Object(obj)).map(Some)
 }
 
+/// 风格名会作为文件夹名使用；拒绝空值、路径分隔符与 Windows 非法字符。
+pub fn normalize_style_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("风格名不能为空".into());
+    }
+    if name.chars().count() > 40 {
+        return Err("风格名不能超过 40 个字符".into());
+    }
+    if name == "." || name == ".." || name.starts_with('.') || name.ends_with('.') {
+        return Err("风格名不能以点开头或结尾".into());
+    }
+    if name
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    {
+        return Err("风格名不能包含 \\ / : * ? \" < > | 等路径字符".into());
+    }
+    Ok(name.to_string())
+}
+
 fn sub_active_count(s: &Subscription) -> usize {
     let mut ids: HashSet<&str> = s.pending.iter().map(|p| p.id.as_str()).collect();
     if let Some(cur) = &s.current {
@@ -298,6 +319,12 @@ pub struct Subscription {
     /// Optional folder picked from automatic match candidates (auto mode).
     #[serde(default)]
     pub preferred_target: Value,
+    /// 选中的风格文件夹（仅全新订阅有效；优先于自动匹配，低于手动选择文件夹）。
+    #[serde(default)]
+    pub style_name: String,
+    /// 勾选风格后，在风格文件夹下再按作者名创建子文件夹。
+    #[serde(default)]
+    pub create_author_folder: bool,
     #[serde(default)]
     pub created_at: i64,
     #[serde(default)]
@@ -417,6 +444,8 @@ impl Subscription {
             "folder_mode": self.folder_mode,
             "auto_create_folder": self.auto_create_folder,
             "folder_name": self.folder_name,
+            "style_name": self.style_name,
+            "create_author_folder": self.create_author_folder,
             "target": self.target,
             "downloaded_count": self.downloaded_count,
             "skipped_count": self.skipped_count,
@@ -445,6 +474,8 @@ struct SubscriptionSettingsFile {
     #[serde(default)]
     max_retries: Value,
     #[serde(default)]
+    style_history: Value,
+    #[serde(default)]
     updated_at: i64,
 }
 
@@ -455,6 +486,7 @@ pub struct SubscriptionStore {
     record_retention: RwLock<RecordRetention>,
     no_video_cleanup: RwLock<NoVideoCleanup>,
     max_retries: RwLock<usize>,
+    style_history: RwLock<Vec<String>>,
     items: RwLock<Vec<Subscription>>,
     http: reqwest::Client,
 }
@@ -486,6 +518,23 @@ impl SubscriptionStore {
             .filter(|n| (0..=10).contains(n))
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_MAX_RETRIES);
+        let style_history: Vec<String> = settings
+            .style_history
+            .as_array()
+            .map(|arr| {
+                let mut out: Vec<String> = Vec::new();
+                for v in arr {
+                    if let Some(raw) = v.as_str() {
+                        if let Ok(name) = normalize_style_name(raw) {
+                            if !out.contains(&name) {
+                                out.push(name);
+                            }
+                        }
+                    }
+                }
+                out
+            })
+            .unwrap_or_default();
         let mut items = std::fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Vec<Subscription>>(&b).ok())
@@ -507,6 +556,7 @@ impl SubscriptionStore {
             record_retention: RwLock::new(record_retention),
             no_video_cleanup: RwLock::new(no_video_cleanup),
             max_retries: RwLock::new(max_retries),
+            style_history: RwLock::new(style_history),
             items: RwLock::new(items),
             http,
         };
@@ -529,6 +579,7 @@ impl SubscriptionStore {
             record_retention: self.record_retention.read().to_value(),
             no_video_cleanup: self.no_video_cleanup.read().to_value(),
             max_retries: json!(*self.max_retries.read()),
+            style_history: json!(self.style_history.read().clone()),
             updated_at: now_secs(),
         };
         let raw = match serde_json::to_vec(&file) {
@@ -616,6 +667,82 @@ impl SubscriptionStore {
         *self.max_retries.write() = retries;
         self.persist_settings();
         tracing::info!("subscription max retries set to {retries}");
+    }
+
+    pub fn style_history(&self) -> Vec<String> {
+        self.style_history.read().clone()
+    }
+
+    pub fn add_style(&self, raw: &str) -> Result<(Vec<String>, bool), String> {
+        let name = normalize_style_name(raw)?;
+        let (items, added) = {
+            let mut history = self.style_history.write();
+            let added = !history.iter().any(|x| x == &name);
+            if added {
+                history.push(name);
+                if history.len() > 200 {
+                    history.remove(0);
+                }
+            }
+            (history.clone(), added)
+        };
+        if added {
+            self.persist_settings();
+            tracing::info!("subscription style history added: {}", items.last().cloned().unwrap_or_default());
+        }
+        Ok((items, added))
+    }
+
+    pub fn rename_style(&self, raw_old: &str, raw_new: &str) -> Result<Vec<String>, String> {
+        let old = raw_old.trim();
+        let new_name = normalize_style_name(raw_new)?;
+        let items = {
+            let mut history = self.style_history.write();
+            let Some(idx) = history.iter().position(|x| x == old) else {
+                return Err("风格不存在".into());
+            };
+            if old == new_name {
+                return Ok(history.clone());
+            }
+            if history.iter().any(|x| x == &new_name) {
+                return Err("该风格名已存在".into());
+            }
+            history[idx] = new_name.clone();
+            history.clone()
+        };
+        {
+            let mut items = self.items.write();
+            let mut changed = false;
+            for s in items.iter_mut() {
+                if s.style_name == old {
+                    s.style_name = new_name.clone();
+                    s.updated_at = now_secs();
+                    changed = true;
+                }
+            }
+            if changed {
+                self.save_locked(&items);
+            }
+        }
+        self.persist_settings();
+        tracing::info!("subscription style renamed: {} -> {}", old, new_name);
+        Ok(items)
+    }
+
+    pub fn remove_style(&self, raw_name: &str) -> Result<Vec<String>, String> {
+        let name = raw_name.trim();
+        let items = {
+            let mut history = self.style_history.write();
+            let before = history.len();
+            history.retain(|x| x != name);
+            if history.len() == before {
+                return Err("风格不存在".into());
+            }
+            history.clone()
+        };
+        self.persist_settings();
+        tracing::info!("subscription style history removed: {}", name);
+        Ok(items)
     }
 
     pub async fn set_default_target(
@@ -808,6 +935,92 @@ impl SubscriptionStore {
         };
         self.save_locked(&items);
         drop(items);
+        Ok(out)
+    }
+
+    /// 批量删除订阅记录：历史记录同步修正计数，队列/当前记录移出并返回需要取消的下载任务。
+    pub fn delete_records(
+        &self,
+        id: &str,
+        post_ids: &[String],
+    ) -> Result<(Subscription, Vec<String>, usize), String> {
+        let wanted: HashSet<&str> = post_ids
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if wanted.is_empty() {
+            return Err("请选择要删除的订阅记录".into());
+        }
+        let mut items = self.items.write();
+        let idx = items
+            .iter()
+            .position(|s| s.id == id)
+            .ok_or_else(|| "订阅不存在".to_string())?;
+        let now = now_secs();
+        let out = {
+            let s = &mut items[idx];
+            let mut found: HashSet<String> = HashSet::new();
+            let mut cancel_tasks: Vec<String> = Vec::new();
+            let push_cancel = |tid: &str, out: &mut Vec<String>| {
+                let t = tid.trim();
+                if !t.is_empty() && !out.iter().any(|x| x == t) {
+                    out.push(t.to_string());
+                }
+            };
+            let mut downloaded_count = s.downloaded_count;
+            let mut skipped_count = s.skipped_count;
+            let mut error_count = s.error_count;
+            let mut history = std::mem::take(&mut s.history);
+            history.retain(|p| {
+                if !wanted.contains(p.id.as_str()) {
+                    return true;
+                }
+                found.insert(p.id.clone());
+                match p.status.to_ascii_lowercase().as_str() {
+                    "completed" => downloaded_count = (downloaded_count - 1).max(0),
+                    "skipped" => skipped_count = (skipped_count - 1).max(0),
+                    "error" | "cancelled" | "canceled" => error_count = (error_count - 1).max(0),
+                    _ => {}
+                }
+                false
+            });
+            s.history = history;
+            s.downloaded_count = downloaded_count;
+            s.skipped_count = skipped_count;
+            s.error_count = error_count;
+            s.recent.retain(|p| !wanted.contains(p.id.as_str()));
+            let mut pending = std::mem::take(&mut s.pending);
+            pending.retain(|p| {
+                if !wanted.contains(p.id.as_str()) {
+                    return true;
+                }
+                found.insert(p.id.clone());
+                push_cancel(&p.task_id, &mut cancel_tasks);
+                false
+            });
+            s.pending = pending;
+            let current_id = s
+                .current
+                .as_ref()
+                .filter(|p| wanted.contains(p.id.as_str()))
+                .map(|p| p.id.clone());
+            if let Some(cur_id) = current_id {
+                found.insert(cur_id);
+                let tid = s.current_task_id.clone();
+                push_cancel(&tid, &mut cancel_tasks);
+                s.current_task_id.clear();
+                s.current = None;
+            }
+            s.updated_at = now;
+            (s.clone(), cancel_tasks, found.len())
+        };
+        self.save_locked(&items);
+        tracing::info!(
+            "deleted {} subscription record(s) from {}",
+            out.2,
+            id
+        );
         Ok(out)
     }
 
@@ -1009,6 +1222,22 @@ impl SubscriptionStore {
         } else {
             Value::Null
         };
+        let style_name = if mode == "full" {
+            match v
+                .get("style_name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(raw) => normalize_style_name(raw)?,
+                None => String::new(),
+            }
+        } else {
+            String::new()
+        };
+        let create_author_folder = mode == "full"
+            && !style_name.is_empty()
+            && bool_value(v.get("create_author_folder"));
 
         let (author_name, posts) = self
             .fetch_all_posts(&author_id, &author_url, &base)
@@ -1094,6 +1323,8 @@ impl SubscriptionStore {
             folder_name,
             target,
             preferred_target,
+            style_name,
+            create_author_folder,
             created_at: now,
             updated_at: now,
             last_checked_at: now,
@@ -1117,6 +1348,9 @@ impl SubscriptionStore {
             }
             items.push(sub.clone());
             self.save_locked(&items);
+        }
+        if !sub.style_name.is_empty() {
+            let _ = self.add_style(&sub.style_name);
         }
         Ok(sub)
     }
@@ -1163,6 +1397,29 @@ impl SubscriptionStore {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| existing.folder_name.clone());
+        let style_name = if mode == "full" {
+            match v.get("style_name") {
+                Some(raw) => {
+                    let raw = raw.as_str().unwrap_or("").trim();
+                    if raw.is_empty() {
+                        String::new()
+                    } else {
+                        normalize_style_name(raw)?
+                    }
+                }
+                None => existing.style_name.clone(),
+            }
+        } else {
+            String::new()
+        };
+        let create_author_folder = !style_name.is_empty()
+            && if v.get("create_author_folder").is_some() {
+                bool_value(v.get("create_author_folder"))
+            } else if style_name == existing.style_name {
+                existing.create_author_folder
+            } else {
+                false
+            };
         let target = if folder_mode == "manual" {
             let t = v.get("target").cloned().unwrap_or_else(|| existing.target.clone());
             if !t.is_object() {
@@ -1251,7 +1508,7 @@ impl SubscriptionStore {
             }
             backfill = missing;
         }
-        self.mutate(id, |s| {
+        let updated = self.mutate(id, |s| {
             s.mode = mode;
             if !backfill.is_empty() {
                 for p in &backfill {
@@ -1267,9 +1524,16 @@ impl SubscriptionStore {
             s.folder_name = folder_name;
             s.target = target;
             s.preferred_target = preferred_target;
+            s.style_name = style_name;
+            s.create_author_folder = create_author_folder;
             s.last_error.clear();
-        })
-        .ok_or_else(|| "订阅不存在".to_string())
+        });
+        if let Some(ref sub) = updated {
+            if !sub.style_name.is_empty() {
+                let _ = self.add_style(&sub.style_name);
+            }
+        }
+        updated.ok_or_else(|| "订阅不存在".to_string())
     }
 }
 
@@ -1504,6 +1768,22 @@ async fn resolve_subscription_target(
             return Err("未配置手动保存文件夹".into());
         }
         return crate::server::resolve_download_target(st, &sub.target).await;
+    }
+    if sub.mode == "full" {
+        let style = sub.style_name.trim();
+        if !style.is_empty() {
+            let author = if sub.create_author_folder {
+                let a = sub.author_name.trim();
+                Some(if a.is_empty() {
+                    sub.folder_name.as_str()
+                } else {
+                    a
+                })
+            } else {
+                None
+            };
+            return crate::server::ensure_subscription_style_folder(st, style, author).await;
+        }
     }
     if sub.preferred_target.is_object() {
         return crate::server::resolve_download_target(st, &sub.preferred_target).await;
@@ -1918,6 +2198,8 @@ mod tests {
             folder_name: "测试作者".into(),
             target: Value::Null,
             preferred_target: Value::Null,
+            style_name: String::new(),
+            create_author_folder: false,
             created_at: 1,
             updated_at: 1,
             last_checked_at: 1,
@@ -1960,6 +2242,8 @@ mod tests {
             folder_name: "测试作者".into(),
             target: Value::Null,
             preferred_target: Value::Null,
+            style_name: String::new(),
+            create_author_folder: false,
             created_at: 1,
             updated_at: 1,
             last_checked_at: 1,
@@ -2081,5 +2365,89 @@ mod tests {
 
         let parsed = parse_no_video_cleanup_update(&json!({"no_video_cleanup": {"auto_delete": true, "value": 2, "unit": "days"}})).unwrap().unwrap();
         assert_eq!(parsed.delay_secs(), 2 * 86400);
+    }
+
+    #[test]
+    fn style_history_add_rename_delete_updates_subscriptions() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-style-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut sub = test_sub("s1", false, None, vec![], vec![]);
+        sub.style_name = "熟女".into();
+        sub.create_author_folder = true;
+        std::fs::write(dir.join("subscriptions.json"), serde_json::to_vec(&vec![sub]).unwrap()).unwrap();
+        let store = SubscriptionStore::new(dir.to_str().unwrap());
+        let (items, added) = store.add_style("熟女").unwrap();
+        assert!(added);
+        assert_eq!(items, vec!["熟女".to_string()]);
+        let (items, added_again) = store.add_style(" 熟女 ").unwrap();
+        assert!(!added_again);
+        assert_eq!(items.len(), 1);
+        assert!(store.add_style("a/b").is_err());
+        let renamed = store.rename_style("熟女", "人妻").unwrap();
+        assert_eq!(renamed, vec!["人妻".to_string()]);
+        assert_eq!(store.get("s1").unwrap().style_name, "人妻");
+        assert!(store.rename_style("熟女", "别的").is_err());
+        assert!(store.rename_style("人妻", "人妻").unwrap() == vec!["人妻".to_string()]);
+        let after_remove = store.remove_style("人妻").unwrap();
+        assert!(after_remove.is_empty());
+        assert_eq!(store.get("s1").unwrap().style_name, "人妻");
+        drop(store);
+        let store2 = SubscriptionStore::new(dir.to_str().unwrap());
+        assert!(store2.style_history().is_empty());
+        assert_eq!(store2.get("s1").unwrap().style_name, "人妻");
+        assert!(normalize_style_name("..").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_records_removes_history_pending_current_and_counts() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-delrec-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cur = test_post("cur", "downloading", "");
+        cur.task_id = "task-cur".into();
+        let mut q1 = test_post("q1", "pending", "");
+        q1.task_id = "task-q1".into();
+        let mut h2 = test_post("h2", "skipped", "");
+        h2.finished_at = crate::config::now_secs();
+        let mut sub = test_sub(
+            "s1",
+            true,
+            Some(cur),
+            vec![q1, test_post("q2", "pending", "")],
+            vec![
+                test_post("h1", "completed", ""),
+                h2.clone(),
+                test_post("h3", "error", "bad"),
+            ],
+        );
+        sub.current_task_id = "task-cur".into();
+        sub.downloaded_count = 1;
+        sub.skipped_count = 1;
+        sub.error_count = 1;
+        sub.recent = vec![test_post("h3", "error", "bad"), h2];
+        std::fs::write(dir.join("subscriptions.json"), serde_json::to_vec(&vec![sub]).unwrap()).unwrap();
+        let store = SubscriptionStore::new(dir.to_str().unwrap());
+        let ids: Vec<String> = ["h1", "h2", "h3", "q1", "cur", "missing"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let (out, mut cancel, removed) = store.delete_records("s1", &ids).unwrap();
+        cancel.sort();
+        assert_eq!(removed, 5);
+        assert_eq!(cancel, vec!["task-cur".to_string(), "task-q1".to_string()]);
+        assert!(out.history.is_empty());
+        assert!(out.recent.is_empty());
+        assert!(out.current.is_none());
+        assert_eq!(out.pending.len(), 1);
+        assert_eq!(out.pending[0].id, "q2");
+        assert_eq!(out.current_task_id, "");
+        assert_eq!(out.downloaded_count, 0);
+        assert_eq!(out.skipped_count, 0);
+        assert_eq!(out.error_count, 0);
+        let (_, _, removed_again) = store.delete_records("s1", &["missing".to_string()]).unwrap();
+        assert_eq!(removed_again, 0);
+        assert!(store.delete_records("nope", &["x".to_string()]).is_err());
+        assert!(store.delete_records("s1", &[]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
