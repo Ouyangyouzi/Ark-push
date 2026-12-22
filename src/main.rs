@@ -11,6 +11,7 @@ mod netcache;
 mod indexer;
 mod jobs;
 mod litepan;
+mod media_info;
 mod media_proxy;
 mod organize;
 mod pan115;

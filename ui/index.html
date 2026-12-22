@@ -142,6 +142,8 @@
     background:var(--btn-hov-bg);transform:translateY(-1px)}
   .icon-btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
   .theme-btn svg{width:17px;height:17px;fill:currentColor;display:block}
+  .icon-btn.gh-btn{text-decoration:none}
+  .icon-btn.gh-btn svg{width:19px;height:19px;fill:currentColor;stroke:none}
   .stat-pill{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;
     padding:6px 14px;background:var(--glass-2);white-space:nowrap;backdrop-filter:blur(8px)}
   .ver-badge{font-size:11.5px;font-weight:600;color:var(--chip-on-text);background:var(--chip-on-bg);
@@ -196,7 +198,19 @@
   .browse-split{display:flex;gap:14px;align-items:flex-start}
   .browse-files{flex:1;min-width:0}
   #rows{user-select:none}
-  .list .lh,.list .li{grid-template-columns:64px minmax(0,1fr) 110px 150px 208px}
+  .list .lh,.list .li{grid-template-columns:64px minmax(0,1fr) 110px 150px 180px 118px}
+  .browse-files .list{overflow:visible}
+  .browse-files .list>.lh{border-radius:var(--r-lg) var(--r-lg) 0 0}
+  .browse-files .list>#rows>.li:last-child{border-radius:0 0 var(--r-lg) var(--r-lg)}
+  .lh-name-cell{display:flex;align-items:center;gap:10px;min-width:0}
+  .lh-name-cell>.sort-h{flex:0 0 auto;white-space:nowrap}
+  .dir-search{display:flex;align-items:center;gap:4px;flex:0 1 220px;min-width:110px;margin-left:8px}
+  .dir-search input[type="search"]{flex:1;min-width:0;height:27px;padding:0 9px;border-radius:8px;font-size:11.5px;background:var(--glass-2)}
+  .dir-search .btn{height:27px;padding:0 8px;font-size:11.5px;border-radius:8px;flex:0 0 auto}
+  .lh-filter{display:flex;align-items:center;justify-content:flex-end;min-width:0}
+  .lh-filter .file-filter{max-width:100%}
+  .lh-filter .btn{padding:4px 8px;font-size:11.5px;line-height:1.3;white-space:nowrap}
+  .lh-filter .file-filter-menu{top:calc(100% + 8px)}
   .fav-head-cell{display:flex;align-items:center;justify-content:center;gap:1px}
   .fav-head-cell .fav-btn{display:inline-flex}
   .master-check{width:15px;height:15px;accent-color:var(--accent);cursor:pointer;flex:0 0 auto;margin:0}
@@ -1005,6 +1019,8 @@
     .list .lh div:nth-child(3),.list .li div:nth-child(3),
     .list .lh div:nth-child(4),.list .li div:nth-child(4){display:none}
     .list .lh div:nth-child(5),.list .li div:nth-child(5){display:block}
+    .list .lh div:nth-child(6),.list .li div:nth-child(6){display:none}
+    .dir-search{display:none}
   }
   .kw-hit{color:#4ea1ff;font-weight:700}
 
@@ -1579,14 +1595,14 @@
   .dl-conc-row .btn{height:40px;padding:0 14px;border-radius:11px}
   .dl-inline-hint{font-size:11px;color:var(--muted-2)}
   .dl-scope-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .dl-scope-seg{display:grid;grid-template-columns:1fr 1fr;gap:3px;flex:1 1 190px;min-width:170px;
+  .dl-scope-seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;flex:1 1 270px;min-width:250px;
     padding:3px;border:1px solid var(--line);border-radius:12px;background:var(--glass-2)}
   .dl-scope-seg .btn{width:100%;padding:7px 10px;border:1px solid transparent;border-radius:9px;
     background:transparent;box-shadow:none;color:var(--muted);justify-content:center}
   .dl-scope-seg .btn:hover{background:var(--btn-hov-bg);color:var(--text);transform:none}
   .dl-scope-seg .btn.primary{background:var(--accent-grad);border-color:transparent;color:#fff;
     box-shadow:0 3px 10px rgba(124,140,255,.28),inset 0 1px 0 rgba(255,255,255,.25)}
-  .dl-scope-bar>#dlScopePickBtn{height:36px;padding:0 12px;border-radius:10px}
+  .dl-scope-bar>#dlScopePickBtn,.dl-scope-bar>#dlScopePoolPickBtn{height:36px;padding:0 12px;border-radius:10px}
   .dl-scope-state{display:flex;align-items:flex-start;gap:8px;margin-top:10px;padding:9px 11px;
     border:1px solid var(--line-soft);border-radius:10px;background:var(--glass-2);
     font-size:12px;line-height:1.55;color:var(--text);word-break:break-word}
@@ -1607,6 +1623,15 @@
   .dl-scope-item-rm:hover{color:var(--err);background:var(--btn-hov-bg)}
   .dl-scope-dot{width:7px;height:7px;flex:0 0 7px;margin-top:5px;border-radius:50%;background:var(--accent);
     box-shadow:0 0 0 3px var(--accent-soft)}
+  .pool-pick-list{display:flex;flex-direction:column;gap:6px}
+  .pool-pick-item{display:flex;align-items:center;gap:9px;padding:9px 10px;border:1px solid var(--line-soft);
+    border-radius:10px;background:var(--glass-2);cursor:pointer;transition:border-color .15s,background .15s}
+  .pool-pick-item:hover{border-color:var(--line);background:var(--glass)}
+  .pool-pick-item.on{border-color:var(--chip-on-line);background:var(--chip-on-bg)}
+  .pool-pick-item .pcheck{width:16px;height:16px;accent-color:var(--accent);flex:0 0 16px;margin:0}
+  .pool-pick-copy{min-width:0;display:flex;flex-direction:column;gap:2px}
+  .pool-pick-copy b{font-size:12.5px;font-weight:650;word-break:break-word}
+  .pool-pick-copy small{font-size:11px;color:var(--muted-2)}
   .dl-note{display:flex;align-items:flex-start;gap:8px;margin-top:12px;padding:9px 11px;border-radius:10px;
     border:1px solid var(--line-soft);background:var(--accent-soft);color:var(--muted);
     font-size:11.5px;line-height:1.55}
@@ -1826,7 +1851,7 @@
   .sub-panel-check input{width:15px;height:15px;accent-color:var(--accent)}
   @media(max-width:900px){.sub-panel-settings-grid{grid-template-columns:1fr}}
 
-  /* ========== v0.1.127：记录勾选/批量删除、一级文件夹设置 ========== */
+  /* ========== v0.1.127：记录勾选/批量删除、一级分类文件夹设置 ========== */
   .m3u8-table .col-check{width:34px;text-align:center;padding:8px 4px!important}
   .m3u8-table .col-check .pcheck,.m3u8-group-check .pcheck,.sub-rec-group-check .pcheck,.sub-rec-check .pcheck{width:15px;height:15px;cursor:pointer;accent-color:var(--accent)}
   .m3u8-group-check{display:inline-flex;align-items:center;justify-content:center;flex:none;padding:2px;margin-right:-3px}
@@ -1868,7 +1893,7 @@
   #subStyleHistory .hint{font-size:11.5px;line-height:1.5}
   #subStyleHint{margin-top:6px;font-size:11.5px;line-height:1.5}
 
-  /* ========== v0.1.128：一级文件夹设置 / 订阅下载设置弹窗 / 表头全选 ========== */
+  /* ========== v0.1.128：一级分类文件夹设置 / 订阅下载设置弹窗 / 表头全选 ========== */
   .records-selall[hidden]{display:none}
   .sub-style-add-row input[type="text"]{flex:0 1 170px;width:170px;min-width:110px;max-width:45%}
   .m3u8-head-check{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:2px;vertical-align:middle}
@@ -1898,7 +1923,7 @@
   .sub-panel-seq-hint{margin-top:9px;font-size:11.5px;line-height:1.55;color:var(--muted-2);word-break:break-word}
   .sub-panel-field .sub-panel-row>span{font-size:11.5px;color:var(--muted);white-space:normal;line-height:1.4}
 
-  /* ========== v0.1.129：问号悬浮说明 / 续接订阅一级文件夹 / 作者优先匹配 ========== */
+  /* ========== v0.1.129：问号悬浮说明 / 续接订阅一级分类文件夹 / 作者优先匹配 ========== */
   .q-tip{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex:0 0 15px;
     margin-left:4px;border:1px solid var(--line);border-radius:50%;background:transparent;color:var(--muted-2);
     font-size:10px;font-weight:800;line-height:1;cursor:help;vertical-align:1px;outline:none;user-select:none;
@@ -1921,6 +1946,40 @@
   .sub-mini-tip .q-tip{margin-left:1px}
   #subPreviewHint:empty,#subMatchStatus:empty,#subTargetBox:empty,[data-ffmpeg-progress]:empty{display:none}
   .sub-style-author input:disabled{opacity:.45;cursor:not-allowed}
+
+  /* ========== v0.1.137：分类文件夹与作者文件夹内联排版 ========== */
+  #subMatchBox .sub-style-box{margin-top:6px;padding:7px 9px;border-radius:10px;background:rgba(255,255,255,.02)}
+  #subMatchBox .sub-style-head{margin-bottom:4px}
+  #subMatchBox .sub-style-head>label{font-size:11.5px}
+  #subMatchBox .sub-style-add-row{gap:5px}
+  #subMatchBox .sub-style-add-row input[type="text"]{flex:1 1 100px;width:auto;min-width:80px;max-width:none;padding:5px 8px;font-size:11.5px}
+  #subMatchBox .sub-style-add-row .btn{padding:4px 8px;font-size:11px}
+  #subMatchBox .sub-style-list{margin-top:5px;gap:4px}
+  #subMatchBox .sub-style-item{padding:2px 5px 2px 7px;font-size:11.5px}
+  #subMatchBox .sub-style-name{max-width:110px}
+  .sub-manual-row{row-gap:5px}
+  .sub-style-author{cursor:pointer}
+  .sub-style-author.existing{color:#4fc48a}
+  .sub-author-hint{font-size:11px;font-weight:600;color:#4fc48a;white-space:nowrap}
+  .sub-author-hint:empty{display:none}
+  .sub-target-box .hint.author-note{color:#7fd8a8}
+
+  /* ========== v0.1.137：存储页视频分辨率 / 时长显示 ========== */
+  .ico.k-video{position:relative}
+  .ico.k-video.has-meta{width:46px;flex-basis:46px;height:44px;margin-top:2px;margin-bottom:6px}
+  .res-badge{position:absolute;top:-5px;right:-9px;display:inline-flex;align-items:center;justify-content:center;
+    padding:0 4px;min-width:18px;height:14px;border-radius:4px;background:var(--accent-grad);color:#fff;
+    font-size:8.5px;font-weight:800;line-height:1;letter-spacing:.1px;white-space:nowrap;
+    box-shadow:0 2px 6px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.25);z-index:1}
+  .dur-badge{position:absolute;left:50%;bottom:-9px;transform:translateX(-50%);display:inline-flex;align-items:center;
+    padding:0 4px;height:12px;border-radius:4px;background:rgba(0,0,0,.62);color:#e8edf7;
+    font-size:8.5px;font-weight:650;line-height:1;white-space:nowrap;z-index:1;font-variant-numeric:tabular-nums}
+  html[data-theme="light"] .dur-badge{background:rgba(30,41,59,.78);color:#fff}
+  .res-badge[hidden],.dur-badge[hidden]{display:none}
+
+  /* ========== v0.1.137：文件筛选递归结果 / 当前目录搜索 ========== */
+  .filter-rel{font-style:normal;font-size:11px;font-weight:450;color:var(--muted-2)}
+  .li.sel .filter-rel{color:rgba(255,255,255,.72)}
 
   /* ========== v0.1.130：爬虫管理 / 编写说明 / 按爬虫动态匹配规则 ========== */
   .crawler-list{display:flex;flex-direction:column;gap:9px;margin-top:10px}
@@ -1969,6 +2028,9 @@
   .proxy-ws-single{display:block}
   .proxy-ws-single .proxy-ws-side{display:none}
   .proxy-ws-single .proxy-ws-main{padding:14px 16px}
+  .proxy-ws-main select{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--glass);color:var(--text);font:inherit;font-size:12.5px;outline:none}
+  .proxy-ws-main select:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--focus-ring)}
+  .proxy-ws-field[hidden]{display:none}
   .proxy-ws-main .proxy-ws-name{width:min(280px,100%);max-width:280px}
   .proxy-fnos-status{display:flex;align-items:center;gap:5px;margin-top:4px}
   .proxy-fnos-status .proxy-ws-dot{width:7px;height:7px;flex:0 0 7px}
@@ -2116,6 +2178,9 @@
       <svg id="themeIcoLight" viewBox="0 0 24 24" class="hidden"><circle cx="12" cy="12" r="4.5"/><path d="M4.5 12H2m20 0h-2.5M12 4.5V2m0 20v-2.5M6.3 6.3 4.6 4.6m14.8 14.8-1.7-1.7m0-12.7 1.7-1.7M4.6 19.4l1.7-1.7" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
       <svg id="themeIcoDark" viewBox="0 0 24 24" class="hidden"><path d="M20.3 14.6A8.6 8.6 0 0 1 9.4 3.7 9 9 0 1 0 20.3 14.6z"/></svg>
     </button>
+    <a class="icon-btn gh-btn" href="https://github.com/Ouyangyouzi/Ark-push" target="_blank" rel="noopener noreferrer" title="GitHub 项目主页" aria-label="GitHub 项目主页">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .8C5.7.8.6 5.9.6 12.2c0 5 3.3 9.3 7.8 10.8.6.1.8-.3.8-.6v-2c-3.2.7-3.8-1.4-3.8-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.1 1.7 1.1 1 1.6 2.5 1.1 3.1.9.1-.7.4-1.1.7-1.4-2.6-.3-5.3-1.3-5.3-5.8 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2.9-.3 1.9-.4 2.9-.4s2 .2 2.9.4c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.5-2.7 5.5-5.3 5.8.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6 4.5-1.5 7.8-5.8 7.8-10.8C23.4 5.9 18.3.8 12 .8z"/></svg>
+    </a>
   </div>
 </header>
 
@@ -2453,25 +2518,9 @@
         <input id="browseUploadFile" type="file" multiple hidden>
         <input id="browseUploadDir" type="file" webkitdirectory directory multiple hidden>
         <div class="crumbs" id="crumbs"></div>
-        <div class="file-filter">
-          <button class="btn sm ghost" id="btnFileFilter" aria-haspopup="true" aria-expanded="false">文件筛选 ▾</button>
-          <div class="file-filter-menu hidden" id="fileFilterMenu">
-            <label><input type="checkbox" data-fkind="folder" checked> 文件夹</label>
-            <label><input type="checkbox" data-fkind="video" checked> 视频</label>
-            <label><input type="checkbox" data-fkind="image" checked> 图片</label>
-            <label><input type="checkbox" data-fkind="audio" checked> 音频</label>
-            <label><input type="checkbox" data-fkind="doc" checked> 文档 / 字幕</label>
-            <label><input type="checkbox" data-fkind="archive" checked> 应用 / 压缩包</label>
-            <label><input type="checkbox" data-fkind="other" checked> 其他</label>
-            <div class="file-filter-foot">
-              <button type="button" id="fileFilterAll">全选</button>
-              <button type="button" id="fileFilterNone">全不选</button>
-            </div>
-          </div>
-        </div>
         <input id="browseSearch" type="search" placeholder="搜索网盘文件 / 文件夹…" style="max-width:240px">
-        <button class="btn sm" id="btnBrowseSearch" type="button" title="只在当前存储卷内搜索">当前卷搜索</button>
-        <button class="btn sm" id="btnBrowseGlobalSearch" type="button" title="跨全部存储卷与本地索引搜索">全局搜索</button>
+        <button class="btn sm" id="btnBrowseSearch" type="button" title="只在当前存储池内搜索">当前存储池搜索</button>
+        <button class="btn sm" id="btnBrowseGlobalSearch" type="button" title="跨全部存储池与本地索引搜索">全局搜索</button>
         <button class="btn sm ghost hidden" id="btnBrowseClear">返回目录</button>
         <button class="btn sm ghost" id="btnRefresh">刷新</button>
       </div>
@@ -2510,10 +2559,34 @@
           <div class="list">
             <div class="lh">
               <div class="fav-head-cell"><button class="fav-btn fav-tri" id="btnFavToggle" title="展开收藏夹" aria-label="收藏夹"><svg viewBox="0 0 24 24"><path d="M3.5 4.5A1.5 1.5 0 0 1 5 3h14a1.5 1.5 0 0 1 1.5 1.5V21L12 16.5 3.5 21z"/></svg></button><input type="checkbox" id="selAll" class="master-check" title="全选本页"></div>
-              <div class="sort-h" data-sort="name">名称 <span class="sort-i"></span></div>
+              <div class="lh-name-cell">
+                <div class="sort-h" data-sort="name">名称 <span class="sort-i"></span></div>
+                <div class="dir-search">
+                  <input id="browseDirSearchInput" type="search" placeholder="当前目录搜索…" title="只搜索当前目录及其子文件夹下的文件" autocomplete="off">
+                  <button class="btn sm ghost" id="btnBrowseDirSearch" type="button" title="只搜索当前目录及其子文件夹下的文件">搜索</button>
+                </div>
+              </div>
               <div class="sort-h" data-sort="size">大小 <span class="sort-i"></span></div>
               <div class="sort-h" data-sort="modified">修改时间 <span class="sort-i"></span></div>
               <div>操作</div>
+              <div class="lh-filter">
+                <div class="file-filter">
+                  <button class="btn sm ghost" id="btnFileFilter" aria-haspopup="true" aria-expanded="false" title="默认不勾选显示当前目录全部内容；勾选类型后递归展开当前目录及子目录中匹配的文件">文件筛选 ▾</button>
+                  <div class="file-filter-menu hidden" id="fileFilterMenu">
+                    <label><input type="checkbox" data-fkind="folder"> 文件夹</label>
+                    <label><input type="checkbox" data-fkind="video"> 视频</label>
+                    <label><input type="checkbox" data-fkind="image"> 图片</label>
+                    <label><input type="checkbox" data-fkind="audio"> 音频</label>
+                    <label><input type="checkbox" data-fkind="doc"> 文档 / 字幕</label>
+                    <label><input type="checkbox" data-fkind="archive"> 应用 / 压缩包</label>
+                    <label><input type="checkbox" data-fkind="other"> 其他</label>
+                    <div class="file-filter-foot">
+                      <button type="button" id="fileFilterAll">全选</button>
+                      <button type="button" id="fileFilterNone">全不选</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
             <div id="rows"></div>
           </div>
@@ -2918,17 +2991,20 @@
                   <button class="proxy-ws-del hidden" id="btnProxyEmbyDelete" type="button">删除配置</button>
                 </div>
 
-                <div class="proxy-ws-field">
+                <div class="proxy-ws-field proxy-ws-span2">
                   <label class="proxy-ws-label" for="proxyEmbyUrl">Emby/Jellyfin 地址
                     <span class="proxy-help" data-tip="你的 Emby 或 Jellyfin 服务器地址，例如 http://192.168.1.10:8096。给 Ark 连接媒体服务器使用，播放器里不要填这个。">?</span>
                   </label>
                   <input id="proxyEmbyUrl" type="text" placeholder="http://192.168.1.10:8096" autocomplete="off">
                 </div>
                 <div class="proxy-ws-field">
-                  <label class="proxy-ws-label" for="proxyEmbyKey">API Key
-                    <span class="proxy-help" data-tip="在 Emby 或 Jellyfin 后台生成 API Key，粘贴到这里，用来连接媒体服务器、扫库和补全媒体信息。已保存时留空表示不修改。">?</span>
+                  <label class="proxy-ws-label" for="proxyEmbyAuthMode">认证方式
+                    <span class="proxy-help" data-tip="API Key：使用 API Key 连接媒体服务器；用户名 + 密码：自动登录换取 AccessToken，过期后自动重新登录，同时兼容 Emby 与 Jellyfin。">?</span>
                   </label>
-                  <input id="proxyEmbyKey" type="password" placeholder="Emby/Jellyfin API Key" autocomplete="new-password">
+                  <select id="proxyEmbyAuthMode">
+                    <option value="key">API Key</option>
+                    <option value="user">用户名 + 密码</option>
+                  </select>
                 </div>
                 <div class="proxy-ws-field">
                   <label class="proxy-ws-label" for="proxyEmbyPort">反代端口
@@ -2936,7 +3012,25 @@
                   </label>
                   <input id="proxyEmbyPort" type="text" inputmode="numeric" placeholder="例如 18095" autocomplete="off">
                 </div>
-                <div class="proxy-ws-field">
+                <div class="proxy-ws-field proxy-ws-span2" id="proxyEmbyKeyField">
+                  <label class="proxy-ws-label" for="proxyEmbyKey">API Key
+                    <span class="proxy-help" data-tip="在 Emby 或 Jellyfin 后台生成 API Key，粘贴到这里，用来连接媒体服务器、扫库和补全媒体信息。已保存时留空表示不修改。">?</span>
+                  </label>
+                  <input id="proxyEmbyKey" type="password" placeholder="Emby/Jellyfin API Key" autocomplete="new-password">
+                </div>
+                <div class="proxy-ws-field" id="proxyEmbyUserField" hidden>
+                  <label class="proxy-ws-label" for="proxyEmbyUser">用户名
+                    <span class="proxy-help" data-tip="Emby/Jellyfin 登录用户名；反代会自动用它和密码登录换取 AccessToken，不需要再手动填 API Key。">?</span>
+                  </label>
+                  <input id="proxyEmbyUser" type="text" placeholder="Emby/Jellyfin 用户名" autocomplete="off">
+                </div>
+                <div class="proxy-ws-field" id="proxyEmbyPassField" hidden>
+                  <label class="proxy-ws-label" for="proxyEmbyPass">密码
+                    <span class="proxy-help" data-tip="Emby/Jellyfin 登录密码；已保存时留空表示不修改。密码只保存在本机设置中，不会在页面回显。">?</span>
+                  </label>
+                  <input id="proxyEmbyPass" type="password" placeholder="Emby/Jellyfin 密码" autocomplete="new-password">
+                </div>
+                <div class="proxy-ws-field proxy-ws-span2">
                   <label class="proxy-ws-label" for="proxyEmbyDirect">STRM 直读客户端
                     <span class="proxy-help" data-tip="一般无需填写。播放器无法通过反代播放 STRM 时，可让它自己读取 STRM 中的地址。填写客户端关键字，多个用分号隔开，例如 XXXPlay;YYYPlayer；未匹配的播放器仍由反代代取地址，填错了反而播不了。外网播放时，请确保 STRM 的 URL 基础地址可从外网访问。">?</span>
                   </label>
@@ -3155,13 +3249,15 @@
                 </div>
               </div>
               <div class="dl-field-block">
-                <div class="dl-field-label"><span>搜索范围</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="卷搜索固定在已添加的一个或多个存储目录下查找（可跨本地硬盘与网盘账号，支持添加多个目录）；全局搜索跨所有存储账号与本地硬盘查找。手动选择文件夹不受此范围限制。">?</span></div>
+                <div class="dl-field-label"><span>搜索范围</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="目录搜索固定在已添加的一个或多个目录下查找（可跨本地硬盘与网盘账号，支持添加多个目录）；存储池搜索按整个存储池（每个驱动器/存储账号）查找，只选驱动器不能选择子目录；全局搜索跨全部存储池与目录查找。手动选择文件夹不受此范围限制。">?</span></div>
                 <div class="dl-scope-bar">
                   <div class="dl-scope-seg">
-                    <button class="btn sm" type="button" id="dlScopeVolBtn" title="只在已添加的固定目录内匹配文件夹（支持多个目录）">卷搜索</button>
-                    <button class="btn sm primary" type="button" id="dlScopeGlobalBtn" title="跨全部存储账号与本地硬盘匹配文件夹">全局搜索</button>
+                    <button class="btn sm" type="button" id="dlScopeVolBtn" title="只在已添加的固定目录内匹配文件夹（支持添加多个目录）">目录搜索</button>
+                    <button class="btn sm" type="button" id="dlScopePoolBtn" title="按整个存储池（本地硬盘或网盘账号）匹配文件夹，只选驱动器不能选择目录">存储池搜索</button>
+                    <button class="btn sm primary" type="button" id="dlScopeGlobalBtn" title="跨全部存储池与目录匹配文件夹">全局搜索</button>
                   </div>
                   <button class="btn sm" type="button" id="dlScopePickBtn">选择目录…</button>
+                  <button class="btn sm" type="button" id="dlScopePoolPickBtn">选择存储池…</button>
                 </div>
                 <div class="dl-scope-state"><span class="dl-scope-dot" aria-hidden="true"></span><div id="dlScopeCurrent">正在读取匹配范围…</div></div>
               </div>
@@ -3294,11 +3390,11 @@
               <div class="sub-default-head">
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2"/><circle cx="16" cy="16" r="3.2"/><path d="m18.4 18.4 2.1 2.1"/></svg></span>
                 <div class="sub-default-copy">
-                  <h3>自动匹配文件夹 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="自动匹配文件夹的搜索范围（卷搜索的固定目录列表 / 全局搜索）在「增强功能 → M3U8 推送 → 自动文件夹匹配」中设置。点击下方按钮会关闭本窗口并跳转到该设置卡片，可添加多个本地或网盘目录。">?</span></h3>
+                  <h3>自动匹配文件夹 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="自动匹配文件夹的搜索范围（目录搜索的固定目录列表 / 存储池搜索的整池列表 / 全局搜索）在「增强功能 → M3U8 推送 → 自动文件夹匹配」中设置。点击下方按钮会关闭本窗口并跳转到该设置卡片，可添加多个本地或网盘目录，或选择整个存储池。">?</span></h3>
                 </div>
               </div>
               <div class="sub-default-path" id="subSettingsScopeSummary">正在读取自动匹配搜索范围…</div>
-              <div class="sub-settings-scope-note">卷搜索可添加多个固定目录（本地硬盘与网盘账号均可），全局搜索跨全部账号与本地硬盘；此处只提供快捷跳转。</div>
+              <div class="sub-settings-scope-note">目录搜索可添加多个固定目录（本地硬盘与网盘账号均可）；存储池搜索按整个本地硬盘或网盘账号整池查找；全局搜索跨全部存储池与目录；此处只提供快捷跳转。</div>
               <div class="sub-default-foot">
                 <button class="btn sm primary" type="button" id="subSettingsScopeJump">设置自动匹配目录…</button>
               </div>
@@ -3392,7 +3488,7 @@
                   <div class="sub-preview-card" id="subPreviewCard"></div>
                 </div>
                 <div class="field">
-                  <label>订阅模式 <span class="q-tip" id="subModeTip" tabindex="0" role="button" aria-label="说明" data-tip="订阅模式的选项和说明由当前网站的爬虫定义；读取作者后会自动切换为该爬虫提供的模式。两种模式都可以选择一级文件夹和作者文件夹。">?</span></label>
+                  <label>订阅模式 <span class="q-tip" id="subModeTip" tabindex="0" role="button" aria-label="说明" data-tip="订阅模式的选项和说明由当前网站的爬虫定义；读取作者后会自动切换为该爬虫提供的模式。两种模式都可以选择一级分类文件夹和作者文件夹。">?</span></label>
                   <div class="sub-choice-grid" id="subModeChoices">
                     <button type="button" class="sub-choice" data-sub-mode="full">
                       <b>完整订阅</b><span>从最早的作品开始按顺序下载全部历史作品，之后持续跟踪新作品。</span>
@@ -3428,8 +3524,20 @@
                   <div class="sub-match-status" id="subMatchStatus"></div>
                   <div class="sub-cand-list" id="subCandList"></div>
                   <div class="sub-target-box" id="subTargetBox"></div>
+                  <div class="sub-opt-box sub-style-box" id="subStyleBox">
+                    <div class="sub-style-head">
+                      <label>一级分类文件夹 <span class="q-tip" id="subStyleHint" tabindex="0" role="button" aria-label="说明" data-tip="可手动输入并添加一级分类文件夹；勾选后，新任务会优先创建并保存到该一级分类文件夹，优先于自动匹配；手动选择文件夹时仍以手动选择为准。续接订阅与完整订阅均可使用。">?</span></label>
+                    </div>
+                    <div class="sub-style-add-row">
+                      <input id="subStyleInput" type="text" autocomplete="off" maxlength="40" placeholder="输入一级分类文件夹名">
+                      <button class="btn sm ghost" type="button" id="subStyleAdd">＋ 添加一级分类文件夹</button>
+                    </div>
+                    <div class="sub-style-list" id="subStyleHistory"><span class="hint">正在读取一级分类文件夹历史…</span></div>
+                  </div>
                   <div class="sub-manual-row">
                     <button class="btn sm ghost" type="button" id="subManualToggle">📁 手动选择文件夹</button>
+                    <label class="sub-style-author" id="subAuthorFolderLabel" title="默认勾选：自动匹配到已有作者文件夹时直接复用，不会重复新建；没有作者文件夹时，下载会在保存位置下自动创建作者文件夹。选择候选文件夹或手动选择文件夹后会自动取消；手动重新勾选后会在所选文件夹下添加作者文件夹。"><input type="checkbox" id="subAuthorFolder" checked> 添加作者文件夹</label>
+                    <span class="sub-author-hint" id="subAuthorHint"></span>
                   </div>
                   <div class="sub-manual-panel" id="subManualOpts" style="display:none">
                     <div class="input-btn">
@@ -3444,17 +3552,6 @@
                   </div>
                 </div>
               </div>
-            </div>
-            <div class="sub-opt-box sub-style-box" id="subStyleBox">
-              <div class="sub-style-head">
-                <label>一级文件夹设置 <span class="q-tip" id="subStyleHint" tabindex="0" role="button" aria-label="说明" data-tip="可手动输入并添加一级文件夹；勾选后，新任务会优先创建并保存到该一级文件夹（可叠加作者文件夹），优先于自动匹配；手动选择文件夹时仍以手动选择为准。续接订阅与完整订阅均可使用。">?</span></label>
-              </div>
-              <div class="sub-style-add-row">
-                <input id="subStyleInput" type="text" autocomplete="off" maxlength="40" placeholder="输入一级文件夹名">
-                <button class="btn sm ghost" type="button" id="subStyleAdd">＋ 添加一级文件夹</button>
-                <label class="sub-style-author" title="未勾选一级文件夹时也可开启：直接按作者名新建文件夹并保存到作者文件夹"><input type="checkbox" id="subAuthorFolder"> 添加作者文件夹</label>
-              </div>
-              <div class="sub-style-list" id="subStyleHistory"><span class="hint">正在读取一级文件夹历史…</span></div>
             </div>
             <div class="sub" id="subModalHint" style="margin-top:8px"></div>
           </div>
@@ -3816,6 +3913,24 @@
   </div>
 </div>
 
+<!-- 存储池搜索选择弹窗 -->
+<div class="modal-ov" id="scopePoolOv">
+  <div class="modal-card" style="width:min(440px,94vw)">
+    <div class="modal-head">
+      <b>选择存储池</b>
+      <button class="modal-x" id="scopePoolClose" type="button" title="关闭">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="hint" style="margin:0 0 10px">存储池搜索按整个驱动器/存储账号查找，只选择存储池（可多选），不能选择子目录。</div>
+      <div class="pool-pick-list" id="scopePoolList"><div class="hint" style="margin:0">读取存储池…</div></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn sm ghost" id="scopePoolCancel" type="button">取消</button>
+      <button class="btn sm primary" id="scopePoolSave" type="button">保存选择</button>
+    </div>
+  </div>
+</div>
+
 <!-- 存储页：提交云下载 -->
 <div class="dpick-ov" id="cloudDlOv">
   <div class="dpick cloud-dl-modal">
@@ -4127,7 +4242,17 @@ let native115Online = false;
 let currentStorageDriver = "litepan";
 let activeType = "";
 let searchTimer = null;
-let browse = { accountId:"", parentId:"", stack:[], items:[], sortKey:"name", sortDir:1, sel:new Set(), creating:false, creatingCommitting:false };
+const BROWSE_SORT_LS = "lps.browseSort.v1";
+function readBrowseSort(){
+  try {
+    const raw = JSON.parse(localStorage.getItem(BROWSE_SORT_LS) || "null");
+    const key = raw && ["name", "size", "modified"].includes(raw.key) ? raw.key : "name";
+    const dir = raw && (raw.dir === -1 || raw.dir === 1) ? raw.dir : 1;
+    return { key, dir };
+  } catch(e){ return { key: "name", dir: 1 }; }
+}
+const initialBrowseSort = readBrowseSort();
+let browse = { accountId:"", parentId:"", stack:[], items:[], sortKey:initialBrowseSort.key, sortDir:initialBrowseSort.dir, sel:new Set(), creating:false, creatingCommitting:false, filterResults:[], filterLoading:false, treeItems:null, treeKey:"", filterScanSeq:0, treeTruncated:false };
 let pendingBrowseTarget = null;
 const authRefreshInFlight = new Map();
 let actors = [];
@@ -4598,7 +4723,7 @@ async function openNetdiskPicker(kind){
   $("dpickTitle").textContent = titles[kind] || "选择网盘目录";
   $("dpickOk").textContent = kind === "move" ? "移动到此处目录"
     : kind === "copy" ? "复制到此处目录"
-    : kind === "dl_scope" ? "添加此目录到卷搜索"
+    : kind === "dl_scope" ? "添加此目录到目录搜索"
     : kind === "sub_target" ? "保存到当前目录"
     : kind === "sub_default" ? "设为默认订阅下载文件夹"
     : (kind === "cloud_dl" || kind === "dl_save") ? "保存到当前目录" : "选择此目录";
@@ -5518,7 +5643,7 @@ $("dpickOk").addEventListener("click", async () => {
     const existing = scopeVolumes(dlScopeCache);
     if (existing.some(v => Number(v.account_id) === accountId && String(v.path || "") === path)){
       $("dpickOv").classList.remove("show");
-      toast("该目录已在卷搜索列表中", true);
+      toast("该目录已在目录搜索列表中", true);
       return;
     }
     try {
@@ -5534,7 +5659,7 @@ $("dpickOk").addEventListener("click", async () => {
       $("dpickOv").classList.remove("show");
       const saved = scopeVolumes(dlScopeCache);
       toast("已添加固定搜索目录:" + accountName + " / " + (path || "根目录") + (saved.length > 1 ? "（共 " + saved.length + " 个）" : ""));
-      $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:卷搜索（" + saved.length + " 个目录：" + dlScopeVolumesText(saved) + "）";
+      $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:目录搜索（" + saved.length + " 个目录：" + dlScopeVolumesText(saved) + "）";
     } catch(err){ toast("添加搜索目录失败:" + err.message, true); }
     return;
   }
@@ -5546,7 +5671,9 @@ $("dpickOk").addEventListener("click", async () => {
     $("subTargetPath").value = accountName + " / " + (path || "根目录");
     if (subModalState){
       subModalState.folderMode = "manual";
+      subModalState.createAuthorFolder = false;
       if (typeof renderSubTargetBox === "function") renderSubTargetBox();
+      if (typeof updateSubStyleControls === "function") updateSubStyleControls();
     }
     $("dpickOv").classList.remove("show");
     toast("订阅保存文件夹已选择:" + accountName + " / " + (path || "根目录"));
@@ -6502,10 +6629,17 @@ async function loadDir(parentId, path, stack, authRetry, fresh){
     browse.parentId = d.parent_id || parentId || "";
     browse.stack = stack || [];
     browse.items = d.items || [];
+    browse.filterScanSeq = (browse.filterScanSeq || 0) + 1;
+    browse.filterResults = [];
+    browse.treeItems = null;
+    browse.treeKey = "";
+    browse.treeTruncated = false;
+    browse.filterLoading = filterActive();
     browse.sel.clear(); updateSelBar();
     const selAllBox = $("selAll");
     if (selAllBox){ selAllBox.checked = false; selAllBox.indeterminate = false; }
     renderCrumbs(); renderRows();
+    if (filterActive()) runFilterScan();
     await checkPending();
     renderFavorites();
   } catch(err){
@@ -6583,14 +6717,13 @@ function fileKind(name, isDir){
 /* ---------- 文件筛选(文件夹/视频/图片/音频/文档/应用压缩包/其他) ---------- */
 const FILE_FILTER_LS = "lps.fileFilter.v1";
 const FILE_FILTER_KINDS = ["folder", "video", "image", "audio", "doc", "archive", "other"];
-let fileFilter = new Set(FILE_FILTER_KINDS);
+let fileFilter = new Set();
 try {
   const saved = JSON.parse(localStorage.getItem(FILE_FILTER_LS) || "null");
   if (Array.isArray(saved)) {
     const set = new Set(saved.filter(k => FILE_FILTER_KINDS.includes(k)));
-    // 旧版筛选没有「文件夹」选项：升级后默认显示文件夹。
-    if (!saved.includes("folder")) set.add("folder");
-    fileFilter = set;
+    // 旧版默认全选表示显示全部；新语义默认不勾选表示显示当前目录全部内容。
+    if (set.size < FILE_FILTER_KINDS.length) fileFilter = set;
   }
 } catch(e){}
 function filterKindOf(kind){
@@ -6600,11 +6733,15 @@ function filterKindOf(kind){
   if (kind === "image" || kind === "audio") return kind;
   return "other";
 }
-function filterActive(){ return fileFilter.size < FILE_FILTER_KINDS.length; }
+function filterActive(){ return fileFilter.size > 0; }
+function itemFilterKind(it){
+  if (!it) return "other";
+  if (it.is_dir) return "folder";
+  return filterKindOf(fileKind(it.name, false));
+}
 function itemPassesFileFilter(it){
   if (!filterActive()) return true;
-  if (it.is_dir) return fileFilter.has("folder");
-  return fileFilter.has(filterKindOf(fileKind(it.name, false)));
+  return fileFilter.has(itemFilterKind(it));
 }
 function saveFileFilter(){
   try { localStorage.setItem(FILE_FILTER_LS, JSON.stringify([...fileFilter])); } catch(e){}
@@ -6613,25 +6750,226 @@ function syncFileFilterBoxes(){
   document.querySelectorAll("#fileFilterMenu input[data-fkind]").forEach(cb => {
     cb.checked = fileFilter.has(cb.dataset.fkind);
   });
+  const btn = $("btnFileFilter");
+  if (btn) btn.textContent = filterActive() ? ("文件筛选 (" + fileFilter.size + ") ▾") : "文件筛选 ▾";
+}
+/* ---------- 视频分辨率 / 时长：按文件懒加载并本地缓存 ---------- */
+const MEDIA_INFO_LS = "lps.mediaInfo.v1";
+let mediaInfoCache = new Map();
+try {
+  const saved = JSON.parse(localStorage.getItem(MEDIA_INFO_LS) || "null");
+  if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+    for (const k of Object.keys(saved)) {
+      const v = saved[k];
+      if (v && typeof v === "object") mediaInfoCache.set(k, v);
+    }
+  }
+} catch(e){}
+function mediaInfoKey(accountId, it){
+  return String(accountId ?? browse.accountId ?? "") + "|" + String(it.id ?? "") + "|" + String(Number(it.size) || 0);
+}
+function mediaInfoExpired(meta){
+  if (!meta) return true;
+  if (meta.none) return Date.now() - Number(meta.at || 0) > 24 * 3600 * 1000;
+  return false;
+}
+let mediaInfoSaveTimer = null;
+function saveMediaInfoCache(){
+  clearTimeout(mediaInfoSaveTimer);
+  mediaInfoSaveTimer = setTimeout(() => {
+    try {
+      while (mediaInfoCache.size > 1600){
+        const first = mediaInfoCache.keys().next().value;
+        mediaInfoCache.delete(first);
+      }
+      const obj = {};
+      for (const [k, v] of mediaInfoCache) obj[k] = v;
+      localStorage.setItem(MEDIA_INFO_LS, JSON.stringify(obj));
+    } catch(e){}
+  }, 300);
+}
+function paintVideoMeta(key){
+  const meta = mediaInfoCache.get(key);
+  const resText = meta && !meta.none && meta.resolution ? String(meta.resolution) : "";
+  const durText = meta && !meta.none && meta.duration_text ? String(meta.duration_text) : "";
+  document.querySelectorAll("[data-video-meta-key]").forEach(ico => {
+    if (ico.dataset.videoMetaKey !== key) return;
+    const res = ico.querySelector(".res-badge");
+    const dur = ico.querySelector(".dur-badge");
+    if (res){ res.hidden = !resText; res.textContent = resText; }
+    if (dur){ dur.hidden = !durText; dur.textContent = durText; }
+    ico.classList.toggle("has-meta", !!(resText || durText));
+  });
+}
+let mediaInfoQueue = [];
+let mediaInfoBusy = false;
+function queueMediaInfo(accountId, items){
+  const acc = String(accountId ?? browse.accountId ?? "");
+  for (const it of (items || [])){
+    if (!it || it.is_dir) continue;
+    if (fileKind(it.name, false) !== "video") continue;
+    const key = mediaInfoKey(acc, it);
+    const existing = mediaInfoCache.get(key);
+    if (existing && !mediaInfoExpired(existing)) continue;
+    if (existing) mediaInfoCache.delete(key);
+    if (mediaInfoQueue.some(q => q.key === key)) continue;
+    mediaInfoQueue.push({ accountId: acc, key, it });
+  }
+  runMediaInfoQueue();
+}
+async function runMediaInfoQueue(){
+  if (mediaInfoBusy) return;
+  mediaInfoBusy = true;
+  try {
+    while (mediaInfoQueue.length){
+      const first = mediaInfoQueue.shift();
+      const batch = [first];
+      for (let i = 0; i < mediaInfoQueue.length && batch.length < 6; ){
+        if (mediaInfoQueue[i].accountId === first.accountId) batch.push(mediaInfoQueue.splice(i, 1)[0]);
+        else i++;
+      }
+      const accountId = Number(first.accountId);
+      try {
+        const d = await api("/api/litepan/media-info", Object.assign({}, creds(), {
+          account_id: accountId,
+          items: batch.map(x => ({ file_id: String(x.it.id), name: String(x.it.name || ""), size: Number(x.it.size) || 0 }))
+        }));
+        const byId = new Map();
+        for (const r of (d.items || [])) byId.set(String(r.file_id), r);
+        for (const x of batch){
+          const r = byId.get(String(x.it.id));
+          if (r && r.ok){
+            mediaInfoCache.set(x.key, {
+              width: r.width || 0,
+              height: r.height || 0,
+              duration: r.duration || 0,
+              resolution: r.resolution || "",
+              duration_text: r.duration_text || ""
+            });
+          } else {
+            mediaInfoCache.set(x.key, { none: true, at: Date.now() });
+          }
+          paintVideoMeta(x.key);
+        }
+        saveMediaInfoCache();
+      } catch(e){
+        for (const x of batch){
+          mediaInfoCache.set(x.key, { none: true, at: Date.now() });
+          paintVideoMeta(x.key);
+        }
+        saveMediaInfoCache();
+      }
+    }
+  } finally {
+    mediaInfoBusy = false;
+  }
+}
+function browseTreeKey(){
+  return String(browse.accountId || "") + "|" + String(browse.parentId || "") + "|" + currentPath();
+}
+/* 递归扫描当前目录及子目录（用于文件筛选递归展开与当前目录搜索） */
+function scanCurrentTree(accountId){
+  const basePath = currentPath();
+  const out = [];
+  const queue = [];
+  const MAX_DIRS = 220, MAX_ITEMS = 3000, MAX_DEPTH = 8;
+  let truncated = false;
+  const add = (it, rel, parentId, depth) => {
+    if (!it || !it.name || String(it.name).startsWith(".")) return;
+    const copy = Object.assign({}, it, {
+      _filterRel: rel,
+      _filterParentId: parentId,
+      _fullPath: basePath ? basePath + "/" + rel : rel
+    });
+    out.push(copy);
+    if (it.is_dir && depth < MAX_DEPTH) queue.push({ id: it.id, rel, path: copy._fullPath, depth });
+  };
+  for (const it of (browse.items || [])) add(it, it.name, browse.parentId || "", 1);
+  let visited = 0;
+  const takeJob = () => {
+    if (!queue.length) return null;
+    if (visited >= MAX_DIRS || out.length >= MAX_ITEMS){ truncated = true; return null; }
+    visited++;
+    return queue.shift();
+  };
+  const worker = async () => {
+    while (true){
+      const job = takeJob();
+      if (!job) return;
+      try {
+        const d = await api("/api/litepan/list", Object.assign({}, creds(), {
+          account_id: Number(accountId),
+          parent_id: job.id,
+          path: job.path
+        }));
+        for (const it of (d.items || [])){
+          if (out.length >= MAX_ITEMS){ truncated = true; break; }
+          add(it, job.rel + "/" + it.name, job.id, job.depth + 1);
+        }
+      } catch(e){}
+    }
+  };
+  return Promise.all([worker(), worker(), worker(), worker()]).then(() => ({ items: out, truncated }));
+}
+async function runFilterScan(){
+  if (!filterActive()){
+    browse.filterScanSeq = (browse.filterScanSeq || 0) + 1;
+    browse.filterLoading = false;
+    browse.filterResults = [];
+    renderRows();
+    renderSearchResults();
+    return;
+  }
+  const key = browseTreeKey();
+  if (browse.treeKey === key && Array.isArray(browse.treeItems)){
+    browse.filterLoading = false;
+    browse.filterResults = browse.treeItems.filter(itemPassesFileFilter);
+    renderRows();
+    renderSearchResults();
+    return;
+  }
+  const token = (browse.filterScanSeq || 0) + 1;
+  browse.filterScanSeq = token;
+  browse.filterLoading = true;
+  browse.filterResults = [];
+  renderRows();
+  const res = await scanCurrentTree(Number(browse.accountId));
+  if (browse.filterScanSeq !== token) return;
+  browse.treeKey = key;
+  browse.treeItems = res.items;
+  browse.treeTruncated = res.truncated;
+  browse.filterLoading = false;
+  browse.filterResults = res.items.filter(itemPassesFileFilter);
+  renderRows();
+  renderSearchResults();
 }
 function renderRows(){
-  const allDirs = browse.items.filter(i => i.is_dir);
-  const allFiles = browse.items.filter(i => !i.is_dir);
-  const dirs = allDirs.filter(it => itemPassesFileFilter(it));
-  const files = allFiles.filter(it => itemPassesFileFilter(it));
+  const filtering = filterActive();
+  const sourceItems = filtering ? (browse.filterResults || []) : browse.items;
+  const origDirs = browse.items.filter(i => i.is_dir).length;
+  const origFiles = browse.items.length - origDirs;
+  const allDirs = sourceItems.filter(i => i.is_dir);
+  const allFiles = sourceItems.filter(i => !i.is_dir);
   const badge = $("browseCount");
-  if (badge) badge.textContent = "文件 " + allFiles.length + " · 文件夹 " + allDirs.length + (filterActive() ? " · 显示 " + (dirs.length + files.length) : "");
+  if (badge){
+    badge.textContent = filtering
+      ? ("筛选结果 " + sourceItems.length + " 项" + (browse.filterLoading ? "（扫描中…）" : "") + " · 当前目录 文件 " + origFiles + " · 文件夹 " + origDirs)
+      : ("文件 " + origFiles + " · 文件夹 " + origDirs);
+  }
   const creatingRow = browse.creating
     ? '<div class="li new-folder-row"><div class="row-check-cell"></div>'
       + '<div class="name"><i class="ico k-dir new-folder-ico">' + ICO_HTML.dir + '</i>'
       + '<input id="newFolderInput" class="folder-name-input" placeholder="输入文件夹名称" autocomplete="off">'
       + '<button class="rename-ok" type="button" title="确认">✓</button>'
       + '<button class="rename-cancel" type="button" title="取消">×</button></div>'
-      + '<div class="dim"></div><div class="dim"></div><div class="ops"></div></div>'
+      + '<div class="dim"></div><div class="dim"></div><div class="ops"></div><div class="row-filter-cell"></div></div>'
     : '';
-  if (!dirs.length && !files.length){
+  if (!allDirs.length && !allFiles.length){
     browse.sorted = [];
-    $("rows").innerHTML = creatingRow + '<div class="empty">' + (browse.items.length ? "当前筛选没有匹配文件" : "这个目录是空的 · 右键可新建文件夹") + '</div>';
+    const emptyText = filtering
+      ? (browse.filterLoading ? "正在扫描当前目录及子目录中的匹配文件…" : "当前目录及子目录没有匹配所选类型的文件")
+      : "这个目录是空的 · 右键可新建文件夹";
+    $("rows").innerHTML = creatingRow + '<div class="empty">' + emptyText + '</div>';
     const sa0 = $("selAll"); if (sa0) sa0.checked = false;
     bindNewFolderInput();
     return;
@@ -6640,10 +6978,12 @@ function renderRows(){
   const cmp = (a, b) => {
     if (key === "size") return (Number(a.size) - Number(b.size)) * dir;
     if (key === "modified") return String(a.modified || "").localeCompare(String(b.modified || "")) * dir;
-    return String(a.name || "").localeCompare(String(b.name || ""), "zh-CN", { numeric: true }) * dir;
+    const c0 = String(a.name || "").localeCompare(String(b.name || ""), "zh-CN", { numeric: true });
+    if (c0 !== 0) return c0 * dir;
+    return String(a._filterRel || "").localeCompare(String(b._filterRel || ""), "zh-CN", { numeric: true }) * dir;
   };
-  dirs.sort(cmp); files.sort(cmp);
-  const all = dirs.concat(files);
+  allDirs.sort(cmp); allFiles.sort(cmp);
+  const all = allDirs.concat(allFiles);
   browse.sorted = all;
   document.querySelectorAll(".sort-h").forEach(h => {
     h.querySelector(".sort-i").textContent = h.dataset.sort === key ? (dir > 0 ? "▲" : "▼") : "";
@@ -6651,33 +6991,51 @@ function renderRows(){
   });
   $("rows").innerHTML = creatingRow + all.map((it, idx) => {
     const k = fileKind(it.name, it.is_dir);
+    const metaKey = k === "video" ? mediaInfoKey(browse.accountId, it) : "";
+    const cachedMeta = metaKey ? mediaInfoCache.get(metaKey) : null;
+    const meta = cachedMeta && !cachedMeta.none && !mediaInfoExpired(cachedMeta) ? cachedMeta : null;
+    const hasRes = !!(meta && meta.resolution);
+    const hasDur = !!(meta && meta.duration_text);
     const checked = browse.sel.has(String(it.id)) ? " checked" : "";
     const editing = browse.editing && String(browse.editing.id) === String(it.id);
     const ops = []
       + (it.is_dir ? "" : '<button class="op" data-open="' + idx + '" title="' + (isPlayable(it.name) ? "播放" : "打开") + '">' + (isPlayable(it.name) ? "▶" : "↗") + '</button>')
       + '<button class="op" data-rename="' + idx + '" title="重命名"><svg viewBox="0 0 24 24"><path d="M4 20h4L18 10l-4-4L4 16z"/><path d="m13 7 4 4"/></svg></button>'
       + '<button class="op danger" data-del="' + idx + '" title="删除（需二次确认）"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6m4-6v6"/></svg></button>';
+    const rel = filtering ? String(it._filterRel || "") : "";
+    const relDir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+    const nameHtml = editing
+      ? '<input class="rename-input" id="renameInput" value="' + esc(it.name) + '" autocomplete="off">'
+        + '<button class="rename-ok" type="button" title="确认">✓</button>'
+        + '<button class="rename-cancel" type="button" title="取消">×</button>'
+      : '<span title="' + esc(rel || it.name) + '">' + esc(it.name)
+        + (relDir ? ' <em class="filter-rel">' + esc(relDir) + '</em>' : '')
+        + '</span>';
     return '<div class="li' + (checked ? " sel" : "") + '" draggable="true" data-fid="' + esc(String(it.id)) + '">'
       + '<div class="row-check-cell"><input type="checkbox" class="pcheck row-check" data-sel="' + esc(String(it.id)) + '"' + checked + '></div>'
       + '<div class="name" data-idx="' + idx + '">'
-      + '<i class="ico k-' + k + '" title="' + esc(it.name) + '">'
-      + ICO_HTML[k]
-      + '</i>'
-      + (editing
-        ? '<input class="rename-input" id="renameInput" value="' + esc(it.name) + '" autocomplete="off">'
-          + '<button class="rename-ok" type="button" title="确认">✓</button>'
-          + '<button class="rename-cancel" type="button" title="取消">×</button>'
-        : '<span>' + esc(it.name) + '</span>')
+      + (k === "video"
+        ? '<i class="ico k-video' + ((hasRes || hasDur) ? ' has-meta' : '') + '" title="' + esc(it.name) + '" data-video-meta-key="' + esc(metaKey) + '">'
+          + ICO_HTML[k]
+          + '<span class="res-badge"' + (hasRes ? '' : ' hidden') + '>' + esc(hasRes ? meta.resolution : '') + '</span>'
+          + '<span class="dur-badge"' + (hasDur ? '' : ' hidden') + '>' + esc(hasDur ? meta.duration_text : '') + '</span>'
+          + '</i>'
+        : '<i class="ico k-' + k + '" title="' + esc(it.name) + '">' + ICO_HTML[k] + '</i>')
+      + nameHtml
       + '</div>'
       + '<div class="dim">' + (it.is_dir ? "—" : fmtSize(it.size)) + '</div>'
       + '<div class="dim">' + esc(it.modified || "—") + '</div>'
-      + '<div class="ops">' + ops + '</div></div>';
+      + '<div class="ops">' + ops + '</div><div class="row-filter-cell"></div></div>';
   }).join("");
   $("rows").querySelectorAll(".name").forEach(el => el.addEventListener("click", () => {
     if (browse.editing || browse.creating) return;
     const it = all[Number(el.dataset.idx)];
     if (!it) return;
     if (!it.is_dir){ openFile(it); return; }
+    if (filtering && it._fullPath){
+      openPath(Number(browse.accountId), it._fullPath);
+      return;
+    }
     const stack = browse.stack.concat([{ id: it.id, name: it.name }]);
     loadDir(it.id, stack.map(x => x.name).join("/"), stack);
   }));
@@ -6698,6 +7056,7 @@ function renderRows(){
   bindNewFolderInput();
   const sa = $("selAll");
   if (sa) sa.checked = all.length > 0 && all.every(i => browse.sel.has(String(i.id)));
+  queueMediaInfo(browse.accountId, all.filter(it => !it.is_dir && fileKind(it.name, false) === "video"));
 }
 /* ---------- 多选:勾选 / 全选 / 批量操作条 ---------- */
 function updateSelBar(){
@@ -6706,7 +7065,8 @@ function updateSelBar(){
   if (n) $("selInfo").textContent = "已选 " + n + " 项";
 }
 function selItems(){
-  return browse.items.filter(i => browse.sel.has(String(i.id)));
+  const source = filterActive() ? (browse.filterResults || []) : browse.items;
+  return source.filter(i => browse.sel.has(String(i.id)));
 }
 /* ---------- 播放 ---------- */
 async function playItem(it, accountId){
@@ -6775,7 +7135,7 @@ $("btnPlayerLoc") && $("btnPlayerLoc").addEventListener("click", () => {
 $("playerOv").addEventListener("mousedown", e => { if (e.target === $("playerOv")) closePlayer(); });
 /* ---------- 重命名 / 删除(供行按钮与右键菜单共用) ---------- */
 function renameItem(it){
-  browse.editing = { id: String(it.id), name: it.name };
+  browse.editing = { id: String(it.id), name: it.name, parentId: it._filterParentId != null ? it._filterParentId : browse.parentId };
   renderRows();
 }
 function cancelRename(){
@@ -6791,11 +7151,12 @@ async function commitRename(){
   if (nn === ed.name){ browse.editing = null; renderRows(); return; }
   try {
     await api("/api/litepan/rename", Object.assign({}, creds(), {
-      account_id: Number(browse.accountId), file_id: ed.id, new_name: nn, parent_id: browse.parentId
+      account_id: Number(browse.accountId), file_id: ed.id, new_name: nn,
+      parent_id: ed.parentId != null ? ed.parentId : browse.parentId
     }));
     toast("已重命名:" + nn);
     browse.editing = null;
-    loadDir(browse.parentId, currentPath(), browse.stack);
+    if (filterActive()) runFilterScan(); else loadDir(browse.parentId, currentPath(), browse.stack);
   } catch(err){ toast("重命名失败:" + err.message, true); }
 }
 /* ---------- 二次确认弹窗 ---------- */
@@ -7062,7 +7423,11 @@ async function downloadItems(items){
 async function deleteItems(ids, label){
   if (!ids.length) return;
   const wantedIds = new Set(ids.map(String));
-  const names = browse.items.filter(i => wantedIds.has(String(i.id))).map(i => i.name);
+  const sourceItems = filterActive() ? (browse.filterResults || []) : browse.items;
+  const targetItems = sourceItems.filter(i => wantedIds.has(String(i.id)));
+  const names = targetItems.map(i => i.name);
+  const delParentItem = targetItems.find(i => i._filterParentId != null);
+  const delParentId = delParentItem ? delParentItem._filterParentId : browse.parentId;
   let detail = "";
   if (label) detail = "「" + label + "」";
   else if (names.length && names.length <= 3) detail = names.map(n => "「" + n + "」").join("、");
@@ -7077,11 +7442,11 @@ async function deleteItems(ids, label){
   if (!ok) return;
   try {
     await api("/api/litepan/delete", Object.assign({}, creds(), {
-      account_id: Number(browse.accountId), file_ids: ids, parent_id: browse.parentId
+      account_id: Number(browse.accountId), file_ids: ids, parent_id: delParentId
     }));
     toast("已删除");
     browse.sel.clear(); updateSelBar();
-    loadDir(browse.parentId, currentPath(), browse.stack);
+    if (filterActive()) runFilterScan(); else loadDir(browse.parentId, currentPath(), browse.stack);
   } catch(err){ toast("删除失败:" + err.message, true); }
 }
 $("rows").addEventListener("click", async e => {
@@ -7283,7 +7648,7 @@ async function posterForSelection(){
     toast("海报生成已启动:" + d.total + " 项 · 进度可在「海报生成」页查看");
   } catch(err){ toast("启动失败:" + err.message, true); }
 }
-/* ---------- 存储搜索:当前卷搜索(只搜当前存储账号) / 全局搜索(全部存储账号 + 本地索引) ---------- */
+/* ---------- 存储搜索:当前存储池搜索(只搜当前存储账号) / 全局搜索(全部存储池 + 本地索引) ---------- */
 let browseSearchState = null;
 function sortedSearchItems(items){
   // 文件夹优先显示（存在文件夹时排在最前面），同类保持后端返回顺序。
@@ -7313,11 +7678,11 @@ function renderSearchResults(){
     : (all.length
       ? '<div class="empty">当前文件筛选下没有匹配项（共 ' + all.length + ' 条）</div>'
       : '<div class="empty">没有搜索到匹配项</div>'));
-  const modeLabel = state.global ? "全局搜索" : "当前卷搜索";
+  const modeLabel = state.dir ? "当前目录搜索" : (state.global ? "全局搜索" : "当前存储池搜索");
   const countText = all.length !== items.length
     ? (" · 筛选后显示 " + items.length + " / 共 " + all.length + " 条")
     : (" · 共 " + all.length + " 条");
-  $("browseHint").textContent = modeLabel + "「" + kw + "」" + countText + "(点文件夹进入 · 点文件打开 · 「所在目录」定位)" + ((state.fallback && state.fallback.length) ? " · 该存储不支持插件搜索,已用当前目录内查找" : "");
+  $("browseHint").textContent = modeLabel + "「" + kw + "」" + countText + "(点文件夹进入 · 点文件打开 · 「所在目录」定位)" + ((state.fallback && state.fallback.length) ? " · 该存储不支持插件搜索,已用当前目录内查找" : "") + (state.truncated ? " · 目录较大，仅显示已扫描部分结果" : "");
   $("searchRows").querySelectorAll("[data-sr]").forEach(el => {
     el.addEventListener("click", () => {
       const it = items[Number(el.dataset.sr)];
@@ -7330,35 +7695,66 @@ function renderSearchResults(){
   $("searchRows").querySelectorAll("[data-sr-open]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srOpen)]; if (it) openFile(it, it.account_id); }));
   $("searchRows").querySelectorAll("[data-sr-loc]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srLoc)]; if (it) openContainingFolder(it, it.account_id); }));
 }
-async function browseSearch(global){
-  const kw = $("browseSearch").value.trim();
+async function browseSearch(scope, explicitKw){
+  const kw = String(explicitKw != null ? explicitKw : $("browseSearch").value).trim();
   if (!kw){ toast("请输入搜索关键词", true); return; }
-  const btnCur = $("btnBrowseSearch"), btnGlobal = $("btnBrowseGlobalSearch");
-  const activeBtn = global ? btnGlobal : btnCur;
+  const global = scope === true || scope === "global";
+  const dirOnly = scope === "dir";
+  const btnCur = $("btnBrowseSearch"), btnGlobal = $("btnBrowseGlobalSearch"), btnDir = $("btnBrowseDirSearch");
+  const activeBtn = dirOnly ? btnDir : (global ? btnGlobal : btnCur);
   const activeLabel = activeBtn ? activeBtn.textContent : "";
-  if (btnCur) btnCur.disabled = true;
-  if (btnGlobal) btnGlobal.disabled = true;
+  const labelOf = () => dirOnly ? "当前目录搜索" : (global ? "全局搜索" : "当前存储池搜索");
+  [btnCur, btnGlobal, btnDir].forEach(b => { if (b) b.disabled = true; });
   if (activeBtn) activeBtn.textContent = "搜索中…";
   try {
-    const payload = global
-      ? { keyword: kw, global: true, account_id: 0, parent_id: "", path: "" }
-      : { keyword: kw, account_id: Number(browse.accountId) || 0, parent_id: browse.parentId || "", path: currentPath() };
-    const d = await api("/api/litepan/search", Object.assign({}, creds(), payload));
-    browseSearchState = {
-      kw,
-      global: !!global,
-      items: sortedSearchItems(d.items || []),
-      errors: d.errors || [],
-      fallback: d.fallback || [],
-    };
+    if (dirOnly){
+      const accountId = Number(browse.accountId) || 0;
+      if (!browse.items || !browse.items.length){
+        browseSearchState = { kw, global: false, dir: true, items: [], errors: [], fallback: [] };
+      } else {
+        const res = await scanCurrentTree(accountId);
+        const needle = kw.toLowerCase();
+        const accOpt = $("accountSel") && $("accountSel").selectedIndex >= 0 ? $("accountSel").options[$("accountSel").selectedIndex] : null;
+        const label = (accOpt && String(accOpt.textContent || "").trim()) || (accountId === -2 ? "本地硬盘" : "当前存储池");
+        const items = [];
+        for (const it of res.items){
+          const rel = String(it._filterRel || it.name || "");
+          if (!rel.toLowerCase().includes(needle)) continue;
+          items.push({
+            id: it.id,
+            name: it.name,
+            path: it._fullPath || rel,
+            is_dir: !!it.is_dir,
+            size: it.size,
+            modified: it.modified,
+            account_id: accountId,
+            account_label: label,
+            local_strm: it.local_strm
+          });
+        }
+        browseSearchState = { kw, global: false, dir: true, items: sortedSearchItems(items), errors: [], fallback: [], truncated: res.truncated };
+      }
+    } else {
+      const payload = global
+        ? { keyword: kw, global: true, account_id: 0, parent_id: "", path: "" }
+        : { keyword: kw, account_id: Number(browse.accountId) || 0, parent_id: browse.parentId || "", path: currentPath() };
+      const d = await api("/api/litepan/search", Object.assign({}, creds(), payload));
+      browseSearchState = {
+        kw,
+        global: !!global,
+        dir: false,
+        items: sortedSearchItems(d.items || []),
+        errors: d.errors || [],
+        fallback: d.fallback || [],
+      };
+    }
     $("searchPanel").classList.remove("hidden");
     $("btnBrowseClear").classList.remove("hidden");
     renderSearchResults();
   } catch(e){ toast("搜索失败:" + e.message, true); }
   finally {
-    if (btnCur) btnCur.disabled = false;
-    if (btnGlobal) btnGlobal.disabled = false;
-    if (activeBtn) activeBtn.textContent = activeLabel || (global ? "全局搜索" : "当前卷搜索");
+    [btnCur, btnGlobal, btnDir].forEach(b => { if (b) b.disabled = false; });
+    if (activeBtn) activeBtn.textContent = activeLabel || labelOf();
   }
 }
 async function openPath(accountId, path){
@@ -7761,20 +8157,25 @@ document.querySelectorAll("#fileFilterMenu input[data-fkind]").forEach(cb => {
   cb.addEventListener("change", () => {
     if (cb.checked) fileFilter.add(cb.dataset.fkind);
     else fileFilter.delete(cb.dataset.fkind);
-    saveFileFilter();
-    renderRows();
+    saveFileFilter(); syncFileFilterBoxes();
+    runFilterScan();
     renderSearchResults();
   });
 });
 $("fileFilterAll").addEventListener("click", e => {
   e.stopPropagation();
   fileFilter = new Set(FILE_FILTER_KINDS);
-  saveFileFilter(); syncFileFilterBoxes(); renderRows(); renderSearchResults();
+  saveFileFilter(); syncFileFilterBoxes(); runFilterScan(); renderSearchResults();
 });
 $("fileFilterNone").addEventListener("click", e => {
   e.stopPropagation();
   fileFilter = new Set();
-  saveFileFilter(); syncFileFilterBoxes(); renderRows(); renderSearchResults();
+  saveFileFilter(); syncFileFilterBoxes(); runFilterScan(); renderSearchResults();
+});
+$("btnBrowseDirSearch").addEventListener("click", () => browseSearch("dir", $("browseDirSearchInput").value));
+$("browseDirSearchInput").addEventListener("keydown", e => {
+  if (e.key === "Enter"){ e.preventDefault(); browseSearch("dir", $("browseDirSearchInput").value); }
+  else if (e.key === "Escape"){ $("browseDirSearchInput").value = ""; }
 });
 $("btnBrowseSearch").addEventListener("click", () => browseSearch(false));
 $("btnBrowseGlobalSearch").addEventListener("click", () => browseSearch(true));
@@ -7783,6 +8184,7 @@ $("btnBrowseClear").addEventListener("click", () => {
   $("searchPanel").classList.add("hidden");
   $("btnBrowseClear").classList.add("hidden");
   $("browseSearch").value = "";
+  if ($("browseDirSearchInput")) $("browseDirSearchInput").value = "";
   browseSearchState = null;
   renderRows();
   checkPending();
@@ -7869,6 +8271,7 @@ document.querySelectorAll(".sort-h").forEach(h => h.addEventListener("click", ()
   const k = h.dataset.sort;
   if (browse.sortKey === k) browse.sortDir = -browse.sortDir;
   else { browse.sortKey = k; browse.sortDir = 1; }
+  try { localStorage.setItem(BROWSE_SORT_LS, JSON.stringify({ key: browse.sortKey, dir: browse.sortDir })); } catch(e){}
   renderRows();
 }));
 $("accountSel").addEventListener("change", e => {
@@ -9741,7 +10144,7 @@ function renderSubRecords(){
       ? ("手动 · " + ((g.target && g.target.account_name) || "存储账号") + " / " + ((g.target && g.target.path) || "根目录"))
       : ((styleName || authorActive)
           ? (styleName
-              ? ("一级文件夹「" + styleName + (authorActive ? "/作者名" : "") + "」")
+              ? ("一级分类文件夹「" + styleName + (authorActive ? "/作者名" : "") + "」")
               : ("作者文件夹「" + (g.author_name || "作者名") + "」"))
           : ("自动匹配" + (g.auto_create_folder ? (" · 无匹配时新建「" + (g.folder_name || g.author_name || "作者名") + "」") : "")));
     const rowsHtml = records.length ? records.map(r => {
@@ -10784,7 +11187,35 @@ document.addEventListener("click", async e => {
 
 /* ---------------- 增强功能：M3U8 推送下载设置 ---------------- */
 let dlTargetCache = null;
-let dlScopeCache = { mode: "global", volume: null, volumes: [] };
+let dlScopeCache = { mode: "global", volume: null, volumes: [], pools: [] };
+function scopePools(scope){
+  if (!scope || !Array.isArray(scope.pools)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const p of scope.pools){
+    if (!p) continue;
+    const aid = Number(p.account_id);
+    if (!(aid === -2 || aid > 0) || seen.has(aid)) continue;
+    seen.add(aid);
+    out.push({
+      account_id: aid,
+      account_name: String(p.account_name || p.name || ""),
+      name: String(p.name || p.account_name || (aid === -2 ? "本地硬盘" : ("账号 #" + aid))),
+      path: ""
+    });
+  }
+  return out;
+}
+function dlScopePoolLabel(p){
+  if (!p) return "";
+  return (p.account_name || p.name || ("账号 " + p.account_id)) + "（整池）";
+}
+function dlScopePoolsText(pools){
+  const list = Array.isArray(pools) ? pools : [];
+  const labels = list.map(dlScopePoolLabel);
+  if (labels.length <= 3) return labels.join("；");
+  return labels.slice(0, 3).join("；") + " 等 " + labels.length + " 个存储池";
+}
 function scopeVolumes(scope){
   if (!scope) return [];
   if (Array.isArray(scope.volumes)){
@@ -10814,7 +11245,7 @@ async function loadDownloaderSettings(){
   try {
     const d = await api("/api/downloader/settings");
     dlTargetCache = d.target || null;
-    dlScopeCache = d.match_scope || { mode: "global", volume: null, volumes: [] };
+    dlScopeCache = d.match_scope || { mode: "global", volume: null, volumes: [], pools: [] };
     renderDownloaderScope();
     $("dlSaveDir").value = d.save_dir || "";
     $("dlConcurrency").value = d.concurrency || 2;
@@ -10828,38 +11259,64 @@ async function loadDownloaderSettings(){
   loadFfmpegRuntime();
 }
 function renderDownloaderScope(){
-  const volBtn = $("dlScopeVolBtn"), globalBtn = $("dlScopeGlobalBtn"), pickBtn = $("dlScopePickBtn"), label = $("dlScopeCurrent");
-  if (!volBtn || !globalBtn || !pickBtn || !label) return;
-  const scope = dlScopeCache || { mode: "global", volume: null, volumes: [] };
+  const volBtn = $("dlScopeVolBtn"), poolBtn = $("dlScopePoolBtn"), globalBtn = $("dlScopeGlobalBtn");
+  const pickBtn = $("dlScopePickBtn"), poolPickBtn = $("dlScopePoolPickBtn"), label = $("dlScopeCurrent");
+  if (!volBtn || !poolBtn || !globalBtn || !pickBtn || !poolPickBtn || !label) return;
+  const scope = dlScopeCache || { mode: "global", volume: null, volumes: [], pools: [] };
   const vols = scopeVolumes(scope);
-  const isVol = scope.mode === "volume" && vols.length > 0;
-  volBtn.className = "btn sm" + (isVol ? " primary" : "");
-  globalBtn.className = "btn sm" + (!isVol ? " primary" : "");
+  const pools = scopePools(scope);
+  const mode = scope.mode === "volume" && vols.length ? "volume" : (scope.mode === "pool" && pools.length ? "pool" : "global");
+  volBtn.className = "btn sm" + (mode === "volume" ? " primary" : "");
+  poolBtn.className = "btn sm" + (mode === "pool" ? " primary" : "");
+  globalBtn.className = "btn sm" + (mode === "global" ? " primary" : "");
   pickBtn.textContent = vols.length ? "＋ 添加目录…" : "选择目录…";
-  const itemsHtml = vols.map((v, i) =>
+  poolPickBtn.textContent = pools.length ? "＋ 添加存储池…" : "选择存储池…";
+  pickBtn.style.display = mode === "pool" ? "none" : "";
+  poolPickBtn.style.display = mode === "volume" ? "none" : "";
+  const volItemsHtml = vols.map((v, i) =>
     '<div class="dl-scope-item">'
       + '<span class="dl-scope-item-idx">' + (i + 1) + '</span>'
       + '<span class="dl-scope-item-path">' + esc(dlScopeVolumeLabel(v)) + '</span>'
       + '<button type="button" class="dl-scope-item-rm" data-dl-scope-remove="' + i + '" title="移除此目录" aria-label="移除 ' + esc(dlScopeVolumeLabel(v)) + '">✕</button>'
     + '</div>').join("");
-  if (isVol){
+  const poolItemsHtml = pools.map((p, i) =>
+    '<div class="dl-scope-item">'
+      + '<span class="dl-scope-item-idx">' + (i + 1) + '</span>'
+      + '<span class="dl-scope-item-path">' + esc(dlScopePoolLabel(p)) + '</span>'
+      + '<button type="button" class="dl-scope-item-rm" data-dl-pool-remove="' + i + '" title="移除此存储池" aria-label="移除 ' + esc(dlScopePoolLabel(p)) + '">✕</button>'
+    + '</div>').join("");
+  if (mode === "volume"){
     label.innerHTML = '<div class="dl-scope-current-title">当前固定搜索目录（' + vols.length + ' 个）</div>'
-      + '<div class="dl-scope-list">' + itemsHtml + '</div>';
-  } else if (vols.length){
-    label.innerHTML = '<div class="dl-scope-current-title">当前为全局搜索（跨全部存储账号与本地硬盘）</div>'
-      + '<div class="dl-scope-current-sub">已保存的卷搜索目录（切换到「卷搜索」后生效）：</div>'
-      + '<div class="dl-scope-list">' + itemsHtml + '</div>';
+      + '<div class="dl-scope-list">' + volItemsHtml + '</div>';
+  } else if (mode === "pool"){
+    label.innerHTML = '<div class="dl-scope-current-title">当前存储池搜索（' + pools.length + ' 个整池）</div>'
+      + '<div class="dl-scope-current-sub">只在选中的存储池内整池查找，不限定子目录。</div>'
+      + '<div class="dl-scope-list">' + poolItemsHtml + '</div>';
   } else {
-    label.innerHTML = '<div class="dl-scope-current-title">当前为全局搜索（跨全部存储账号与本地硬盘）</div>'
-      + '<div class="dl-scope-current-sub">尚未添加固定搜索目录；点击「选择目录…」可添加多个目录，再切换到「卷搜索」。</div>';
+    let sub = "当前为全局搜索（跨全部存储池与目录）";
+    if (vols.length || pools.length){
+      const savedBits = [];
+      if (vols.length) savedBits.push(vols.length + " 个固定目录");
+      if (pools.length) savedBits.push(pools.length + " 个存储池");
+      sub = "当前为全局搜索（跨全部存储池与目录）；已保存：" + savedBits.join(" · ") + "（切换到对应搜索模式后生效）";
+    } else {
+      sub = "当前为全局搜索（跨全部存储池与目录）；尚未添加搜索目录或存储池，点击「选择目录…」或「选择存储池…」添加后再切换到对应搜索模式。";
+    }
+    const groups = [];
+    if (vols.length) groups.push('<div class="dl-scope-current-sub">目录搜索（' + vols.length + ' 个）：</div><div class="dl-scope-list">' + volItemsHtml + '</div>');
+    if (pools.length) groups.push('<div class="dl-scope-current-sub">存储池搜索（' + pools.length + ' 个）：</div><div class="dl-scope-list">' + poolItemsHtml + '</div>');
+    label.innerHTML = '<div class="dl-scope-current-title">' + sub + '</div>' + groups.join("");
   }
 }
 async function saveDownloaderMatchScope(scope){
-  const vols = scopeVolumes(scope);
+  const vols = scope && Array.isArray(scope.volumes) ? scopeVolumes(scope) : scopeVolumes(dlScopeCache);
+  const pools = scope && Array.isArray(scope.pools) ? scopePools(scope) : scopePools(dlScopeCache);
+  const mode = scope && (scope.mode === "volume" || scope.mode === "pool") ? scope.mode : "global";
   const payload = {
-    mode: scope && scope.mode === "volume" ? "volume" : "global",
+    mode,
     volume: vols[0] || null,
-    volumes: vols
+    volumes: vols,
+    pools
   };
   const d = await api("/api/downloader/settings", { match_scope: payload });
   dlScopeCache = d.match_scope || payload;
@@ -10885,41 +11342,159 @@ $("dlScopeVolBtn").addEventListener("click", async () => {
   try {
     await saveDownloaderMatchScope({ mode: "volume", volumes: vols });
     const saved = scopeVolumes(dlScopeCache);
-    $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:卷搜索（" + saved.length + " 个目录：" + dlScopeVolumesText(saved) + "）";
-    toast("已启用卷搜索，固定搜索 " + saved.length + " 个目录");
+    $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:目录搜索（" + saved.length + " 个目录：" + dlScopeVolumesText(saved) + "）";
+    toast("已启用目录搜索，固定搜索 " + saved.length + " 个目录");
+  } catch(e){ toast("保存失败:" + e.message, true); }
+  finally { btn.disabled = false; }
+});
+$("dlScopePoolBtn").addEventListener("click", async () => {
+  const pools = scopePools(dlScopeCache);
+  if (!pools.length){ toast("请先选择至少一个要整池搜索的存储池", true); openScopePoolPicker(); return; }
+  const btn = $("dlScopePoolBtn");
+  btn.disabled = true;
+  try {
+    await saveDownloaderMatchScope({ mode: "pool", pools });
+    const saved = scopePools(dlScopeCache);
+    $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:存储池搜索（" + saved.length + " 个存储池：" + dlScopePoolsText(saved) + "）";
+    toast("已启用存储池搜索，按 " + saved.length + " 个存储池整池匹配文件夹");
   } catch(e){ toast("保存失败:" + e.message, true); }
   finally { btn.disabled = false; }
 });
 $("dlScopeGlobalBtn").addEventListener("click", async () => {
-  const btns = [$("dlScopeVolBtn"), $("dlScopeGlobalBtn")];
+  const btns = [$("dlScopeVolBtn"), $("dlScopePoolBtn"), $("dlScopeGlobalBtn")];
   btns.forEach(b => { b.disabled = true; });
   try {
-    const vols = scopeVolumes(dlScopeCache);
-    await saveDownloaderMatchScope({ mode: "global", volumes: vols });
+    await saveDownloaderMatchScope({ mode: "global" });
     $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:全局搜索";
-    toast("已启用全局搜索，跨全部存储账号与本地硬盘匹配文件夹");
+    toast("已启用全局搜索，跨全部存储池与目录匹配文件夹");
   } catch(e){ toast("保存失败:" + e.message, true); }
   finally { btns.forEach(b => { b.disabled = false; }); }
 });
 $("dlScopePickBtn").addEventListener("click", () => openDownloaderScopePicker());
+$("dlScopePoolPickBtn").addEventListener("click", () => openScopePoolPicker());
 $("dlScopeCurrent").addEventListener("click", async e => {
-  const btn = e.target.closest("[data-dl-scope-remove]");
-  if (!btn) return;
-  const scope = dlScopeCache || { mode: "global", volume: null, volumes: [] };
+  const volRemove = e.target.closest("[data-dl-scope-remove]");
+  const poolRemove = e.target.closest("[data-dl-pool-remove]");
+  if (!volRemove && !poolRemove) return;
+  const scope = dlScopeCache || { mode: "global", volume: null, volumes: [], pools: [] };
+  if (volRemove){
+    const vols = scopeVolumes(scope);
+    const idx = Number(volRemove.dataset.dlScopeRemove);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= vols.length) return;
+    const removed = vols[idx];
+    const remaining = vols.filter((_, i) => i !== idx);
+    const pools = scopePools(scope);
+    const nextMode = remaining.length ? (scope.mode === "volume" ? "volume" : "global") : (scope.mode === "pool" && pools.length ? "pool" : "global");
+    volRemove.disabled = true;
+    try {
+      await saveDownloaderMatchScope({ mode: nextMode, volumes: remaining, pools });
+      $("dlSettingsStatus").textContent = remaining.length
+        ? "已移除固定搜索目录:" + dlScopeVolumeLabel(removed) + "（剩余 " + remaining.length + " 个）"
+        : "已移除全部固定搜索目录，切换为" + (nextMode === "pool" ? "存储池搜索" : "全局搜索");
+      toast(remaining.length ? "已移除目录，剩余 " + remaining.length + " 个固定搜索目录" : "已移除全部目录");
+    } catch(err){ toast("移除目录失败:" + err.message, true); volRemove.disabled = false; }
+    return;
+  }
+  const pools = scopePools(scope);
+  const idx = Number(poolRemove.dataset.dlPoolRemove);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= pools.length) return;
+  const removedPool = pools[idx];
+  const remainingPools = pools.filter((_, i) => i !== idx);
   const vols = scopeVolumes(scope);
-  const idx = Number(btn.dataset.dlScopeRemove);
-  if (!Number.isInteger(idx) || idx < 0 || idx >= vols.length) return;
-  const removed = vols[idx];
-  const remaining = vols.filter((_, i) => i !== idx);
-  const nextMode = remaining.length ? (scope.mode === "volume" ? "volume" : "global") : "global";
-  btn.disabled = true;
+  const nextMode = remainingPools.length ? (scope.mode === "pool" ? "pool" : "global") : (scope.mode === "volume" && vols.length ? "volume" : "global");
+  poolRemove.disabled = true;
   try {
-    await saveDownloaderMatchScope({ mode: nextMode, volumes: remaining });
-    $("dlSettingsStatus").textContent = remaining.length
-      ? "已移除固定搜索目录:" + dlScopeVolumeLabel(removed) + "（剩余 " + remaining.length + " 个）"
-      : "已移除全部固定搜索目录，切换为全局搜索";
-    toast(remaining.length ? "已移除目录，剩余 " + remaining.length + " 个固定搜索目录" : "已移除全部目录，切换为全局搜索");
-  } catch(err){ toast("移除目录失败:" + err.message, true); btn.disabled = false; }
+    await saveDownloaderMatchScope({ mode: nextMode, pools: remainingPools, volumes: vols });
+    $("dlSettingsStatus").textContent = remainingPools.length
+      ? "已移除存储池:" + dlScopePoolLabel(removedPool) + "（剩余 " + remainingPools.length + " 个）"
+      : "已移除全部存储池，切换为" + (nextMode === "volume" ? "目录搜索" : "全局搜索");
+    toast(remainingPools.length ? "已移除存储池，剩余 " + remainingPools.length + " 个" : "已移除全部存储池");
+  } catch(err){ toast("移除存储池失败:" + err.message, true); poolRemove.disabled = false; }
+});
+
+/* ---------- 存储池选择弹窗（整池搜索：只选存储池，不选目录） ---------- */
+let scopePoolOptions = [];
+let scopePoolDraft = new Set();
+async function fetchScopePoolOptions(){
+  const out = [];
+  const seen = new Set();
+  const add = raw => {
+    if (!raw) return;
+    const id = raw.native_local ? -2 : Number(raw.id != null ? raw.id : raw.account_id);
+    if (!(id === -2 || id > 0) || seen.has(id)) return;
+    seen.add(id);
+    const name = String(raw.name || raw.account_name || raw.driver_type || raw.driver || (id === -2 ? "本地硬盘" : ("账号 #" + id)));
+    out.push({ account_id: id, account_name: name, name, path: "" });
+  };
+  try {
+    const localStatus = await api("/api/local/status").catch(() => null);
+    if (localStatus && localStatus.configured){
+      add({ native_local: true, name: localStatus.name || (localStatus.account && localStatus.account.name) || "本地硬盘" });
+    }
+  } catch(e){}
+  try {
+    const [sa, lp] = await Promise.all([
+      api("/api/storage/accounts").catch(() => ({ data: [] })),
+      api("/api/litepan/accounts", creds()).catch(() => ({ accounts: [] }))
+    ]);
+    for (const a of ((sa && sa.data) || [])) add(a);
+    for (const a of ((lp && lp.accounts) || [])) add(a);
+  } catch(e){}
+  return out;
+}
+function renderScopePoolPicker(){
+  const box = $("scopePoolList");
+  if (!box) return;
+  if (!scopePoolOptions.length){
+    box.innerHTML = '<div class="hint" style="margin:0">暂无可用存储池（本地硬盘或网盘引擎账号）；请先在「存储账号」中添加。</div>';
+    return;
+  }
+  box.innerHTML = scopePoolOptions.map(p => {
+    const on = scopePoolDraft.has(String(p.account_id));
+    const tag = p.account_id === -2 ? "本地硬盘" : "网盘存储池";
+    return '<label class="pool-pick-item' + (on ? ' on' : '') + '">'
+      + '<input type="checkbox" class="pcheck" data-pool-id="' + esc(String(p.account_id)) + '"' + (on ? ' checked' : '') + '>'
+      + '<span class="pool-pick-copy"><b>' + esc(p.account_name) + '</b><small>' + esc(tag) + ' · 整池搜索，不能选择子目录</small></span>'
+      + '</label>';
+  }).join("");
+}
+async function openScopePoolPicker(){
+  const ov = $("scopePoolOv");
+  if (!ov) return;
+  ov.classList.add("show");
+  scopePoolOptions = [];
+  scopePoolDraft = new Set(scopePools(dlScopeCache).map(p => String(p.account_id)));
+  const box = $("scopePoolList");
+  if (box) box.innerHTML = '<div class="hint" style="margin:0">正在读取存储池…</div>';
+  scopePoolOptions = await fetchScopePoolOptions();
+  renderScopePoolPicker();
+}
+function closeScopePoolPicker(){
+  $("scopePoolOv")?.classList.remove("show");
+}
+$("scopePoolList")?.addEventListener("change", e => {
+  const cb = e.target.closest("[data-pool-id]");
+  if (!cb) return;
+  const id = String(cb.dataset.poolId || "");
+  if (cb.checked) scopePoolDraft.add(id); else scopePoolDraft.delete(id);
+  const item = cb.closest(".pool-pick-item");
+  if (item) item.classList.toggle("on", cb.checked);
+});
+$("scopePoolClose")?.addEventListener("click", closeScopePoolPicker);
+$("scopePoolCancel")?.addEventListener("click", closeScopePoolPicker);
+$("scopePoolOv")?.addEventListener("mousedown", e => { if (e.target === $("scopePoolOv")) closeScopePoolPicker(); });
+$("scopePoolSave")?.addEventListener("click", async () => {
+  const selected = scopePoolOptions.filter(p => scopePoolDraft.has(String(p.account_id)));
+  if (!selected.length){ toast("请至少选择一个存储池", true); return; }
+  const btn = $("scopePoolSave");
+  if (btn) btn.disabled = true;
+  try {
+    await saveDownloaderMatchScope({ mode: "pool", pools: selected });
+    closeScopePoolPicker();
+    $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:存储池搜索（" + selected.length + " 个存储池：" + dlScopePoolsText(selected) + "）";
+    toast("已启用存储池搜索，按 " + selected.length + " 个存储池整池匹配文件夹");
+  } catch(err){ toast("保存失败:" + err.message, true); }
+  finally { if (btn) btn.disabled = false; }
 });
 $("btnDlSaveConcurrency").addEventListener("click", async () => {
   const n = parseInt($("dlConcurrency").value, 10);
@@ -11564,12 +12139,17 @@ let subPendingAfterDefault = null;
 function subModeLabel(mode){ return mode === "full" ? "完整订阅" : "续接订阅"; }
 function subScopeLabel(scope){
   const vols = scopeVolumes(scope);
+  const pools = scopePools(scope);
   if (scope && scope.mode === "volume" && vols.length){
-    if (vols.length === 1) return "卷搜索 · " + dlScopeVolumeLabel(vols[0]);
+    if (vols.length === 1) return "目录搜索 · " + dlScopeVolumeLabel(vols[0]);
     const labels = vols.map(dlScopeVolumeLabel);
-    return "卷搜索 · " + vols.length + " 个固定目录（" + (labels.length <= 3 ? labels.join("；") : labels.slice(0, 3).join("；") + " 等") + "）";
+    return "目录搜索 · " + vols.length + " 个固定目录（" + (labels.length <= 3 ? labels.join("；") : labels.slice(0, 3).join("；") + " 等") + "）";
   }
-  return "全局搜索（跨全部存储账号与本地硬盘）";
+  if (scope && scope.mode === "pool" && pools.length){
+    const labels = pools.map(dlScopePoolLabel);
+    return "存储池搜索 · " + pools.length + " 个存储池（" + (labels.length <= 3 ? labels.join("；") : labels.slice(0, 3).join("；") + " 等") + "）";
+  }
+  return "全局搜索（跨全部存储池与目录）";
 }
 function subDefaultTargetLabel(t){
   if (!t || !t.account_id) return "未设置";
@@ -11660,6 +12240,7 @@ function applyCrawlerPreviewToModal(st, pv){
   if (!st) return;
   pv = pv || {};
   st.preview = pv;
+  st.authorName = String((pv && pv.author_name) || "").trim();
   st.crawler = pv.crawler || null;
   st.crawlerId = (st.crawler && st.crawler.id) || "";
   st.matchGroups = Array.isArray(pv.match_groups)
@@ -11683,7 +12264,7 @@ async function loadSubScopeHint(){
   try {
     const d = await api("/api/downloader/settings");
     dlScopeCache = d.match_scope || dlScopeCache;
-    const scope = dlScopeCache || { mode: "global", volume: null, volumes: [] };
+    const scope = dlScopeCache || { mode: "global", volume: null, volumes: [], pools: [] };
     const el = $("subScopeHint");
     if (el){
       el.dataset.tip = "自动文件夹匹配搜索范围：" + subScopeLabel(scope) + "；匹配关键词与优先级由当前订阅使用的爬虫规则决定，匹配不到时自动使用默认订阅下载文件夹。";
@@ -11928,15 +12509,18 @@ function renderSubscriptions(){
     const styleName = String(s.style_name || "").trim();
     const styleActive = !!styleName;
     const authorActive = !!s.create_author_folder;
+    const authorSuffix = authorActive ? " / 作者文件夹「" + authorName + "」" : "";
     const folderValue = manualFolder
-      ? (((s.target && s.target.account_name) || "存储账号") + " / " + ((s.target && s.target.path) || "根目录"))
+      ? ((((s.target && s.target.account_name) || "存储账号") + " / " + ((s.target && s.target.path) || "根目录")) + authorSuffix)
       : (styleActive
-          ? (("一级文件夹「" + styleName + (authorActive ? " / 作者文件夹" : "") + "」") + " 优先于自动匹配" + (authorActive ? "（保存到作者子文件夹）" : ""))
-          : (authorActive
-              ? ("作者文件夹「" + authorName + "」直接保存（优先于自动匹配）")
-              : (s.preferred_target && s.preferred_target.account_id
-                  ? ("固定到 " + ((s.preferred_target.account_name) || "存储账号") + " / " + (s.preferred_target.path || "根目录"))
-                  : ("匹配不到时用默认文件夹" + (configured ? "：" + subDefaultTargetLabel(subSettingsCache.default_target) : "")))));
+          ? (("一级分类文件夹「" + styleName + (authorActive ? " / 作者文件夹" : "") + "」") + " 优先于自动匹配" + (authorActive ? "（保存到作者子文件夹）" : ""))
+          : (authorActive && s.preferred_target && s.preferred_target.account_id
+              ? ("固定到 " + ((s.preferred_target.account_name) || "存储账号") + " / " + (s.preferred_target.path || "根目录") + authorSuffix)
+              : (authorActive
+                  ? ("作者文件夹「" + authorName + "」自动复用已有或新建（优先于自动匹配）")
+                  : (s.preferred_target && s.preferred_target.account_id
+                      ? ("固定到 " + ((s.preferred_target.account_name) || "存储账号") + " / " + (s.preferred_target.path || "根目录"))
+                      : ("匹配不到时用默认文件夹" + (configured ? "：" + subDefaultTargetLabel(subSettingsCache.default_target) : ""))))));
     const currentText = s.current
       ? ('<div class="sub-current"><span class="sub-live-dot"></span><span>当前作品</span><b>' + esc(s.current.title || s.current.id) + '</b></div>')
       : "";
@@ -12027,6 +12611,37 @@ function subRenderModalChoices(){
   syncSubResumeOptions();
   renderSubStyleHistory();
 }
+function subAuthorNameOf(st){
+  if (!st) return "";
+  return String(st.authorName || (st.preview && st.preview.author_name) || "").trim();
+}
+function subPathLastSegment(path){
+  const parts = String(path || "").replace(/\\/g, "/").split("/").filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : "";
+}
+function subItemIsAuthorFolder(st, it){
+  const author = subAuthorNameOf(st).toLowerCase();
+  if (!author || !it) return false;
+  const name = String(it.name || "").trim().toLowerCase();
+  const last = subPathLastSegment(it.path).toLowerCase();
+  return name === author || last === author;
+}
+function subTargetIsAuthorFolder(st, t){
+  if (!st || !t) return false;
+  const author = subAuthorNameOf(st).toLowerCase();
+  if (!author) return false;
+  const last = subPathLastSegment(t.path || "").toLowerCase();
+  return !!last && last === author;
+}
+function subAuthorFolderExists(st){
+  if (!st) return false;
+  if (st.folderMode === "manual" && subTargetCache && subTargetCache.account_id){
+    return subTargetIsAuthorFolder(st, subTargetCache);
+  }
+  if (st.preferred) return subTargetIsAuthorFolder(st, st.preferred);
+  if (String(st.styleName || "").trim()) return false;
+  return (Array.isArray(st.candidates) ? st.candidates : []).some(it => subItemIsAuthorFolder(st, it));
+}
 function updateSubStyleControls(){
   const st = subModalState;
   if (!st) return;
@@ -12037,6 +12652,14 @@ function updateSubStyleControls(){
     author.disabled = false;
     author.checked = !!st.createAuthorFolder;
   }
+  const exists = subAuthorFolderExists(st);
+  const authorHint = $("subAuthorHint");
+  if (authorHint){
+    authorHint.textContent = (exists && st.createAuthorFolder) ? "已存在作者文件夹" : "";
+    authorHint.classList.toggle("on", exists && !!st.createAuthorFolder);
+  }
+  const authorLabel = $("subAuthorFolderLabel");
+  if (authorLabel) authorLabel.classList.toggle("existing", exists && !!st.createAuthorFolder);
   const addBtn = $("subStyleAdd");
   if (addBtn) addBtn.disabled = false;
   const input = $("subStyleInput");
@@ -12044,17 +12667,17 @@ function updateSubStyleControls(){
   const hint = $("subStyleHint");
   if (!hint) return;
   if (!st.styleName && !st.createAuthorFolder){
-    hint.dataset.tip = "未勾选一级文件夹：自动匹配文件夹时优先按作者名匹配，作者名匹配不到时按作品标题前面 2~5 个字的前缀匹配；匹配不到时保存到默认订阅下载文件夹。";
+    hint.dataset.tip = "未勾选一级分类文件夹与作者文件夹：自动匹配文件夹时优先按作者名匹配，作者名匹配不到时按作品标题前面 2~5 个字的前缀匹配；匹配不到时保存到默认订阅下载文件夹。";
     return;
   }
   if (!st.styleName && st.createAuthorFolder){
-    hint.dataset.tip = "未勾选一级文件夹但已开启作者文件夹：新任务会直接创建「作者名」文件夹并保存到作者文件夹，优先于自动匹配；手动选择文件夹时仍以手动选择为准。";
+    hint.dataset.tip = "已开启作者文件夹：自动匹配到已存在的作者文件夹时直接复用，不会重复新建；没有作者文件夹时，下载会在保存位置下自动创建作者文件夹。选择候选文件夹或手动选择文件夹后会自动取消，也可手动重新勾选。";
     return;
   }
   if (st.createAuthorFolder){
-    hint.dataset.tip = "已勾选一级文件夹「" + st.styleName + "」并开启作者文件夹：新任务会自动创建「" + st.styleName + "/作者名」目录并优先保存到作者文件夹，优先于自动匹配；手动选择文件夹时仍以手动选择为准。";
+    hint.dataset.tip = "已勾选一级分类文件夹「" + st.styleName + "」并开启作者文件夹：新任务会保存到「" + st.styleName + "/作者名」；若目标位置已有同名作者文件夹则直接复用，优先于自动匹配。";
   } else {
-    hint.dataset.tip = "已勾选一级文件夹「" + st.styleName + "」：新任务会自动创建「" + st.styleName + "」目录并优先保存到该一级文件夹，优先于自动匹配；手动选择文件夹时仍以手动选择为准。";
+    hint.dataset.tip = "已勾选一级分类文件夹「" + st.styleName + "」：新任务会保存到该一级分类文件夹，优先于自动匹配。";
   }
 }
 function renderSubStyleHistory(){
@@ -12065,7 +12688,7 @@ function renderSubStyleHistory(){
   const list = names.slice();
   if (st.styleName && !list.includes(st.styleName)) list.unshift(st.styleName);
   if (!list.length){
-    box.innerHTML = '<span class="hint">暂无历史一级文件夹</span>';
+    box.innerHTML = '<span class="hint">暂无历史一级分类文件夹</span>';
   } else {
     box.innerHTML = list.map(name => {
       const checked = st.styleName === name;
@@ -12073,12 +12696,12 @@ function renderSubStyleHistory(){
       if (subStyleEditing === name && inHistory){
         return '<div class="sub-style-item editing" data-sub-style-item="' + esc(name) + '">'
           + '<span class="sub-style-name" style="max-width:90px;color:var(--muted);font-weight:600">' + esc(name) + '</span>'
-          + '<input class="sub-style-edit" type="text" maxlength="40" value="' + esc(name) + '" data-sub-style-edit-input="' + esc(name) + '" aria-label="新的一级文件夹名">'
+          + '<input class="sub-style-edit" type="text" maxlength="40" value="' + esc(name) + '" data-sub-style-edit-input="' + esc(name) + '" aria-label="新的一级分类文件夹名">'
           + '<span class="sub-style-item-actions"><button type="button" data-sub-style-rename-save="' + esc(name) + '">保存</button><button type="button" data-sub-style-rename-cancel="1">取消</button></span>'
           + '</div>';
       }
       return '<div class="sub-style-item' + (checked ? ' on' : '') + '" data-sub-style-item="' + esc(name) + '">'
-        + '<label title="勾选后使用该一级文件夹"><input type="checkbox" class="pcheck" data-sub-style-check="' + esc(name) + '"' + (checked ? ' checked' : '') + '><span class="sub-style-name">' + esc(name) + '</span></label>'
+        + '<label title="勾选后使用该一级分类文件夹"><input type="checkbox" class="pcheck" data-sub-style-check="' + esc(name) + '"' + (checked ? ' checked' : '') + '><span class="sub-style-name">' + esc(name) + '</span></label>'
         + (inHistory
             ? '<span class="sub-style-item-actions"><button type="button" data-sub-style-rename="' + esc(name) + '">改名</button><button type="button" class="del" data-sub-style-del="' + esc(name) + '">删除</button></span>'
             : '<span class="hint" style="font-size:10.5px">当前订阅</span>')
@@ -12098,7 +12721,7 @@ async function loadSubStyles(){
   } catch(e){
     if (subModalState && !subStyleList.length){
       const box = $("subStyleHistory");
-      if (box) box.innerHTML = '<span class="hint">读取一级文件夹历史失败：' + esc(e.message) + '</span>';
+      if (box) box.innerHTML = '<span class="hint">读取一级分类文件夹历史失败：' + esc(e.message) + '</span>';
     }
   } finally { subStylesLoading = false; }
 }
@@ -12107,7 +12730,7 @@ async function subAddStyle(){
   if (!st) return;
   const input = $("subStyleInput");
   const raw = String(input && input.value || "").trim();
-  if (!raw){ toast("请输入一级文件夹名", true); if (input) input.focus(); return; }
+  if (!raw){ toast("请输入一级分类文件夹名", true); if (input) input.focus(); return; }
   const btn = $("subStyleAdd");
   if (btn) btn.disabled = true;
   try {
@@ -12121,13 +12744,13 @@ async function subAddStyle(){
       if (input) input.value = "";
       renderSubStyleHistory();
       if (d.folder_created === false && d.folder_error){
-        toast("已保存一级文件夹「" + st.styleName + "」，但新建文件夹失败：" + d.folder_error, true);
+        toast("已保存一级分类文件夹「" + st.styleName + "」，但新建文件夹失败：" + d.folder_error, true);
       } else {
-        toast(d.added === false ? ("一级文件夹已存在，已勾选：" + st.styleName) : ("已添加一级文件夹并新建文件夹：" + st.styleName));
+        toast(d.added === false ? ("一级分类文件夹已存在，已勾选：" + st.styleName) : ("已添加一级分类文件夹并新建文件夹：" + st.styleName));
       }
     }
   } catch(e){
-    toast("添加一级文件夹失败：" + e.message, true);
+    toast("添加一级分类文件夹失败：" + e.message, true);
     if (input) input.focus();
   } finally {
     if (btn && subModalState === st) btn.disabled = false;
@@ -12148,10 +12771,10 @@ async function subSaveStyleRename(oldName){
     if (subModalState === st && oldSelected) st.styleName = newName;
     subStyleEditing = "";
     renderSubStyleHistory();
-    if (d.folder_created === false && d.folder_error) toast("一级文件夹已改名为「" + newName + "」，但新建文件夹失败：" + d.folder_error, true);
-    else toast("一级文件夹已改名为：" + newName);
+    if (d.folder_created === false && d.folder_error) toast("一级分类文件夹已改名为「" + newName + "」，但新建文件夹失败：" + d.folder_error, true);
+    else toast("一级分类文件夹已改名为：" + newName);
   } catch(e){
-    toast("一级文件夹改名失败：" + e.message, true);
+    toast("一级分类文件夹改名失败：" + e.message, true);
     const inp = document.querySelector("[data-sub-style-edit-input]");
     if (inp) inp.focus();
   }
@@ -12160,8 +12783,8 @@ async function subDeleteStyle(name){
   const st = subModalState;
   if (!st) return;
   const ok = await showConfirmDialog({
-    title: "删除一级文件夹历史",
-    message: "从一级文件夹历史中删除「" + name + "」？不会删除已下载的文件；已有订阅仍会继续使用该文件夹。",
+    title: "删除一级分类文件夹历史",
+    message: "从一级分类文件夹历史中删除「" + name + "」？不会删除已下载的文件；已有订阅仍会继续使用该文件夹。",
     okText: "删除",
     danger: true
   });
@@ -12175,8 +12798,8 @@ async function subDeleteStyle(name){
     }
     subStyleEditing = "";
     renderSubStyleHistory();
-    toast("已从一级文件夹历史删除：" + name);
-  } catch(e){ toast("删除一级文件夹失败：" + e.message, true); }
+    toast("已从一级分类文件夹历史删除：" + name);
+  } catch(e){ toast("删除一级分类文件夹失败：" + e.message, true); }
 }
 function renderSubPrefixes(){
   const st = subModalState;
@@ -12219,20 +12842,27 @@ function renderSubTargetBox(){
   const st = subModalState;
   const box = $("subTargetBox");
   if (!st || !box) return;
+  const authorNote = target => {
+    const author = subAuthorNameOf(st);
+    if (!author) return "";
+    if (subTargetIsAuthorFolder(st, target)) return st.createAuthorFolder ? '<span class="hint author-note">已存在作者文件夹，将直接复用</span>' : "";
+    if (st.createAuthorFolder) return '<span class="hint author-note">将在其下添加作者文件夹「' + esc(author) + '」</span>';
+    return "";
+  };
   if (st.folderMode === "manual" && subTargetCache && subTargetCache.account_id){
     box.className = "sub-target-box on";
-    box.innerHTML = '已手动选择保存文件夹<b>' + esc((subTargetCache.account_name || ("账号 " + subTargetCache.account_id)) + " / " + (subTargetCache.path || "根目录")) + '</b>';
+    box.innerHTML = '已手动选择保存文件夹<b>' + esc((subTargetCache.account_name || ("账号 " + subTargetCache.account_id)) + " / " + (subTargetCache.path || "根目录")) + '</b>' + authorNote(subTargetCache);
     return;
   }
   if (st.preferred){
     box.className = "sub-target-box on";
-    box.innerHTML = '已选择候选文件夹（固定保存）<b>' + esc(st.preferred.account_name + " / " + (st.preferred.path || "根目录")) + '</b>';
+    box.innerHTML = '已选择候选文件夹（固定保存）<b>' + esc(st.preferred.account_name + " / " + (st.preferred.path || "根目录")) + '</b>' + authorNote(st.preferred);
     return;
   }
   const first = (st.candidates || []).map(subNormalizeTarget).find(Boolean);
   if (first){
     box.className = "sub-target-box";
-    box.innerHTML = '自动匹配文件夹<b>' + esc(first.account_name + " / " + (first.path || "根目录")) + '</b>';
+    box.innerHTML = '自动匹配文件夹<b>' + esc(first.account_name + " / " + (first.path || "根目录")) + '</b>' + authorNote(first);
   } else {
     box.className = "sub-target-box";
     const def = subSettingsCache.configured ? subDefaultTargetLabel(subSettingsCache.default_target) : "未设置";
@@ -12275,9 +12905,12 @@ async function subAutoMatch(){
     if (subModalState !== st || seq !== st.matchSeq) return;
     if (foundPrefix) st.activePrefix = foundPrefix;
     st.candidates = found;
+    if (!st.preferred && st.folderMode !== "manual" && !String(st.styleName || "").trim()
+      && found.some(it => subItemIsAuthorFolder(st, it))) st.createAuthorFolder = true;
     renderSubPrefixes();
     renderSubCandidates();
     renderSubTargetBox();
+    updateSubStyleControls();
     if (statusEl){
       if (found.length){
         statusEl.className = "sub-match-status ok";
@@ -12315,8 +12948,11 @@ async function subMatchWithPrefix(pref){
     if (subModalState !== st || seq !== st.matchSeq) return;
     const items = Array.isArray(d.items) ? d.items : [];
     st.candidates = items;
+    if (!st.preferred && st.folderMode !== "manual" && !String(st.styleName || "").trim()
+      && items.some(it => subItemIsAuthorFolder(st, it))) st.createAuthorFolder = true;
     renderSubCandidates();
     renderSubTargetBox();
+    updateSubStyleControls();
     if (statusEl){
       if (items.length){
         statusEl.className = "sub-match-status ok";
@@ -12388,7 +13024,8 @@ async function openSubModal(sub){
     modes: DEFAULT_CRAWLER_MODES.slice(),
     matchSeq: 0,
     styleName: editing ? String(sub.style_name || "").trim() : "",
-    createAuthorFolder: editing ? !!sub.create_author_folder : false,
+    authorName: editing ? String(sub.author_name || sub.title || "").trim() : "",
+    createAuthorFolder: editing ? !!sub.create_author_folder : true,
     submitting: false
   };
   subStyleEditing = "";
@@ -12404,7 +13041,7 @@ async function openSubModal(sub){
   $("subUrlTip").dataset.tip = editing
     ? "编辑订阅时修改该订阅的订阅模式、匹配文件夹与保存模式，作者主页链接保持不变；订阅模式与自动匹配规则来自该订阅绑定的爬虫。"
     : "粘贴作者主页链接（需匹配「增强功能 → 爬虫」中已启用爬虫的 URL 规则；例如海角网 https://www.hjw01.com/author/数字/new/），点击「读取作者」自动识别爬虫、预览并按该爬虫规则匹配文件夹。";
-  if ($("subModeTip")) $("subModeTip").dataset.tip = "订阅模式的选项和说明由当前网站的爬虫定义；读取作者后会自动切换为该爬虫提供的模式。「续接订阅」可在下方选择跳过历史作品，或检查已下载记录并从下一篇未下载作品续下（例如共 60 集已下载到第 32 集，就从第 33 集继续）。两种模式都可以选择一级文件夹和作者文件夹。";
+  if ($("subModeTip")) $("subModeTip").dataset.tip = "订阅模式的选项和说明由当前网站的爬虫定义；读取作者后会自动切换为该爬虫提供的模式。「续接订阅」可在下方选择跳过历史作品，或检查已下载记录并从下一篇未下载作品续下（例如共 60 集已下载到第 32 集，就从第 33 集继续）。两种模式都可以选择一级分类文件夹和作者文件夹。";
   $("subPreviewHint").textContent = "";
   $("subPrefixChips").innerHTML = "";
   $("subCandList").innerHTML = "";
@@ -12721,9 +13358,16 @@ $("subCandList").addEventListener("click", e => {
   const t = subNormalizeTarget(it);
   if (!t) return;
   subModalState.folderMode = "auto";
-  subModalState.preferred = subSameTarget(subModalState.preferred, t) ? null : t;
+  const wasSelected = subSameTarget(subModalState.preferred, t);
+  subModalState.preferred = wasSelected ? null : t;
+  if (wasSelected){
+    subModalState.createAuthorFolder = true;
+  } else {
+    subModalState.createAuthorFolder = subItemIsAuthorFolder(subModalState, it);
+  }
   renderSubCandidates();
   renderSubTargetBox();
+  updateSubStyleControls();
 });
 $("subManualToggle").addEventListener("click", () => {
   const box = $("subManualOpts");
@@ -12736,11 +13380,13 @@ $("subManualToggle").addEventListener("click", () => {
 $("subManualClear").addEventListener("click", () => {
   if (!subModalState) return;
   subModalState.folderMode = "auto";
+  subModalState.createAuthorFolder = true;
   subTargetCache = null;
   $("subTargetPath").value = "";
   $("subManualCreate").checked = false;
   $("subManualOpts").style.display = "none";
   renderSubTargetBox();
+  updateSubStyleControls();
 });
 $("subTargetPick").addEventListener("click", () => {
   dpick.accountId = Number(subTargetCache && subTargetCache.account_id) || Number((subSettingsCache.default_target && subSettingsCache.default_target.account_id) || 0);
@@ -13662,14 +14308,30 @@ function updateProxyEmbyMeta(){
   }
 }
 
+function syncProxyEmbyAuthFields(){
+  const modeEl = $("proxyEmbyAuthMode");
+  const mode = modeEl && modeEl.value === "user" ? "user" : "key";
+  const keyField = $("proxyEmbyKeyField");
+  const userField = $("proxyEmbyUserField");
+  const passField = $("proxyEmbyPassField");
+  if (keyField) keyField.hidden = mode === "user";
+  if (userField) userField.hidden = mode !== "user";
+  if (passField) passField.hidden = mode !== "user";
+}
+
 function proxyFillEmbyForm(cfg){
   proxyEmbySelectedId = cfg ? cfg.id : "";
   $("proxyEmbyName").value = cfg ? (cfg.name || "") : ("媒体服务 " + (proxyEmbyState.items.length + 1));
   $("proxyEmbyUrl").value = cfg ? (cfg.emby_url || "") : "";
+  $("proxyEmbyAuthMode").value = (cfg && cfg.auth_mode === "user") ? "user" : "key";
   $("proxyEmbyKey").value = "";
   $("proxyEmbyKey").placeholder = (cfg && cfg.api_key_set) ? "已保存（留空保持不变）" : "Emby/Jellyfin API Key";
+  $("proxyEmbyUser").value = cfg ? (cfg.username || "") : "";
+  $("proxyEmbyPass").value = "";
+  $("proxyEmbyPass").placeholder = (cfg && cfg.password_set) ? "已保存（留空保持不变）" : "Emby/Jellyfin 密码";
   $("proxyEmbyPort").value = cfg ? (cfg.proxy_port || "") : "";
   $("proxyEmbyDirect").value = cfg ? (cfg.direct_strm_clients || "") : "";
+  syncProxyEmbyAuthFields();
   updateProxyEmbyMeta();
   renderProxyEmbyList();
 }
@@ -13694,6 +14356,9 @@ function proxyEmbyPayloadItems(override){
       name: editing ? override.name : cfg.name,
       emby_url: editing ? override.emby_url : cfg.emby_url,
       api_key: editing ? override.api_key : "",
+      auth_mode: editing ? (override.auth_mode || "key") : (cfg.auth_mode || "key"),
+      username: editing ? (override.username || "") : (cfg.username || ""),
+      password: editing ? (override.password || "") : "",
       proxy_port: editing ? override.proxy_port : cfg.proxy_port,
       direct_strm_clients: editing ? override.direct_strm_clients : (cfg.direct_strm_clients || "")
     };
@@ -13806,6 +14471,7 @@ $("btnProxyEmbyAdd").addEventListener("click", () => {
 });
 $("proxyEmbyName").addEventListener("input", renderProxyEmbyList);
 $("proxyEmbyPort").addEventListener("input", renderProxyEmbyList);
+$("proxyEmbyAuthMode").addEventListener("change", syncProxyEmbyAuthFields);
 
 $("proxyEmbySwitch").addEventListener("click", async () => {
   const enabled = !proxyEmbyState.enabled;
@@ -13831,17 +14497,26 @@ $("btnProxyEmbySave").addEventListener("click", async () => {
   const cfg = proxyEmbyCurrent();
   const name = $("proxyEmbyName").value.trim();
   const emby_url = $("proxyEmbyUrl").value.trim();
+  const auth_mode = $("proxyEmbyAuthMode").value === "user" ? "user" : "key";
   const api_key = $("proxyEmbyKey").value.trim();
+  const username = $("proxyEmbyUser").value.trim();
+  const password = $("proxyEmbyPass").value;
   const proxy_port = $("proxyEmbyPort").value.trim();
   const direct_strm_clients = $("proxyEmbyDirect").value.trim();
   if (!name){ toast("请填写配置名称", true); return; }
   if (!emby_url){ toast("请填写 Emby/Jellyfin 地址", true); return; }
   if (!/^https?:\/\//i.test(emby_url)){ toast("Emby/Jellyfin 地址必须以 http:// 或 https:// 开头", true); return; }
-  if (!cfg && !api_key){ toast("请填写 Emby/Jellyfin API Key", true); return; }
-  if (cfg && !cfg.api_key_set && !api_key){ toast("请填写 Emby/Jellyfin API Key", true); return; }
+  if (auth_mode === "user"){
+    if (!username){ toast("请填写 Emby/Jellyfin 用户名", true); return; }
+    const hasSavedPass = !!(cfg && cfg.password_set && (cfg.auth_mode === "user" || cfg.username === username));
+    if (!password && !hasSavedPass){ toast("请填写 Emby/Jellyfin 密码", true); return; }
+  } else {
+    if (!cfg && !api_key){ toast("请填写 Emby/Jellyfin API Key", true); return; }
+    if (cfg && !cfg.api_key_set && !api_key){ toast("请填写 Emby/Jellyfin API Key", true); return; }
+  }
   const override = {
     id: cfg ? cfg.id : "",
-    name, emby_url, api_key, proxy_port, direct_strm_clients
+    name, emby_url, api_key, auth_mode, username, password, proxy_port, direct_strm_clients
   };
   const items = proxyEmbyPayloadItems(override);
   const btn = $("btnProxyEmbySave");
@@ -13871,6 +14546,7 @@ $("btnProxyEmbyDelete").addEventListener("click", async () => {
     .filter(item => item.id !== cfg.id)
     .map(item => ({
       id: item.id, name: item.name, emby_url: item.emby_url, api_key: "",
+      auth_mode: item.auth_mode || "key", username: item.username || "", password: "",
       proxy_port: item.proxy_port || "", direct_strm_clients: item.direct_strm_clients || ""
     }));
   try{
@@ -13896,7 +14572,10 @@ $("btnProxyEmbyTest").addEventListener("click", async () => {
       kind: "emby",
       id: proxyEmbySelectedId || undefined,
       emby_url,
-      api_key: $("proxyEmbyKey").value.trim()
+      auth_mode: $("proxyEmbyAuthMode").value === "user" ? "user" : "key",
+      api_key: $("proxyEmbyKey").value.trim(),
+      username: $("proxyEmbyUser").value.trim(),
+      password: $("proxyEmbyPass").value
     };
     await api("/api/media-proxy/test", body);
     toast("Emby/Jellyfin 连接成功");
