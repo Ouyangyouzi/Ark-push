@@ -376,6 +376,11 @@ impl ActorPathCache {
         }
         self.save();
     }
+
+    pub fn clear_all(&self) {
+        self.map.write().clear();
+        self.save();
+    }
 }
 
 /// 演员桶目录的持久缓存：mov-A1 这类目录的内容列表存盘，重启/搜索时不用再扫一遍网盘。
@@ -450,6 +455,11 @@ impl BucketCache {
     pub fn clear_account(&self, account_id: i64) {
         let prefix = format!("{account_id}:");
         self.map.write().retain(|key, _| !key.starts_with(&prefix));
+        self.save();
+    }
+
+    pub fn clear_all(&self) {
+        self.map.write().clear();
         self.save();
     }
 
@@ -786,24 +796,82 @@ fn invalidate_actor_caches_for_payload(st: &AppState, payload: &Value) {
     }
 }
 
-/// “ARK 离线演员匹配范围”功能已移除：始终按原来的全库自动探测执行。
-/// 保留空实现以兼容旧版本保存过的设置与备份文件。
-fn ark_actor_scope(_st: &AppState) -> Vec<(i64, String)> {
-    Vec::new()
+/// 云推送匹配范围：使用「增强功能 → 云推送 → 功能设置」里保存的自动文件夹匹配范围，
+/// 兼容旧版 ark_actor_roots 设置。返回空数组表示全局搜索（不限制账号/目录）。
+const CLOUD_PUSH_SCOPE_SETTING: &str = "cloud_push_match_scope";
+
+fn current_cloud_push_scope(st: &AppState) -> Value {
+    let stored = st.state.get_setting(CLOUD_PUSH_SCOPE_SETTING, Value::Null);
+    if stored.is_object() {
+        if let Ok(v) = normalize_match_scope(&stored) {
+            return v;
+        }
+    }
+    // 旧版「ARK 离线演员匹配范围」迁移：account_id + path 列表 → 目录搜索。
+    if let Some(arr) = st
+        .state
+        .get_setting("ark_actor_roots", Value::Null)
+        .as_array()
+        .cloned()
+    {
+        let mut volumes: Vec<Value> = Vec::new();
+        for raw in arr {
+            let aid = raw
+                .get("account_id")
+                .and_then(|x| {
+                    x.as_i64()
+                        .or_else(|| x.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+                })
+                .unwrap_or(0);
+            let p = raw
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .replace('\\', "/")
+                .trim_matches('/')
+                .trim()
+                .to_string();
+            if p.is_empty() {
+                continue;
+            }
+            if let Some(vol) = normalize_scope_volume(&json!({"account_id": aid, "path": p})) {
+                volumes.push(vol);
+            }
+        }
+        if !volumes.is_empty() {
+            if let Ok(v) = normalize_match_scope(&json!({"mode": "volume", "volumes": volumes})) {
+                return v;
+            }
+        }
+    }
+    json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": []})
 }
 
-fn path_in_ark_scope(path: &str, scopes: &[(i64, String)]) -> bool {
+fn ark_actor_scope(st: &AppState) -> Vec<(i64, String)> {
+    let scope = current_cloud_push_scope(st);
+    match scope.get("mode").and_then(Value::as_str) {
+        Some("volume") => scope_volume_entries(&scope),
+        Some("pool") => scope_pool_entries(&scope),
+        _ => Vec::new(),
+    }
+}
+
+fn path_in_ark_scope_for(path: &str, account_id: i64, scopes: &[(i64, String)]) -> bool {
     let p = path.replace('\\', "/");
     let p = p.trim_matches('/');
     if p.is_empty() {
         return false;
     }
     let p_rel = p.strip_prefix("Zpool/").unwrap_or(p);
-    scopes.iter().any(|(_, s)| {
+    scopes.iter().any(|(aid, s)| {
+        if *aid != account_id {
+            return false;
+        }
         let s = s.replace('\\', "/");
         let s = s.trim_matches('/');
         if s.is_empty() {
-            return false;
+            // 存储池搜索：整个账号/驱动器都算命中。
+            return true;
         }
         let s_rel = s.strip_prefix("Zpool/").unwrap_or(s);
         p == s
@@ -813,7 +881,141 @@ fn path_in_ark_scope(path: &str, scopes: &[(i64, String)]) -> bool {
     })
 }
 
+fn path_in_ark_scope(path: &str, scopes: &[(i64, String)]) -> bool {
+    scopes
+        .iter()
+        .any(|(aid, _)| path_in_ark_scope_for(path, *aid, scopes))
+}
+
 /// 按账号分别返回范围内的演员目录：account_id / 驱动名 / 演员名 -> 目录列表。
+fn local_actor_label(st: &AppState) -> String {
+    local_account_config(st)
+        .and_then(|c| {
+            c.get("name")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "本地硬盘".to_string())
+}
+
+/// 在本地硬盘的指定范围目录下扫描演员文件夹（返回相对于本地存储根目录的路径）。
+fn local_actor_scan_paths(
+    st: &AppState,
+    roots: &[String],
+    names: &[String],
+) -> HashMap<String, Vec<String>> {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    let Ok(root_raw) = local_root_path(st) else {
+        return out;
+    };
+    let root = std::fs::canonicalize(&root_raw).unwrap_or(root_raw);
+    for raw_scope in roots {
+        let scope = raw_scope
+            .replace('\\', "/")
+            .trim_matches('/')
+            .trim()
+            .to_string();
+        let start = if scope.is_empty() {
+            Some(root.clone())
+        } else {
+            safe_join(&root, &scope)
+                .and_then(|p| std::fs::canonicalize(&p).ok())
+                .filter(|p| p.starts_with(&root) && p.is_dir())
+        };
+        let Some(start) = start else {
+            continue;
+        };
+        if !scope.is_empty() {
+            let base = scope.rsplit('/').next().unwrap_or("");
+            for want in names {
+                if actor_name_hit(base, want) {
+                    let list = out.entry(want.clone()).or_default();
+                    if !list.contains(&scope) && list.len() < 20 {
+                        list.push(scope.clone());
+                    }
+                }
+            }
+        }
+        let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
+            std::collections::VecDeque::new();
+        queue.push_back((start, scope.clone(), 0));
+        let mut visited = 0usize;
+        while let Some((dir, rel, depth)) = queue.pop_front() {
+            if visited >= 6000 {
+                break;
+            }
+            visited += 1;
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let is_dir = entry
+                    .file_type()
+                    .map(|t| t.is_dir())
+                    .unwrap_or_else(|_| entry.metadata().map(|m| m.is_dir()).unwrap_or(false));
+                if !is_dir {
+                    continue;
+                }
+                let child_rel = if rel.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{rel}/{name}")
+                };
+                let mut matched = false;
+                for want in names {
+                    if actor_name_hit(&name, want) {
+                        matched = true;
+                        let list = out.entry(want.clone()).or_default();
+                        if !list.contains(&child_rel) && list.len() < 20 {
+                            list.push(child_rel.clone());
+                        }
+                    }
+                }
+                if !matched && depth < 5 {
+                    queue.push_back((entry.path(), child_rel, depth + 1));
+                }
+            }
+        }
+    }
+    for dirs in out.values_mut() {
+        let mut cleaned: Vec<String> = Vec::new();
+        for p in dirs.iter() {
+            let norm = normalize_path_segments(p).join("/");
+            if norm.split('/').count() < 2 {
+                continue;
+            }
+            if !cleaned.iter().any(|x| x.eq_ignore_ascii_case(&norm)) {
+                cleaned.push(norm);
+            }
+        }
+        *dirs = cleaned;
+    }
+    out.retain(|_, dirs| !dirs.is_empty());
+    out
+}
+
+fn sort_actor_dirs_for_name(name: &str, dirs: &mut Vec<String>) {
+    let exact_key = norm_actor_name(name).to_lowercase();
+    dirs.sort_by_key(|p| {
+        let base = norm_actor_name(p.rsplit('/').next().unwrap_or("")).to_lowercase();
+        let rank = if base == exact_key {
+            0
+        } else if !exact_key.is_empty() && (base.contains(&exact_key) || exact_key.contains(&base)) {
+            1
+        } else {
+            2
+        };
+        (rank, p.chars().count())
+    });
+}
+
+/// 按账号分别返回范围内的演员目录：account_id / 驱动名 / 演员名 -> 目录列表。
+/// 支持本地硬盘、网盘存储池以及指定目录范围；scope 为全局时走原有全库逻辑。
 async fn actor_dirs_by_account(
     st: &AppState,
     names: &[String],
@@ -834,8 +1036,61 @@ async fn actor_dirs_by_account(
             .map(|(_, p)| p.clone())
             .collect();
         let anchors = canonical_actor_anchors(&roots);
-        let (store, label) = actor_store_for_account_with_label(st, account_id).await;
         let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        if account_id == LOCAL_ACCOUNT_ID {
+            let label = local_actor_label(st);
+            if !refresh {
+                for name in names {
+                    let cached: Vec<String> = st
+                        .actor_paths
+                        .get(account_id, name)
+                        .into_iter()
+                        .map(|p| normalize_path_segments(&p).join("/"))
+                        .filter(|p| {
+                            p.split('/').count() >= 2
+                                && path_in_ark_scope_for(p, account_id, scopes)
+                        })
+                        .take(20)
+                        .collect();
+                    if !cached.is_empty() {
+                        out.insert(name.clone(), cached);
+                    }
+                }
+            }
+            let already = names.iter().all(|name| {
+                out.get(name)
+                    .map(|dirs| !dirs.is_empty())
+                    .unwrap_or(false)
+            });
+            if refresh || !already {
+                let live = local_actor_scan_paths(st, &roots, names);
+                for (name, dirs) in live {
+                    let list = out.entry(name).or_default();
+                    for dir in dirs {
+                        let norm = normalize_path_segments(&dir).join("/");
+                        if !path_in_ark_scope_for(&norm, account_id, scopes)
+                            || list.contains(&norm)
+                            || list.len() >= 20
+                        {
+                            continue;
+                        }
+                        list.push(norm);
+                    }
+                }
+            }
+            for (name, dirs) in out.iter_mut() {
+                sort_actor_dirs_for_name(name, dirs);
+                dirs.truncate(20);
+                if !dirs.is_empty() {
+                    st.actor_paths.set(account_id, name, dirs);
+                }
+            }
+            out.retain(|_, dirs| !dirs.is_empty());
+            result.push((account_id, label, out));
+            continue;
+        }
+
+        let (store, label) = actor_store_for_account_with_label(st, account_id).await;
         // 先读持久缓存，命中且仍在范围内就直接用，避免每次都列网盘。
         if !refresh {
             for name in names {
@@ -844,7 +1099,7 @@ async fn actor_dirs_by_account(
                     &anchors,
                 )
                 .into_iter()
-                .filter(|path| path_in_ark_scope(path, scopes))
+                .filter(|path| path_in_ark_scope_for(path, account_id, scopes))
                 .take(20)
                 .collect();
                 if !cached.is_empty() {
@@ -853,6 +1108,30 @@ async fn actor_dirs_by_account(
             }
         }
         if let Some(store) = store {
+            let file_account_id = store.file_account_id();
+            // 先查索引里的同名演员目录（限定在 scope 账号与目录内），避免扫网盘。
+            for name in names {
+                let list = out.entry(name.clone()).or_default();
+                for it in st.fileindex.search(name, 300, file_account_id) {
+                    if !json_bool(&it, "is_dir", false) {
+                        continue;
+                    }
+                    let path = json_str(&it, "path").trim_matches('/').to_string();
+                    if path.is_empty() || !path_in_ark_scope_for(&path, account_id, scopes) {
+                        continue;
+                    }
+                    let dir_name = json_str(&it, "name");
+                    if !actor_name_hit(&dir_name, name)
+                        && !actor_name_hit(path.rsplit('/').next().unwrap_or(""), name)
+                    {
+                        continue;
+                    }
+                    let canon = canonical_actor_dir_path(&path, &anchors);
+                    if !list.contains(&canon) && list.len() < 20 {
+                        list.push(canon);
+                    }
+                }
+            }
             let already = names.iter().all(|name| {
                 out.get(name)
                     .map(|dirs| !dirs.is_empty())
@@ -860,12 +1139,17 @@ async fn actor_dirs_by_account(
             });
             if refresh || !already {
                 for root in roots {
-                    let root = canonical_actor_dir_path(&root, &anchors);
-                    let live = discover_actor_dirs(st, store.clone(), names, &root, 24, refresh).await;
+                    let root_path = if root.trim().is_empty() {
+                        String::new()
+                    } else {
+                        canonical_actor_dir_path(&root, &anchors)
+                    };
+                    let live =
+                        discover_actor_dirs(st, store.clone(), names, &root_path, 24, refresh).await;
                     for (name, dirs) in live {
                         let list = out.entry(name).or_default();
                         for dir in canonical_actor_dir_list(&dirs, &anchors) {
-                            if !path_in_ark_scope(&dir, scopes)
+                            if !path_in_ark_scope_for(&dir, account_id, scopes)
                                 || list.contains(&dir)
                                 || list.len() >= 20
                             {
@@ -879,6 +1163,7 @@ async fn actor_dirs_by_account(
         }
         for (name, dirs) in out.iter_mut() {
             *dirs = canonical_actor_dir_list(dirs, &anchors);
+            sort_actor_dirs_for_name(name, dirs);
             dirs.truncate(20);
             if !dirs.is_empty() {
                 st.actor_paths.set(account_id, name, dirs);
@@ -1099,6 +1384,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/downloader/tasks", get(downloader_list).post(downloader_create))
         .route("/api/downloader/match-folders", post(downloader_match_folders))
         .route("/api/downloader/settings", get(downloader_settings_get).post(downloader_settings_post))
+        .route("/api/cloud-push/settings", get(cloud_push_settings_get).post(cloud_push_settings_post))
         .route("/api/downloader/browse", get(downloader_browse))
         .route("/api/downloader/tasks/delete", post(downloader_delete_batch))
         .route("/api/downloader/tasks/{id}", get(downloader_get).delete(downloader_delete))
@@ -1445,37 +1731,111 @@ async fn auth_apikey_post(
     }
     let v = parse_body(&body)?;
     let action = json_str(&v, "action").to_lowercase();
-    match action.as_str() {
-        "generate" => {
-            st.auth.generate_api_key();
+    let id = json_str(&v, "id");
+    let name = json_str(&v, "name");
+    let info = match action.as_str() {
+        "create" | "generate" => {
+            let custom = v
+                .get("key")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            st.auth
+                .create_api_key(&name, custom)
+                .map_err(|e| bad(e))?
+        }
+        "update" => {
+            if id.trim().is_empty() {
+                return Err(bad("缺少 API Key id"));
+            }
+            let key = v.get("key").and_then(Value::as_str);
+            let name_opt = v.get("name").and_then(Value::as_str);
+            let enabled = v.get("enabled").map(|x| bool_from(Some(x), true));
+            st.auth
+                .update_api_key(&id, name_opt, key, enabled)
+                .map_err(|e| bad(e))?
         }
         "set" => {
-            let key = json_str(&v, "key");
-            st.auth.set_api_key_value(&key).map_err(|e| bad(e))?;
+            let key = v.get("key").and_then(Value::as_str);
+            if !id.trim().is_empty() {
+                st.auth
+                    .update_api_key(&id, v.get("name").and_then(Value::as_str), key, None)
+                    .map_err(|e| bad(e))?
+            } else if st
+                .auth
+                .api_key_info()
+                .get("count")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                == 0
+            {
+                st.auth.create_api_key(&name, key).map_err(|e| bad(e))?
+            } else {
+                let first_id = st.auth.first_api_key_id().unwrap_or_default();
+                st.auth
+                    .update_api_key(&first_id, None, key, None)
+                    .map_err(|e| bad(e))?
+            }
         }
-        "enable" => {
-            st.auth.set_api_key_enabled(true).map_err(|e| bad(e))?;
-        }
-        "disable" => {
-            st.auth.set_api_key_enabled(false).map_err(|e| bad(e))?;
+        "enable" | "disable" => {
+            let enable = action == "enable";
+            let target_id = if id.trim().is_empty() {
+                st.auth
+                    .first_api_key_id()
+                    .ok_or_else(|| bad("尚未生成 API Key"))?
+            } else {
+                id
+            };
+            st.auth
+                .update_api_key(&target_id, None, None, Some(enable))
+                .map_err(|e| bad(e))?
         }
         "delete" => {
-            st.auth.delete_api_key();
+            if id.trim().is_empty() {
+                let count = st
+                    .auth
+                    .api_key_info()
+                    .get("count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                if count > 1 {
+                    return Err(bad("请指定要删除的 API Key id"));
+                }
+                st.auth.delete_all_api_keys();
+                st.auth.api_key_info()
+            } else {
+                st.auth.delete_api_key_by_id(&id).map_err(|e| bad(e))?
+            }
         }
         "" => {
             if let Some(key) = v.get("key").and_then(Value::as_str) {
-                st.auth.set_api_key_value(key).map_err(|e| bad(e))?;
+                let first_id = st.auth.first_api_key_id();
+                if let Some(first_id) = first_id {
+                    st.auth
+                        .update_api_key(&first_id, None, Some(key), None)
+                        .map_err(|e| bad(e))?
+                } else {
+                    st.auth.create_api_key(&name, Some(key)).map_err(|e| bad(e))?
+                }
             } else if let Some(enabled) = v.get("enabled") {
+                let first_id = st
+                    .auth
+                    .first_api_key_id()
+                    .ok_or_else(|| bad("尚未生成 API Key"))?;
                 st.auth
-                    .set_api_key_enabled(bool_from(Some(enabled), true))
-                    .map_err(|e| bad(e))?;
+                    .update_api_key(&first_id, None, None, Some(bool_from(Some(enabled), true)))
+                    .map_err(|e| bad(e))?
             } else {
                 return Err(bad("缺少 action"));
             }
         }
-        _ => return Err(bad("不支持的 action，仅支持 generate/set/enable/disable/delete")),
-    }
-    Ok(ok(st.auth.api_key_info()))
+        _ => {
+            return Err(bad(
+                "不支持的 action，仅支持 create/update/set/enable/disable/delete",
+            ))
+        }
+    };
+    Ok(ok(info))
 }
 
 async fn auth_apikey_delete(State(st): State<Arc<AppState>>, headers: HeaderMap) -> ApiResult {
@@ -1485,7 +1845,7 @@ async fn auth_apikey_delete(State(st): State<Arc<AppState>>, headers: HeaderMap)
             json!({"ok": false, "error": "未登录或会话已过期", "login_required": true}),
         ));
     }
-    st.auth.delete_api_key();
+    st.auth.delete_all_api_keys();
     Ok(ok(st.auth.api_key_info()))
 }
 
@@ -4112,6 +4472,7 @@ async fn probe_media_info_item(
                     "duration": probe.duration,
                     "resolution": resolution,
                     "duration_text": dur_text,
+                    "duration_clock": crate::media_info::duration_clock(probe.duration),
                 })
             }
         }
@@ -8906,6 +9267,7 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     }
     let mut raw_dirs: Vec<String> = Vec::new();
     let mut actors = Vec::new();
+    let actor_scope = ark_actor_scope(&st);
     for it in st.fileindex.search(code, 200, 0) {
         let name = json_str(&it, "name");
         let path = json_str(&it, "path");
@@ -8917,6 +9279,12 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         } else {
             path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default()
         };
+        if !actor_scope.is_empty() {
+            let item_aid = json_i64(&it, "account_id", 0);
+            if !path_in_ark_scope_for(&d, item_aid, &actor_scope) {
+                continue;
+            }
+        }
         let d = canonical_actor_dir_path(&d, &anchors);
         if normalize_path_segments(&d).len() >= 2 {
             raw_dirs.push(d);
@@ -8931,6 +9299,14 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     if !dirs.is_empty() {
         if let Some(store) = &store {
             let account_id = store.cache_id();
+            let scoped_store_ok = actor_scope.is_empty()
+                || actor_scope.iter().any(|(aid, _)| {
+                    *aid == account_id
+                        || (*aid == NATIVE_ACCOUNT_ID && account_id == NATIVE_CACHE_ACCOUNT)
+                });
+            if !scoped_store_ok {
+                // 固定范围只在本地硬盘/其它账号时，不拿当前网盘账号去校验.
+            } else {
             dirs = filter_existing_dirs(
                 st.dir_cache.clone(),
                 store.clone(),
@@ -8942,6 +9318,7 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             .await;
             dirs = canonical_actor_dir_list(&dirs, &anchors);
             dirs.truncate(8);
+            }
         }
     }
     if let Some(d) = dirs.first() {
@@ -9007,12 +9384,19 @@ async fn actor_by_code(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         return Ok(ok(json!({"ok": true, "actors": [], "title": ""})));
     }
     let mut actors = Vec::new();
+    let actor_scope = ark_actor_scope(&st);
     for it in st.fileindex.search(&code, 100, 0) {
         let name = json_str(&it, "name");
         if !normalize_key(&[&name]).contains(&key) {
             continue;
         }
         let dir = json_str(&it, "path");
+        if !actor_scope.is_empty() {
+            let item_aid = json_i64(&it, "account_id", 0);
+            if !path_in_ark_scope_for(&dir, item_aid, &actor_scope) {
+                continue;
+            }
+        }
         let a = actor_from_path(&dir);
         if !a.is_empty() && !actors.contains(&a) {
             actors.push(a);
@@ -9461,7 +9845,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         let mut candidates: Vec<Value> = Vec::new();
         let mut seen_candidates: HashSet<(String, String, i64)> = HashSet::new();
         for (account_id, label, dirs) in scoped_accounts {
-            let push_aid = if account_id <= 0 && st.pan115.is_connected() {
+            let push_aid = if account_id == 0 && st.pan115.is_connected() {
                 NATIVE_ACCOUNT_ID
             } else {
                 account_id
@@ -10710,7 +11094,13 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
         if !normalize_key(&[&name]).contains(&key) {
             continue;
         }
-        if !scope.is_empty() && !path_in_ark_scope(&json_str(&it, "path"), &scope) {
+        if !scope.is_empty()
+            && !path_in_ark_scope_for(
+                &json_str(&it, "path"),
+                json_i64(&it, "account_id", 0),
+                &scope,
+            )
+        {
             continue;
         }
         let id = json_str(&it, "id");
@@ -10896,6 +11286,7 @@ async fn backup_export(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
             "api_key_enabled",
             "api_key_created_at",
             "api_key_last_used_at",
+            "api_keys",
         ] {
             settings.remove(key);
         }
@@ -10952,7 +11343,8 @@ async fn backup_import(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         "fnos_api_key", "fnos_direct_strm_clients", "fnos_strm_path_maps",
         "litepan_url", "litepan_username", "litepan_password", "litepan_insecure",
         "auth_user", "auth_password_hash",
-        "api_key", "api_key_enabled", "api_key_created_at", "api_key_last_used_at",
+        "api_key", "api_key_enabled", "api_key_created_at", "api_key_last_used_at", "api_keys",
+        "cloud_push_match_scope", "downloader_match_scope",
     ];
     let mut clean = Map::new();
     if let Some(settings) = data.get("settings").and_then(Value::as_object) {
@@ -10963,8 +11355,16 @@ async fn backup_import(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         }
     }
     let count = clean.len();
+    let reload_api_keys = clean.contains_key("api_keys")
+        || clean.contains_key("api_key")
+        || clean.contains_key("api_key_enabled")
+        || clean.contains_key("api_key_created_at")
+        || clean.contains_key("api_key_last_used_at");
     if !clean.is_empty() {
         st.state.set_settings(clean);
+    }
+    if reload_api_keys {
+        st.auth.reload_api_keys();
     }
     let lit = data.get("creds").and_then(|c| c.get("litepan"));
     if let Some(lit) = lit {
@@ -13439,6 +13839,110 @@ async fn downloader_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiR
         StatusCode::ACCEPTED,
         json!({"ok": true, "id": id, "state": "queued", "task": task}),
     ))
+}
+
+async fn validate_match_scope_directories(st: &AppState, scope: &Value) -> Result<(), String> {
+    let mode = scope.get("mode").and_then(Value::as_str).unwrap_or("global");
+    if mode == "volume" {
+        let volumes = scope
+            .get("volumes")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if volumes.is_empty() {
+            return Err("请先添加至少一个固定搜索目录（存储账号与目录）".to_string());
+        }
+        let mut root_cache: Option<PathBuf> = None;
+        let mut account_ids_cache: Option<Vec<i64>> = None;
+        for vol in &volumes {
+            let aid = vol.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+            let path = vol.get("path").and_then(Value::as_str).unwrap_or("");
+            if aid == LOCAL_ACCOUNT_ID {
+                let root = match &root_cache {
+                    Some(r) => r.clone(),
+                    None => {
+                        let r = local_root_path(st)?;
+                        root_cache = Some(r.clone());
+                        r
+                    }
+                };
+                if !path.is_empty() {
+                    let joined = safe_join(&root, path)
+                        .ok_or_else(|| format!("非法的本地固定目录: {path}"))?;
+                    let real = std::fs::canonicalize(&joined)
+                        .map_err(|e| format!("固定目录不可访问（{path}）: {e}"))?;
+                    if !real.starts_with(&root) || !real.is_dir() {
+                        return Err(format!("固定目录不在本地存储根目录内: {path}"));
+                    }
+                }
+            } else if aid > 0 {
+                let ids = match &account_ids_cache {
+                    Some(ids) => ids.clone(),
+                    None => {
+                        let mut ids: Vec<i64> = Vec::new();
+                        if let Ok(client) = st.pool.client_for(&Value::Null).await {
+                            if let Ok(accounts) = client.accounts().await {
+                                ids = accounts
+                                    .iter()
+                                    .filter_map(|a| a.get("id").and_then(Value::as_i64))
+                                    .collect();
+                            }
+                        }
+                        account_ids_cache = Some(ids.clone());
+                        ids
+                    }
+                };
+                if !ids.is_empty() && !ids.contains(&aid) {
+                    return Err(format!("所选目录的存储账号不存在或已移除（账号 #{aid}）"));
+                }
+            } else {
+                return Err("所选目录无效（仅支持本地硬盘或网盘引擎存储账号）".to_string());
+            }
+        }
+    } else if mode == "pool" {
+        let pools = scope
+            .get("pools")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if pools.is_empty() {
+            return Err("请先选择至少一个存储池（本地硬盘或网盘账号）".to_string());
+        }
+    }
+    Ok(())
+}
+
+async fn cloud_push_settings_get(State(st): State<Arc<AppState>>) -> Response {
+    ok(json!({
+        "ok": true,
+        "match_scope": current_cloud_push_scope(&st),
+        "legacy_roots": st.state.get_setting("ark_actor_roots", Value::Null),
+    }))
+}
+
+async fn cloud_push_settings_post(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let raw = v.get("match_scope").cloned().unwrap_or(Value::Null);
+    let scope = if raw.is_null() {
+        json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": [], "updated_at": now_secs()})
+    } else if raw.is_object() {
+        let scope = normalize_match_scope(&raw).map_err(bad)?;
+        validate_match_scope_directories(&st, &scope).await.map_err(bad)?;
+        scope
+    } else {
+        return Err(bad("match_scope 格式无效"));
+    };
+    st.state.set_setting(CLOUD_PUSH_SCOPE_SETTING, scope);
+    // 搜索范围变化后，旧的演员路径缓存、目录缓存与桶缓存可能属于范围外，统一清理。
+    st.dir_cache.clear();
+    st.actor_paths.clear_all();
+    st.bucket_cache.clear_all();
+    Ok(ok(json!({
+        "ok": true,
+        "saved": true,
+        "cache_cleared": true,
+        "match_scope": current_cloud_push_scope(&st),
+    })))
 }
 
 async fn downloader_settings_get(State(st): State<Arc<AppState>>) -> Response {
