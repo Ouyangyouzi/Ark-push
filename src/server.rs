@@ -1457,6 +1457,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/cloud-push/settings", get(cloud_push_settings_get).post(cloud_push_settings_post))
         .route("/api/match-cache/settings", get(match_cache_settings_get).post(match_cache_settings_post))
         .route("/api/match-cache/clear", post(match_cache_clear))
+        .route("/api/match-cache/reset-stats", post(match_cache_reset_stats))
         .route("/api/downloader/browse", get(downloader_browse))
         .route("/api/downloader/tasks/delete", post(downloader_delete_batch))
         .route("/api/downloader/tasks/{id}", get(downloader_get).delete(downloader_delete))
@@ -9486,6 +9487,13 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             &cache_policy,
         );
     }
+    if cache_policy.enabled {
+        if cache_hit {
+            st.match_cache.record_hit(OWNER_CLOUD);
+        } else {
+            st.match_cache.record_miss(OWNER_CLOUD);
+        }
+    }
     if let Some(d) = dirs.first() {
         let a = actor_from_path(d);
         if !a.is_empty() {
@@ -13124,6 +13132,7 @@ fn upsert_cache_record(
         policy,
     );
     st.match_cache.put(rec);
+    st.match_cache.record_write(owner);
 }
 
 fn m3u8_scope_root_for(
@@ -14058,7 +14067,10 @@ async fn cloud_actor_cache_get(st: &AppState, account_id: i64, name: &str) -> Ve
         if rec.is_due(now) {
             match evaluate_due_record(st, rec.clone(), &policy).await {
                 Some(updated) => rec = updated,
-                None => return Vec::new(),
+                None => {
+                    st.match_cache.record_miss(OWNER_CLOUD);
+                    return Vec::new();
+                }
             }
         }
         let dirs: Vec<String> = rec
@@ -14068,8 +14080,12 @@ async fn cloud_actor_cache_get(st: &AppState, account_id: i64, name: &str) -> Ve
             .filter(|p| !p.is_empty())
             .collect();
         if !dirs.is_empty() {
+            st.match_cache.record_hit(OWNER_CLOUD);
             return dirs;
         }
+        st.match_cache.record_miss(OWNER_CLOUD);
+    } else {
+        st.match_cache.record_miss(OWNER_CLOUD);
     }
     let dirs = st.actor_paths.get(account_id, name);
     if !dirs.is_empty() {
@@ -14189,7 +14205,7 @@ fn cache_owner_settings(owner: &str) -> (&'static str, &'static str) {
 fn cache_settings_payload(st: &AppState, owner: &str) -> Value {
     let (setting_key, owner_key) = cache_owner_settings(owner);
     let policy = load_cache_policy(&st.state, setting_key);
-    let mut summary = st.match_cache.summary(owner_key);
+    let mut summary = st.match_cache.summary(owner_key, policy.ttl_hours);
     if owner_key == OWNER_M3U8 {
         if let Some(obj) = summary.as_object_mut() {
             obj.insert("pools".into(), st.m3u8_pool_cache.summary());
@@ -14235,6 +14251,18 @@ async fn match_cache_settings_post(
     policy.normalize();
     let (setting_key, _) = cache_owner_settings(owner);
     crate::match_cache::save_policy(&st.state, setting_key, &policy);
+    Ok(ok(cache_settings_payload(&st, owner)))
+}
+
+async fn match_cache_reset_stats(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let owner = json_str(&v, "owner").trim().to_lowercase();
+    let owner = if owner == OWNER_CLOUD {
+        OWNER_CLOUD
+    } else {
+        OWNER_M3U8
+    };
+    st.match_cache.reset_stats(owner);
     Ok(ok(cache_settings_payload(&st, owner)))
 }
 
@@ -14307,6 +14335,8 @@ pub(crate) async fn match_folders_core(
     let mut out: Vec<(i64, Value)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut errors: Vec<String> = Vec::new();
+    let mut cache_hits: u64 = 0;
+    let mut cache_misses: u64 = 0;
 
     // Saved match scope: volume mode pins matching to the configured list of
     // storage volumes / directories (multiple directories and mixed accounts allowed);
@@ -14421,45 +14451,100 @@ pub(crate) async fn match_folders_core(
                         continue;
                     }
                 }
-                let remaining_cap = candidate_cap.saturating_sub(local_candidates.len());
-                // 先用本地 STRM 索引快速拿候选，再用按池快照补齐索引里还没有的目录。
-                let mut rels: Vec<(String, String)> = local_folder_candidates_from_strm_index(
-                    st,
-                    &root,
-                    &prefixes,
-                    remaining_cap.min(160).max(1),
-                    scope_opt.as_deref(),
-                );
-                for (rel, name) in rels.drain(..) {
-                    if local_candidates.len() >= candidate_cap {
-                        break;
-                    }
-                    if local_seen.insert(rel.clone()) {
-                        local_candidates.push((rel, name));
+                let mut hit_prefixes: Vec<String> = Vec::new();
+                if policy.enabled {
+                    let now = cache_now_ts();
+                    for p in &prefixes {
+                        let rkey = m3u8_folder_record_key(LOCAL_ACCOUNT_ID, &scope_str, p);
+                        let mut hit = false;
+                        if let Some(mut rec) = st.match_cache.get(&rkey) {
+                            if rec.is_due(now) {
+                                match evaluate_due_record(st, rec.clone(), &policy).await {
+                                    Some(updated) => rec = updated,
+                                    None => rec.targets.clear(),
+                                }
+                            }
+                            if !rec.is_due(now) && !rec.targets.is_empty() {
+                                for t in &rec.targets {
+                                    if t.account_id != LOCAL_ACCOUNT_ID {
+                                        continue;
+                                    }
+                                    let tp = t.norm_path();
+                                    if tp.is_empty()
+                                        || !path_within_scope(&tp, scope_opt.as_deref())
+                                    {
+                                        continue;
+                                    }
+                                    hit = true;
+                                    if local_seen.insert(tp.clone()) {
+                                        let nm = if t.name.is_empty() {
+                                            tp.rsplit('/').next().unwrap_or("").to_string()
+                                        } else {
+                                            t.name.clone()
+                                        };
+                                        local_candidates.push((tp, nm));
+                                    }
+                                }
+                            }
+                        }
+                        if hit {
+                            cache_hits += 1;
+                            hit_prefixes.push(p.clone());
+                        } else {
+                            cache_misses += 1;
+                        }
                     }
                 }
-                let snap = if policy.enabled {
-                    ensure_local_pool_snapshot(st, &scope_str, &policy)
+                let scan_prefixes: Vec<String> = if policy.enabled {
+                    prefixes
+                        .iter()
+                        .filter(|p| !hit_prefixes.iter().any(|h| h == *p))
+                        .cloned()
+                        .collect()
                 } else {
-                    PoolSnapshot {
-                        folders: build_local_pool_folders(st, &scope_str),
-                        built_at: cache_now_ts(),
-                        expires_at: cache_now_ts() + 60,
-                        negative: HashMap::new(),
-                    }
+                    prefixes.clone()
                 };
-                for f in snap.folders {
-                    if local_candidates.len() >= candidate_cap {
-                        break;
+                if !scan_prefixes.is_empty() && local_candidates.len() < candidate_cap {
+                    let remaining_cap = candidate_cap.saturating_sub(local_candidates.len());
+                    // 先用本地 STRM 索引快速拿候选，再用按池快照补齐索引里还没有的目录。
+                    let mut rels: Vec<(String, String)> = local_folder_candidates_from_strm_index(
+                        st,
+                        &root,
+                        &scan_prefixes,
+                        remaining_cap.min(160).max(1),
+                        scope_opt.as_deref(),
+                    );
+                    for (rel, name) in rels.drain(..) {
+                        if local_candidates.len() >= candidate_cap {
+                            break;
+                        }
+                        if local_seen.insert(rel.clone()) {
+                            local_candidates.push((rel, name));
+                        }
                     }
-                    if !path_within_scope(&f.path, scope_opt.as_deref()) {
-                        continue;
-                    }
-                    if !prefixes.iter().any(|p| match_keyword(p, &f.name)) {
-                        continue;
-                    }
-                    if local_seen.insert(f.path.clone()) {
-                        local_candidates.push((f.path, f.name));
+                    let snap = if policy.enabled {
+                        ensure_local_pool_snapshot(st, &scope_str, &policy)
+                    } else {
+                        PoolSnapshot {
+                            folders: build_local_pool_folders(st, &scope_str),
+                            built_at: cache_now_ts(),
+                            expires_at: cache_now_ts() + 60,
+                            negative: HashMap::new(),
+                        }
+                    };
+                    for f in snap.folders {
+                        if local_candidates.len() >= candidate_cap {
+                            break;
+                        }
+                        if !path_within_scope(&f.path, scope_opt.as_deref()) {
+                            continue;
+                        }
+                        if !scan_prefixes.iter().any(|p| match_keyword(p, &f.name)) {
+                            continue;
+                        }
+                        if local_seen.insert(f.path.clone()) {
+                            local_candidates.push((f.path, f.name));
+                        }
                     }
                 }
             }
@@ -14546,6 +14631,7 @@ pub(crate) async fn match_folders_core(
                         let mut covered = false;
                         if policy.enabled {
                             let rkey = m3u8_folder_record_key(aid, &root, p);
+                            let mut hit = false;
                             if let Some(mut rec) = st.match_cache.get(&rkey) {
                                 if rec.is_due(now) {
                                     match evaluate_due_record(st, rec.clone(), &policy).await {
@@ -14554,7 +14640,6 @@ pub(crate) async fn match_folders_core(
                                     }
                                 }
                                 if !rec.is_due(now) && !rec.targets.is_empty() {
-                                    let mut added = false;
                                     for t in &rec.targets {
                                         if t.account_id != aid {
                                             continue;
@@ -14565,6 +14650,7 @@ pub(crate) async fn match_folders_core(
                                         {
                                             continue;
                                         }
+                                        hit = true;
                                         if dir_seen.insert(tp.clone()) {
                                             let nm = if t.name.is_empty() {
                                                 tp.rsplit('/').next().unwrap_or("").to_string()
@@ -14573,12 +14659,14 @@ pub(crate) async fn match_folders_core(
                                             };
                                             dirs.push((t.parent_id.clone(), tp, nm));
                                         }
-                                        added = true;
                                     }
-                                    if added {
-                                        covered = true;
-                                    }
+                                    covered = hit;
                                 }
+                            }
+                            if hit {
+                                cache_hits += 1;
+                            } else {
+                                cache_misses += 1;
                             }
                         }
                         if covered {
@@ -14732,6 +14820,10 @@ pub(crate) async fn match_folders_core(
     });
     let items: Vec<Value> = out.into_iter().take(limit).map(|(_, v)| v).collect();
     let cache_policy = m3u8_cache_policy(st);
+    if cache_policy.enabled {
+        st.match_cache
+            .record_lookup(OWNER_M3U8, cache_hits, cache_misses);
+    }
     record_m3u8_folder_matches(st, &items, &prefixes, &scope_vols, scoped, &cache_policy);
     (items, errors)
 }
