@@ -2857,7 +2857,222 @@
   .cli-cmd-desc{margin-top:2px;font-size:11.5px;line-height:1.5;color:var(--muted)}
   .cli-panel-note{font-size:11.5px;color:var(--muted);line-height:1.65}
   @media(max-width:1040px){.cli-grid{grid-template-columns:1fr}}
-</style></style>
+
+  /* ========== v0.1.147 侧栏账号菜单 ========== */
+  .side-utils .side-account{position:relative}
+  .side-utils .side-account::after{
+    content:"";position:absolute;right:4px;bottom:4px;width:7px;height:7px;border-radius:50%;
+    background:#4be3a4;border:1.5px solid #1765d8;box-shadow:0 0 0 1px rgba(4,25,70,.12);
+  }
+  .side-utils .side-account[aria-expanded="true"]{
+    background:rgba(255,255,255,.28);border-color:rgba(255,255,255,.46);color:#fff;
+  }
+  .account-pop{
+    position:fixed;width:214px;z-index:96;padding:10px;border-radius:15px;
+    background:var(--glass);border:1px solid var(--line);
+    box-shadow:var(--shadow-lg),inset 0 1px 0 var(--glass-hi);
+    backdrop-filter:blur(22px) saturate(1.4);color:var(--text);
+    animation:popIn .16s var(--ease);
+  }
+  .account-pop-head{display:flex;align-items:center;gap:10px;padding:4px 4px 10px}
+  .account-avatar{
+    width:36px;height:36px;flex:0 0 36px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+    background:var(--accent-grad);color:#fff;font-size:15px;font-weight:750;
+    box-shadow:0 7px 16px rgba(31,64,118,.24),inset 0 1px 0 rgba(255,255,255,.28);
+  }
+  .account-meta{min-width:0;flex:1}
+  .account-meta b{display:block;font-size:13.5px;font-weight:700;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .account-meta span{display:block;font-size:11.5px;line-height:1.45;color:var(--muted)}
+  .account-pop-sep{height:1px;margin:2px 0 6px;background:var(--line-soft)}
+  .account-pop-item{
+    display:flex;align-items:center;gap:9px;width:100%;padding:9px 10px;border:0;border-radius:9px;
+    background:transparent;color:var(--text);font-size:13px;font-weight:550;text-align:left;
+    transition:background .15s var(--ease),color .15s var(--ease);
+  }
+  .account-pop-item svg{width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;color:var(--muted)}
+  .account-pop-item:hover{background:var(--btn-hov-bg);color:var(--accent)}
+  .account-pop-item:hover svg{color:var(--accent)}
+  .account-pop-item.danger{color:#c93b3b}
+  .account-pop-item.danger svg{color:#c93b3b}
+  .account-pop-item.danger:hover{background:rgba(220,68,68,.10);color:#b42d2d}
+  .account-pop-item.danger:hover svg{color:#b42d2d}
+  html[data-theme="dark"] .account-pop-item.danger{color:#ff9a9a}
+  html[data-theme="dark"] .account-pop-item.danger svg{color:#ff9a9a}
+  html[data-theme="dark"] .account-pop-item.danger:hover{background:rgba(248,113,113,.12);color:#ffb4b4}
+  html[data-theme="dark"] .account-pop-item.danger:hover svg{color:#ffb4b4}
+
+  /* ========== v0.1.147 登录页 ========== */
+  html.login-open,html.login-open body{overflow:hidden!important}
+  .login-page{
+    position:fixed;inset:0;z-index:300;overflow:auto;color:#eef4ff;background:#050912;
+    font-family:"MiSans","HarmonyOS Sans SC","PingFang SC","Noto Sans SC","Source Han Sans SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+  }
+  .login-shell{display:grid;grid-template-columns:minmax(0,1.06fr) minmax(0,1fr);width:100%;min-height:100vh}
+  .login-brand{
+    position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;
+    padding:38px 48px 32px;
+    background:
+      radial-gradient(680px 520px at 12% 14%,rgba(47,111,237,.38),transparent 62%),
+      radial-gradient(620px 480px at 88% 92%,rgba(44,205,172,.13),transparent 62%),
+      linear-gradient(152deg,#0b2049 0%,#071731 46%,#040b18 100%);
+  }
+  .login-brand::before{
+    content:"";position:absolute;inset:0;pointer-events:none;
+    background-image:linear-gradient(rgba(132,174,255,.085) 1px,transparent 1px),linear-gradient(90deg,rgba(132,174,255,.085) 1px,transparent 1px);
+    background-size:68px 68px;
+    mask-image:linear-gradient(180deg,rgba(0,0,0,.95),rgba(0,0,0,.35));
+    -webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,.95),rgba(0,0,0,.35));
+  }
+  .login-brand::after{
+    content:"";position:absolute;right:-170px;top:-150px;width:540px;height:540px;border-radius:50%;
+    background:radial-gradient(circle,rgba(86,150,255,.30),transparent 65%);filter:blur(10px);pointer-events:none;
+  }
+  .login-brand>*{position:relative;z-index:1}
+  .login-brand-top{display:flex;align-items:center;gap:12px}
+  .login-logo{
+    width:42px;height:42px;flex:0 0 42px;border-radius:13px;display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(135deg,#3d85ff,#7db1ff);
+    box-shadow:0 10px 28px rgba(31,101,255,.38),inset 0 1px 0 rgba(255,255,255,.4);
+  }
+  .login-logo svg{width:21px;height:21px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .login-brand-word{line-height:1.25}
+  .login-brand-word b{display:block;font-size:18px;font-weight:750;letter-spacing:.2px;color:#fff}
+  .login-brand-word span{display:block;font-size:11.5px;letter-spacing:.05em;color:rgba(207,222,255,.62)}
+  .login-hero{max-width:540px;margin:auto 0;padding:48px 0}
+  .login-kicker{
+    display:inline-flex;align-items:center;gap:8px;font-size:11.5px;font-weight:700;
+    letter-spacing:.17em;color:#8cb8ff;text-transform:uppercase;
+  }
+  .login-kicker i{width:6px;height:6px;border-radius:50%;background:#57e3b0;box-shadow:0 0 0 4px rgba(87,227,176,.12)}
+  .login-hero h2{
+    margin:16px 0 16px;font-size:clamp(36px,4vw,56px);line-height:1.14;font-weight:750;
+    letter-spacing:-.01em;color:#f7faff;
+  }
+  .login-hero h2 em{
+    font-style:normal;background:linear-gradient(110deg,#8fc0ff,#d9e8ff 55%,#7ce7c8);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .login-hero p{margin:0;max-width:430px;font-size:14.5px;line-height:1.85;color:rgba(190,208,240,.78);font-weight:450}
+  .login-brand-foot{
+    display:flex;align-items:flex-end;gap:34px;flex-wrap:wrap;padding-top:18px;
+    border-top:1px solid rgba(154,190,255,.13);
+  }
+  .login-foot-item span{display:block;font-size:11.5px;color:rgba(160,184,228,.55);margin-bottom:4px}
+  .login-foot-item b{
+    display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;color:rgba(231,241,255,.9);
+    max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .login-foot-item b i{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#3ddc97;box-shadow:0 0 0 3px rgba(61,220,151,.14)}
+  .login-brand-tag{margin-left:auto;font-size:11px;letter-spacing:.12em;color:rgba(156,184,236,.45);white-space:nowrap}
+  .login-stage{
+    position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    padding:92px 34px 52px;
+    background:
+      radial-gradient(620px 460px at 78% 12%,rgba(47,111,237,.10),transparent 65%),
+      radial-gradient(520px 420px at 10% 100%,rgba(61,220,151,.05),transparent 65%),
+      #060a12;
+  }
+  .login-stage-top{position:absolute;top:28px;left:34px;right:34px;display:flex;align-items:center;justify-content:space-between;gap:14px}
+  .login-mobile-brand{display:none;align-items:center;gap:10px;color:#fff}
+  .login-mobile-brand .login-logo{width:34px;height:34px;flex-basis:34px;border-radius:10px}
+  .login-mobile-brand .login-logo svg{width:17px;height:17px}
+  .login-mobile-brand b{font-size:15.5px;font-weight:750}
+  .login-secure{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:#b5c4e2}
+  .login-secure i{width:7px;height:7px;border-radius:50%;background:#3ddc97;box-shadow:0 0 0 4px rgba(61,220,151,.12)}
+  .login-stage-note{font-size:12px;color:#71819f}
+  .login-card{
+    position:relative;width:min(100%,436px);padding:30px 32px 22px;border-radius:18px;
+    background:#0d131f;border:1px solid rgba(255,255,255,.085);
+    box-shadow:0 34px 90px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.055);
+    animation:loginCardIn .42s var(--ease) both;
+  }
+  @keyframes loginCardIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+  .login-host-chip{
+    display:inline-flex;align-items:center;gap:7px;max-width:100%;padding:5px 11px;border-radius:999px;
+    background:rgba(47,111,237,.10);border:1px solid rgba(92,145,255,.28);color:#93b8ff;
+    font-size:12px;font-weight:600;margin-bottom:18px;
+  }
+  .login-host-chip svg{width:13px;height:13px;flex:0 0 13px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .login-host-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .login-card h1{margin:0 0 8px;font-size:26px;line-height:1.25;font-weight:750;letter-spacing:.02em;color:#f5f8ff}
+  .login-sub{margin:0 0 24px;font-size:13.5px;line-height:1.65;color:#8c9ab7}
+  .login-field{margin-bottom:16px}
+  .login-field label{display:block;font-size:12.5px;font-weight:600;color:#bcc8de;margin-bottom:8px;letter-spacing:.01em}
+  .login-input-wrap{position:relative;display:flex;align-items:center}
+  .login-input-wrap>.lp-ico{
+    position:absolute;left:14px;width:17px;height:17px;fill:none;stroke:#6b7a98;stroke-width:1.8;
+    stroke-linecap:round;stroke-linejoin:round;pointer-events:none;z-index:1;
+  }
+  .login-page .login-input-wrap input{
+    width:100%;height:48px;padding:0 14px 0 42px;border-radius:11px;border:1px solid #252e40;
+    background:#0a0f18;color:#eef3ff;font-size:14px;font-weight:500;line-height:normal;outline:none;box-shadow:none;
+    transition:border-color .16s,box-shadow .16s,background .16s;
+  }
+  .login-page .login-input-wrap input::placeholder{color:#5d6b86}
+  .login-page .login-input-wrap input:focus{border-color:#4f87ff;background-color:#0b111c;box-shadow:0 0 0 4px rgba(47,111,237,.16)}
+  .login-page .login-input-wrap input.has-eye{padding-right:46px}
+  .login-eye{
+    position:absolute;right:7px;top:50%;transform:translateY(-50%);width:36px;height:36px;padding:0;
+    display:flex;align-items:center;justify-content:center;border:0;border-radius:8px;background:transparent;
+    color:#6e7d9b;transition:color .15s,background .15s;
+  }
+  .login-eye:hover{color:#b9c9e8;background:rgba(255,255,255,.055)}
+  .login-eye svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .login-eye .eye-off{display:none}
+  .login-eye.on .eye-show{display:none}
+  .login-eye.on .eye-off{display:block}
+  .login-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 18px}
+  .login-remember{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:#9aa8c4;cursor:pointer;user-select:none;position:relative}
+  .login-remember input{position:absolute;opacity:0;width:0;height:0}
+  .login-remember i{
+    width:16px;height:16px;flex:0 0 16px;border-radius:5px;border:1px solid #303b52;background:#0a0f18;
+    display:flex;align-items:center;justify-content:center;transition:background .15s,border-color .15s;
+  }
+  .login-remember i svg{width:11px;height:11px;fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;opacity:0;transform:scale(.6);transition:opacity .15s,transform .15s}
+  .login-remember input:checked+i{background:#3478f6;border-color:#3478f6}
+  .login-remember input:checked+i svg{opacity:1;transform:none}
+  .login-remember input:focus-visible+i{box-shadow:0 0 0 3px rgba(47,111,237,.25)}
+  .login-meta{font-size:11.5px;color:#5f6d88}
+  .login-err{
+    display:flex;align-items:flex-start;gap:9px;margin:0 0 14px;padding:10px 12px;border-radius:10px;
+    border:1px solid rgba(248,113,113,.30);background:rgba(248,113,113,.09);color:#ffb4b4;
+    font-size:12.5px;line-height:1.55;
+  }
+  .login-err svg{width:15px;height:15px;flex:0 0 15px;margin-top:1px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .login-submit{
+    width:100%;height:48px;border:0;border-radius:11px;background:var(--accent-grad);color:#fff;
+    font-size:15px;font-weight:700;letter-spacing:.06em;
+    display:flex;align-items:center;justify-content:center;gap:9px;
+    box-shadow:0 12px 28px rgba(31,95,220,.28),inset 0 1px 0 rgba(255,255,255,.22);
+    transition:filter .16s,transform .16s,box-shadow .16s;
+  }
+  .login-submit:hover{filter:brightness(1.08);transform:translateY(-1px);box-shadow:0 16px 34px rgba(31,95,220,.34)}
+  .login-submit:active{transform:none}
+  .login-submit:disabled{opacity:.68;cursor:wait;transform:none;filter:none}
+  .login-submit svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .login-warn{margin-top:12px;padding:9px 11px;border-radius:10px;border:1px solid rgba(216,180,90,.28);background:rgba(216,180,90,.08);font-size:12px;line-height:1.55;color:#e2c37a}
+  .login-card-foot{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:20px;padding-top:15px;
+    border-top:1px solid rgba(255,255,255,.07);font-size:11.5px;color:#65738f;
+  }
+  .login-card-foot span{display:inline-flex;align-items:center;gap:6px}
+  .login-card-foot svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .login-copyright{position:absolute;left:0;right:0;bottom:17px;text-align:center;font-size:11px;letter-spacing:.05em;color:#4f5c76}
+  @media (max-width:960px){
+    .login-shell{grid-template-columns:1fr}
+    .login-brand{display:none}
+    .login-stage{min-height:100vh;justify-content:center;padding:84px 20px 40px}
+    .login-mobile-brand{display:flex}
+    .login-secure{display:none}
+    .login-card{padding:26px 22px 20px;border-radius:16px}
+    .login-card h1{font-size:23px}
+    .login-copyright{position:static;margin-top:22px}
+  }
+  @media (max-width:420px){
+    .login-stage{padding:76px 14px 32px}
+    .login-card{padding:22px 18px 18px}
+    .login-stage-top{top:20px;left:18px;right:18px}
+  }
 </style>
 </head>
 <body>
@@ -2963,6 +3178,9 @@
   </nav>
   <div class="side-foot">
     <div class="side-utils">
+      <button class="icon-btn side-icon side-account" id="btnSideAccount" title="账号" aria-label="账号菜单" aria-haspopup="menu" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.7-3.6 3.3-5.5 7-5.5s6.3 1.9 7 5.5"/></svg>
+      </button>
       <button class="icon-btn side-icon" id="btnSearchOpen" title="搜索 (Ctrl+K)" aria-label="搜索">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       </button>
@@ -2979,6 +3197,24 @@
   </div>
 </aside>
 <div class="side-ov" id="sideOv"></div>
+<div class="account-pop hidden" id="accountPop" role="menu" aria-label="账号菜单">
+  <div class="account-pop-head">
+    <span class="account-avatar" id="accountAvatar">A</span>
+    <div class="account-meta">
+      <b id="accountName">admin</b>
+      <span id="accountRole">管理员 · 已登录</span>
+    </div>
+  </div>
+  <div class="account-pop-sep"></div>
+  <button class="account-pop-item" type="button" id="accountPopSettings" role="menuitem">
+    <svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg>
+    <span>账号与安全</span>
+  </button>
+  <button class="account-pop-item danger" type="button" id="accountPopLogout" role="menuitem">
+    <svg viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="M15 8l4 4-4 4"/><path d="M19 12H9"/></svg>
+    <span>退出登录</span>
+  </button>
+</div>
 
 <main class="main">
   <div class="wrap">
@@ -5325,30 +5561,85 @@
 
 <div class="toast" id="toast"></div>
 
-<!-- 登录浮层:默认账号 admin(出厂密码见部署说明),登录后可在设置里修改 -->
-<div class="search-ov hidden" id="loginOv" style="align-items:center;justify-content:center">
-  <div class="settings-card" style="width:min(92vw,380px);box-shadow:var(--shadow-lg)">
-    <form id="loginForm" action="/api/auth/login" method="post" autocomplete="on">
-      <h3 style="margin-bottom:2px">Ark-push</h3>
-      <div class="desc">请登录后继续；点击「账号」可用浏览器/密码管理器一次填充账号和密码。</div>
-      <div class="field">
-        <label for="loginUser">账号</label>
-        <input id="loginUser" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="admin">
+<!-- 登录页:v0.1.147 分屏品牌页 + 账号密码登录(默认账号 admin,出厂密码见部署说明) -->
+<div class="login-page hidden" id="loginOv">
+  <div class="login-shell">
+    <aside class="login-brand">
+      <div class="login-brand-top">
+        <div class="login-logo"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z" fill="#fff" stroke="none"/></svg></div>
+        <div class="login-brand-word"><b>Ark-push</b><span>Media Library Workbench</span></div>
       </div>
-      <div class="field">
-        <label for="loginPass">密码</label>
-        <input id="loginPass" name="password" type="password" autocomplete="current-password" placeholder="●●●●●●●●">
+      <div class="login-hero">
+        <span class="login-kicker"><i></i>ACCESS GATEWAY</span>
+        <h2>让媒体库<br><em>自动运转。</em></h2>
+        <p>存储池、匹配服务、STRM、离线下载与分享，统一在一个安静而强大的工作台。</p>
       </div>
-      <div class="banner hidden" id="loginErr" style="border-color:rgba(248,113,113,.4)">
-        <span class="sub" id="loginErrText" style="color:var(--err)"></span>
+      <div class="login-brand-foot">
+        <div class="login-foot-item"><span>服务状态</span><b><i></i>运行中</b></div>
+        <div class="login-foot-item"><span>访问地址</span><b id="loginBrandHost">—</b></div>
+        <span class="login-brand-tag">ARK-PUSH · WORKBENCH</span>
       </div>
-      <div class="row" style="margin-top:12px">
-        <button type="submit" class="btn primary grow" id="btnLogin" style="width:100%">登 录</button>
+    </aside>
+    <section class="login-stage">
+      <div class="login-stage-top">
+        <div class="login-mobile-brand">
+          <div class="login-logo"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z" fill="#fff" stroke="none"/></svg></div>
+          <b>Ark-push</b>
+        </div>
+        <span class="login-secure"><i></i>安全连接</span>
+        <span class="login-stage-note">管理员入口</span>
       </div>
-      <div class="banner hidden" id="loginDefaultTip" style="border-color:rgba(216,180,90,.4);margin-top:10px">
-        <span class="sub" style="color:#d8b45a">当前仍在使用出厂默认密码,建议立即在「设置 → 账号与安全」里改掉。</span>
+      <div class="login-card">
+        <div class="login-host-chip">
+          <svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          <span id="loginHost">—</span>
+        </div>
+        <h1>登录以继续访问</h1>
+        <p class="login-sub">使用管理员账号登录 Ark-push 工作台。</p>
+        <form id="loginForm" action="/api/auth/login" method="post" autocomplete="on">
+          <div class="login-field">
+            <label for="loginUser">用户名</label>
+            <div class="login-input-wrap">
+              <svg class="lp-ico" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.7-3.6 3.3-5.5 7-5.5s6.3 1.9 7 5.5"/></svg>
+              <input id="loginUser" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="请输入用户名" value="admin">
+            </div>
+          </div>
+          <div class="login-field">
+            <label for="loginPass">密码</label>
+            <div class="login-input-wrap">
+              <svg class="lp-ico" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><path d="M12 14v2"/></svg>
+              <input id="loginPass" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" class="has-eye">
+              <button type="button" class="login-eye" id="btnLoginEye" title="显示密码" aria-label="显示密码">
+                <svg class="eye-show" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.7"/></svg>
+                <svg class="eye-off" viewBox="0 0 24 24"><path d="M4 4l16 16"/><path d="M10.6 6.1A10.4 10.4 0 0 1 12 6c6 0 9.5 6 9.5 6a16.6 16.6 0 0 1-2.8 3.5M6.4 7.6A16.2 16.2 0 0 0 2.5 12s3.5 6 9.5 6c1.3 0 2.5-.3 3.6-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="login-row">
+            <label class="login-remember" for="loginRemember">
+              <input type="checkbox" id="loginRemember" checked>
+              <i><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></i>
+              <span>记住账号</span>
+            </label>
+            <span class="login-meta">仅保存用户名</span>
+          </div>
+          <div class="login-err hidden" id="loginErr" role="alert">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5m0 3.5v.2"/></svg>
+            <span id="loginErrText"></span>
+          </div>
+          <button type="submit" class="login-submit" id="btnLogin">
+            <span id="btnLoginText">安全登录</span>
+            <svg viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+          </button>
+          <div class="login-warn hidden" id="loginDefaultTip">当前仍在使用出厂默认密码，建议登录后立即在「设置 → 账号与安全」里修改。</div>
+        </form>
+        <div class="login-card-foot">
+          <span><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>会话 7 天有效</span>
+          <span>Ark-push 管理员控制台</span>
+        </div>
       </div>
-    </form>
+      <div class="login-copyright">© Ark-push · Media Library Workbench</div>
+    </section>
   </div>
 </div>
 
@@ -7280,6 +7571,7 @@ $("sideOv").addEventListener("click", () => {
   $("sideOv").classList.remove("show");
 });
 function closeDrawer(){
+  closeAccountPop();
   $("sidebar").classList.remove("open");
   $("sideOv").classList.remove("show");
 }
@@ -14506,37 +14798,143 @@ $("plugDrop").addEventListener("drop", e => {
 });
 
 /* ---------------- 登录会话:默认账号 admin,出厂密码见部署说明;设置里可改 ---------------- */
+const LOGIN_REMEMBER_KEY = "lps.login.user";
+let loginPrefsLoaded = false;
+let currentUser = "";
+let authLogoutBusy = false;
+
+function fillLoginHosts(){
+  const host = location.host || location.hostname || "本地服务";
+  ["loginHost", "loginBrandHost"].forEach(id => {
+    const el = $(id);
+    if (el) el.textContent = host;
+  });
+}
+function initLoginPrefs(){
+  if (loginPrefsLoaded) return;
+  loginPrefsLoaded = true;
+  try{
+    const saved = localStorage.getItem(LOGIN_REMEMBER_KEY);
+    if (saved){
+      const u = $("loginUser");
+      if (u) u.value = saved;
+      const r = $("loginRemember");
+      if (r) r.checked = true;
+    }
+  }catch(e){}
+}
+function setAccountUi(username, defaultPwd){
+  currentUser = String(username || "");
+  const av = $("accountAvatar"), nm = $("accountName"), role = $("accountRole");
+  if (av) av.textContent = (currentUser.trim().slice(0, 1) || "A").toUpperCase();
+  if (nm) nm.textContent = currentUser || "未登录";
+  if (role) role.textContent = currentUser
+    ? (defaultPwd ? "管理员 · 使用默认密码" : "管理员 · 已登录")
+    : "未登录";
+}
 function showLogin(msg){
+  fillLoginHosts();
+  initLoginPrefs();
   $("loginOv").classList.remove("hidden");
+  document.documentElement.classList.add("login-open");
   $("loginErr").classList.toggle("hidden", !msg);
   if (msg) $("loginErrText").textContent = msg;
-  // 聚焦账号框，浏览器/密码管理器会弹出已保存的账号，选中后一次填充账号+密码
-  setTimeout(() => { try{ $("loginUser").focus(); }catch(e){} }, 60);
+  setTimeout(() => {
+    try{
+      const u = $("loginUser"), p = $("loginPass");
+      if (u && !u.value.trim()) u.focus();
+      else if (p) p.focus();
+    }catch(e){}
+  }, 80);
 }
 async function checkSession(){
   try {
     const d = await api("/api/auth/session");
     if (d.login_required){ showLogin(); return false; }
+    setAccountUi(d.username, d.default_password);
     $("authNow").textContent = "当前账号:" + d.username;
     $("authDefaultTip").classList.toggle("hidden", !d.default_password);
     return true;
   } catch(e){ return false; }
 }
 async function doLogin(){
-  const btn = $("btnLogin");
-  btn.disabled = true; btn.textContent = "登录中…";
+  const btn = $("btnLogin"), txt = $("btnLoginText");
+  if (btn.disabled) return;
+  const username = $("loginUser").value.trim();
+  const password = $("loginPass").value;
+  if (!username){ showLogin("请输入用户名"); try{ $("loginUser").focus(); }catch(e){} return; }
+  if (!password){ showLogin("请输入密码"); try{ $("loginPass").focus(); }catch(e){} return; }
+  btn.disabled = true;
+  txt.textContent = "正在验证…";
   try {
-    await api("/api/auth/login", { username: $("loginUser").value.trim(),
-                                   password: $("loginPass").value });
+    await api("/api/auth/login", { username, password });
+    try{
+      if ($("loginRemember").checked) localStorage.setItem(LOGIN_REMEMBER_KEY, username);
+      else localStorage.removeItem(LOGIN_REMEMBER_KEY);
+    }catch(e){}
     $("loginOv").classList.add("hidden");
+    document.documentElement.classList.remove("login-open");
     location.reload();  // 重新拉取全部数据
   } catch(e){
-    showLogin(e.message);
-    btn.disabled = false; btn.textContent = "登 录";
+    showLogin(e.message || "登录失败");
+    btn.disabled = false;
+    txt.textContent = "安全登录";
   }
+}
+async function doLogout(){
+  if (authLogoutBusy) return;
+  authLogoutBusy = true;
+  closeAccountPop();
+  const btn = $("accountPopLogout"), label = btn && btn.querySelector("span");
+  if (label) label.textContent = "正在退出…";
+  try {
+    await api("/api/auth/logout", {});
+    location.reload();
+  } catch(e){
+    authLogoutBusy = false;
+    if (label) label.textContent = "退出登录";
+    toast("退出失败：" + e.message, true);
+  }
+}
+function closeAccountPop(){
+  const pop = $("accountPop"), btn = $("btnSideAccount");
+  if (pop) pop.classList.add("hidden");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+function toggleAccountPop(){
+  const pop = $("accountPop"), btn = $("btnSideAccount");
+  if (!pop || !btn) return;
+  if (!pop.classList.contains("hidden")){ closeAccountPop(); return; }
+  const r = btn.getBoundingClientRect();
+  pop.style.left = Math.max(10, Math.round(r.left)) + "px";
+  pop.style.bottom = Math.max(10, Math.round(window.innerHeight - r.top + 10)) + "px";
+  pop.classList.remove("hidden");
+  btn.setAttribute("aria-expanded", "true");
 }
 $("loginForm").addEventListener("submit", e => { e.preventDefault(); doLogin(); });
 $("loginUser").addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); $("loginPass").focus(); } });
+$("btnLoginEye").addEventListener("click", () => {
+  const inp = $("loginPass"), btn = $("btnLoginEye");
+  const show = inp.type === "password";
+  inp.type = show ? "text" : "password";
+  btn.classList.toggle("on", show);
+  btn.title = show ? "隐藏密码" : "显示密码";
+  btn.setAttribute("aria-label", show ? "隐藏密码" : "显示密码");
+  try{ inp.focus({ preventScroll: true }); const v = inp.value; inp.setSelectionRange(v.length, v.length); }catch(e){}
+});
+$("btnSideAccount").addEventListener("click", e => { e.stopPropagation(); toggleAccountPop(); });
+$("accountPop").addEventListener("click", e => e.stopPropagation());
+$("accountPopSettings").addEventListener("click", () => {
+  closeAccountPop();
+  curSGroup = "auth";
+  switchView("settings");
+});
+$("accountPopLogout").addEventListener("click", () => { doLogout(); });
+document.addEventListener("click", e => {
+  if (!e.target.closest("#accountPop") && !e.target.closest("#btnSideAccount")) closeAccountPop();
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeAccountPop(); });
+window.addEventListener("resize", () => closeAccountPop());
 /* 设置 → 账号与安全 */
 $("btnAuthSave").addEventListener("click", async () => {
   const cur = $("authOld").value;
@@ -14553,10 +14951,7 @@ $("btnAuthSave").addEventListener("click", async () => {
     $("authOld").value = ""; $("authNew").value = ""; $("authNew2").value = ""; $("authUser").value = "";
   } catch(e){ toast("修改失败:" + e.message, true); }
 });
-$("btnAuthLogout").addEventListener("click", async () => {
-  try { await api("/api/auth/logout", {}); } catch(e){}
-  location.reload();
-});
+$("btnAuthLogout").addEventListener("click", () => { doLogout(); });
 
 /* ---------------- 设置 → 账号与安全:API Key ---------------- */
 let apiKeyInfo = { exists:false, enabled:false, count:0, keys:[] };
