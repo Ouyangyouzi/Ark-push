@@ -12427,6 +12427,9 @@ fn subscription_settings_payload(st: &AppState) -> Value {
     let check_interval_secs = st.subscriptions.check_interval_secs();
     let (check_interval_value, check_interval_unit) =
         crate::subscriptions::check_interval_parts(check_interval_secs);
+    let check_gap_secs = st.subscriptions.check_gap_secs();
+    let (check_gap_value, check_gap_unit) =
+        crate::subscriptions::check_gap_parts(check_gap_secs);
     let concurrency = st.downloader.concurrency();
     json!({
         "ok": true,
@@ -12447,6 +12450,14 @@ fn subscription_settings_payload(st: &AppState) -> Value {
             "seconds": check_interval_secs,
             "value": check_interval_value,
             "unit": check_interval_unit,
+        },
+        "check_gap_secs": check_gap_secs,
+        "check_gap_value": check_gap_value,
+        "check_gap_unit": check_gap_unit,
+        "check_gap": {
+            "seconds": check_gap_secs,
+            "value": check_gap_value,
+            "unit": check_gap_unit,
         },
         "concurrency": concurrency,
         "style_history": st.subscriptions.style_history(),
@@ -12498,6 +12509,14 @@ async fn subscription_settings_post(
     {
         st.subscriptions
             .set_check_interval_secs(secs)
+            .map_err(bad)?;
+        changed = true;
+    }
+    if let Some(secs) =
+        crate::subscriptions::parse_check_gap_update(&v).map_err(bad)?
+    {
+        st.subscriptions
+            .set_check_gap_secs(secs)
             .map_err(bad)?;
         changed = true;
     }
