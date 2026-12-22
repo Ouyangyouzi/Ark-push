@@ -1578,6 +1578,20 @@
     border:1px solid var(--line-soft);border-radius:10px;background:var(--glass-2);
     font-size:12px;line-height:1.55;color:var(--text);word-break:break-word}
   .dl-scope-state #dlScopeCurrent{flex:1;min-width:0}
+  .dl-scope-current-title{font-size:12px;font-weight:650;line-height:1.5;color:var(--text)}
+  .dl-scope-current-sub{margin-top:2px;font-size:11.5px;line-height:1.5;color:var(--muted)}
+  .dl-scope-list{display:flex;flex-direction:column;gap:6px;margin-top:7px}
+  .dl-scope-item{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;
+    border:1px solid var(--line-soft);border-radius:8px;background:var(--glass);
+    font-size:12px;line-height:1.45}
+  .dl-scope-item-idx{flex:0 0 auto;min-width:18px;height:18px;padding:0 5px;border-radius:999px;
+    display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;
+    color:var(--accent);background:var(--accent-soft);border:1px solid var(--chip-on-line)}
+  .dl-scope-item-path{flex:1;min-width:0;word-break:break-all;color:var(--text)}
+  .dl-scope-item-rm{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:7px;cursor:pointer;
+    background:transparent;color:var(--muted-2);font:inherit;font-size:12px;line-height:1;
+    display:inline-flex;align-items:center;justify-content:center}
+  .dl-scope-item-rm:hover{color:var(--err);background:var(--btn-hov-bg)}
   .dl-scope-dot{width:7px;height:7px;flex:0 0 7px;margin-top:5px;border-radius:50%;background:var(--accent);
     box-shadow:0 0 0 3px var(--accent-soft)}
   .dl-note{display:flex;align-items:flex-start;gap:8px;margin-top:12px;padding:9px 11px;border-radius:10px;
@@ -3054,13 +3068,13 @@
                 </div>
               </div>
               <div class="dl-field-block">
-                <div class="dl-field-label"><span>搜索范围</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="卷搜索固定在所选存储卷/目录下查找；全局搜索跨所有存储账号与本地硬盘查找。手动选择文件夹不受此范围限制。">?</span></div>
+                <div class="dl-field-label"><span>搜索范围</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="卷搜索固定在已添加的一个或多个存储目录下查找（可跨本地硬盘与网盘账号，支持添加多个目录）；全局搜索跨所有存储账号与本地硬盘查找。手动选择文件夹不受此范围限制。">?</span></div>
                 <div class="dl-scope-bar">
                   <div class="dl-scope-seg">
-                    <button class="btn sm" type="button" id="dlScopeVolBtn" title="只在选定的存储卷/目录内匹配文件夹">卷搜索</button>
+                    <button class="btn sm" type="button" id="dlScopeVolBtn" title="只在已添加的固定目录内匹配文件夹（支持多个目录）">卷搜索</button>
                     <button class="btn sm primary" type="button" id="dlScopeGlobalBtn" title="跨全部存储账号与本地硬盘匹配文件夹">全局搜索</button>
                   </div>
-                  <button class="btn sm" type="button" id="dlScopePickBtn">选择卷…</button>
+                  <button class="btn sm" type="button" id="dlScopePickBtn">选择目录…</button>
                 </div>
                 <div class="dl-scope-state"><span class="dl-scope-dot" aria-hidden="true"></span><div id="dlScopeCurrent">正在读取匹配范围…</div></div>
               </div>
@@ -4466,14 +4480,14 @@ async function openNetdiskPicker(kind){
     strm_source: "选择 STRM 任务源目录",
     cloud_dl: "选择离线下载保存目录",
     dl_save: "选择下载保存文件夹",
-    dl_scope: "选择固定匹配搜索卷（目录）",
+    dl_scope: "添加固定匹配搜索目录",
     sub_target: "选择订阅保存文件夹（可新建文件夹）",
     sub_default: "选择默认订阅下载文件夹",
     move: "移动到…(选择目标目录)", copy: "复制到…(选择目标目录)" };
   $("dpickTitle").textContent = titles[kind] || "选择网盘目录";
   $("dpickOk").textContent = kind === "move" ? "移动到此处目录"
     : kind === "copy" ? "复制到此处目录"
-    : kind === "dl_scope" ? "固定在此目录搜索"
+    : kind === "dl_scope" ? "添加此目录到卷搜索"
     : kind === "sub_target" ? "保存到当前目录"
     : kind === "sub_default" ? "设为默认订阅下载文件夹"
     : (kind === "cloud_dl" || kind === "dl_save") ? "保存到当前目录" : "选择此目录";
@@ -4514,7 +4528,8 @@ async function openNetdiskPicker(kind){
     }
     $("dpickAcc").value = String(dpick.accountId);
     if (kind === "dl_save" || kind === "dl_scope" || kind === "sub_target" || kind === "sub_default"){
-      const saved = (kind === "dl_save" ? dlTargetCache : kind === "dl_scope" ? (dlScopeCache && dlScopeCache.volume) : kind === "sub_default" ? (subSettingsCache && subSettingsCache.default_target) : subTargetCache) || {};
+      const scopeSaved = kind === "dl_scope" ? (scopeVolumes(dlScopeCache).slice(-1)[0] || (dlScopeCache && dlScopeCache.volume)) : null;
+      const saved = (kind === "dl_save" ? dlTargetCache : kind === "dl_scope" ? scopeSaved : kind === "sub_default" ? (subSettingsCache && subSettingsCache.default_target) : subTargetCache) || {};
       let opened = false;
       if (saved.path && String(saved.account_id) === String(dpick.accountId)) {
         try {
@@ -5387,20 +5402,29 @@ $("dpickOk").addEventListener("click", async () => {
   if (dpick.target === "dl_scope"){
     const accountId = Number(dpick.accountId) || 0;
     const accountName = dpickAccName();
-    const path = dpick.path || "";
+    const path = String(dpick.path || "").replace(/^\/+|\/+$/g, "");
+    if (!accountId){ toast("请选择存储账号", true); return; }
+    const existing = scopeVolumes(dlScopeCache);
+    if (existing.some(v => Number(v.account_id) === accountId && String(v.path || "") === path)){
+      $("dpickOv").classList.remove("show");
+      toast("该目录已在卷搜索列表中", true);
+      return;
+    }
     try {
       await saveDownloaderMatchScope({
         mode: "volume",
-        volume: {
+        volumes: existing.concat([{
           account_id: accountId,
           account_name: accountName,
           path: path,
           name: path.split("/").filter(Boolean).pop() || "根目录"
-        }
+        }])
       });
       $("dpickOv").classList.remove("show");
-      toast("固定匹配搜索卷已保存:" + accountName + " / " + (path || "根目录"));
-    } catch(err){ toast("保存失败:" + err.message, true); }
+      const saved = scopeVolumes(dlScopeCache);
+      toast("已添加固定搜索目录:" + accountName + " / " + (path || "根目录") + (saved.length > 1 ? "（共 " + saved.length + " 个）" : ""));
+      $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:卷搜索（" + saved.length + " 个目录：" + dlScopeVolumesText(saved) + "）";
+    } catch(err){ toast("添加搜索目录失败:" + err.message, true); }
     return;
   }
   if (dpick.target === "sub_target"){
@@ -10620,7 +10644,25 @@ document.addEventListener("click", async e => {
 
 /* ---------------- 增强功能：M3U8 推送下载设置 ---------------- */
 let dlTargetCache = null;
-let dlScopeCache = { mode: "global", volume: null };
+let dlScopeCache = { mode: "global", volume: null, volumes: [] };
+function scopeVolumes(scope){
+  if (!scope) return [];
+  if (Array.isArray(scope.volumes)){
+    return scope.volumes.filter(v => v && (Number(v.account_id) === -2 || Number(v.account_id) > 0));
+  }
+  if (scope.volume && (Number(scope.volume.account_id) === -2 || Number(scope.volume.account_id) > 0)) return [scope.volume];
+  return [];
+}
+function dlScopeVolumeLabel(v){
+  if (!v) return "";
+  return (v.account_name || ("账号 " + v.account_id)) + " / " + (v.path || "根目录");
+}
+function dlScopeVolumesText(vols){
+  const list = Array.isArray(vols) ? vols : [];
+  const labels = list.map(dlScopeVolumeLabel);
+  if (labels.length <= 3) return labels.join("；");
+  return labels.slice(0, 3).join("；") + " 等 " + labels.length + " 个目录";
+}
 function fmtDlSize(n){
   n = Number(n) || 0;
   if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
@@ -10632,7 +10674,7 @@ async function loadDownloaderSettings(){
   try {
     const d = await api("/api/downloader/settings");
     dlTargetCache = d.target || null;
-    dlScopeCache = d.match_scope || { mode: "global", volume: null };
+    dlScopeCache = d.match_scope || { mode: "global", volume: null, volumes: [] };
     renderDownloaderScope();
     $("dlSaveDir").value = d.save_dir || "";
     $("dlConcurrency").value = d.concurrency || 2;
@@ -10648,30 +10690,46 @@ async function loadDownloaderSettings(){
 function renderDownloaderScope(){
   const volBtn = $("dlScopeVolBtn"), globalBtn = $("dlScopeGlobalBtn"), pickBtn = $("dlScopePickBtn"), label = $("dlScopeCurrent");
   if (!volBtn || !globalBtn || !pickBtn || !label) return;
-  const scope = dlScopeCache || { mode: "global", volume: null };
-  const vol = scope.volume || null;
-  const isVol = scope.mode === "volume" && !!vol;
+  const scope = dlScopeCache || { mode: "global", volume: null, volumes: [] };
+  const vols = scopeVolumes(scope);
+  const isVol = scope.mode === "volume" && vols.length > 0;
   volBtn.className = "btn sm" + (isVol ? " primary" : "");
   globalBtn.className = "btn sm" + (!isVol ? " primary" : "");
-  pickBtn.textContent = vol ? "更换卷…" : "选择卷…";
-  const volLabel = vol ? ((vol.account_name || ("账号 " + vol.account_id)) + " / " + (vol.path || "根目录")) : "";
+  pickBtn.textContent = vols.length ? "＋ 添加目录…" : "选择目录…";
+  const itemsHtml = vols.map((v, i) =>
+    '<div class="dl-scope-item">'
+      + '<span class="dl-scope-item-idx">' + (i + 1) + '</span>'
+      + '<span class="dl-scope-item-path">' + esc(dlScopeVolumeLabel(v)) + '</span>'
+      + '<button type="button" class="dl-scope-item-rm" data-dl-scope-remove="' + i + '" title="移除此目录" aria-label="移除 ' + esc(dlScopeVolumeLabel(v)) + '">✕</button>'
+    + '</div>').join("");
   if (isVol){
-    label.textContent = "当前固定搜索卷:" + volLabel;
-  } else if (vol){
-    label.textContent = "当前为全局搜索（上次选择的卷:" + volLabel + "）";
+    label.innerHTML = '<div class="dl-scope-current-title">当前固定搜索目录（' + vols.length + ' 个）</div>'
+      + '<div class="dl-scope-list">' + itemsHtml + '</div>';
+  } else if (vols.length){
+    label.innerHTML = '<div class="dl-scope-current-title">当前为全局搜索（跨全部存储账号与本地硬盘）</div>'
+      + '<div class="dl-scope-current-sub">已保存的卷搜索目录（切换到「卷搜索」后生效）：</div>'
+      + '<div class="dl-scope-list">' + itemsHtml + '</div>';
   } else {
-    label.textContent = "当前为全局搜索（尚未选择固定卷）";
+    label.innerHTML = '<div class="dl-scope-current-title">当前为全局搜索（跨全部存储账号与本地硬盘）</div>'
+      + '<div class="dl-scope-current-sub">尚未添加固定搜索目录；点击「选择目录…」可添加多个目录，再切换到「卷搜索」。</div>';
   }
 }
 async function saveDownloaderMatchScope(scope){
-  const d = await api("/api/downloader/settings", { match_scope: scope });
-  dlScopeCache = d.match_scope || scope;
+  const vols = scopeVolumes(scope);
+  const payload = {
+    mode: scope && scope.mode === "volume" ? "volume" : "global",
+    volume: vols[0] || null,
+    volumes: vols
+  };
+  const d = await api("/api/downloader/settings", { match_scope: payload });
+  dlScopeCache = d.match_scope || payload;
   renderDownloaderScope();
   return d;
 }
 function openDownloaderScopePicker(){
-  const vol = (dlScopeCache && dlScopeCache.volume) || {};
-  dpick.accountId = Number(vol.account_id) || 0;
+  const vols = scopeVolumes(dlScopeCache);
+  const last = vols.length ? vols[vols.length - 1] : {};
+  dpick.accountId = Number(last.account_id) || 0;
   openNetdiskPicker("dl_scope");
 }
 $("dlSaveDirBrowse").addEventListener("click", () => {
@@ -10680,14 +10738,15 @@ $("dlSaveDirBrowse").addEventListener("click", () => {
   openNetdiskPicker("dl_save");
 });
 $("dlScopeVolBtn").addEventListener("click", async () => {
-  const vol = dlScopeCache && dlScopeCache.volume;
-  if (!vol){ toast("请先选择要固定搜索的卷（存储账号与目录）", true); openDownloaderScopePicker(); return; }
+  const vols = scopeVolumes(dlScopeCache);
+  if (!vols.length){ toast("请先添加至少一个要固定搜索的目录", true); openDownloaderScopePicker(); return; }
   const btn = $("dlScopeVolBtn");
   btn.disabled = true;
   try {
-    await saveDownloaderMatchScope({ mode: "volume", volume: vol });
-    $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:卷搜索（" + (vol.account_name || ("账号 " + vol.account_id)) + " / " + (vol.path || "根目录") + "）";
-    toast("已启用卷搜索，只在固定目录下匹配文件夹");
+    await saveDownloaderMatchScope({ mode: "volume", volumes: vols });
+    const saved = scopeVolumes(dlScopeCache);
+    $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:卷搜索（" + saved.length + " 个目录：" + dlScopeVolumesText(saved) + "）";
+    toast("已启用卷搜索，固定搜索 " + saved.length + " 个目录");
   } catch(e){ toast("保存失败:" + e.message, true); }
   finally { btn.disabled = false; }
 });
@@ -10695,14 +10754,33 @@ $("dlScopeGlobalBtn").addEventListener("click", async () => {
   const btns = [$("dlScopeVolBtn"), $("dlScopeGlobalBtn")];
   btns.forEach(b => { b.disabled = true; });
   try {
-    const vol = (dlScopeCache && dlScopeCache.volume) || null;
-    await saveDownloaderMatchScope({ mode: "global", volume: vol });
+    const vols = scopeVolumes(dlScopeCache);
+    await saveDownloaderMatchScope({ mode: "global", volumes: vols });
     $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:全局搜索";
     toast("已启用全局搜索，跨全部存储账号与本地硬盘匹配文件夹");
   } catch(e){ toast("保存失败:" + e.message, true); }
   finally { btns.forEach(b => { b.disabled = false; }); }
 });
 $("dlScopePickBtn").addEventListener("click", () => openDownloaderScopePicker());
+$("dlScopeCurrent").addEventListener("click", async e => {
+  const btn = e.target.closest("[data-dl-scope-remove]");
+  if (!btn) return;
+  const scope = dlScopeCache || { mode: "global", volume: null, volumes: [] };
+  const vols = scopeVolumes(scope);
+  const idx = Number(btn.dataset.dlScopeRemove);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= vols.length) return;
+  const removed = vols[idx];
+  const remaining = vols.filter((_, i) => i !== idx);
+  const nextMode = remaining.length ? (scope.mode === "volume" ? "volume" : "global") : "global";
+  btn.disabled = true;
+  try {
+    await saveDownloaderMatchScope({ mode: nextMode, volumes: remaining });
+    $("dlSettingsStatus").textContent = remaining.length
+      ? "已移除固定搜索目录:" + dlScopeVolumeLabel(removed) + "（剩余 " + remaining.length + " 个）"
+      : "已移除全部固定搜索目录，切换为全局搜索";
+    toast(remaining.length ? "已移除目录，剩余 " + remaining.length + " 个固定搜索目录" : "已移除全部目录，切换为全局搜索");
+  } catch(err){ toast("移除目录失败:" + err.message, true); btn.disabled = false; }
+});
 $("btnDlSaveConcurrency").addEventListener("click", async () => {
   const n = parseInt($("dlConcurrency").value, 10);
   if (!Number.isFinite(n) || n < 1 || n > 8){ toast("同时下载任务数需在 1 ~ 8 之间", true); return; }
@@ -11344,9 +11422,11 @@ let subPendingAfterDefault = null;
 
 function subModeLabel(mode){ return mode === "full" ? "全新订阅" : "续接订阅"; }
 function subScopeLabel(scope){
-  const vol = scope && scope.volume;
-  if (scope && scope.mode === "volume" && vol){
-    return "卷搜索 · " + (vol.account_name || ("账号 " + vol.account_id)) + " / " + (vol.path || "根目录");
+  const vols = scopeVolumes(scope);
+  if (scope && scope.mode === "volume" && vols.length){
+    if (vols.length === 1) return "卷搜索 · " + dlScopeVolumeLabel(vols[0]);
+    const labels = vols.map(dlScopeVolumeLabel);
+    return "卷搜索 · " + vols.length + " 个固定目录（" + (labels.length <= 3 ? labels.join("；") : labels.slice(0, 3).join("；") + " 等") + "）";
   }
   return "全局搜索（跨全部存储账号与本地硬盘）";
 }
@@ -11457,7 +11537,7 @@ async function loadSubScopeHint(){
   try {
     const d = await api("/api/downloader/settings");
     dlScopeCache = d.match_scope || dlScopeCache;
-    const scope = dlScopeCache || { mode: "global", volume: null };
+    const scope = dlScopeCache || { mode: "global", volume: null, volumes: [] };
     const el = $("subScopeHint");
     if (el){
       el.dataset.tip = "自动文件夹匹配搜索范围：" + subScopeLabel(scope) + "；匹配关键词与优先级由当前订阅使用的爬虫规则决定，匹配不到时自动使用默认订阅下载文件夹。";
