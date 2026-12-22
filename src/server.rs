@@ -545,6 +545,7 @@ pub struct AppState {
     pub match_cache: Arc<crate::match_cache::MatchCacheStore>,
     pub m3u8_pool_cache: Arc<crate::match_cache::M3u8PoolCache>,
     pub cache_watch: Arc<crate::cache_watch::CacheWatchLog>,
+    pub shares: Arc<crate::shares::ShareStore>,
     pub pending: Arc<PendingStore>,
     pub upload_records: Arc<UploadRecordStore>,
     pub jobs: Arc<JobStore>,
@@ -1458,6 +1459,11 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/match-cache/settings", get(match_cache_settings_get).post(match_cache_settings_post))
         .route("/api/match-cache/clear", post(match_cache_clear))
         .route("/api/match-cache/reset-stats", post(match_cache_reset_stats))
+        .route("/api/shares", get(shares_list).post(shares_create))
+        .route("/api/shares/delete", post(share_delete))
+        .route("/share/{token}", get(share_page))
+        .route("/api/public/share/{token}", get(share_public_info))
+        .route("/api/public/share/{token}/download", get(share_public_download))
         .route("/api/downloader/browse", get(downloader_browse))
         .route("/api/downloader/tasks/delete", post(downloader_delete_batch))
         .route("/api/downloader/tasks/{id}", get(downloader_get).delete(downloader_delete))
@@ -1516,6 +1522,559 @@ async fn common_headers(req: Request, next: Next) -> Response {
         HeaderValue::from_static("true"),
     );
     resp
+}
+
+// ---------------------------------------------------------------- 分享链接
+fn share_provider_for_account(st: &AppState, account_id: i64) -> &'static str {
+    if account_id == LOCAL_ACCOUNT_ID {
+        "local"
+    } else if account_id == NATIVE_ACCOUNT_ID || (account_id == 0 && native_active(st)) {
+        "native115"
+    } else {
+        "litepan"
+    }
+}
+
+fn share_value_str(v: &Value, key: &str) -> String {
+    match v.get(key) {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn share_item_id(it: &Value) -> String {
+    match it.get("id") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn share_normalize_rel(raw: &str) -> Result<String, String> {
+    let normalized = raw.replace('\\', "/");
+    let mut out: Vec<&str> = Vec::new();
+    for seg in normalized.split('/') {
+        let seg = seg.trim();
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err("非法路径".to_string());
+        }
+        out.push(seg);
+    }
+    Ok(out.join("/"))
+}
+
+fn share_crumbs(rel: &str) -> Vec<Value> {
+    let mut out = vec![json!({"name": "根目录", "path": ""})];
+    let mut acc: Vec<String> = Vec::new();
+    for seg in rel.split('/').filter(|s| !s.is_empty()) {
+        acc.push(seg.to_string());
+        out.push(json!({"name": seg, "path": acc.join("/")}));
+    }
+    out
+}
+
+fn share_public_meta(rec: &crate::shares::ShareRecord, now: i64) -> Value {
+    let mut v = rec.to_json(now, false);
+    if let Some(obj) = v.as_object_mut() {
+        obj.remove("id");
+        obj.remove("path");
+        obj.remove("account_id");
+        obj.remove("provider");
+    }
+    v
+}
+
+fn share_item_json(it: &Value, parent_rel: &str) -> Option<Value> {
+    let id = share_item_id(it);
+    let name = json_str(it, "name");
+    if id.is_empty() || name.is_empty() {
+        return None;
+    }
+    let is_dir = json_bool(it, "is_dir", false);
+    let size = if is_dir { 0 } else { json_i64(it, "size", 0).max(0) };
+    let rel_path = if parent_rel.is_empty() {
+        name.clone()
+    } else {
+        format!("{parent_rel}/{name}")
+    };
+    Some(json!({
+        "id": id,
+        "name": name,
+        "is_dir": is_dir,
+        "size": size,
+        "modified": json_str(it, "modified"),
+        "rel_path": rel_path,
+    }))
+}
+
+fn share_sort_items(items: &mut [Value]) {
+    items.sort_by(|a, b| {
+        let ad = json_bool(a, "is_dir", false);
+        let bd = json_bool(b, "is_dir", false);
+        bd.cmp(&ad).then_with(|| {
+            json_str(a, "name")
+                .to_lowercase()
+                .cmp(&json_str(b, "name").to_lowercase())
+        })
+    });
+}
+
+async fn share_cloud_dir_id(
+    st: &AppState,
+    rec: &crate::shares::ShareRecord,
+    rel: &str,
+) -> Result<String, String> {
+    let mut cid = rec.item_id.clone();
+    for seg in rel.split('/').filter(|s| !s.is_empty()) {
+        let items: Vec<Value> = if rec.provider == "native115" {
+            st.pan115
+                .list_files(&cid)
+                .await
+                .map_err(|e| format!("读取 115 目录失败：{e}"))?
+        } else {
+            let client = st
+                .pool
+                .client_for(&Value::Null)
+                .await
+                .map_err(|e| format!("存储引擎不可用：{e}"))?;
+            let data = client
+                .list_dir(rec.account_id, &cid, "", Some(25))
+                .await
+                .map_err(|e| format!("读取网盘目录失败：{e}"))?;
+            data.get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let hit = items.iter().find(|it| {
+            json_bool(it, "is_dir", false)
+                && json_str(it, "name").eq_ignore_ascii_case(seg)
+        });
+        let Some(hit) = hit else {
+            return Err(format!("目录不存在：{seg}"));
+        };
+        let id = share_item_id(hit);
+        if id.is_empty() {
+            return Err("目录缺少 ID".to_string());
+        }
+        cid = id;
+    }
+    Ok(cid)
+}
+
+async fn share_list_dir(
+    st: &AppState,
+    rec: &crate::shares::ShareRecord,
+    rel: &str,
+) -> Result<Vec<Value>, String> {
+    let mut items: Vec<Value> = if rec.provider == "local" {
+        let base = rec.item_id.trim_matches('/');
+        let combined = if rel.is_empty() {
+            base.to_string()
+        } else if base.is_empty() {
+            rel.to_string()
+        } else {
+            format!("{base}/{rel}")
+        };
+        let data = local_list_directory(st, &combined)?;
+        data.get("items")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|it| share_item_json(it, rel))
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else if rec.provider == "native115" {
+        let folder_id = share_cloud_dir_id(st, rec, rel).await?;
+        let raw = st
+            .pan115
+            .list_files(&folder_id)
+            .await
+            .map_err(|e| format!("读取 115 目录失败：{e}"))?;
+        raw.iter()
+            .filter_map(|it| share_item_json(it, rel))
+            .collect()
+    } else {
+        let folder_id = share_cloud_dir_id(st, rec, rel).await?;
+        let client = st
+            .pool
+            .client_for(&Value::Null)
+            .await
+            .map_err(|e| format!("存储引擎不可用：{e}"))?;
+        let data = client
+            .list_dir(rec.account_id, &folder_id, "", Some(25))
+            .await
+            .map_err(|e| format!("读取网盘目录失败：{e}"))?;
+        data.get("items")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|it| share_item_json(it, rel))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    share_sort_items(&mut items);
+    Ok(items)
+}
+
+struct ShareDownloadTarget {
+    file_id: String,
+    file_name: String,
+}
+
+async fn share_resolve_download_target(
+    st: &AppState,
+    rec: &crate::shares::ShareRecord,
+    rel: &str,
+    file_id: &str,
+) -> Result<ShareDownloadTarget, String> {
+    if !rec.is_dir {
+        return Ok(ShareDownloadTarget {
+            file_id: rec.item_id.clone(),
+            file_name: rec.name.clone(),
+        });
+    }
+    let items = share_list_dir(st, rec, rel).await?;
+    let hit = items.iter().find(|it| {
+        !json_bool(it, "is_dir", false) && share_item_id(it) == file_id.trim()
+    });
+    let Some(hit) = hit else {
+        return Err("文件不存在或不在分享目录内".to_string());
+    };
+    Ok(ShareDownloadTarget {
+        file_id: share_item_id(hit),
+        file_name: json_str(hit, "name"),
+    })
+}
+
+async fn serve_share_target(
+    st: &Arc<AppState>,
+    rec: &crate::shares::ShareRecord,
+    target: &ShareDownloadTarget,
+    headers: &HeaderMap,
+    method: Method,
+) -> Response {
+    if rec.provider == "local" {
+        let mut q = HashMap::new();
+        q.insert("path".into(), target.file_id.clone());
+        q.insert("download".into(), "1".into());
+        return local_file(State(st.clone()), Query(q), headers.clone()).await;
+    }
+    if rec.provider == "native115" {
+        return st
+            .playback
+            .serve_download(
+                NATIVE_ACCOUNT_ID,
+                &target.file_id,
+                &target.file_name,
+                headers,
+                method,
+            )
+            .await;
+    }
+    let client = match st.pool.client_for(&Value::Null).await {
+        Ok(c) => c,
+        Err(e) => return ApiError::new(StatusCode::BAD_GATEWAY, format!("存储引擎不可用：{e}")).into_response(),
+    };
+    st.playback
+        .serve_with_client_download(
+            client,
+            rec.account_id,
+            &target.file_id,
+            &target.file_name,
+            headers,
+            method,
+        )
+        .await
+}
+
+fn share_status_payload(rec: &crate::shares::ShareRecord, now: i64, status: &str) -> Value {
+    let error = match status {
+        "expired" => "分享已过期",
+        "exhausted" => "分享下载次数已用完",
+        _ => "分享不可用",
+    };
+    json!({
+        "ok": false,
+        "status": status,
+        "error": error,
+        "share": share_public_meta(rec, now),
+    })
+}
+
+async fn share_page(State(st): State<Arc<AppState>>) -> Response {
+    serve_file(&st, "share.html", "text/html; charset=utf-8").await
+}
+
+async fn share_public_info(
+    State(st): State<Arc<AppState>>,
+    Path(token): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let Some(rec) = st.shares.get_by_token(&token) else {
+        return ok_status(
+            StatusCode::NOT_FOUND,
+            json!({"ok": false, "status": "missing", "error": "分享不存在或已被删除"}),
+        );
+    };
+    let now = crate::shares::now_ts();
+    let status = rec.status_at(now);
+    if status != "active" {
+        return ok_status(StatusCode::GONE, share_status_payload(&rec, now, status));
+    }
+    let code = q.get("code").map(String::as_str).unwrap_or("");
+    if rec.needs_code() && code.trim().is_empty() {
+        return ok(json!({
+            "ok": true,
+            "locked": true,
+            "need_code": true,
+            "share": share_public_meta(&rec, now),
+        }));
+    }
+    if !rec.code_matches(code) {
+        return ok_status(
+            StatusCode::UNAUTHORIZED,
+            json!({
+                "ok": false,
+                "locked": true,
+                "need_code": true,
+                "error": "提取码错误",
+                "share": share_public_meta(&rec, now),
+            }),
+        );
+    }
+    let mut out = json!({
+        "ok": true,
+        "locked": false,
+        "need_code": rec.needs_code(),
+        "share": share_public_meta(&rec, now),
+    });
+    if rec.is_dir {
+        let rel_raw = q.get("path").map(String::as_str).unwrap_or("");
+        let rel = match share_normalize_rel(rel_raw) {
+            Ok(r) => r,
+            Err(e) => return ApiError::new(StatusCode::BAD_REQUEST, e).into_response(),
+        };
+        match share_list_dir(&st, &rec, &rel).await {
+            Ok(items) => {
+                out["path"] = json!(rel);
+                out["crumbs"] = json!(share_crumbs(&rel));
+                out["items"] = json!(items);
+            }
+            Err(e) => {
+                return ok_status(
+                    StatusCode::BAD_GATEWAY,
+                    json!({"ok": false, "error": format!("读取分享目录失败：{e}")}),
+                );
+            }
+        }
+    } else {
+        out["path"] = json!("");
+        out["crumbs"] = json!([]);
+        out["items"] = json!([]);
+    }
+    ok(out)
+}
+
+async fn share_public_download(
+    State(st): State<Arc<AppState>>,
+    Path(token): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    method: Method,
+) -> Response {
+    let Some(rec) = st.shares.get_by_token(&token) else {
+        return ok_status(
+            StatusCode::NOT_FOUND,
+            json!({"ok": false, "status": "missing", "error": "分享不存在或已被删除"}),
+        );
+    };
+    let now = crate::shares::now_ts();
+    let status = rec.status_at(now);
+    if status != "active" {
+        return ok_status(StatusCode::GONE, share_status_payload(&rec, now, status));
+    }
+    let code = q.get("code").map(String::as_str).unwrap_or("");
+    if rec.needs_code() && code.trim().is_empty() {
+        return ok_status(
+            StatusCode::UNAUTHORIZED,
+            json!({
+                "ok": false,
+                "need_code": true,
+                "error": "请输入提取码",
+                "share": share_public_meta(&rec, now),
+            }),
+        );
+    }
+    if !rec.code_matches(code) {
+        return ok_status(
+            StatusCode::UNAUTHORIZED,
+            json!({
+                "ok": false,
+                "need_code": true,
+                "error": "提取码错误",
+                "share": share_public_meta(&rec, now),
+            }),
+        );
+    }
+    let rel = if rec.is_dir {
+        let rel_raw = q.get("path").map(String::as_str).unwrap_or("");
+        match share_normalize_rel(rel_raw) {
+            Ok(r) => r,
+            Err(e) => return ApiError::new(StatusCode::BAD_REQUEST, e).into_response(),
+        }
+    } else {
+        String::new()
+    };
+    let file_id = q.get("id").map(String::as_str).unwrap_or("");
+    let target = match share_resolve_download_target(&st, &rec, &rel, file_id).await {
+        Ok(t) => t,
+        Err(e) => {
+            return ok_status(
+                StatusCode::NOT_FOUND,
+                json!({"ok": false, "error": e}),
+            );
+        }
+    };
+    // HEAD 仅探测响应头，不消耗下载次数（避免下载器先发 HEAD 导致次数被提前用完）。
+    if method == Method::HEAD {
+        let mut clean_headers = headers.clone();
+        clean_headers.remove(header::RANGE);
+        return serve_share_target(&st, &rec, &target, &clean_headers, method).await;
+    }
+    let reserved = match st.shares.reserve_download(&rec.id) {
+        Ok(r) => r,
+        Err(crate::shares::ReserveError::Missing) => {
+            return ok_status(
+                StatusCode::NOT_FOUND,
+                json!({"ok": false, "status": "missing", "error": "分享不存在或已被删除"}),
+            );
+        }
+        Err(crate::shares::ReserveError::Expired) => {
+            return ok_status(StatusCode::GONE, share_status_payload(&rec, now, "expired"));
+        }
+        Err(crate::shares::ReserveError::Exhausted) => {
+            return ok_status(StatusCode::GONE, share_status_payload(&rec, now, "exhausted"));
+        }
+    };
+    // 分享只提供整文件下载：移除 Range，避免一次下载被拆成多次计数或绕过次数限制。
+    let mut clean_headers = headers.clone();
+    clean_headers.remove(header::RANGE);
+    let resp = serve_share_target(&st, &reserved, &target, &clean_headers, method).await;
+    let status_code = resp.status();
+    if !(status_code.is_success() || status_code.is_redirection()) {
+        st.shares.release_download(&rec.id);
+    }
+    resp
+}
+
+async fn shares_list(State(st): State<Arc<AppState>>) -> Response {
+    let now = crate::shares::now_ts();
+    let rows = st.shares.list();
+    let mut active = 0usize;
+    let mut expired = 0usize;
+    let mut exhausted = 0usize;
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|rec| {
+            match rec.status_at(now) {
+                "active" => active += 1,
+                "expired" => expired += 1,
+                "exhausted" => exhausted += 1,
+                _ => {}
+            }
+            rec.to_json(now, true)
+        })
+        .collect();
+    ok(json!({
+        "ok": true,
+        "items": items,
+        "counts": {
+            "total": rows.len(),
+            "active": active,
+            "expired": expired,
+            "exhausted": exhausted,
+        },
+    }))
+}
+
+async fn shares_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let account_id = json_i64(&v, "account_id", 0);
+    let item_id = share_value_str(&v, "item_id");
+    let name = json_str(&v, "name").trim().to_string();
+    if item_id.is_empty() || name.is_empty() {
+        return Err(bad("缺少分享项目信息"));
+    }
+    let is_dir = json_bool(&v, "is_dir", false);
+    let size = json_i64(&v, "size", 0).max(0);
+    let provider = share_provider_for_account(&st, account_id).to_string();
+    if provider == "local" {
+        local_relative_path(&st, &item_id).map_err(bad)?;
+    }
+    let account_name = json_str(&v, "account_name").trim().to_string();
+    let path = json_str(&v, "path")
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    let forever = json_bool(&v, "forever", false);
+    let now = crate::shares::now_ts();
+    let expires_at = if forever {
+        0
+    } else {
+        let raw = json_i64(&v, "expires_in_seconds", 0);
+        let secs = if raw <= 0 { 24 * 3600 } else { raw };
+        let secs = secs.clamp(60, 3650 * 24 * 3600);
+        now + secs
+    };
+    let access_code = json_str(&v, "access_code").trim().to_string();
+    if access_code.chars().count() > 32 {
+        return Err(bad("提取码长度不能超过 32 个字符"));
+    }
+    let max_downloads = json_i64(&v, "max_downloads", 0).clamp(0, 1_000_000);
+    let rec = st.shares.insert(crate::shares::ShareRecord {
+        id: String::new(),
+        token: String::new(),
+        provider,
+        account_id,
+        account_name,
+        item_id,
+        path,
+        name: name.to_string(),
+        is_dir,
+        size,
+        created_at: now,
+        expires_at,
+        access_code,
+        max_downloads,
+        download_count: 0,
+        last_download_at: 0,
+    });
+    Ok(ok(json!({"ok": true, "share": rec.to_json(now, true)})))
+}
+
+async fn share_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let id = share_value_str(&v, "id");
+    if id.is_empty() {
+        return Err(bad("缺少分享记录 ID"));
+    }
+    let Some(removed) = st.shares.delete(&id) else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "分享记录不存在"));
+    };
+    Ok(ok(json!({
+        "ok": true,
+        "deleted": true,
+        "id": removed.id,
+        "name": removed.name,
+    })))
 }
 
 async fn not_found(req: Request) -> Response {
@@ -2123,6 +2682,7 @@ async fn get_settings(State(st): State<Arc<AppState>>) -> Response {
         "cache_dir_default": st.cfg.cache_dir_resolved(),
         "avatar_dir": avatar_dir(&st),
         "avatar_dir_default": st.cfg.avatar_dir_resolved(),
+        "theme_color": st.state.get_str("theme_color", "blue"),
         "cleanup_accounts": st.state.get_setting("cleanup_accounts", json!([])),
         "ark_actor_roots": st.state.get_setting("ark_actor_roots", json!([])),
         "storage_driver": effective_storage_driver(&st),
@@ -2204,6 +2764,14 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
             }
             patch.insert(key.into(), Value::String(raw));
         }
+    }
+    if let Some(v) = body.get("theme_color") {
+        let raw = v.as_str().unwrap_or("").trim().to_lowercase();
+        let allowed = ["blue", "teal", "violet", "orange", "rose", "green"];
+        if !allowed.contains(&raw.as_str()) {
+            return Err(bad("未知的主题颜色"));
+        }
+        patch.insert("theme_color".into(), Value::String(raw));
     }
     for key in ["emby_proxy_enabled", "fnos_proxy_enabled"] {
         if let Some(v) = body.get(key) {
