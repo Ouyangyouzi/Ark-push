@@ -2268,7 +2268,7 @@
                 <button class="btn sm ghost" id="btnM3u8RecordsRefresh" type="button">刷新</button>
               </div>
             </div>
-            <div class="sub" style="margin-bottom:8px">手动推送：不装油猴脚本也可直接粘贴 m3u8 链接开始下载，保存位置和并发数沿用「增强功能 → M3U8 推送」中的设置。</div>
+            <div class="sub" style="margin-bottom:8px">手动推送：不装油猴脚本也可直接粘贴 m3u8 链接开始下载，保存位置和同时下载任务数沿用「增强功能 → M3U8 推送」中的设置。</div>
             <div class="m3u8-manual-push">
               <input id="m3u8ManualUrl" type="text" placeholder="m3u8 链接（http:// 或 https://）" autocomplete="off">
               <input id="m3u8ManualTitle" class="m3u8-manual-title" type="text" placeholder="标题 / 文件名(可选)" autocomplete="off">
@@ -3014,7 +3014,7 @@
             <div class="enh-hero-main">
               <span class="enh-hero-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 20h14"/></svg></span>
               <div class="enh-hero-copy">
-                <h3>M3U8 推送下载 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="油猴脚本登录后可把网页 M3U8 推送到容器，由 FFmpeg 下载并封装为 MP4。这里设置保存位置、并发数与自动文件夹匹配范围；手动推送与任务记录见「记录 → M3U8记录」。">?</span></h3>
+                <h3>M3U8 推送下载 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="油猴脚本登录后可把网页 M3U8 推送到容器，由 FFmpeg 下载并封装为 MP4。这里设置保存位置、同时下载任务数与自动文件夹匹配范围；手动推送与任务记录见「记录 → M3U8记录」。">?</span></h3>
               </div>
             </div>
           </div>
@@ -3024,7 +3024,7 @@
               <div class="enh-card-head">
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
                 <div class="enh-card-copy">
-                  <div class="enh-card-title">保存与并发 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="设置默认保存位置、同时执行的任务数量与失败重试次数。">?</span></div>
+                  <div class="enh-card-title">保存与下载 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="设置默认保存位置、同时下载任务数（整个下载器同一时刻最多同时下载多少个任务）与失败重试次数。">?</span></div>
                 </div>
               </div>
               <div class="dl-field-block">
@@ -3037,13 +3037,13 @@
               <div class="dl-divider"></div>
               <div class="dl-duo">
                 <div class="dl-field-block">
-                  <div class="dl-field-label"><span>同时下载任务数</span><em>1–8</em><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="保存后立即生效，无需重启容器；超出并发数的任务排队等待，当前下载不中断。">?</span></div>
+                  <div class="dl-field-label"><span>同时下载任务数</span><em>1–8</em><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="整个下载器同一时刻最多同时下载的任务数量（1–8），M3U8 推送、手动推送和所有订阅共用这个上限。它表示同时下载几个任务，不是单个任务内部的分片并发数；每个任务同一时间只处理一个作品。保存后立即生效，无需重启容器；超出任务数的任务会排队等待，当前下载不中断。">?</span></div>
                   <div class="dl-conc-row">
                     <div class="dl-number-wrap">
                       <input id="dlConcurrency" type="number" min="1" max="8" step="1" value="2">
-                      <span>个任务</span>
+                      <span>个任务同时下载</span>
                     </div>
-                    <button class="btn sm" type="button" id="btnDlSaveConcurrency">保存并发数</button>
+                    <button class="btn sm" type="button" id="btnDlSaveConcurrency">保存任务数</button>
                   </div>
                 </div>
                 <div class="dl-field-block">
@@ -3116,7 +3116,7 @@
               <div class="sub-default-head">
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></span>
                 <div class="sub-default-copy">
-                  <h3>订阅下载设置 <span id="subSettingsEntryBadge" class="sub-badge warn">读取中</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="默认订阅下载文件夹、下载并发数、自动检查更新间隔、失败重试、无视频记录清理和记录自动清理统一在这里设置。">?</span></h3>
+                  <h3>订阅下载设置 <span id="subSettingsEntryBadge" class="sub-badge warn">读取中</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="默认订阅下载文件夹、同时下载任务数、自动检查更新间隔、失败重试、无视频记录清理和记录自动清理统一在这里设置。">?</span></h3>
                 </div>
               </div>
               <div class="sub-default-path" id="subSettingsSummary">正在读取订阅下载设置…</div>
@@ -3187,7 +3187,7 @@
       <div class="modal-ov" id="subSettingsOv">
         <div class="modal-card sub-settings-modal-card">
           <div class="modal-head">
-            <b>订阅下载设置 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="默认订阅下载文件夹选择后立即保存；下载并发数、自动检查更新间隔、失败重试与记录清理点击「保存订阅设置」后生效。">?</span></b>
+            <b>订阅下载设置 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="默认订阅下载文件夹选择后立即保存；同时下载任务数、自动检查更新间隔、失败重试与记录清理点击「保存订阅设置」后生效。">?</span></b>
             <button class="modal-x" id="subSettingsClose" type="button" title="关闭">✕</button>
           </div>
           <div class="modal-body sub-settings-modal-body">
@@ -3207,7 +3207,7 @@
               <div class="sub-list-head">
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></span>
                 <div class="sub-list-head-copy">
-                  <h3>下载、检查与记录设置 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="设置订阅下载失败自动重试次数（当前作品完成，或耗尽重试仍失败后才继续下一篇）、自动检查作者主页更新间隔、同时下载任务数（全局并发 1–8）、无视频跳过记录自动删除时间，以及订阅记录自动清理（全局 / 按用户）。保存后立即生效。">?</span></h3>
+                  <h3>下载、检查与记录设置 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="设置订阅下载失败自动重试次数（当前作品完成，或耗尽重试仍失败后才继续下一篇）、自动检查作者主页更新间隔、同时下载任务数（全局同时下载任务数上限 1–8）、无视频跳过记录自动删除时间，以及订阅记录自动清理（全局 / 按用户）。保存后立即生效。">?</span></h3>
                 </div>
               </div>
               <div class="sub-panel-settings-grid">
@@ -3253,14 +3253,13 @@
                   </div>
                 </div>
                 <div class="sub-panel-field">
-                  <label for="subPanelConcurrency">同时下载任务数（下载并发数）</label>
+                  <label for="subPanelConcurrency">同时下载任务数 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="整个下载器同一时刻最多同时下载的任务数量（1–8），M3U8 推送、手动推送和所有订阅共用这个上限。它表示同时下载几个任务，不是单个任务内部的分片并发数。&#10;订阅始终按作品历史顺序逐个下载：当前作品下载完成，或下载失败并耗尽上面的自动重试次数后，才会开始下一个作品；多个订阅之间可以同时下载，不会打乱单个订阅内的作品顺序。保存后立即生效。">?</span></label>
                   <div class="sub-panel-row">
                     <input id="subPanelConcurrency" type="number" min="1" max="8" step="1" value="2" aria-label="同时下载任务数">
-                    <span>个任务（全局并发 1–8）</span>
+                    <span>个任务同时下载（1–8）</span>
                   </div>
                 </div>
               </div>
-              <div class="sub-panel-seq-hint">订阅始终按作品历史顺序逐个下载：当前作品下载完成，或下载失败并耗尽上面的自动重试次数后，才会开始下一个作品。「同时下载任务数」是整个下载器（M3U8 推送与多个订阅之间）的全局并发上限，不会打乱单个订阅内的作品顺序。</div>
             </div>
           </div>
           <div class="modal-foot sub-settings-modal-foot">
@@ -11608,7 +11607,7 @@ function renderSubSettingsEntry(){
   const ci = normalizeSubCheckInterval(cache);
   bits.push("检查更新 " + subCheckIntervalLabel(ci.secs));
   const conc = parseInt(cache.concurrency, 10);
-  bits.push("并发 " + (Number.isFinite(conc) ? Math.max(1, Math.min(8, conc)) : 2));
+  bits.push("同时下载任务数 " + (Number.isFinite(conc) ? Math.max(1, Math.min(8, conc)) : 2));
   bits.push("无视频记录 " + (nv.auto_delete ? (nv.value + noVideoUnitLabel(nv.unit) + "后自动删除") : "保留"));
   bits.push("记录清理：" + (ret.mode === "off" ? "不自动清理" : (ret.mode === "per_user" ? "每作者保留 " + ret.limit + " 条" : "全局保留 " + ret.limit + " 条")));
   summary.textContent = bits.join(" · ");
