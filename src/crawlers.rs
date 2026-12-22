@@ -8,6 +8,25 @@ use std::time::Duration;
 
 pub const BUILTIN_CRAWLER_ID: &str = "hjw01";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+const FETCH_ATTEMPTS: usize = 3;
+const FETCH_RETRY_DELAY_MS: u64 = 300;
+
+fn error_chain<E: std::error::Error + 'static>(err: &E) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = cur {
+        let text = e.to_string();
+        if !text.is_empty() && !parts.iter().any(|p| p == &text) {
+            parts.push(text);
+        }
+        cur = e.source();
+    }
+    if parts.is_empty() {
+        "未知错误".to_string()
+    } else {
+        parts.join("：")
+    }
+}
 
 fn default_schema() -> u32 {
     1
@@ -714,7 +733,7 @@ fn validate_manifest(mut m: CrawlerManifest, allow_builtin_id: bool) -> Result<C
     for (i, mode) in m.modes.iter().enumerate() {
         let value = mode.value.trim().to_ascii_lowercase();
         let default_label = match value.as_str() {
-            "full" => "全新订阅",
+            "full" => "完整订阅",
             "resume" => "续接订阅",
             _ => {
                 return Err(format!(
@@ -1258,7 +1277,9 @@ impl CrawlerStore {
     pub fn new(state_dir: &str) -> Self {
         let dir = Path::new(state_dir).join("crawlers");
         let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(25))
+            .pool_idle_timeout(Duration::from_secs(45))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         let store = Self {
@@ -1589,25 +1610,76 @@ impl CrawlerStore {
                 .map_err(|e| format!("爬虫请求头 `{k}` 的值无效：{e}"))?;
             headers.insert(name, value);
         }
-        let resp = self
-            .http
-            .get(url)
-            .headers(headers)
-            .send()
-            .await
-            .map_err(|e| format!("请求{label}失败: {e}"))?;
-        let status = resp.status();
-        if status == reqwest::StatusCode::NOT_FOUND {
-            return Ok(None);
+        let mut last_error = String::new();
+        for attempt in 0..FETCH_ATTEMPTS {
+            let resp = match self.http.get(url).headers(headers.clone()).send().await {
+                Ok(resp) => resp,
+                Err(e) => {
+                    last_error = format!("请求{label}失败: {}", error_chain(&e));
+                    if attempt + 1 < FETCH_ATTEMPTS {
+                        tracing::warn!(
+                            "crawler fetch {} attempt {}/{} failed: {}; retrying",
+                            url,
+                            attempt + 1,
+                            FETCH_ATTEMPTS,
+                            last_error
+                        );
+                        tokio::time::sleep(Duration::from_millis(
+                            FETCH_RETRY_DELAY_MS * (attempt as u64 + 1),
+                        ))
+                        .await;
+                        continue;
+                    }
+                    return Err(last_error);
+                }
+            };
+            let status = resp.status();
+            if status == reqwest::StatusCode::NOT_FOUND {
+                return Ok(None);
+            }
+            if !status.is_success() {
+                last_error = format!("{label}返回 HTTP {}", status.as_u16());
+                let retryable = status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                    || status.is_server_error();
+                if retryable && attempt + 1 < FETCH_ATTEMPTS {
+                    tracing::warn!(
+                        "crawler fetch {} attempt {}/{} got {}; retrying",
+                        url,
+                        attempt + 1,
+                        FETCH_ATTEMPTS,
+                        last_error
+                    );
+                    tokio::time::sleep(Duration::from_millis(
+                        FETCH_RETRY_DELAY_MS * (attempt as u64 + 1),
+                    ))
+                    .await;
+                    continue;
+                }
+                return Err(last_error);
+            }
+            match resp.text().await {
+                Ok(text) => return Ok(Some(text)),
+                Err(e) => {
+                    last_error = format!("读取{label}失败: {}", error_chain(&e));
+                    if attempt + 1 < FETCH_ATTEMPTS {
+                        tracing::warn!(
+                            "crawler fetch body {} attempt {}/{} failed: {}; retrying",
+                            url,
+                            attempt + 1,
+                            FETCH_ATTEMPTS,
+                            last_error
+                        );
+                        tokio::time::sleep(Duration::from_millis(
+                            FETCH_RETRY_DELAY_MS * (attempt as u64 + 1),
+                        ))
+                        .await;
+                        continue;
+                    }
+                    return Err(last_error);
+                }
+            }
         }
-        if !status.is_success() {
-            return Err(format!("{label}返回 HTTP {}", status.as_u16()));
-        }
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| format!("读取{label}失败: {e}"))?;
-        Ok(Some(text))
+        Err(last_error)
     }
 
     fn page_url_for(
@@ -1881,7 +1953,7 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「M3U8 超级下载器 / 
 - `author_url`（必填）: 作者标准主页链接模板，例如 `{origin}/author/{author_id}/new/`。可用占位符：`{origin}`（协议+域名+端口，如 https://www.example.com）、`{host}`（仅域名）、`{author_id}`（URL 命名捕获值）、以及 `match` 中定义的其他命名捕获组。
 - `page_url`: 第 2 页及以后的分页链接模板，默认 `{author_url}page/{page}/`。可用占位符：`{author_url}`（标准作者主页）、`{page}`（页码，从 2 开始）、`{next_page}`（下一页页码），以及 `author_url` 可用占位符。若网站分页用 `?page=2`，写成 `{author_url}?page={page}`（注意此时 `author_url` 本身不要带问号查询）。
 - `page_start`: 从第几页开始使用 `page_url`，默认 2（第 1 页始终抓 `author_url`）。通常不用改。
-- `max_pages`: 全新订阅最多抓多少页，默认 60
+- `max_pages`: 完整订阅最多抓多少页，默认 60
 - `new_max_pages`: 每次检查更新最多抓多少页，默认 30
 - `next_page_regex`: 可选，正则；在页面 HTML 中匹配到才算还有下一页，例如 `"/page/{next_page}/"` 或 `rel="next"`。只支持替换 `{next_page}` / `{page}`（当前页页码，替换成下一页页码）；其他 `{2}` 之类会按正则量词原样保留。留空时运行时会一直翻到某页没有新作品/没有内容或达到 max_pages。
 - 重要：`url.match` 里使用 `^https?://...`，普通域名前若有 www 可选，用 `(?:www\\.)?`；路径末尾用 `(?:/|$)` 兼容带/不带斜杠。
@@ -1918,8 +1990,8 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「M3U8 超级下载器 / 
 
 5) modes 对象（订阅模式，页面会按爬虫动态显示）
 - 数组，至少 1 项，值只能是 `full` 或 `resume`，不能重复；可只开放一个或调整顺序：
-  - `value`: `"full"` 表示全新订阅（从最早作品开始全部补齐，然后持续跟踪更新）；`"resume"` 表示续接订阅（跳过已有历史，只下载之后新发布的作品）
-  - `label`: 下拉按钮显示名称（≤24 字），默认“全新订阅”/“续接订阅”
+  - `value`: `"full"` 表示完整订阅（从最早作品开始全部补齐，然后持续跟踪更新）；`"resume"` 表示续接订阅（跳过已有历史，只下载之后新发布的作品）
+  - `label`: 下拉按钮显示名称（≤24 字），默认“完整订阅”/“续接订阅”
   - `description`: 该模式在这个网站上的说明（≤240 字），会显示在添加订阅弹窗里
 - 例如某网站首次抓取历史分页不稳定，可以只保留 resume；但通常两个都给。
 
@@ -2019,7 +2091,7 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「M3U8 超级下载器 / 
   "modes": [
     {
       "value": "full",
-      "label": "全新订阅",
+      "label": "完整订阅",
       "description": "从最早的作品开始按顺序下载全部历史作品，之后持续跟踪新发布的作品。"
     },
     {
@@ -2143,6 +2215,7 @@ mod tests {
         assert_eq!(resolved.origin, "https://www.hjw01.com");
         assert!(entry.allows_mode("full"));
         assert!(entry.allows_mode("resume"));
+        assert_eq!(entry.manifest.modes[0].label, "完整订阅");
 
         let html = r#"
             <span class="blogger-name-text">测试作者</span>
@@ -2276,5 +2349,37 @@ mod tests {
             assert!(CRAWLER_AUTHORING_GUIDE.contains(needle), "guide missing {needle}");
         }
         assert!(validate_crawler_content(&sample_custom()).is_ok());
+    }
+
+    #[tokio::test]
+    async fn fetch_text_retries_transient_http_errors_then_succeeds() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for attempt in 0..3 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let resp = if attempt < 2 {
+                    "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                };
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+        let dir = temp_state("retry");
+        let store = CrawlerStore::new(dir.to_str().unwrap());
+        let (entry, _resolved) = store
+            .resolve_url("https://www.hjw01.com/author/309691/new/")
+            .unwrap();
+        let text = store
+            .fetch_text(&entry, &format!("http://{addr}/retry"), "测试页面")
+            .await
+            .unwrap();
+        assert_eq!(text.as_deref(), Some("ok"));
+        server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
