@@ -3,6 +3,7 @@ mod auth;
 mod backup;
 mod cloud_guard;
 mod config;
+mod crawlers;
 mod delete_sync;
 mod downloader;
 mod ffmpeg;
@@ -146,6 +147,7 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
     )?);
     downloader.set_record_retention(initial_record_retention);
     let subscriptions = Arc::new(subscriptions::SubscriptionStore::new(&cfg.state_dir));
+    let crawlers = Arc::new(crawlers::CrawlerStore::new(&cfg.state_dir));
     let actors = Arc::new(actors::ActorService::new(
         state.clone(),
         search.clone(),
@@ -174,6 +176,7 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         ffmpeg,
         downloader,
         subscriptions,
+        crawlers,
         actors,
         started_at: config::iso_now(),
     }))
