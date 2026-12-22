@@ -1867,6 +1867,10 @@
     .sub-settings-modal-body .sub-panel-field:nth-child(3){grid-column:auto}
   }
 
+  /* ========== v0.1.131：订阅自动检查更新间隔 / 下载并发设置 / 严格顺序说明 ========== */
+  .sub-panel-seq-hint{margin-top:9px;font-size:11.5px;line-height:1.55;color:var(--muted-2);word-break:break-word}
+  .sub-panel-field .sub-panel-row>span{font-size:11.5px;color:var(--muted);white-space:normal;line-height:1.4}
+
   /* ========== v0.1.129：问号悬浮说明 / 续接订阅一级文件夹 / 作者优先匹配 ========== */
   .q-tip{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex:0 0 15px;
     margin-left:4px;border:1px solid var(--line);border-radius:50%;background:transparent;color:var(--muted-2);
@@ -3098,7 +3102,7 @@
               <div class="sub-default-head">
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></span>
                 <div class="sub-default-copy">
-                  <h3>订阅下载设置 <span id="subSettingsEntryBadge" class="sub-badge warn">读取中</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="默认订阅下载文件夹、失败重试、无视频记录清理和记录自动清理统一在这里设置。">?</span></h3>
+                  <h3>订阅下载设置 <span id="subSettingsEntryBadge" class="sub-badge warn">读取中</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="默认订阅下载文件夹、下载并发数、自动检查更新间隔、失败重试、无视频记录清理和记录自动清理统一在这里设置。">?</span></h3>
                 </div>
               </div>
               <div class="sub-default-path" id="subSettingsSummary">正在读取订阅下载设置…</div>
@@ -3169,7 +3173,7 @@
       <div class="modal-ov" id="subSettingsOv">
         <div class="modal-card sub-settings-modal-card">
           <div class="modal-head">
-            <b>订阅下载设置 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="默认订阅下载文件夹选择后立即保存；其余订阅下载设置点击「保存订阅设置」后生效。">?</span></b>
+            <b>订阅下载设置 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="默认订阅下载文件夹选择后立即保存；下载并发数、自动检查更新间隔、失败重试与记录清理点击「保存订阅设置」后生效。">?</span></b>
             <button class="modal-x" id="subSettingsClose" type="button" title="关闭">✕</button>
           </div>
           <div class="modal-body sub-settings-modal-body">
@@ -3189,7 +3193,7 @@
               <div class="sub-list-head">
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></span>
                 <div class="sub-list-head-copy">
-                  <h3>重试与记录清理 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="设置订阅下载失败自动重试次数、无视频跳过记录自动删除时间，以及订阅记录自动清理（全局 / 按用户）。保存后立即生效。">?</span></h3>
+                  <h3>下载、检查与记录设置 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="设置订阅下载失败自动重试次数（当前作品完成，或耗尽重试仍失败后才继续下一篇）、自动检查作者主页更新间隔、同时下载任务数（全局并发 1–8）、无视频跳过记录自动删除时间，以及订阅记录自动清理（全局 / 按用户）。保存后立即生效。">?</span></h3>
                 </div>
               </div>
               <div class="sub-panel-settings-grid">
@@ -3223,7 +3227,26 @@
                     <input id="subPanelRetentionLimit" type="number" min="1" max="1000" step="1" value="50" aria-label="订阅记录保留条数">
                   </div>
                 </div>
+                <div class="sub-panel-field">
+                  <label for="subPanelCheckIntervalValue">自动检查更新作品间隔</label>
+                  <div class="sub-panel-row">
+                    <input id="subPanelCheckIntervalValue" type="number" min="1" max="10080" step="1" value="3" aria-label="自动检查更新作品间隔">
+                    <select id="subPanelCheckIntervalUnit" aria-label="自动检查更新间隔单位">
+                      <option value="seconds">秒</option>
+                      <option value="minutes" selected>分钟</option>
+                      <option value="hours">小时</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="sub-panel-field">
+                  <label for="subPanelConcurrency">同时下载任务数（下载并发数）</label>
+                  <div class="sub-panel-row">
+                    <input id="subPanelConcurrency" type="number" min="1" max="8" step="1" value="2" aria-label="同时下载任务数">
+                    <span>个任务（全局并发 1–8）</span>
+                  </div>
+                </div>
               </div>
+              <div class="sub-panel-seq-hint">订阅始终按作品历史顺序逐个下载：当前作品下载完成，或下载失败并耗尽上面的自动重试次数后，才会开始下一个作品。「同时下载任务数」是整个下载器（M3U8 推送与多个订阅之间）的全局并发上限，不会打乱单个订阅内的作品顺序。</div>
             </div>
           </div>
           <div class="modal-foot sub-settings-modal-foot">
@@ -7800,6 +7823,30 @@ function normalizeSubMaxRetries(raw){
   const n = parseInt(raw, 10);
   return Number.isFinite(n) ? Math.max(0, Math.min(10, n)) : 2;
 }
+function subCheckIntervalUnitLabel(unit){
+  return unit === "hours" ? "小时" : unit === "seconds" ? "秒" : "分钟";
+}
+function subCheckIntervalUnitMax(unit){
+  return unit === "hours" ? 168 : unit === "seconds" ? 604800 : 10080;
+}
+function subCheckIntervalLabel(secs){
+  const n = Number(secs) || 0;
+  if (n >= 3600 && n % 3600 === 0) return (n / 3600) + "小时";
+  if (n >= 60 && n % 60 === 0) return (n / 60) + "分钟";
+  return n + "秒";
+}
+function normalizeSubCheckInterval(cfg){
+  const c = cfg && typeof cfg === "object" ? cfg : {};
+  const secs = Number(c.check_interval_secs) > 0 ? Number(c.check_interval_secs) : 180;
+  let value = Number(c.check_interval_value);
+  let unit = String(c.check_interval_unit || "");
+  if (!(Number.isFinite(value) && value > 0) || !["seconds", "minutes", "hours"].includes(unit)){
+    if (secs >= 3600 && secs % 3600 === 0){ value = secs / 3600; unit = "hours"; }
+    else if (secs >= 60 && secs % 60 === 0){ value = secs / 60; unit = "minutes"; }
+    else { value = secs; unit = "seconds"; }
+  }
+  return { secs, value: Math.round(value), unit };
+}
 function updateSubSettingsHint(){
   const bar = $("subRecordsSettingsBar");
   if (!bar) return;
@@ -7928,6 +7975,16 @@ function syncSubPanelSettings(cfg){
   if (nvUnitEl) nvUnitEl.value = nv.unit;
   const retriesEl = $("subPanelMaxRetries");
   if (retriesEl) retriesEl.value = String(normalizeSubMaxRetries(c.max_retries != null ? c.max_retries : 2));
+  const ci = normalizeSubCheckInterval(c);
+  const ciValueEl = $("subPanelCheckIntervalValue");
+  const ciUnitEl = $("subPanelCheckIntervalUnit");
+  if (ciValueEl) ciValueEl.value = String(ci.value);
+  if (ciUnitEl) ciUnitEl.value = ci.unit;
+  const concEl = $("subPanelConcurrency");
+  if (concEl){
+    const n = parseInt(c.concurrency, 10);
+    concEl.value = String(Number.isFinite(n) ? Math.max(1, Math.min(8, n)) : 2);
+  }
   syncSubPanelNoVideoControls();
 }
 function markSubPanelDirty(){
@@ -7936,6 +7993,12 @@ function markSubPanelDirty(){
   const mode = $("subPanelRetentionMode")?.value || "global";
   const limitEl = $("subPanelRetentionLimit");
   if (limitEl) limitEl.disabled = mode === "off";
+  const ciUnit = $("subPanelCheckIntervalUnit")?.value || "minutes";
+  const ciValueEl = $("subPanelCheckIntervalValue");
+  if (ciValueEl){
+    ciValueEl.min = ciUnit === "seconds" ? "10" : "1";
+    ciValueEl.max = String(subCheckIntervalUnitMax(ciUnit));
+  }
   syncSubPanelNoVideoControls();
 }
 async function saveSubPanelSettings(){
@@ -7959,13 +8022,28 @@ async function saveSubPanelSettings(){
     toast("订阅下载自动重试次数需在 0 ~ 10 之间", true);
     return;
   }
+  const ciValue = parseInt($("subPanelCheckIntervalValue")?.value, 10);
+  const ciUnit = $("subPanelCheckIntervalUnit")?.value || "minutes";
+  const ciMin = ciUnit === "seconds" ? 10 : 1;
+  const ciMax = subCheckIntervalUnitMax(ciUnit);
+  if (!Number.isFinite(ciValue) || ciValue < ciMin || ciValue > ciMax){
+    toast("自动检查更新作品间隔需在 " + ciMin + " ~ " + ciMax + " " + subCheckIntervalUnitLabel(ciUnit) + "之间", true);
+    return;
+  }
+  const concurrency = parseInt($("subPanelConcurrency")?.value, 10);
+  if (!Number.isFinite(concurrency) || concurrency < 1 || concurrency > 8){
+    toast("同时下载任务数需在 1 ~ 8 之间", true);
+    return;
+  }
   const btn = $("btnSubPanelSettingsSave");
   if (btn) btn.disabled = true;
   try {
     const d = await api("/api/subscriptions/settings", {
       record_retention: { mode, limit: Number.isFinite(limit) ? limit : 50 },
       no_video_cleanup: { auto_delete: auto, value: Number.isFinite(nvValue) ? nvValue : 20, unit: nvUnit },
-      max_retries: retries
+      max_retries: retries,
+      check_interval: { value: ciValue, unit: ciUnit },
+      concurrency: concurrency
     });
     if (card) card.dataset.dirty = "0";
     if (d){
@@ -7974,7 +8052,12 @@ async function saveSubPanelSettings(){
         default_target: d.default_target || null,
         record_retention: d.record_retention,
         no_video_cleanup: d.no_video_cleanup,
-        max_retries: d.max_retries
+        max_retries: d.max_retries,
+        check_interval_secs: d.check_interval_secs,
+        check_interval_value: d.check_interval_value,
+        check_interval_unit: d.check_interval_unit,
+        check_interval: d.check_interval,
+        concurrency: d.concurrency
       });
       syncSubPanelSettings(d);
       syncSubSettingsControls(d);
@@ -11220,7 +11303,7 @@ let subPreviewSeq = 0;
 let subStyleList = [];
 let subStyleEditing = "";
 let subStylesLoading = false;
-let subSettingsCache = { configured: false, default_target: null, style_history: [] };
+let subSettingsCache = { configured: false, default_target: null, check_interval_secs: 180, concurrency: 2, style_history: [] };
 let subPendingAfterDefault = null;
 
 function subModeLabel(mode){ return mode === "full" ? "全新订阅" : "续接订阅"; }
@@ -11406,6 +11489,10 @@ function renderSubSettingsEntry(){
   const nv = normalizeNoVideoCleanup(cache.no_video_cleanup && typeof cache.no_video_cleanup === "object" ? cache.no_video_cleanup : {});
   const retries = normalizeSubMaxRetries(cache.max_retries != null ? cache.max_retries : 2);
   bits.push("失败重试 " + retries + " 次");
+  const ci = normalizeSubCheckInterval(cache);
+  bits.push("检查更新 " + subCheckIntervalLabel(ci.secs));
+  const conc = parseInt(cache.concurrency, 10);
+  bits.push("并发 " + (Number.isFinite(conc) ? Math.max(1, Math.min(8, conc)) : 2));
   bits.push("无视频记录 " + (nv.auto_delete ? (nv.value + noVideoUnitLabel(nv.unit) + "后自动删除") : "保留"));
   bits.push("记录清理：" + (ret.mode === "off" ? "不自动清理" : (ret.mode === "per_user" ? "每作者保留 " + ret.limit + " 条" : "全局保留 " + ret.limit + " 条")));
   summary.textContent = bits.join(" · ");
@@ -11433,6 +11520,11 @@ async function loadSubscriptionSettings(){
       record_retention: d.record_retention,
       no_video_cleanup: d.no_video_cleanup,
       max_retries: d.max_retries,
+      check_interval_secs: d.check_interval_secs,
+      check_interval_value: d.check_interval_value,
+      check_interval_unit: d.check_interval_unit,
+      check_interval: d.check_interval,
+      concurrency: d.concurrency,
       style_history: Array.isArray(d.style_history) ? d.style_history : []
     };
     if (Array.isArray(d.style_history)) subStyleList = d.style_history.slice();
@@ -12164,7 +12256,7 @@ $("subPanelSettingsCard")?.addEventListener("change", e => {
   if (e.target && e.target.id && e.target.id.startsWith("subPanel")) markSubPanelDirty();
 });
 $("subPanelSettingsCard")?.addEventListener("input", e => {
-  if (e.target && ["subPanelRetentionLimit", "subPanelNoVideoDeleteValue", "subPanelMaxRetries"].includes(e.target.id)) markSubPanelDirty();
+  if (e.target && ["subPanelRetentionLimit", "subPanelNoVideoDeleteValue", "subPanelMaxRetries", "subPanelCheckIntervalValue", "subPanelConcurrency"].includes(e.target.id)) markSubPanelDirty();
 });
 $("btnSubPanelSettingsSave")?.addEventListener("click", saveSubPanelSettings);
 $("subDefaultPick").addEventListener("click", () => openSubDefaultPicker(false));
