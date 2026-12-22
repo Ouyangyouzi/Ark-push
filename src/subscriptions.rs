@@ -540,9 +540,38 @@ impl SubscriptionStore {
             .and_then(|b| serde_json::from_slice::<Vec<Subscription>>(&b).ok())
             .unwrap_or_default();
         // Migrate state written before full history existed: rebuild history from recent (newest-first).
+        let mut history_cleaned = false;
         for s in &mut items {
             if s.history.is_empty() && !s.recent.is_empty() {
                 s.history = s.recent.iter().rev().cloned().collect();
+            }
+            // 清理历史中同一作品留下的重复记录（如旧的失败记录与重试成功记录同时存在）：保留最新一条。
+            if s.history.len() > 1 {
+                let mut seen: HashSet<String> = HashSet::new();
+                let mut kept_rev: Vec<SubPost> = Vec::new();
+                let mut removed: Vec<SubPost> = Vec::new();
+                for p in s.history.iter().rev() {
+                    if seen.insert(p.id.clone()) {
+                        kept_rev.push(p.clone());
+                    } else {
+                        removed.push(p.clone());
+                    }
+                }
+                if !removed.is_empty() {
+                    for p in removed {
+                        match p.status.to_ascii_lowercase().as_str() {
+                            "completed" => s.downloaded_count = (s.downloaded_count - 1).max(0),
+                            "skipped" => s.skipped_count = (s.skipped_count - 1).max(0),
+                            "error" => s.error_count = (s.error_count - 1).max(0),
+                            _ => {}
+                        }
+                    }
+                    kept_rev.reverse();
+                    s.history = kept_rev;
+                    let live: HashSet<String> = s.history.iter().map(|p| p.id.clone()).collect();
+                    s.recent.retain(|p| live.contains(&p.id));
+                    history_cleaned = true;
+                }
             }
         }
         let http = reqwest::Client::builder()
@@ -560,6 +589,10 @@ impl SubscriptionStore {
             items: RwLock::new(items),
             http,
         };
+        if history_cleaned {
+            let items_guard = store.items.read();
+            store.save_locked(&items_guard);
+        }
         store.prune_all();
         store.purge_expired_skipped();
         store
@@ -1222,21 +1255,16 @@ impl SubscriptionStore {
         } else {
             Value::Null
         };
-        let style_name = if mode == "full" {
-            match v
-                .get("style_name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                Some(raw) => normalize_style_name(raw)?,
-                None => String::new(),
-            }
-        } else {
-            String::new()
+        let style_name = match v
+            .get("style_name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => normalize_style_name(raw)?,
+            None => String::new(),
         };
-        let create_author_folder =
-            mode == "full" && bool_value(v.get("create_author_folder"));
+        let create_author_folder = bool_value(v.get("create_author_folder"));
 
         let (author_name, posts) = self
             .fetch_all_posts(&author_id, &author_url, &base)
@@ -1396,29 +1424,21 @@ impl SubscriptionStore {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| existing.folder_name.clone());
-        let style_name = if mode == "full" {
-            match v.get("style_name") {
-                Some(raw) => {
-                    let raw = raw.as_str().unwrap_or("").trim();
-                    if raw.is_empty() {
-                        String::new()
-                    } else {
-                        normalize_style_name(raw)?
-                    }
+        let style_name = match v.get("style_name") {
+            Some(raw) => {
+                let raw = raw.as_str().unwrap_or("").trim();
+                if raw.is_empty() {
+                    String::new()
+                } else {
+                    normalize_style_name(raw)?
                 }
-                None => existing.style_name.clone(),
             }
-        } else {
-            String::new()
+            None => existing.style_name.clone(),
         };
-        let create_author_folder = if mode == "full" {
-            if v.get("create_author_folder").is_some() {
-                bool_value(v.get("create_author_folder"))
-            } else {
-                existing.create_author_folder
-            }
+        let create_author_folder = if v.get("create_author_folder").is_some() {
+            bool_value(v.get("create_author_folder"))
         } else {
-            false
+            existing.create_author_folder
         };
         let target = if folder_mode == "manual" {
             let t = v.get("target").cloned().unwrap_or_else(|| existing.target.clone());
@@ -1758,6 +1778,20 @@ pub fn build_title_prefixes(title: &str) -> Vec<String> {
     out
 }
 
+/// 自动匹配顺序：先按作者名匹配；作者名匹配不到时，再按作品标题前 2~5 个字的前缀匹配。
+pub(crate) fn subscription_match_groups(author_name: &str, title: &str) -> Vec<Vec<String>> {
+    let mut groups: Vec<Vec<String>> = Vec::new();
+    let author = author_name.trim();
+    if !author.is_empty() {
+        groups.push(vec![author.to_string()]);
+    }
+    let title_prefixes = build_title_prefixes(title);
+    if !title_prefixes.is_empty() {
+        groups.push(title_prefixes);
+    }
+    groups
+}
+
 async fn resolve_subscription_target(
     st: &Arc<AppState>,
     sub: &Subscription,
@@ -1769,45 +1803,43 @@ async fn resolve_subscription_target(
         }
         return crate::server::resolve_download_target(st, &sub.target).await;
     }
-    if sub.mode == "full" {
-        let style = sub.style_name.trim();
-        let author = if sub.create_author_folder {
-            let a = sub.author_name.trim();
-            Some(if a.is_empty() {
-                sub.folder_name.as_str()
-            } else {
-                a
-            })
+    let style = sub.style_name.trim();
+    let author = if sub.create_author_folder {
+        let a = sub.author_name.trim();
+        Some(if a.is_empty() {
+            sub.folder_name.as_str()
         } else {
-            None
-        };
-        if !style.is_empty() || author.is_some() {
-            return crate::server::ensure_subscription_style_folder(st, style, author).await;
-        }
+            a
+        })
+    } else {
+        None
+    };
+    if !style.is_empty() || author.is_some() {
+        return crate::server::ensure_subscription_style_folder(st, style, author).await;
     }
     if sub.preferred_target.is_object() {
         return crate::server::resolve_download_target(st, &sub.preferred_target).await;
     }
-    let mut prefixes = build_title_prefixes(title);
-    let author_name = sub.author_name.trim();
-    if !author_name.is_empty() && !prefixes.iter().any(|p| p == author_name) {
-        prefixes.push(author_name.to_string());
-    }
-    let (items, errors) =
-        crate::server::match_folders_core(st, &prefixes, 0, 8, false, "", None).await;
-    for it in items {
-        let aid = it.get("account_id").and_then(Value::as_i64).unwrap_or(0);
-        if aid == 0 || aid == -1 {
-            continue;
-        }
-        let spec = json!({
-            "account_id": aid,
-            "account_name": it.get("account_name").and_then(Value::as_str).unwrap_or(""),
-            "parent_id": it.get("parent_id").cloned().unwrap_or(json!("")),
-            "path": it.get("path").and_then(Value::as_str).unwrap_or(""),
-        });
-        if let Ok(target) = crate::server::resolve_download_target(st, &spec).await {
-            return Ok(target);
+    let mut errors: Vec<String> = Vec::new();
+    let groups = subscription_match_groups(&sub.author_name, title);
+    for prefixes in groups {
+        let (items, group_errors) =
+            crate::server::match_folders_core(st, &prefixes, 0, 8, false, "", None).await;
+        errors.extend(group_errors);
+        for it in items {
+            let aid = it.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+            if aid == 0 || aid == -1 {
+                continue;
+            }
+            let spec = json!({
+                "account_id": aid,
+                "account_name": it.get("account_name").and_then(Value::as_str).unwrap_or(""),
+                "parent_id": it.get("parent_id").cloned().unwrap_or(json!("")),
+                "path": it.get("path").and_then(Value::as_str).unwrap_or(""),
+            });
+            if let Ok(target) = crate::server::resolve_download_target(st, &spec).await {
+                return Ok(target);
+            }
         }
     }
     let default_target = st.subscriptions.default_target();
@@ -1835,6 +1867,28 @@ async fn resolve_subscription_target(
     ))
 }
 
+/// 将同一作品的历史记录替换为最新结果：先移除旧记录并修正计数，再追加本次结果。
+fn replace_history_post(s: &mut Subscription, p: &SubPost) {
+    let mut kept: Vec<SubPost> = Vec::with_capacity(s.history.len() + 1);
+    for old in std::mem::take(&mut s.history) {
+        if old.id == p.id {
+            match old.status.to_ascii_lowercase().as_str() {
+                "completed" => s.downloaded_count = (s.downloaded_count - 1).max(0),
+                "skipped" => s.skipped_count = (s.skipped_count - 1).max(0),
+                "error" => s.error_count = (s.error_count - 1).max(0),
+                _ => {}
+            }
+        } else {
+            kept.push(old);
+        }
+    }
+    s.history = kept;
+    s.recent.retain(|x| x.id != p.id);
+    s.history.push(p.clone());
+    s.recent.insert(0, p.clone());
+    s.recent.truncate(20);
+}
+
 fn finish_current(st: &Arc<AppState>, sub_id: &str, success: bool, err: &str, task: Option<&Value>) {
     let now = now_secs();
     let snapshot = task.filter(|v| v.is_object()).cloned().unwrap_or(Value::Null);
@@ -1850,7 +1904,6 @@ fn finish_current(st: &Arc<AppState>, sub_id: &str, success: bool, err: &str, ta
             if success {
                 p.status = "completed".into();
                 p.error.clear();
-                s.downloaded_count += 1;
                 s.last_downloaded_at = now;
                 s.last_error.clear();
             } else {
@@ -1860,15 +1913,17 @@ fn finish_current(st: &Arc<AppState>, sub_id: &str, success: bool, err: &str, ta
                 } else {
                     err.to_string()
                 };
-                s.error_count += 1;
                 s.last_error = format!("{}: {}", p.title, p.error);
             }
             if let Some(pos) = s.pending.iter().position(|x| x.id == p.id) {
                 s.pending.remove(pos);
             }
-            s.history.push(p.clone());
-            s.recent.insert(0, p.clone());
-            s.recent.truncate(20);
+            replace_history_post(s, &p);
+            if success {
+                s.downloaded_count += 1;
+            } else {
+                s.error_count += 1;
+            }
         }
     });
     st.subscriptions.prune_all();
@@ -1887,18 +1942,16 @@ fn finish_early(st: &Arc<AppState>, sub_id: &str, status: &str, msg: &str) {
             p.status = status.to_string();
             p.error = msg.to_string();
             p.task_snapshot = Value::Null;
+            s.last_error = format!("{}: {}", p.title, msg);
+            if let Some(pos) = s.pending.iter().position(|x| x.id == p.id) {
+                s.pending.remove(pos);
+            }
+            replace_history_post(s, &p);
             if status == "skipped" {
                 s.skipped_count += 1;
             } else {
                 s.error_count += 1;
             }
-            s.last_error = format!("{}: {}", p.title, msg);
-            if let Some(pos) = s.pending.iter().position(|x| x.id == p.id) {
-                s.pending.remove(pos);
-            }
-            s.history.push(p.clone());
-            s.recent.insert(0, p.clone());
-            s.recent.truncate(20);
         }
     });
     st.subscriptions.prune_all();
@@ -2396,6 +2449,84 @@ mod tests {
         assert!(store2.style_history().is_empty());
         assert_eq!(store2.get("s1").unwrap().style_name, "人妻");
         assert!(normalize_style_name("..").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn subscription_match_groups_prioritizes_author_then_title_prefixes() {
+        let groups = subscription_match_groups(" 作者甲 ", "标题测试内容");
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0], vec!["作者甲".to_string()]);
+        assert_eq!(
+            groups[1],
+            vec![
+                "标题".to_string(),
+                "标题测".to_string(),
+                "标题测试".to_string(),
+                "标题测试内".to_string()
+            ]
+        );
+        let no_author = subscription_match_groups("", "标题测试内容");
+        assert_eq!(no_author.len(), 1);
+        assert_eq!(no_author[0][0], "标题");
+        let author_only = subscription_match_groups("作者乙", "");
+        assert_eq!(author_only, vec![vec!["作者乙".to_string()]]);
+        assert!(subscription_match_groups("", "").is_empty());
+    }
+
+    #[test]
+    fn retry_success_replaces_failed_history_record() {
+        let mut sub = test_sub(
+            "s1",
+            true,
+            None,
+            vec![],
+            vec![
+                test_post("1", "completed", ""),
+                test_post("2", "error", "下载失败"),
+            ],
+        );
+        sub.downloaded_count = 1;
+        sub.error_count = 1;
+        let mut ok = test_post("2", "completed", "");
+        ok.finished_at = 123;
+        replace_history_post(&mut sub, &ok);
+        assert_eq!(sub.history.len(), 2);
+        assert_eq!(sub.history.iter().filter(|p| p.id == "2").count(), 1);
+        assert_eq!(sub.history[1].status, "completed");
+        assert_eq!(sub.error_count, 0);
+        assert_eq!(sub.downloaded_count, 1);
+        sub.downloaded_count += 1;
+        assert_eq!(sub.recent[0].id, "2");
+        assert_eq!(sub.recent[0].status, "completed");
+        assert_eq!(sub.recent.iter().filter(|p| p.id == "2").count(), 1);
+    }
+
+    #[test]
+    fn load_dedupes_failed_and_success_history_for_same_post() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-dedupe-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut sub = test_sub(
+            "s1",
+            false,
+            None,
+            vec![],
+            vec![
+                test_post("1", "completed", ""),
+                test_post("2", "error", "失败"),
+                test_post("2", "completed", ""),
+            ],
+        );
+        sub.downloaded_count = 2;
+        sub.error_count = 1;
+        std::fs::write(dir.join("subscriptions.json"), serde_json::to_vec(&vec![sub]).unwrap()).unwrap();
+        let store = SubscriptionStore::new(dir.to_str().unwrap());
+        let out = store.get("s1").unwrap();
+        assert_eq!(out.history.len(), 2);
+        assert_eq!(out.history.iter().filter(|p| p.id == "2").count(), 1);
+        assert_eq!(out.history[1].status, "completed");
+        assert_eq!(out.downloaded_count, 2);
+        assert_eq!(out.error_count, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
