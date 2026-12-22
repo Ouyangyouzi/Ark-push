@@ -177,13 +177,13 @@ fn flatten(dirs: &HashMap<PathBuf, DirCache>) -> HashMap<PathBuf, Option<CloudTa
     out
 }
 
-/// 对比前后两次扫描结果，返回需要同步删除的网盘目标。
-fn diff_removed(
+/// 对比前后两次扫描结果，返回被删除的 STRM 路径及其网盘目标。
+fn diff_removed_entries(
     prev: &HashMap<PathBuf, Option<CloudTarget>>,
     current: &HashMap<PathBuf, Option<CloudTarget>>,
     mut take_self_deleted: impl FnMut(&Path) -> bool,
-) -> Vec<CloudTarget> {
-    // 当前仍存在的所有 STRM 引用的网盘文件：用于跳过改名/移动/多份副本。
+) -> Vec<(PathBuf, CloudTarget)> {
+    // 当前仍存在的所有 STRM 引用的网盘/本地文件：用于跳过改名/移动/多份副本。
     let current_targets: HashSet<(i64, String)> = current
         .values()
         .filter_map(|target| {
@@ -204,7 +204,7 @@ fn diff_removed(
         let Some(target) = target.as_ref() else {
             continue;
         };
-        if target.account_id == LOCAL_ACCOUNT_ID || target.file_id.is_empty() {
+        if target.file_id.is_empty() {
             continue;
         }
         let key = (target.account_id, target.file_id.clone());
@@ -212,10 +212,22 @@ fn diff_removed(
             continue;
         }
         if seen.insert(key) {
-            removed.push(target.clone());
+            removed.push((path.clone(), target.clone()));
         }
     }
     removed
+}
+
+/// 对比前后两次扫描结果，返回需要同步删除的网盘目标。
+fn diff_removed(
+    prev: &HashMap<PathBuf, Option<CloudTarget>>,
+    current: &HashMap<PathBuf, Option<CloudTarget>>,
+    take_self_deleted: impl FnMut(&Path) -> bool,
+) -> Vec<CloudTarget> {
+    diff_removed_entries(prev, current, take_self_deleted)
+        .into_iter()
+        .map(|(_, target)| target)
+        .collect()
 }
 
 fn delete_sync_enabled(st: &AppState) -> bool {
@@ -243,12 +255,8 @@ pub fn spawn(st: Arc<AppState>) {
         loop {
             tokio::time::sleep(POLL_INTERVAL).await;
             tick = tick.wrapping_add(1);
-            if !delete_sync_enabled(&st) {
-                let mut guard = state.lock();
-                guard.dirs.clear();
-                guard.prev.clear();
-                continue;
-            }
+            // STRM 目录监听始终运行：即使没有开启“删除网盘源文件”联动，
+            // 也要在 Emby/媒体库删除 STRM 时立即清理容器内对应的匹配缓存。
             let root = PathBuf::from(st.cfg.strm_root.trim());
             if root.as_os_str().is_empty() || !root.is_dir() {
                 continue;
@@ -260,7 +268,7 @@ pub fn spawn(st: Arc<AppState>) {
                 let mut guard = state_scan.lock();
                 let new_dirs = scan_dirs(&root, &guard.dirs, force);
                 let current = flatten(&new_dirs);
-                let removed = diff_removed(&guard.prev, &current, |path| {
+                let removed = diff_removed_entries(&guard.prev, &current, |path| {
                     st_scan.strm.take_self_deleted(path)
                 });
                 guard.dirs = new_dirs;
@@ -275,7 +283,43 @@ pub fn spawn(st: Arc<AppState>) {
                     continue;
                 }
             };
-            for target in removed {
+            let can_delete_cloud = delete_sync_enabled(&st);
+            for (strm_path, target) in removed {
+                let file_aid = if target.account_id <= 0 {
+                    0
+                } else {
+                    target.account_id
+                };
+                let cloud_paths = if target.account_id == LOCAL_ACCOUNT_ID {
+                    Vec::new()
+                } else {
+                    st.fileindex
+                        .paths_by_file_ids(file_aid, &[target.file_id.clone()])
+                };
+                let deleted_path = cloud_paths
+                    .first()
+                    .cloned()
+                    .unwrap_or_default();
+                let cleared = crate::server::cache_watch_deleted(
+                    &st,
+                    "emby_strm",
+                    target.account_id,
+                    &target.file_id,
+                    &deleted_path,
+                    &target.name,
+                    "STRM 文件被删除（Emby/媒体库删除或外部删除），已清理匹配缓存",
+                );
+                tracing::info!(
+                    "删除联动: STRM 已删除 {} -> account={} file_id={} name={} cleared={}",
+                    strm_path.to_string_lossy().to_string(),
+                    target.account_id,
+                    target.file_id,
+                    target.name,
+                    cleared
+                );
+                if !can_delete_cloud || target.account_id == LOCAL_ACCOUNT_ID {
+                    continue;
+                }
                 tracing::info!(
                     "删除联动: STRM 已删除，准备同步删除网盘文件 account={} file_id={} name={}",
                     target.account_id,
