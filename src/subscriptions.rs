@@ -13,7 +13,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
-const CHECK_INTERVAL_SECS: i64 = 180;
+/// 订阅自动检查更新的默认间隔（秒）；用户可在订阅下载设置中调整。
+pub const DEFAULT_CHECK_INTERVAL_SECS: u64 = 180;
+pub const MIN_CHECK_INTERVAL_SECS: u64 = 10;
+pub const MAX_CHECK_INTERVAL_SECS: u64 = 7 * 24 * 60 * 60;
 const WORKER_TICK_SECS: u64 = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -71,6 +74,95 @@ fn normalize_no_video_unit(raw: &str) -> Option<&'static str> {
 
 fn parse_i64_value(raw: &Value) -> Option<i64> {
     raw.as_i64().or_else(|| raw.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+}
+
+fn parse_u64_value(raw: &Value) -> Option<u64> {
+    raw.as_u64()
+        .or_else(|| raw.as_i64().filter(|n| *n >= 0).map(|n| n as u64))
+        .or_else(|| raw.as_f64().filter(|n| n.is_finite() && *n >= 0.0 && n.fract() == 0.0).map(|n| n as u64))
+        .or_else(|| raw.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+}
+
+fn check_interval_unit_multiplier(unit: &str) -> Option<u64> {
+    match unit.trim().to_ascii_lowercase().as_str() {
+        "second" | "seconds" | "sec" | "secs" | "s" | "秒" => Some(1),
+        "minute" | "minutes" | "min" | "mins" | "m" | "分钟" | "分" => Some(60),
+        "hour" | "hours" | "h" | "hr" | "hrs" | "小时" | "时" => Some(3600),
+        "day" | "days" | "d" | "天" | "日" => Some(86400),
+        _ => None,
+    }
+}
+
+fn normalize_check_interval_secs(secs: u64) -> Result<u64, String> {
+    if !(MIN_CHECK_INTERVAL_SECS..=MAX_CHECK_INTERVAL_SECS).contains(&secs) {
+        return Err(format!(
+            "自动检查更新间隔需在 {} 秒 ~ {} 天之间",
+            MIN_CHECK_INTERVAL_SECS,
+            MAX_CHECK_INTERVAL_SECS / 86400
+        ));
+    }
+    Ok(secs)
+}
+
+/// 返回用于界面显示的值与单位：能被 3600 整除按小时，能被 60 整除按分钟，否则按秒。
+pub fn check_interval_parts(secs: u64) -> (u64, &'static str) {
+    if secs >= 3600 && secs % 3600 == 0 {
+        (secs / 3600, "hours")
+    } else if secs >= 60 && secs % 60 == 0 {
+        (secs / 60, "minutes")
+    } else {
+        (secs, "seconds")
+    }
+}
+
+fn parse_check_interval_value(value: u64, unit: &str) -> Result<u64, String> {
+    let mult = check_interval_unit_multiplier(unit)
+        .ok_or_else(|| "自动检查更新间隔单位无效（支持秒 / 分钟 / 小时 / 天）".to_string())?;
+    let secs = value
+        .checked_mul(mult)
+        .ok_or_else(|| "自动检查更新间隔过大".to_string())?;
+    normalize_check_interval_secs(secs)
+}
+
+/// 解析订阅设置里的检查更新间隔：支持
+/// `check_interval: {value, unit}`、`check_interval: 秒数`、`check_interval_secs`，
+/// 以及 `check_interval_value` + `check_interval_unit`。
+pub fn parse_check_interval_update(v: &Value) -> Result<Option<u64>, String> {
+    if let Some(raw) = v.get("check_interval") {
+        if raw.is_null() {
+            return Ok(Some(DEFAULT_CHECK_INTERVAL_SECS));
+        }
+        if let Some(secs) = parse_u64_value(raw) {
+            return normalize_check_interval_secs(secs).map(Some);
+        }
+        if raw.is_object() {
+            let value = raw
+                .get("value")
+                .and_then(parse_u64_value)
+                .ok_or_else(|| "自动检查更新间隔需填写正整数".to_string())?;
+            let unit = raw.get("unit").and_then(Value::as_str).unwrap_or("minutes");
+            return parse_check_interval_value(value, unit).map(Some);
+        }
+        return Err("自动检查更新间隔格式无效".into());
+    }
+    if let Some(raw) = v.get("check_interval_secs") {
+        if raw.is_null() {
+            return Ok(Some(DEFAULT_CHECK_INTERVAL_SECS));
+        }
+        let secs = parse_u64_value(raw)
+            .ok_or_else(|| "自动检查更新间隔需填写正整数".to_string())?;
+        return normalize_check_interval_secs(secs).map(Some);
+    }
+    let value_raw = v.get("check_interval_value");
+    let unit_raw = v.get("check_interval_unit");
+    if value_raw.is_some() || unit_raw.is_some() {
+        let value = value_raw
+            .and_then(parse_u64_value)
+            .ok_or_else(|| "自动检查更新间隔需填写正整数".to_string())?;
+        let unit = unit_raw.and_then(Value::as_str).unwrap_or("minutes");
+        return parse_check_interval_value(value, unit).map(Some);
+    }
+    Ok(None)
 }
 
 fn parse_bool_value(raw: &Value) -> Option<bool> {
@@ -479,6 +571,8 @@ struct SubscriptionSettingsFile {
     #[serde(default)]
     max_retries: Value,
     #[serde(default)]
+    check_interval_secs: Value,
+    #[serde(default)]
     style_history: Value,
     #[serde(default)]
     updated_at: i64,
@@ -491,6 +585,7 @@ pub struct SubscriptionStore {
     record_retention: RwLock<RecordRetention>,
     no_video_cleanup: RwLock<NoVideoCleanup>,
     max_retries: RwLock<usize>,
+    check_interval_secs: RwLock<u64>,
     style_history: RwLock<Vec<String>>,
     items: RwLock<Vec<Subscription>>,
 }
@@ -522,6 +617,9 @@ impl SubscriptionStore {
             .filter(|n| (0..=10).contains(n))
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_MAX_RETRIES);
+        let check_interval_secs = parse_u64_value(&settings.check_interval_secs)
+            .and_then(|n| normalize_check_interval_secs(n).ok())
+            .unwrap_or(DEFAULT_CHECK_INTERVAL_SECS);
         let style_history: Vec<String> = settings
             .style_history
             .as_array()
@@ -585,6 +683,7 @@ impl SubscriptionStore {
             record_retention: RwLock::new(record_retention),
             no_video_cleanup: RwLock::new(no_video_cleanup),
             max_retries: RwLock::new(max_retries),
+            check_interval_secs: RwLock::new(check_interval_secs),
             style_history: RwLock::new(style_history),
             items: RwLock::new(items),
         };
@@ -611,6 +710,7 @@ impl SubscriptionStore {
             record_retention: self.record_retention.read().to_value(),
             no_video_cleanup: self.no_video_cleanup.read().to_value(),
             max_retries: json!(*self.max_retries.read()),
+            check_interval_secs: json!(*self.check_interval_secs.read()),
             style_history: json!(self.style_history.read().clone()),
             updated_at: now_secs(),
         };
@@ -699,6 +799,18 @@ impl SubscriptionStore {
         *self.max_retries.write() = retries;
         self.persist_settings();
         tracing::info!("subscription max retries set to {retries}");
+    }
+
+    pub fn check_interval_secs(&self) -> u64 {
+        *self.check_interval_secs.read()
+    }
+
+    pub fn set_check_interval_secs(&self, secs: u64) -> Result<u64, String> {
+        let secs = normalize_check_interval_secs(secs)?;
+        *self.check_interval_secs.write() = secs;
+        self.persist_settings();
+        tracing::info!("subscription check interval set to {secs}s");
+        Ok(secs)
     }
 
     pub fn style_history(&self) -> Vec<String> {
@@ -2012,11 +2124,32 @@ async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
     }
 }
 
+/// 把检查更新抓到的新作品按「旧 → 新」追加到队列末尾。
+/// 抓取结果按页面顺序通常是新 → 旧；统一反转后再追加，
+/// 确保无论全新订阅还是续接订阅，都严格从历史最早的作品开始逐个下载。
+fn append_new_posts_chronological(s: &mut Subscription, new_posts: Vec<SubPost>) {
+    let mut queued: Vec<SubPost> = Vec::new();
+    for mut p in new_posts {
+        if s.seen_ids.iter().any(|id| id == &p.id) {
+            continue;
+        }
+        s.seen_ids.push(p.id.clone());
+        p.status = "pending".into();
+        queued.push(p);
+    }
+    if queued.is_empty() {
+        return;
+    }
+    queued.reverse();
+    s.pending.extend(queued);
+}
+
 async fn worker_tick(st: &Arc<AppState>) {
     st.subscriptions.purge_expired_skipped();
     if !st.subscriptions.is_default_configured() {
         return;
     }
+    let check_interval_secs = st.subscriptions.check_interval_secs() as i64;
     let subs = st.subscriptions.list();
     for sub in subs {
         if !sub.enabled {
@@ -2053,7 +2186,7 @@ async fn worker_tick(st: &Arc<AppState>) {
             continue;
         }
         let now = now_secs();
-        let due = sub.last_checked_at == 0 || now - sub.last_checked_at >= CHECK_INTERVAL_SECS;
+        let due = sub.last_checked_at == 0 || now - sub.last_checked_at >= check_interval_secs;
         if due {
             let seen: HashSet<String> = sub.seen_ids.iter().cloned().collect();
             let check_result = match st
@@ -2071,25 +2204,7 @@ async fn worker_tick(st: &Arc<AppState>) {
                         raw_new_posts.into_iter().map(sub_post_from_crawler).collect();
                     let _ = st.subscriptions.mutate(&sub.id, |s| {
                         s.last_checked_at = now;
-                        if new_posts.is_empty() {
-                            return;
-                        }
-                        let mut queued: Vec<SubPost> = Vec::new();
-                        for mut p in new_posts {
-                            if s.seen_ids.iter().any(|id| id == &p.id) {
-                                continue;
-                            }
-                            s.seen_ids.push(p.id.clone());
-                            p.status = "pending".into();
-                            queued.push(p);
-                        }
-                        if s.mode == "full" {
-                            queued.reverse();
-                            s.pending.extend(queued);
-                        } else {
-                            queued.extend(std::mem::take(&mut s.pending));
-                            s.pending = queued;
-                        }
+                        append_new_posts_chronological(s, new_posts);
                     });
                 }
                 Err(e) => {
@@ -2518,5 +2633,85 @@ mod tests {
         assert!(store.delete_records("nope", &["x".to_string()]).is_err());
         assert!(store.delete_records("s1", &[]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_interval_setting_parses_and_persists() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-interval-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SubscriptionStore::new(dir.to_str().unwrap());
+        assert_eq!(store.check_interval_secs(), DEFAULT_CHECK_INTERVAL_SECS);
+        assert_eq!(store.check_interval_secs(), 180);
+        assert_eq!(check_interval_parts(180), (3, "minutes"));
+        assert_eq!(check_interval_parts(10800), (3, "hours"));
+        assert_eq!(check_interval_parts(43200), (12, "hours"));
+        assert_eq!(check_interval_parts(90), (90, "seconds"));
+
+        assert_eq!(
+            parse_check_interval_update(&json!({"check_interval": {"value": 3, "unit": "hours"}})).unwrap(),
+            Some(10800)
+        );
+        assert_eq!(
+            parse_check_interval_update(&json!({"check_interval": {"value": 12, "unit": "hours"}})).unwrap(),
+            Some(43200)
+        );
+        assert_eq!(
+            parse_check_interval_update(&json!({"check_interval_secs": 7200})).unwrap(),
+            Some(7200)
+        );
+        assert_eq!(
+            parse_check_interval_update(&json!({"check_interval_value": 2, "check_interval_unit": "hours"})).unwrap(),
+            Some(7200)
+        );
+        assert_eq!(
+            parse_check_interval_update(&json!({"check_interval": 90})).unwrap(),
+            Some(90)
+        );
+        assert_eq!(parse_check_interval_update(&json!({"foo": 1})).unwrap(), None);
+        assert!(parse_check_interval_update(&json!({"check_interval": {"value": 0, "unit": "minutes"}})).is_err());
+        assert!(parse_check_interval_update(&json!({"check_interval": {"value": 8, "unit": "days"}})).is_err());
+        assert!(parse_check_interval_update(&json!({"check_interval": {"value": 1, "unit": "weeks"}})).is_err());
+
+        assert_eq!(store.set_check_interval_secs(10800).unwrap(), 10800);
+        drop(store);
+        let reopened = SubscriptionStore::new(dir.to_str().unwrap());
+        assert_eq!(reopened.check_interval_secs(), 10800);
+        let saved: Value = serde_json::from_slice(&std::fs::read(dir.join("subscription_settings.json")).unwrap()).unwrap();
+        assert_eq!(saved["check_interval_secs"], json!(10800));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn new_posts_are_appended_oldest_first_for_both_modes() {
+        for mode in ["full", "resume"] {
+            let mut sub = test_sub("s1", true, None, vec![], vec![]);
+            sub.mode = mode.to_string();
+            sub.pending = vec![test_post("old", "pending", "")];
+            // 作者页抓取结果按从新到旧返回，入队后必须是旧→新追加在已有队列之后。
+            append_new_posts_chronological(
+                &mut sub,
+                vec![
+                    test_post("new3", "pending", ""),
+                    test_post("new2", "pending", ""),
+                    test_post("new1", "pending", ""),
+                ],
+            );
+            let ids: Vec<&str> = sub.pending.iter().map(|p| p.id.as_str()).collect();
+            assert_eq!(ids, vec!["old", "new1", "new2", "new3"], "mode {mode}");
+            assert!(sub.pending.iter().all(|p| p.status == "pending"));
+            assert_eq!(sub.seen_ids.len(), 3);
+
+            // 已见过的作品不重复入队；新作品继续按旧→新追加到末尾。
+            append_new_posts_chronological(
+                &mut sub,
+                vec![
+                    test_post("new3", "pending", ""),
+                    test_post("new5", "pending", ""),
+                    test_post("new4", "pending", ""),
+                ],
+            );
+            let ids: Vec<&str> = sub.pending.iter().map(|p| p.id.as_str()).collect();
+            assert_eq!(ids, vec!["old", "new1", "new2", "new3", "new4", "new5"], "mode {mode}");
+        }
     }
 }
