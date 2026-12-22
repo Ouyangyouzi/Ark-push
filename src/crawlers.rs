@@ -907,7 +907,7 @@ pub fn builtin_manifest() -> CrawlerManifest {
     {
       "value": "resume",
       "label": "续接订阅",
-      "description": "跳过作者已有的历史作品，只下载订阅之后新发布的作品。"
+      "description": "默认跳过已有历史作品，只下载订阅后新发布的作品；可在下方开关改为检查已下载并续下或补全历史。"
     }
   ],
   "folder_match": {
@@ -2073,6 +2073,7 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「M3U8 超级下载器 / 
 - `url_template`: 用捕获值拼文章链接的模板，例如 `{origin}/archives/{id}/`。`url_template` 与 `url_group` 至少填一个；`url_template` 非空时优先。可用占位符：`{origin}`、`{host}`、`{author_id}`、`{author_url}`、`{author_name}`、`{page}`、所有 `item_regex` 的命名捕获组（如 `{id}`、`{url}`）
 - `title_group`: 标题捕获组名，默认 `title`（必填且必须存在于 `item_regex`）
 - `date_group`: 可选日期捕获组名，默认空
+- 列表顺序（重要）：`item_regex` 必须按网站默认顺序抓取（通常是最新作品在前、最旧作品在后），同一页内和分页之间保持该顺序；订阅会自动反转为「最早 → 最新」逐个下载。续接订阅的「检查已下载并续下」依赖这个顺序和完整的作品列表来核对已下载记录（例如共 60 集、已下载到第 32 集，就从第 33 集继续），因此不要颠倒顺序、跳过历史页或漏抓作品。
 
 4) article 对象（文章页视频）
 - `video_regexes`: 数组，按顺序尝试，用第一个匹配成功且满足 m3u8 要求的结果：
@@ -2087,9 +2088,13 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「M3U8 超级下载器 / 
 
 5) modes 对象（订阅模式，页面会按爬虫动态显示）
 - 数组，至少 1 项，值只能是 `full` 或 `resume`，不能重复；可只开放一个或调整顺序：
-  - `value`: `"full"` 表示完整订阅（从最早作品开始全部补齐，然后持续跟踪更新）；`"resume"` 表示续接订阅（跳过已有历史，只下载之后新发布的作品）
+  - `value`: `"full"` 表示完整订阅（从最早作品开始全部补齐，然后持续跟踪更新）；`"resume"` 表示续接订阅（可选择跳过历史、检查已下载续下或补全历史）
   - `label`: 下拉按钮显示名称（≤24 字），默认“完整订阅”/“续接订阅”
   - `description`: 该模式在这个网站上的说明（≤240 字），会显示在添加订阅弹窗里
+- 续接订阅（resume）在添加/编辑订阅弹窗中由用户设置两个开关，爬虫无需新增任何字段：
+  - 「跳过历史作品」对应 `resume_skip_history`（默认 true）：不下载已有历史作品，只下载订阅后新发布的作品；
+  - 「检查已下载并续下」对应 `resume_check_downloaded`：检查已有完成下载记录（按文章链接或规范化后的作品标题 + 作者匹配），跳过已下载作品，把剩余历史按最早→最新排队并持续追更；例如共 60 集、已下载到第 32 集，就从第 33 集开始。开启它时会自动关闭跳过历史；两个开关都关闭时则补全全部历史作品。
+  - 因此爬虫需要保证作品列表完整、顺序为最新→最旧、作品标题与文章页/下载记录中的标题尽量一致，才能让进度识别准确。
 - 例如某网站首次抓取历史分页不稳定，可以只保留 resume；但通常两个都给。
 
 6) folder_match 对象（该网站专用的自动匹配文件夹规则）
@@ -2194,7 +2199,7 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「M3U8 超级下载器 / 
     {
       "value": "resume",
       "label": "续接订阅",
-      "description": "跳过作者已有的历史作品，只下载订阅之后新发布的作品。"
+      "description": "默认跳过已有历史作品，只下载订阅后新发布的作品；可在下方开关改为检查已下载并续下或补全历史。"
     }
   ],
   "folder_match": {
@@ -2219,7 +2224,7 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「M3U8 超级下载器 / 
 - [ ] `schema` = 1；`id` 唯一且不是 `hjw01`；`name`/`version`/`description` 已填写。
 - [ ] `url.match` 能匹配目标网址，且包含 `(?P<author_id>...)`；`url.author_url` 生成的标准链接也能被 `url.match` 匹配。
 - [ ] `url.page_url` 与 `next_page_regex` 对应真实分页规则（或确认网站没有下一页标记时留空）。
-- [ ] `posts.item_regex` 能从真实列表 HTML 抓到 `id`（或 `id_regex`）和 `title`，能拼出可访问的文章 URL。
+- [ ] `posts.item_regex` 能从真实列表 HTML 抓到 `id`（或 `id_regex`）和 `title`，能拼出可访问的文章 URL；列表顺序为网站默认的最新→最旧，历史分页完整，便于续接订阅的「检查已下载并续下」识别进度。
 - [ ] `article.video_regexes` 能从真实文章页抓到 `.m3u8` 地址，并注意 JSON 反斜杠转义。
 - [ ] `modes` 至少包含 full 或 resume，label/description 写清该网站模式行为。
 - [ ] `folder_match.description` 与 `rules` 按该网站标题/作者格式设计，并说明优先级。
@@ -2442,6 +2447,8 @@ mod tests {
             "author_id",
             "title_regex",
             "url_template",
+            "resume_check_downloaded",
+            "检查已下载并续下",
         ] {
             assert!(CRAWLER_AUTHORING_GUIDE.contains(needle), "guide missing {needle}");
         }
