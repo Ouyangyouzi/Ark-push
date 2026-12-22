@@ -6,6 +6,12 @@ use crate::netcache::NetCache;
 use crate::indexer;
 use crate::jobs::JobStore;
 use crate::litepan::{name_from_url, provider_from_caps, LitePanClient, LitePanPool};
+use crate::match_cache::{
+    load_policy as load_cache_policy, norm_pool_root, now_ts as cache_now_ts, pool_key,
+    CachePolicy, CacheRecord, CacheTarget, PoolFolder, PoolSnapshot, KIND_CLOUD_ACTOR,
+    KIND_CLOUD_CODE, KIND_M3U8_FOLDER, M3U8_POLICY_SETTING, CLOUD_POLICY_SETTING,
+    OWNER_CLOUD, OWNER_M3U8, TIER_LONG, TIER_MEDIUM, TIER_SHORT,
+};
 use crate::media_proxy::{EmbyProxyConfig, FnosProxyConfig, ProxyKind};
 use crate::organize::{options_from, organize_dir, organize_summary, OrganizeBackend};
 use crate::pending::PendingStore;
@@ -493,6 +499,8 @@ pub struct AppState {
     pub dir_cache: Arc<DirCache>,
     pub actor_paths: Arc<ActorPathCache>,
     pub bucket_cache: Arc<BucketCache>,
+    pub match_cache: Arc<crate::match_cache::MatchCacheStore>,
+    pub m3u8_pool_cache: Arc<crate::match_cache::M3u8PoolCache>,
     pub pending: Arc<PendingStore>,
     pub upload_records: Arc<UploadRecordStore>,
     pub jobs: Arc<JobStore>,
@@ -779,7 +787,16 @@ async fn actor_store_for_account(st: &AppState, account_id: i64) -> Option<Actor
 fn invalidate_actor_caches(st: &AppState, cache_account_id: i64) {
     st.dir_cache.clear();
     st.actor_paths.clear_account(cache_account_id);
+    clear_cloud_actor_records_for_account(st, cache_account_id);
     st.bucket_cache.clear_account(cache_account_id);
+    invalidate_m3u8_cache_for_account(st, cache_account_id);
+    if cache_account_id == NATIVE_CACHE_ACCOUNT {
+        clear_cloud_actor_records_for_account(st, 0);
+        invalidate_m3u8_cache_for_account(st, 0);
+    } else if cache_account_id == 0 {
+        clear_cloud_actor_records_for_account(st, NATIVE_CACHE_ACCOUNT);
+        invalidate_m3u8_cache_for_account(st, NATIVE_CACHE_ACCOUNT);
+    }
     st.playback.invalidate_account(cache_account_id);
 }
 
@@ -793,6 +810,13 @@ fn invalidate_actor_caches_for_payload(st: &AppState, payload: &Value) {
         invalidate_actor_caches(st, account_id);
     } else {
         st.dir_cache.clear();
+        if account_id == LOCAL_ACCOUNT_ID {
+            clear_cloud_actor_records_for_account(st, LOCAL_ACCOUNT_ID);
+            invalidate_m3u8_cache_for_account(st, LOCAL_ACCOUNT_ID);
+        } else {
+            st.m3u8_pool_cache.clear();
+            st.match_cache.clear_owner(OWNER_M3U8);
+        }
     }
 }
 
@@ -1041,9 +1065,7 @@ async fn actor_dirs_by_account(
             let label = local_actor_label(st);
             if !refresh {
                 for name in names {
-                    let cached: Vec<String> = st
-                        .actor_paths
-                        .get(account_id, name)
+                    let cached: Vec<String> = cloud_actor_cache_get(st, account_id, name).await
                         .into_iter()
                         .map(|p| normalize_path_segments(&p).join("/"))
                         .filter(|p| {
@@ -1082,7 +1104,7 @@ async fn actor_dirs_by_account(
                 sort_actor_dirs_for_name(name, dirs);
                 dirs.truncate(20);
                 if !dirs.is_empty() {
-                    st.actor_paths.set(account_id, name, dirs);
+                    cloud_actor_cache_set(st, account_id, name, dirs);
                 }
             }
             out.retain(|_, dirs| !dirs.is_empty());
@@ -1095,7 +1117,7 @@ async fn actor_dirs_by_account(
         if !refresh {
             for name in names {
                 let cached: Vec<String> = canonical_actor_dir_list(
-                    &st.actor_paths.get(account_id, name),
+                    (&cloud_actor_cache_get(st, account_id, name).await),
                     &anchors,
                 )
                 .into_iter()
@@ -1166,7 +1188,7 @@ async fn actor_dirs_by_account(
             sort_actor_dirs_for_name(name, dirs);
             dirs.truncate(20);
             if !dirs.is_empty() {
-                st.actor_paths.set(account_id, name, dirs);
+                cloud_actor_cache_set(st, account_id, name, dirs);
             }
         }
         out.retain(|_, dirs| !dirs.is_empty());
@@ -1386,6 +1408,8 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/downloader/match-folders", post(downloader_match_folders))
         .route("/api/downloader/settings", get(downloader_settings_get).post(downloader_settings_post))
         .route("/api/cloud-push/settings", get(cloud_push_settings_get).post(cloud_push_settings_post))
+        .route("/api/match-cache/settings", get(match_cache_settings_get).post(match_cache_settings_post))
+        .route("/api/match-cache/clear", post(match_cache_clear))
         .route("/api/downloader/browse", get(downloader_browse))
         .route("/api/downloader/tasks/delete", post(downloader_delete_batch))
         .route("/api/downloader/tasks/{id}", get(downloader_get).delete(downloader_delete))
@@ -6977,6 +7001,8 @@ async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
         let deleted = local_delete_paths(&st, &ids).map_err(bad)?;
         st.dir_cache.clear();
+        invalidate_m3u8_cache_for_account(&st, LOCAL_ACCOUNT_ID);
+        clear_cloud_actor_records_for_account(&st, LOCAL_ACCOUNT_ID);
         return Ok(ok(json!({"ok": true, "deleted": deleted, "native_local": true})));
     }
     if ids.is_empty() {
@@ -7055,6 +7081,8 @@ async fn lp_move(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
         let moved = local_move_paths(&st, &ids, target_parent).map_err(bad)?;
         st.dir_cache.clear();
+        invalidate_m3u8_cache_for_account(&st, LOCAL_ACCOUNT_ID);
+        clear_cloud_actor_records_for_account(&st, LOCAL_ACCOUNT_ID);
         wake_netcache(&st);
         return Ok(ok(json!({"ok": true, "moved": moved, "native_local": true})));
     }
@@ -7101,6 +7129,8 @@ async fn lp_copy(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             .unwrap_or("");
         let copied = local_copy_paths(&st, &ids, target_parent).map_err(bad)?;
         st.dir_cache.clear();
+        invalidate_m3u8_cache_for_account(&st, LOCAL_ACCOUNT_ID);
+        clear_cloud_actor_records_for_account(&st, LOCAL_ACCOUNT_ID);
         wake_netcache(&st);
         return Ok(ok(json!({"ok": true, "copied": copied, "native_local": true})));
     }
@@ -7168,6 +7198,9 @@ async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
             &name,
         )
         .map_err(bad)?;
+        invalidate_m3u8_cache_for_account(&st, LOCAL_ACCOUNT_ID);
+        clear_cloud_actor_records_for_account(&st, LOCAL_ACCOUNT_ID);
+        st.dir_cache.clear();
         return Ok(ok(json!({"ok": true, "result": result, "name": name, "native_local": true})));
     }
     if name.is_empty() {
@@ -9266,61 +9299,114 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             st.bucket_cache.clear_account(store.cache_id());
         }
     }
-    let mut raw_dirs: Vec<String> = Vec::new();
     let mut actors = Vec::new();
     let actor_scope = ark_actor_scope(&st);
-    for it in st.fileindex.search(code, 200, 0) {
-        let name = json_str(&it, "name");
-        let path = json_str(&it, "path");
-        if !normalize_key(&[&name, &path]).contains(&key) {
-            continue;
+    let cache_policy = cloud_cache_policy(&st);
+    let store_account_guess = store.as_ref().map(|s| s.cache_id()).unwrap_or(0);
+    let code_cache_key = cloud_code_record_key(store_account_guess, &key);
+    if cache_policy.enabled && refresh {
+        st.match_cache.remove(&code_cache_key);
+    }
+    let mut dirs: Vec<String> = if cache_policy.enabled && !refresh {
+        match cloud_code_cache_lookup(
+            &st,
+            &code_cache_key,
+            store_account_guess,
+            &actor_scope,
+            &anchors,
+            &cache_policy,
+        )
+        .await
+        {
+            Some(cached) => cached,
+            None => Vec::new(),
         }
-        let d = if json_bool(&it, "is_dir", false) {
-            path.clone()
-        } else {
-            path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default()
-        };
-        if !actor_scope.is_empty() {
-            let item_aid = json_i64(&it, "account_id", 0);
-            if !path_in_ark_scope_for(&d, item_aid, &actor_scope) {
+    } else {
+        Vec::new()
+    };
+    let cache_hit = !dirs.is_empty();
+    if dirs.is_empty() {
+        let mut raw_dirs: Vec<String> = Vec::new();
+        for it in st.fileindex.search(code, 200, 0) {
+            let name = json_str(&it, "name");
+            let path = json_str(&it, "path");
+            if !normalize_key(&[&name, &path]).contains(&key) {
                 continue;
             }
-        }
-        let d = canonical_actor_dir_path(&d, &anchors);
-        if normalize_path_segments(&d).len() >= 2 {
-            raw_dirs.push(d);
-        }
-        if raw_dirs.len() >= 32 {
-            break;
-        }
-    }
-    let mut dirs = canonical_actor_dir_list(&raw_dirs, &anchors);
-    dirs.truncate(8);
-    // fileindex 只增不删：删除/改名后的旧目录必须实时核对，否则脚本会显示两个候选。
-    if !dirs.is_empty() {
-        if let Some(store) = &store {
-            let account_id = store.cache_id();
-            let scoped_store_ok = actor_scope.is_empty()
-                || actor_scope.iter().any(|(aid, _)| {
-                    *aid == account_id
-                        || (*aid == NATIVE_ACCOUNT_ID && account_id == NATIVE_CACHE_ACCOUNT)
-                });
-            if !scoped_store_ok {
-                // 固定范围只在本地硬盘/其它账号时，不拿当前网盘账号去校验.
+            let d = if json_bool(&it, "is_dir", false) {
+                path.clone()
             } else {
-            dirs = filter_existing_dirs(
-                st.dir_cache.clone(),
-                store.clone(),
-                st.fileindex.clone(),
-                st.bucket_cache.clone(),
-                account_id,
-                dirs,
-            )
-            .await;
-            dirs = canonical_actor_dir_list(&dirs, &anchors);
-            dirs.truncate(8);
+                path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default()
+            };
+            if !actor_scope.is_empty() {
+                let item_aid = json_i64(&it, "account_id", 0);
+                if !path_in_ark_scope_for(&d, item_aid, &actor_scope) {
+                    continue;
+                }
+            }
+            let d = canonical_actor_dir_path(&d, &anchors);
+            if normalize_path_segments(&d).len() >= 2 {
+                raw_dirs.push(d);
+            }
+            if raw_dirs.len() >= 32 {
+                break;
             }
         }
+        dirs = canonical_actor_dir_list(&raw_dirs, &anchors);
+        dirs.truncate(8);
+        // fileindex 只增不删：删除/改名后的旧目录必须实时核对，否则脚本会显示两个候选。
+        if !dirs.is_empty() {
+            if let Some(store) = &store {
+                let account_id = store.cache_id();
+                let scoped_store_ok = actor_scope.is_empty()
+                    || actor_scope.iter().any(|(aid, _)| {
+                        *aid == account_id
+                            || (*aid == NATIVE_ACCOUNT_ID && account_id == NATIVE_CACHE_ACCOUNT)
+                    });
+                if scoped_store_ok {
+                    dirs = filter_existing_dirs(
+                        st.dir_cache.clone(),
+                        store.clone(),
+                        st.fileindex.clone(),
+                        st.bucket_cache.clone(),
+                        account_id,
+                        dirs,
+                    )
+                    .await;
+                    dirs = canonical_actor_dir_list(&dirs, &anchors);
+                    dirs.truncate(8);
+                }
+            }
+        }
+    }
+    if !dirs.is_empty() && cache_policy.enabled {
+        let targets: Vec<CacheTarget> = dirs
+            .iter()
+            .take(8)
+            .map(|p| {
+                let path = p.replace('\\', "/").trim_matches('/').to_string();
+                let name = path.rsplit('/').next().unwrap_or("").to_string();
+                CacheTarget {
+                    account_id: store_account_guess,
+                    path,
+                    name,
+                    parent_id: String::new(),
+                    account_name: store_label.clone(),
+                }
+            })
+            .collect();
+        upsert_tiered_record(
+            &st,
+            OWNER_CLOUD,
+            KIND_CLOUD_CODE,
+            code_cache_key.clone(),
+            code.trim().to_string(),
+            store_account_guess,
+            String::new(),
+            key.clone(),
+            targets,
+            &cache_policy,
+        );
     }
     if let Some(d) = dirs.first() {
         let a = actor_from_path(d);
@@ -9346,7 +9432,7 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         "dirs": dirs, "dir_items": dir_items,
         "account_id": store_account_id, "account_label": store_label,
         "actor": actors.first().cloned().unwrap_or_default(),
-        "actors": actors, "hits": 0, "source": if dirs.is_empty() { "" } else { "fileindex" },
+        "actors": actors, "hits": 0, "source": if dirs.is_empty() { "" } else if cache_hit { "cache" } else { "fileindex" },
     })))
 }
 
@@ -9838,6 +9924,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             }
             for account_id in scoped_accounts {
                 st.actor_paths.clear_account(account_id);
+                clear_cloud_actor_records_for_account(st.as_ref(), account_id);
                 st.bucket_cache.clear_account(account_id);
             }
         }
@@ -9884,7 +9971,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         if let Some(store) = &store {
             let account_id = store.cache_id();
             for name in &names {
-                st.actor_paths.set(account_id, name, &[]);
+                cloud_actor_cache_set(st.as_ref(), account_id, name, &[]);
             }
             st.bucket_cache.clear_account(account_id);
         }
@@ -9898,7 +9985,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         if !refresh {
             for name in &names {
                 let cached =
-                    canonical_actor_dir_list(&st.actor_paths.get(account_id, name), &anchors);
+                    canonical_actor_dir_list((&cloud_actor_cache_get(st.as_ref(), account_id, name).await), &anchors);
                 if cached.is_empty() {
                     continue;
                 }
@@ -10072,7 +10159,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             if let Some(arr) = map.get(name).and_then(Value::as_array) {
                 let dirs: Vec<String> = arr.iter().filter_map(Value::as_str).map(str::to_string).collect();
                 if !dirs.is_empty() {
-                    st.actor_paths.set(account_id, name, &dirs);
+                    cloud_actor_cache_set(st.as_ref(), account_id, name, &dirs);
                 }
             }
         }
@@ -11169,7 +11256,7 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
                 let cache_id = store.cache_id();
                 let mut dirs: Vec<String> = Vec::new();
                 for name in &actor_names {
-                    for path in st.actor_paths.get(cache_id, name) {
+                    for path in cloud_actor_cache_get(&st, cache_id, name).await {
                         if !dirs.contains(&path) {
                             dirs.push(path);
                         }
@@ -11346,6 +11433,7 @@ async fn backup_import(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         "auth_user", "auth_password_hash",
         "api_key", "api_key_enabled", "api_key_created_at", "api_key_last_used_at", "api_keys",
         "cloud_push_match_scope", "downloader_match_scope",
+        "m3u8_cache_policy", "cloud_push_cache_policy",
     ];
     let mut clean = Map::new();
     if let Some(settings) = data.get("settings").and_then(Value::as_object) {
@@ -12569,6 +12657,1052 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
     Ok(ok(json!({"ok": true, "items": items, "errors": errors})))
 }
 
+fn m3u8_cache_policy(st: &AppState) -> CachePolicy {
+    load_cache_policy(&st.state, M3U8_POLICY_SETTING)
+}
+
+fn cloud_cache_policy(st: &AppState) -> CachePolicy {
+    load_cache_policy(&st.state, CLOUD_POLICY_SETTING)
+}
+
+fn m3u8_folder_record_key(account_id: i64, root: &str, prefix: &str) -> String {
+    format!(
+        "m3u8_folder|{}|{}|{}",
+        account_id,
+        norm_pool_root(root),
+        prefix.trim().to_lowercase()
+    )
+}
+
+fn cloud_actor_record_key(account_id: i64, name: &str) -> String {
+    format!(
+        "cloud_actor|{}|{}",
+        account_id,
+        norm_actor_name(name).to_lowercase()
+    )
+}
+
+fn cloud_code_record_key(account_id: i64, code_key: &str) -> String {
+    format!("cloud_code|{}|{}", account_id, code_key)
+}
+
+fn build_cloud_pool_folders(st: &AppState, account_id: i64, root: &str) -> Vec<PoolFolder> {
+    let root_norm = norm_pool_root(root);
+    let roots: Vec<String> = if root_norm.is_empty() {
+        Vec::new()
+    } else {
+        vec![root_norm.clone()]
+    };
+    let rows = st.fileindex.dirs(account_id, &roots, 64, 200_000);
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<PoolFolder> = Vec::new();
+    for it in rows {
+        let path = json_str(&it, "path")
+            .replace('\\', "/")
+            .trim_matches('/')
+            .to_string();
+        let name = json_str(&it, "name");
+        if path.is_empty()
+            || name.is_empty()
+            || !path_within_scope(&path, Some(root_norm.as_str()))
+            || !seen.insert(path.clone())
+        {
+            continue;
+        }
+        out.push(PoolFolder {
+            id: json_str(&it, "id"),
+            name,
+            path,
+        });
+    }
+    out
+}
+
+fn build_local_pool_folders(st: &AppState, root: &str) -> Vec<PoolFolder> {
+    let Ok(base) = local_root_path(st) else {
+        return Vec::new();
+    };
+    let root_norm = norm_pool_root(root);
+    let start = if root_norm.is_empty() {
+        base.clone()
+    } else {
+        match safe_join(&base, &root_norm) {
+            Some(p) => p,
+            None => return Vec::new(),
+        }
+    };
+    if !start.is_dir() {
+        return Vec::new();
+    }
+    let mut out: Vec<PoolFolder> = Vec::new();
+    if !root_norm.is_empty() {
+        if let Some(name) = root_norm.rsplit('/').next() {
+            if !name.is_empty() {
+                out.push(PoolFolder {
+                    id: root_norm.clone(),
+                    name: name.to_string(),
+                    path: root_norm.clone(),
+                });
+            }
+        }
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut stack: Vec<(PathBuf, String, usize)> = vec![(start, root_norm.clone(), 0)];
+    while let Some((dir, rel, depth)) = stack.pop() {
+        if out.len() >= 20_000 {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if !ft.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let child_rel = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
+            if !seen.insert(child_rel.clone()) {
+                continue;
+            }
+            out.push(PoolFolder {
+                id: child_rel.clone(),
+                name: name.clone(),
+                path: child_rel.clone(),
+            });
+            if depth < 16 && out.len() < 20_000 {
+                stack.push((entry.path(), child_rel, depth + 1));
+            }
+        }
+    }
+    out
+}
+
+fn ensure_cloud_pool_snapshot(
+    st: &AppState,
+    account_id: i64,
+    root: &str,
+    policy: &CachePolicy,
+) -> PoolSnapshot {
+    let key = pool_key(account_id, root);
+    let now = cache_now_ts();
+    if let Some(snap) = st.m3u8_pool_cache.get_fresh(&key, now) {
+        return snap;
+    }
+    let folders = build_cloud_pool_folders(st, account_id, root);
+    let snap = PoolSnapshot {
+        folders,
+        built_at: now,
+        expires_at: now + policy.base_ttl_minutes.max(1) * 60,
+        negative: HashMap::new(),
+    };
+    st.m3u8_pool_cache.put(key, snap.clone());
+    snap
+}
+
+fn ensure_local_pool_snapshot(
+    st: &AppState,
+    root: &str,
+    policy: &CachePolicy,
+) -> PoolSnapshot {
+    let key = pool_key(LOCAL_ACCOUNT_ID, root);
+    let now = cache_now_ts();
+    if let Some(snap) = st.m3u8_pool_cache.get_fresh(&key, now) {
+        return snap;
+    }
+    let folders = build_local_pool_folders(st, root);
+    let snap = PoolSnapshot {
+        folders,
+        built_at: now,
+        expires_at: now + policy.base_ttl_minutes.max(1) * 60,
+        negative: HashMap::new(),
+    };
+    st.m3u8_pool_cache.put(key, snap.clone());
+    snap
+}
+
+fn local_cache_target_exists(st: &AppState, rel: &str) -> bool {
+    let Ok(root) = local_root_path(st) else {
+        return false;
+    };
+    let rel = rel.replace('\\', "/").trim_matches('/').to_string();
+    if rel.is_empty() {
+        return root.is_dir();
+    }
+    match safe_join(&root, &rel) {
+        Some(p) => p.is_dir(),
+        None => false,
+    }
+}
+
+fn cache_target_exists_fast(st: &AppState, target: &CacheTarget) -> bool {
+    let rel = target.norm_path();
+    if rel.is_empty() {
+        return false;
+    }
+    if target.account_id == LOCAL_ACCOUNT_ID {
+        return local_cache_target_exists(st, &rel);
+    }
+    let file_aid = if target.account_id == NATIVE_CACHE_ACCOUNT {
+        0
+    } else {
+        target.account_id
+    };
+    st.fileindex.exists_dir(file_aid, &rel)
+        || st.m3u8_pool_cache.contains_folder(target.account_id, &rel)
+}
+
+fn sample_code_for_targets(st: &AppState, targets: &[CacheTarget]) -> (String, String) {
+    for t in targets {
+        let rel = t.norm_path();
+        if rel.is_empty() {
+            continue;
+        }
+        if t.account_id == LOCAL_ACCOUNT_ID {
+            let Ok(root) = local_root_path(st) else {
+                continue;
+            };
+            let Some(dir) = safe_join(&root, &rel) else {
+                continue;
+            };
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in rd.flatten().take(80) {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if let Some(code) = detect_code(&name) {
+                    return (code, entry.path().to_string_lossy().to_string());
+                }
+            }
+            continue;
+        }
+        let file_aid = if t.account_id == NATIVE_CACHE_ACCOUNT {
+            0
+        } else {
+            t.account_id
+        };
+        for (path, name) in st.fileindex.sample_file_under(file_aid, &rel, 80) {
+            if let Some(code) = detect_code(&name) {
+                return (code, path);
+            }
+        }
+    }
+    (String::new(), String::new())
+}
+
+fn advance_cache_record_if_due(mut rec: CacheRecord, policy: &CachePolicy, now: i64) {
+    if !rec.is_due(now) {
+        return;
+    }
+    match rec.tier.as_str() {
+        TIER_SHORT => {
+            rec.tier = TIER_MEDIUM.to_string();
+            rec.checks_ok = rec.checks_ok.saturating_add(1);
+            rec.last_checked_at = now;
+            rec.next_check_at = now + policy.medium_days.max(1) * 86_400;
+            rec.last_note = "校验一致，升级为中期缓存".to_string();
+        }
+        TIER_MEDIUM => {
+            rec.checks_ok = rec.checks_ok.saturating_add(1);
+            rec.last_checked_at = now;
+            if policy.long_term_enabled {
+                rec.tier = TIER_LONG.to_string();
+                rec.next_check_at = now + policy.long_term_recheck_days.max(1) * 86_400;
+                rec.last_note = "二次校验一致，升级为长期缓存".to_string();
+            } else {
+                rec.next_check_at = now + policy.medium_days.max(1) * 86_400;
+                rec.last_note = "校验一致，保持中期缓存".to_string();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Store a cache record after a successful match.  If the same targets are
+/// recorded again when the record is due, promote short -> medium -> long-term.
+fn upsert_tiered_record(
+    st: &AppState,
+    owner: &str,
+    kind: &str,
+    key: String,
+    display: String,
+    scope_account: i64,
+    scope_root: String,
+    lookup: String,
+    targets: Vec<CacheTarget>,
+    policy: &CachePolicy,
+) {
+    if targets.is_empty() {
+        return;
+    }
+    let now = cache_now_ts();
+    if let Some(existing) = st.match_cache.get(&key) {
+        if existing.targets_equal(&targets) {
+            let mut rec = existing;
+            advance_cache_record_if_due(rec.clone(), policy, now);
+            if rec.tier != st.match_cache.get(&key).map(|r| r.tier).unwrap_or_default()
+                || rec.next_check_at != st.match_cache.get(&key).map(|r| r.next_check_at).unwrap_or(0)
+            {
+                rec.updated_at = now;
+                st.match_cache.put(rec);
+            }
+            return;
+        }
+    }
+    let (mut sample_code, sample_path) = sample_code_for_targets(st, &targets);
+    if sample_code.is_empty() && kind == KIND_CLOUD_CODE && !lookup.trim().is_empty() {
+        sample_code = lookup.trim().to_string();
+    }
+    let rec = CacheRecord::new(
+        owner,
+        kind,
+        key,
+        display,
+        scope_account,
+        scope_root,
+        lookup,
+        targets,
+        sample_code,
+        sample_path,
+        policy,
+    );
+    st.match_cache.put(rec);
+}
+
+fn m3u8_scope_root_for(
+    account_id: i64,
+    path: &str,
+    scope_vols: &[(i64, String)],
+    scoped: bool,
+) -> String {
+    if !scoped {
+        return String::new();
+    }
+    let mut best = String::new();
+    let mut found = false;
+    for (aid, root) in scope_vols {
+        if *aid != account_id {
+            continue;
+        }
+        if path_within_scope(path, Some(root.as_str())) {
+            if !found || root.len() > best.len() {
+                best = root.clone();
+                found = true;
+            }
+        }
+    }
+    best
+}
+
+fn record_m3u8_folder_matches(
+    st: &AppState,
+    items: &[Value],
+    prefixes: &[String],
+    scope_vols: &[(i64, String)],
+    scoped: bool,
+    policy: &CachePolicy,
+) {
+    if !policy.enabled || items.is_empty() {
+        return;
+    }
+    for prefix in prefixes {
+        let mut groups: HashMap<(i64, String), Vec<CacheTarget>> = HashMap::new();
+        for it in items {
+            let matched = json_str(it, "matched_prefix");
+            let name = json_str(it, "name");
+            if matched != *prefix && !match_keyword(prefix, &name) {
+                continue;
+            }
+            let aid = json_i64(it, "account_id", 0);
+            if aid == 0 || aid == NATIVE_ACCOUNT_ID {
+                continue;
+            }
+            let path = json_str(it, "path")
+                .replace('\\', "/")
+                .trim_matches('/')
+                .to_string();
+            if path.is_empty() {
+                continue;
+            }
+            let root = m3u8_scope_root_for(aid, &path, scope_vols, scoped);
+            let list = groups.entry((aid, root)).or_default();
+            if list.len() >= 5 || list.iter().any(|t| t.norm_path() == path) {
+                continue;
+            }
+            list.push(CacheTarget {
+                account_id: aid,
+                path,
+                name: json_str(it, "name"),
+                parent_id: json_str(it, "parent_id"),
+                account_name: json_str(it, "account_name"),
+            });
+        }
+        for ((aid, root), targets) in groups {
+            let key = m3u8_folder_record_key(aid, &root, prefix);
+            upsert_tiered_record(
+                st,
+                OWNER_M3U8,
+                KIND_M3U8_FOLDER,
+                key,
+                prefix.clone(),
+                aid,
+                root,
+                prefix.clone(),
+                targets,
+                policy,
+            );
+        }
+    }
+}
+
+fn emby_config_from_state(st: &AppState) -> Option<Value> {
+    let match_cfg = st.state.match_config();
+    if let Some(svc) = match_cfg
+        .get("svcs")
+        .and_then(|v| v.get("emby"))
+        .filter(|v| v.is_object())
+    {
+        let url = json_str(svc, "url");
+        if !url.trim().is_empty() {
+            let mut out = json!({
+                "url": url.trim(),
+                "mode": json_str(svc, "mode"),
+                "key": json_str(svc, "key"),
+                "user": json_str(svc, "user"),
+                "pass": json_str(svc, "pass"),
+            });
+            if json_str(svc, "mode").trim().is_empty() {
+                out["mode"] = json!("key");
+            }
+            return Some(out);
+        }
+    }
+    let (_, items) = st.media_proxy.emby_snapshot();
+    if let Some(cfg) = items.iter().find(|c| !c.emby_url.trim().is_empty()) {
+        return Some(json!({
+            "url": cfg.emby_url.trim(),
+            "mode": cfg.auth_mode,
+            "key": cfg.api_key,
+            "user": cfg.username,
+            "pass": cfg.password,
+        }));
+    }
+    None
+}
+
+fn emby_norm_path(raw: &str) -> String {
+    raw.replace('\\', "/")
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("/")
+        .to_lowercase()
+}
+
+fn emby_payload_paths(v: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(obj) = v.get("Item").filter(|x| x.is_object()) {
+        out.extend(emby_payload_paths(obj));
+    }
+    for key in ["Path", "path"] {
+        if let Some(raw) = v.get(key).and_then(Value::as_str) {
+            let s = raw.trim();
+            if !s.is_empty() && !out.iter().any(|x| x == s) {
+                out.push(s.to_string());
+            }
+        }
+    }
+    for list_key in ["MediaSources", "mediaSources"] {
+        if let Some(sources) = v.get(list_key).and_then(Value::as_array) {
+            for source in sources {
+                for key in ["Path", "path", "DirectStreamUrl"] {
+                    if let Some(raw) = source.get(key).and_then(Value::as_str) {
+                        let s = raw.trim();
+                        if !s.is_empty() && !out.iter().any(|x| x == s) {
+                            out.push(s.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn emby_path_matches_folder(emby_path: &str, folder_path: &str) -> bool {
+    let ep = emby_norm_path(emby_path);
+    let f = emby_norm_path(folder_path);
+    if ep.is_empty() || f.is_empty() {
+        return false;
+    }
+    if ep == f || ep.contains(&format!("/{f}/")) || ep.ends_with(&format!("/{f}")) {
+        return true;
+    }
+    let segs: Vec<&str> = f.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.len() < 2 {
+        return ep.split('/').any(|s| s == f);
+    }
+    for n in (2..segs.len()).rev() {
+        let tail = segs[segs.len() - n..].join("/");
+        if ep.contains(&format!("/{tail}/")) || ep.ends_with(&format!("/{tail}")) {
+            return true;
+        }
+    }
+    false
+}
+
+fn emby_path_matches_targets(emby_path: &str, targets: &[CacheTarget]) -> bool {
+    let ep = emby_norm_path(emby_path);
+    if ep.is_empty() {
+        return false;
+    }
+    for t in targets {
+        let tp = t.norm_path().to_lowercase();
+        if !tp.is_empty() && (ep == tp || ep.ends_with(&format!("/{tp}"))) {
+            return true;
+        }
+        if !t.path.trim().is_empty() && emby_path_matches_folder(emby_path, &t.path) {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) async fn emby_verify_cache_target(
+    st: &AppState,
+    rec: &CacheRecord,
+) -> Result<(bool, String, String), String> {
+    let Some(cfg) = emby_config_from_state(st) else {
+        return Err("未配置 Emby 匹配服务".into());
+    };
+    let auth = emby_auth(&cfg).await?;
+    let client = emby_client();
+    let token_enc = urlencoding::encode(&auth.token);
+    if !rec.emby_item_id.trim().is_empty() {
+        let id = rec.emby_item_id.trim();
+        let url = format!(
+            "{}{}/Items/{}?Fields=Path,MediaSources&api_key={}",
+            auth.base,
+            auth.prefix,
+            urlencoding::encode(id),
+            token_enc
+        );
+        let resp = client
+            .get(&url)
+            .header("X-MediaBrowser-Token", &auth.token)
+            .send()
+            .await
+            .map_err(|e| format!("Emby 请求失败: {e}"))?;
+        let status = resp.status();
+        if status.as_u16() == 404 {
+            return Ok((false, String::new(), String::new()));
+        }
+        if !status.is_success() {
+            return Err(format!("Emby HTTP {}", status.as_u16()));
+        }
+        let val: Value = resp.json().await.unwrap_or(Value::Null);
+        let paths = emby_payload_paths(&val);
+        if let Some(hit) = paths
+            .iter()
+            .find(|p| emby_path_matches_targets(p, &rec.targets))
+        {
+            return Ok((true, id.to_string(), hit.clone()));
+        }
+        return Ok((false, String::new(), String::new()));
+    }
+    let mut terms: Vec<String> = Vec::new();
+    if !rec.sample_code.trim().is_empty() {
+        terms.push(rec.sample_code.trim().to_string());
+    }
+    if rec.kind == KIND_CLOUD_CODE && !rec.lookup.trim().is_empty() {
+        let lookup = rec.lookup.trim().to_string();
+        if !terms.iter().any(|t| t.eq_ignore_ascii_case(&lookup)) {
+            terms.push(lookup);
+        }
+    }
+    if terms.is_empty() {
+        for t in &rec.targets {
+            let name = t.name.trim();
+            if !name.is_empty() {
+                terms.push(name.to_string());
+                break;
+            }
+        }
+    }
+    if terms.is_empty() {
+        return Err("缺少可用于 Emby 校验的番号或文件名样本".into());
+    }
+    for term in terms {
+        let encoded = urlencoding::encode(&term);
+        let urls = [
+            format!(
+                "{}{}/Items?Recursive=true&SearchTerm={}&IncludeItemTypes=Movie,Episode,Video,MusicVideo&Fields=Path,MediaSources,ProviderIds&Limit=30&api_key={}",
+                auth.base, auth.prefix, encoded, token_enc
+            ),
+            format!(
+                "{}{}/Items?Recursive=true&SearchTerm={}&Fields=Path,MediaSources,ProviderIds&Limit=30&api_key={}",
+                auth.base, auth.prefix, encoded, token_enc
+            ),
+        ];
+        for url in urls {
+            let resp = client
+                .get(&url)
+                .header("X-MediaBrowser-Token", &auth.token)
+                .send()
+                .await
+                .map_err(|e| format!("Emby 请求失败: {e}"))?;
+            let status = resp.status();
+            if status.as_u16() == 401 || status.as_u16() == 403 {
+                return Err(format!("Emby 鉴权失败 HTTP {}", status.as_u16()));
+            }
+            if !status.is_success() {
+                return Err(format!("Emby HTTP {}", status.as_u16()));
+            }
+            let val: Value = resp.json().await.unwrap_or(Value::Null);
+            let items = val
+                .get("Items")
+                .and_then(Value::as_array)
+                .cloned()
+                .or_else(|| val.as_array().cloned())
+                .unwrap_or_default();
+            for it in items {
+                let paths = emby_payload_paths(&it);
+                if let Some(hit) = paths
+                    .iter()
+                    .find(|p| emby_path_matches_targets(p, &rec.targets))
+                {
+                    return Ok((
+                        true,
+                        emby_pick(&it, &["Id", "id"]),
+                        hit.clone(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok((false, String::new(), String::new()))
+}
+
+fn invalidate_record_target(st: &AppState, rec: &CacheRecord) {
+    match rec.kind.as_str() {
+        KIND_CLOUD_ACTOR => {
+            let aid = rec
+                .targets
+                .first()
+                .map(|t| t.account_id)
+                .unwrap_or(rec.scope_account);
+            st.actor_paths.set(aid, &rec.lookup, &[]);
+        }
+        KIND_M3U8_FOLDER => {
+            let aid = rec
+                .targets
+                .first()
+                .map(|t| t.account_id)
+                .unwrap_or(rec.scope_account);
+            st.m3u8_pool_cache.invalidate_account(aid);
+        }
+        _ => {}
+    }
+}
+
+async fn validate_long_term_record_if_due(
+    st: &AppState,
+    mut rec: CacheRecord,
+    policy: &CachePolicy,
+) -> Option<CacheRecord> {
+    let now = cache_now_ts();
+    if rec.tier != TIER_LONG || !rec.is_due(now) {
+        return Some(rec);
+    }
+    if !policy.emby_verify {
+        rec.last_checked_at = now;
+        rec.next_check_at = now + policy.long_term_recheck_days.max(1) * 86_400;
+        rec.last_note = "已关闭 Emby 校验，保持长期缓存".to_string();
+        rec.updated_at = now;
+        st.match_cache.put(rec.clone());
+        return Some(rec);
+    }
+    if rec.sample_code.is_empty() && !rec.targets.is_empty() {
+        let (code, path) = sample_code_for_targets(st, &rec.targets);
+        if !code.is_empty() {
+            rec.sample_code = code;
+            rec.sample_path = path;
+        }
+    }
+    if rec.sample_code.is_empty() && rec.kind == KIND_CLOUD_CODE && !rec.lookup.is_empty() {
+        rec.sample_code = rec.lookup.clone();
+    }
+    match emby_verify_cache_target(st, &rec).await {
+        Ok((true, item_id, item_path)) => {
+            rec.emby_item_id = item_id;
+            rec.emby_path = item_path;
+            rec.last_checked_at = now;
+            rec.next_check_at = now + policy.long_term_recheck_days.max(1) * 86_400;
+            rec.last_note = "Emby 校验存在，保持长期缓存".to_string();
+            rec.updated_at = now;
+            st.match_cache.put(rec.clone());
+            Some(rec)
+        }
+        Ok((false, _, _)) => {
+            invalidate_record_target(st, &rec);
+            st.match_cache.remove(&rec.key);
+            None
+        }
+        Err(e) => {
+            rec.last_checked_at = now;
+            rec.next_check_at = now + 3600;
+            rec.last_note = format!("Emby 校验暂不可用：{e}");
+            rec.updated_at = now;
+            st.match_cache.put(rec.clone());
+            Some(rec)
+        }
+    }
+}
+
+fn cloud_actor_cache_set(st: &AppState, account_id: i64, name: &str, dirs: &[String]) {
+    let policy = cloud_cache_policy(st);
+    let key = cloud_actor_record_key(account_id, name);
+    if !policy.enabled {
+        st.actor_paths.set(account_id, name, dirs);
+        return;
+    }
+    if dirs.is_empty() {
+        st.match_cache.remove(&key);
+        st.actor_paths.set(account_id, name, &[]);
+        return;
+    }
+    let targets: Vec<CacheTarget> = dirs
+        .iter()
+        .filter_map(|raw| {
+            let path = raw
+                .replace('\\', "/")
+                .trim_matches('/')
+                .to_string();
+            if path.is_empty() {
+                return None;
+            }
+            let name = path.rsplit('/').next().unwrap_or("").to_string();
+            Some(CacheTarget {
+                account_id,
+                path,
+                name,
+                parent_id: String::new(),
+                account_name: String::new(),
+            })
+        })
+        .collect();
+    upsert_tiered_record(
+        st,
+        OWNER_CLOUD,
+        KIND_CLOUD_ACTOR,
+        key,
+        name.to_string(),
+        account_id,
+        String::new(),
+        name.to_string(),
+        targets,
+        &policy,
+    );
+    st.actor_paths.set(account_id, name, dirs);
+}
+
+async fn cloud_actor_cache_get(st: &AppState, account_id: i64, name: &str) -> Vec<String> {
+    let policy = cloud_cache_policy(st);
+    if !policy.enabled {
+        return st.actor_paths.get(account_id, name);
+    }
+    let key = cloud_actor_record_key(account_id, name);
+    if let Some(mut rec) = st.match_cache.get(&key) {
+        let now = cache_now_ts();
+        if rec.tier == TIER_LONG && rec.is_due(now) && policy.emby_verify {
+            match validate_long_term_record_if_due(st, rec.clone(), &policy).await {
+                Some(updated) => rec = updated,
+                None => return Vec::new(),
+            }
+        }
+        if rec.tier != TIER_LONG && rec.is_due(now) {
+            return Vec::new();
+        }
+        let dirs: Vec<String> = rec
+            .targets
+            .iter()
+            .map(|t| t.path.clone())
+            .filter(|p| !p.is_empty())
+            .collect();
+        if !dirs.is_empty() {
+            return dirs;
+        }
+    }
+    let dirs = st.actor_paths.get(account_id, name);
+    if !dirs.is_empty() {
+        cloud_actor_cache_set(st, account_id, name, &dirs);
+    }
+    dirs
+}
+
+async fn cloud_code_cache_lookup(
+    st: &AppState,
+    key: &str,
+    store_account_id: i64,
+    actor_scope: &[(i64, String)],
+    anchors: &[String],
+    policy: &CachePolicy,
+) -> Option<Vec<String>> {
+    if !policy.enabled {
+        return None;
+    }
+    let mut rec = st.match_cache.get(key)?;
+    let now = cache_now_ts();
+    if rec.tier == TIER_LONG && rec.is_due(now) && policy.emby_verify {
+        rec = validate_long_term_record_if_due(st, rec, policy).await?;
+    }
+    if rec.tier != TIER_LONG && rec.is_due(now) {
+        return None;
+    }
+    let mut dirs: Vec<String> = Vec::new();
+    for t in &rec.targets {
+        if store_account_id != 0 && t.account_id != store_account_id {
+            continue;
+        }
+        let p = t.norm_path();
+        if p.is_empty() {
+            continue;
+        }
+        if !actor_scope.is_empty() && !path_in_ark_scope_for(&p, t.account_id, actor_scope) {
+            continue;
+        }
+        let c = canonical_actor_dir_path(&p, anchors);
+        if normalize_path_segments(&c).len() >= 2 && !dirs.contains(&c) {
+            dirs.push(c);
+        }
+        if dirs.len() >= 8 {
+            break;
+        }
+    }
+    if dirs.is_empty() {
+        None
+    } else {
+        Some(dirs)
+    }
+}
+
+fn clear_cloud_actor_records_for_account(st: &AppState, account_id: i64) {
+    st.match_cache
+        .remove_prefix(&format!("cloud_actor|{}|", account_id));
+}
+
+fn invalidate_m3u8_cache_for_account(st: &AppState, account_id: i64) {
+    st.m3u8_pool_cache.invalidate_account(account_id);
+    st.match_cache.remove_where(|rec| {
+        rec.owner == OWNER_M3U8
+            && (rec.scope_account == account_id
+                || rec.targets.iter().any(|t| t.account_id == account_id))
+    });
+}
+
+pub(crate) fn prune_m3u8_cache_for_scope(st: &AppState, scope: &Value) {
+    let mode = scope
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("global");
+    let mut keep_keys: HashSet<(i64, String)> = HashSet::new();
+    let mut keep_global = false;
+    match mode {
+        "volume" => {
+            for (aid, path) in scope_volume_entries(scope) {
+                keep_keys.insert(pool_key(aid, &path));
+            }
+        }
+        "pool" => {
+            for (aid, path) in scope_pool_entries(scope) {
+                keep_keys.insert(pool_key(aid, &path));
+            }
+        }
+        _ => {
+            keep_global = true;
+        }
+    }
+    st.m3u8_pool_cache.retain_keys(&keep_keys);
+    if keep_global {
+        st.m3u8_pool_cache.clear();
+    }
+    st.match_cache.remove_where(|rec| {
+        if rec.owner != OWNER_M3U8 {
+            return false;
+        }
+        if keep_global {
+            // 全局搜索：只保留整池分区记录，目录分区需要重新按池建立。
+            return !rec.scope_root.is_empty();
+        }
+        !keep_keys.contains(&(rec.scope_account, norm_pool_root(&rec.scope_root)))
+    });
+}
+
+pub(crate) fn clear_m3u8_match_cache(st: &AppState) {
+    st.m3u8_pool_cache.clear();
+    st.match_cache.clear_owner(OWNER_M3U8);
+}
+
+fn cache_owner_settings(owner: &str) -> (&'static str, &'static str) {
+    if owner == OWNER_CLOUD {
+        (CLOUD_POLICY_SETTING, OWNER_CLOUD)
+    } else {
+        (M3U8_POLICY_SETTING, OWNER_M3U8)
+    }
+}
+
+fn cache_settings_payload(st: &AppState, owner: &str) -> Value {
+    let (setting_key, owner_key) = cache_owner_settings(owner);
+    let policy = load_cache_policy(&st.state, setting_key);
+    let mut summary = st.match_cache.summary(owner_key);
+    if owner_key == OWNER_M3U8 {
+        if let Some(obj) = summary.as_object_mut() {
+            obj.insert("pools".into(), st.m3u8_pool_cache.summary());
+        }
+    }
+    json!({
+        "ok": true,
+        "owner": owner_key,
+        "policy": policy.to_value(),
+        "summary": summary,
+        "emby_configured": emby_config_from_state(st).is_some(),
+    })
+}
+
+async fn match_cache_settings_get(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let owner = q
+        .get("owner")
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_else(|| OWNER_M3U8.to_string());
+    ok(cache_settings_payload(&st, &owner))
+}
+
+async fn match_cache_settings_post(
+    State(st): State<Arc<AppState>>,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    let owner = json_str(&v, "owner").trim().to_lowercase();
+    let owner = if owner == OWNER_CLOUD {
+        OWNER_CLOUD
+    } else {
+        OWNER_M3U8
+    };
+    let raw = v.get("policy").cloned().unwrap_or(Value::Null);
+    if !raw.is_object() {
+        return Err(bad("缺少缓存设置 policy"));
+    }
+    let mut policy = CachePolicy::from_value(&raw);
+    policy.normalize();
+    let (setting_key, _) = cache_owner_settings(owner);
+    crate::match_cache::save_policy(&st.state, setting_key, &policy);
+    Ok(ok(cache_settings_payload(&st, owner)))
+}
+
+async fn match_cache_clear(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let owner = json_str(&v, "owner").trim().to_lowercase();
+    if owner == OWNER_CLOUD {
+        st.actor_paths.clear_all();
+        st.bucket_cache.clear_all();
+        st.dir_cache.clear();
+        st.match_cache.clear_owner(OWNER_CLOUD);
+    } else {
+        clear_m3u8_match_cache(&st);
+    }
+    let owner = if owner == OWNER_CLOUD {
+        OWNER_CLOUD
+    } else {
+        OWNER_M3U8
+    };
+    Ok(ok(cache_settings_payload(&st, owner)))
+}
+
+async fn run_match_cache_due(
+    st: &Arc<AppState>,
+    owner: &str,
+    setting_key: &str,
+    limit: usize,
+) {
+    let policy = load_cache_policy(&st.state, setting_key);
+    if !policy.enabled {
+        return;
+    }
+    let now = cache_now_ts();
+    for mut rec in st.match_cache.due(owner, now, limit) {
+        let current = st.match_cache.get(&rec.key);
+        if current.as_ref().map(|r| r.updated_at) != Some(rec.updated_at) {
+            continue;
+        }
+        if rec.tier == TIER_LONG {
+            let _ = validate_long_term_record_if_due(st, rec, &policy).await;
+            continue;
+        }
+        let unchanged = !rec.targets.is_empty()
+            && rec.targets.iter().all(|t| cache_target_exists_fast(st, t));
+        if !unchanged {
+            invalidate_record_target(st, &rec);
+            st.match_cache.remove(&rec.key);
+            continue;
+        }
+        if rec.sample_code.is_empty() && !rec.targets.is_empty() {
+            let (code, path) = sample_code_for_targets(st, &rec.targets);
+            if !code.is_empty() {
+                rec.sample_code = code;
+                rec.sample_path = path;
+            }
+        }
+        match rec.tier.as_str() {
+            TIER_SHORT => {
+                rec.tier = TIER_MEDIUM.to_string();
+                rec.checks_ok = rec.checks_ok.saturating_add(1);
+                rec.last_checked_at = now;
+                rec.next_check_at = now + policy.medium_days.max(1) * 86_400;
+                rec.last_note = "后台校验一致，升级为中期缓存".to_string();
+            }
+            TIER_MEDIUM => {
+                rec.checks_ok = rec.checks_ok.saturating_add(1);
+                rec.last_checked_at = now;
+                if policy.long_term_enabled {
+                    rec.tier = TIER_LONG.to_string();
+                    rec.next_check_at = now + policy.long_term_recheck_days.max(1) * 86_400;
+                    rec.last_note = "后台二次校验一致，升级为长期缓存".to_string();
+                } else {
+                    rec.next_check_at = now + policy.medium_days.max(1) * 86_400;
+                    rec.last_note = "后台校验一致，保持中期缓存".to_string();
+                }
+            }
+            _ => {}
+        }
+        rec.updated_at = cache_now_ts();
+        st.match_cache.put(rec);
+    }
+}
+
+pub fn spawn_match_cache_worker(st: Arc<AppState>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            run_match_cache_due(&st, OWNER_M3U8, M3U8_POLICY_SETTING, 6).await;
+            run_match_cache_due(&st, OWNER_CLOUD, CLOUD_POLICY_SETTING, 6).await;
+        }
+    });
+}
+
 /// Shared folder matching used by HTTP /api/downloader/match-folders and M3U8 subscriptions.
 pub(crate) async fn match_folders_core(
     st: &Arc<AppState>,
@@ -12664,6 +13798,7 @@ pub(crate) async fn match_folders_core(
 
     if scan_local {
         if let Ok(root) = local_root_path(st) {
+            let policy = m3u8_cache_policy(st);
             let local_name = local_account_config(st)
                 .and_then(|c| c.get("name").and_then(Value::as_str).map(str::to_string))
                 .filter(|s| !s.is_empty())
@@ -12675,47 +13810,33 @@ pub(crate) async fn match_folders_core(
             };
             let dir_count = scope_paths.len().max(1);
             let candidate_cap = if scoped { (160 * dir_count).min(400) } else { 160 };
-            let mut visited_budget = if scoped {
-                if dir_count == 1 {
-                    8000
-                } else {
-                    (dir_count * 6000).min(40000)
-                }
-            } else {
-                4000
-            };
             let mut local_candidates: Vec<(String, String)> = Vec::new();
             let mut local_seen: HashSet<String> = HashSet::new();
-            for (dir_idx, scope_opt) in scope_paths.iter().enumerate() {
+            for scope_opt in scope_paths.iter() {
                 if local_candidates.len() >= candidate_cap {
                     break;
                 }
-                let mut scan_root = root.clone();
-                let mut rel_prefix = String::new();
+                let scope_str = scope_opt.clone().unwrap_or_default();
                 if let Some(sp) = scope_opt.as_deref() {
                     let joined = if sp.is_empty() {
                         Some(root.clone())
                     } else {
                         safe_join(&root, sp)
                     };
-                    match joined
+                    let accessible = joined
                         .and_then(|p| std::fs::canonicalize(&p).ok())
                         .filter(|p| p.starts_with(&root) && p.is_dir())
-                    {
-                        Some(p) => {
-                            scan_root = p;
-                            rel_prefix = sp.to_string();
-                        }
-                        None => {
-                            errors.push(format!(
-                                "固定匹配目录的本地目录不可访问：{}，请在 M3U8 推送设置中重新选择目录",
-                                if sp.is_empty() { "根目录" } else { sp }
-                            ));
-                            continue;
-                        }
+                        .is_some();
+                    if !accessible {
+                        errors.push(format!(
+                            "固定匹配目录的本地目录不可访问：{}，请在 M3U8 推送设置中重新选择目录",
+                            if sp.is_empty() { "根目录" } else { sp }
+                        ));
+                        continue;
                     }
                 }
                 let remaining_cap = candidate_cap.saturating_sub(local_candidates.len());
+                // 先用本地 STRM 索引快速拿候选，再用按池快照补齐索引里还没有的目录。
                 let mut rels: Vec<(String, String)> = local_folder_candidates_from_strm_index(
                     st,
                     &root,
@@ -12731,73 +13852,29 @@ pub(crate) async fn match_folders_core(
                         local_candidates.push((rel, name));
                     }
                 }
-                if let Some(sp) = scope_opt.as_deref() {
-                    if !sp.is_empty() && !rel_prefix.is_empty() {
-                        let root_name = rel_prefix.rsplit('/').next().unwrap_or("").to_string();
-                        if !root_name.is_empty()
-                            && prefixes.iter().any(|p| match_keyword(p, &root_name))
-                            && local_candidates.len() < candidate_cap
-                            && local_seen.insert(rel_prefix.clone())
-                        {
-                            local_candidates.push((rel_prefix.clone(), root_name));
-                        }
+                let snap = if policy.enabled {
+                    ensure_local_pool_snapshot(st, &scope_str, &policy)
+                } else {
+                    PoolSnapshot {
+                        folders: build_local_pool_folders(st, &scope_str),
+                        built_at: cache_now_ts(),
+                        expires_at: cache_now_ts() + 60,
+                        negative: HashMap::new(),
                     }
-                }
-                if local_candidates.len() < candidate_cap {
-                    let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
-                        std::collections::VecDeque::new();
-                    queue.push_back((scan_root, rel_prefix, 0));
-                    let dirs_left = dir_count.saturating_sub(dir_idx).max(1);
-                    let share = visited_budget / dirs_left;
-                    let max_visited = if scoped {
-                        share.min(if local_candidates.is_empty() { 8000 } else { 3000 }).max(500)
-                    } else if local_candidates.is_empty() {
-                        4000
-                    } else {
-                        1500
-                    };
-                    let mut visited = 0usize;
-                    while let Some((dir, rel, depth)) = queue.pop_front() {
-                        if visited >= max_visited || local_candidates.len() >= candidate_cap {
-                            break;
-                        }
-                        visited += 1;
-                        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-                        for entry in entries.flatten() {
-                            let name = entry.file_name().to_string_lossy().to_string();
-                            if name.starts_with('.') {
-                                continue;
-                            }
-                            let is_dir = entry
-                                .file_type()
-                                .map(|t| t.is_dir())
-                                .unwrap_or_else(|_| entry.metadata().map(|m| m.is_dir()).unwrap_or(false));
-                            if !is_dir {
-                                continue;
-                            }
-                            let child_rel = if rel.is_empty() {
-                                name.clone()
-                            } else {
-                                format!("{rel}/{name}")
-                            };
-                            if path_within_scope(&child_rel, scope_opt.as_deref()) {
-                                if depth < 7 {
-                                    queue.push_back((entry.path(), child_rel.clone(), depth + 1));
-                                }
-                            }
-                            if !prefixes.iter().any(|p| match_keyword(p, &name)) {
-                                continue;
-                            }
-                            if !local_seen.insert(child_rel.clone()) {
-                                continue;
-                            }
-                            local_candidates.push((child_rel, name));
-                            if local_candidates.len() >= candidate_cap {
-                                break;
-                            }
-                        }
+                };
+                for f in snap.folders {
+                    if local_candidates.len() >= candidate_cap {
+                        break;
                     }
-                    visited_budget = visited_budget.saturating_sub(visited);
+                    if !path_within_scope(&f.path, scope_opt.as_deref()) {
+                        continue;
+                    }
+                    if !prefixes.iter().any(|p| match_keyword(p, &f.name)) {
+                        continue;
+                    }
+                    if local_seen.insert(f.path.clone()) {
+                        local_candidates.push((f.path, f.name));
+                    }
                 }
             }
             for (rel, name) in local_candidates {
@@ -12818,7 +13895,6 @@ pub(crate) async fn match_folders_core(
             }
         }
     }
-
     if scan_cloud {
         if let Ok(client) = st.pool.client_for(&Value::Null).await {
             let accounts = client.accounts().await.unwrap_or_default();
@@ -12853,6 +13929,7 @@ pub(crate) async fn match_folders_core(
                     }
                 }
             }
+            let policy = m3u8_cache_policy(st);
             for aid in aids {
                 if !account_map.is_empty() && !account_map.contains_key(&aid) {
                     continue;
@@ -12869,56 +13946,162 @@ pub(crate) async fn match_folders_core(
                 let engine_scoped = !engine_scope_paths.is_empty();
                 let mut dirs: Vec<(String, String, String)> = Vec::new();
                 let mut dir_seen: HashSet<String> = HashSet::new();
-                for p in &prefixes {
-                    for it in st.fileindex.search(p, 300, aid) {
-                        if !json_bool(&it, "is_dir", false) {
-                            continue;
-                        }
-                        let path = json_str(&it, "path").trim_matches('/').to_string();
-                        let name = json_str(&it, "name");
-                        if path.is_empty()
-                            || name.is_empty()
-                            || !path_within_any_scope(&path, &engine_scope_paths)
-                            || !dir_seen.insert(path.clone())
-                        {
-                            continue;
-                        }
-                        dirs.push((json_str(&it, "id"), path, name));
-                        if dirs.len() >= 200 {
-                            break;
-                        }
-                    }
-                    if dirs.len() >= 200 {
-                        break;
-                    }
-                }
-                if dirs.is_empty() {
-                    let net_limit = if engine_scoped { 200 } else { 80 };
-                    let tasks: Vec<_> = prefixes
-                        .iter()
-                        .take(4)
-                        .map(|p| {
-                            let c = client.clone();
-                            let p = p.clone();
-                            async move { c.net_search(&p, aid, net_limit, true, Some(4)).await.unwrap_or_default() }
+                let now = cache_now_ts();
+                let roots: Vec<String> = if engine_scoped {
+                    engine_scope_paths.clone()
+                } else {
+                    vec![String::new()]
+                };
+                for root in roots {
+                    let key = pool_key(aid, &root);
+                    let mut snap = if policy.enabled {
+                        st.m3u8_pool_cache.get_fresh(&key, now).unwrap_or_else(|| {
+                            let snap = PoolSnapshot {
+                                folders: build_cloud_pool_folders(st, aid, &root),
+                                built_at: now,
+                                expires_at: now + policy.base_ttl_minutes.max(1) * 60,
+                                negative: HashMap::new(),
+                            };
+                            st.m3u8_pool_cache.put(key.clone(), snap.clone());
+                            snap
                         })
-                        .collect();
-                    for items in futures::future::join_all(tasks).await {
-                        for it in items {
-                            if !json_bool(&it, "is_dir", false) {
-                                continue;
-                            }
-                            let path = json_str(&it, "path").trim_matches('/').to_string();
-                            let name = json_str(&it, "name");
-                            if path.is_empty()
-                                || name.is_empty()
-                                || !path_within_any_scope(&path, &engine_scope_paths)
-                                || !dir_seen.insert(path.clone())
-                            {
-                                continue;
-                            }
-                            dirs.push((json_str(&it, "id"), path, name));
+                    } else {
+                        PoolSnapshot {
+                            folders: build_cloud_pool_folders(st, aid, &root),
+                            built_at: now,
+                            expires_at: now + 60,
+                            negative: HashMap::new(),
                         }
+                    };
+                    let mut need_live: Vec<String> = Vec::new();
+                    for p in &prefixes {
+                        let mut covered = false;
+                        if policy.enabled {
+                            let rkey = m3u8_folder_record_key(aid, &root, p);
+                            if let Some(mut rec) = st.match_cache.get(&rkey) {
+                                if rec.tier == TIER_LONG && rec.is_due(now) && policy.emby_verify {
+                                    match validate_long_term_record_if_due(st, rec.clone(), &policy).await {
+                                        Some(updated) => rec = updated,
+                                        None => rec.targets.clear(),
+                                    }
+                                }
+                                let stale = rec.tier != TIER_LONG && rec.is_due(now);
+                                if !stale && !rec.targets.is_empty() {
+                                    let mut added = false;
+                                    for t in &rec.targets {
+                                        if t.account_id != aid {
+                                            continue;
+                                        }
+                                        let tp = t.norm_path();
+                                        if tp.is_empty()
+                                            || !path_within_scope(&tp, Some(root.as_str()))
+                                        {
+                                            continue;
+                                        }
+                                        if dir_seen.insert(tp.clone()) {
+                                            let nm = if t.name.is_empty() {
+                                                tp.rsplit('/').next().unwrap_or("").to_string()
+                                            } else {
+                                                t.name.clone()
+                                            };
+                                            dirs.push((t.parent_id.clone(), tp, nm));
+                                        }
+                                        added = true;
+                                    }
+                                    if added {
+                                        covered = true;
+                                    }
+                                }
+                            }
+                        }
+                        if covered {
+                            continue;
+                        }
+                        let mut snap_hit = false;
+                        for f in &snap.folders {
+                            if !path_within_scope(&f.path, Some(root.as_str())) {
+                                continue;
+                            }
+                            if !match_keyword(p, &f.name) {
+                                continue;
+                            }
+                            snap_hit = true;
+                            if dir_seen.insert(f.path.clone()) {
+                                dirs.push((f.id.clone(), f.path.clone(), f.name.clone()));
+                            }
+                        }
+                        if !snap_hit {
+                            need_live.push(p.clone());
+                        }
+                    }
+                    if !need_live.is_empty() && dirs.len() < 200 {
+                        let mut call_list: Vec<String> = Vec::new();
+                        for p in need_live.iter().take(4) {
+                            let nk = p.trim().to_lowercase();
+                            let until = snap.negative.get(&nk).copied().unwrap_or(0);
+                            if until <= now {
+                                call_list.push(p.clone());
+                            }
+                        }
+                        if !call_list.is_empty() {
+                            let net_limit = if engine_scoped { 200 } else { 80 };
+                            let tasks: Vec<_> = call_list
+                                .iter()
+                                .map(|p| {
+                                    let c = client.clone();
+                                    let p = p.clone();
+                                    async move {
+                                        c.net_search(&p, aid, net_limit, true, Some(4))
+                                            .await
+                                            .unwrap_or_default()
+                                    }
+                                })
+                                .collect();
+                            let results = futures::future::join_all(tasks).await;
+                            for (idx, items) in results.into_iter().enumerate() {
+                                let p = &call_list[idx];
+                                let mut found = false;
+                                for it in items {
+                                    if !json_bool(&it, "is_dir", false) {
+                                        continue;
+                                    }
+                                    let path = json_str(&it, "path")
+                                        .replace('\\', "/")
+                                        .trim_matches('/')
+                                        .to_string();
+                                    let name = json_str(&it, "name");
+                                    if path.is_empty()
+                                        || name.is_empty()
+                                        || !path_within_scope(&path, Some(root.as_str()))
+                                    {
+                                        continue;
+                                    }
+                                    found = true;
+                                    let id = json_str(&it, "id");
+                                    if dir_seen.insert(path.clone()) {
+                                        dirs.push((id.clone(), path.clone(), name.clone()));
+                                    }
+                                    if !snap
+                                        .folders
+                                        .iter()
+                                        .any(|f| f.path.eq_ignore_ascii_case(&path))
+                                    {
+                                        snap.folders.push(PoolFolder {
+                                            id,
+                                            name,
+                                            path,
+                                        });
+                                    }
+                                }
+                                if !found {
+                                    snap.negative
+                                        .insert(p.trim().to_lowercase(), now + 60);
+                                }
+                            }
+                        }
+                    }
+                    if policy.enabled {
+                        st.m3u8_pool_cache.put(key, snap);
                     }
                 }
                 for (id, path, name) in dirs {
@@ -12948,6 +14131,8 @@ pub(crate) async fn match_folders_core(
         })
     });
     let items: Vec<Value> = out.into_iter().take(limit).map(|(_, v)| v).collect();
+    let cache_policy = m3u8_cache_policy(st);
+    record_m3u8_folder_matches(st, &items, &prefixes, &scope_vols, scoped, &cache_policy);
     (items, errors)
 }
 
@@ -13449,6 +14634,7 @@ pub(crate) async fn ensure_folder_path_target(
             let dir = safe_join(&root, &path).ok_or_else(|| "非法的本地目录".to_string())?;
             std::fs::create_dir_all(&dir).map_err(|e| format!("新建本地文件夹失败: {e}"))?;
         }
+        invalidate_m3u8_cache_for_account(st, LOCAL_ACCOUNT_ID);
         return resolve_download_target(
             st,
             &json!({
@@ -13474,6 +14660,7 @@ pub(crate) async fn ensure_folder_path_target(
         .resolve_dir(account_id, &path, true)
         .await
         .map_err(|e| format!("新建网盘文件夹失败: {e}"))?;
+    invalidate_m3u8_cache_for_account(st, account_id);
     let mut parent_id = String::new();
     if let Ok(resolved) = client.resolve_dir(account_id, &path, false).await {
         if let Some(pid) = resolved.get("parent_id").and_then(Value::as_str) {
@@ -14385,6 +15572,7 @@ async fn cloud_push_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
     st.dir_cache.clear();
     st.actor_paths.clear_all();
     st.bucket_cache.clear_all();
+    st.match_cache.clear_owner(OWNER_CLOUD);
     Ok(ok(json!({
         "ok": true,
         "saved": true,
@@ -14488,6 +15676,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
         } else {
             return Err(bad("match_scope 格式无效"));
         };
+        prune_m3u8_cache_for_scope(&st, &scope);
         st.state.set_setting("downloader_match_scope", scope);
         saved_scope = true;
     }
@@ -14827,7 +16016,7 @@ async fn serve_local_download(
 
 async fn runtime_storage(State(st): State<Arc<AppState>>) -> Response {
     let mut items = Vec::new();
-    for name in ["state.json", "litepan_session.json", "pending.db", "netcache.db", "cache", "avatars", "plugins", "plugin-data", "ffmpeg", "search_index.json"] {
+    for name in ["state.json", "litepan_session.json", "pending.db", "netcache.db", "match_cache_records.json", "cache", "avatars", "plugins", "plugin-data", "ffmpeg", "search_index.json"] {
         let p = PathBuf::from(&st.cfg.state_dir).join(name);
         if p.is_dir() {
             items.push(json!({"name": name, "kind": "dir", "exists": true}));
