@@ -198,7 +198,7 @@
   .browse-split{display:flex;gap:14px;align-items:flex-start}
   .browse-files{flex:1;min-width:0}
   #rows{user-select:none}
-  .list .lh,.list .li{grid-template-columns:64px minmax(0,1fr) 110px 150px 180px 118px}
+  .list .lh,.list .li{grid-template-columns:64px minmax(0,1fr) 110px 150px 180px}
   .browse-files .list{overflow:visible}
   .browse-files .list>.lh{border-radius:var(--r-lg) var(--r-lg) 0 0}
   .browse-files .list>#rows>.li:last-child{border-radius:0 0 var(--r-lg) var(--r-lg)}
@@ -2039,7 +2039,7 @@
   .browse-subbar{display:flex;align-items:center;gap:10px;min-height:28px;margin:-6px 0 12px;padding:0 4px}
   .browse-subbar .crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:0}
   .browse-split{gap:12px}
-  .list .lh,.list .li{grid-template-columns:52px minmax(0,1fr) 96px 112px 140px 104px;gap:8px;padding-left:14px;padding-right:14px}
+  .list .lh,.list .li{grid-template-columns:52px minmax(0,1fr) 96px 112px 140px;gap:8px;padding-left:14px;padding-right:14px}
   .browse-files .list .lh{font-size:11.5px}
   .browse-files .list .li{min-height:56px;padding-top:7px;padding-bottom:7px}
   .browse-files .list .lh>div,.browse-files .list .li>div{min-width:0}
@@ -2140,7 +2140,7 @@
   .browse-page-info{font-size:11px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
   @media (max-width:1280px){
     .browse-props{width:188px;flex-basis:188px}
-    .list .lh,.list .li{grid-template-columns:48px minmax(0,1fr) 86px 96px 124px 92px}
+    .list .lh,.list .li{grid-template-columns:48px minmax(0,1fr) 86px 96px 124px}
   }
   @media (max-width:1080px){
     .browse-props{display:none!important}
@@ -2250,6 +2250,45 @@
     .sub-card-row{gap:7px}
     .sub-card-detail .sub-act-group:last-of-type{margin-left:0}
   }
+  /* ========== v0.1.139：匹配范围按钮布局 / 存储页快捷入口 / 置顶星标 ========== */
+  .dl-scope-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px;padding:0 3px;align-items:center}
+  .dl-scope-tools .btn{height:34px;padding:0 12px;border-radius:10px;justify-self:start}
+  .dl-scope-tools #dlScopePickBtn,.dl-scope-tools #cpScopePickBtn{grid-column:1}
+  .dl-scope-tools #dlScopePoolPickBtn,.dl-scope-tools #cpScopePoolPickBtn{grid-column:2}
+  @media (max-width:560px){
+    .dl-scope-tools{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  .shortcut-bar{display:flex;align-items:flex-start;gap:8px;margin:-6px 0 10px;padding:0 4px;min-height:32px}
+  .shortcut-chips{display:flex;flex-wrap:wrap;gap:8px;min-width:0;flex:1}
+  .shortcut-chip{display:inline-flex;align-items:center;gap:6px;max-width:190px;height:32px;padding:0 7px 0 8px;
+    border:1px solid var(--line);border-radius:9px;background:var(--glass);color:var(--text);
+    font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+  .shortcut-chip:hover{background:var(--btn-hov-bg);border-color:var(--chip-on-line);color:var(--accent)}
+  .shortcut-chip-ico{width:18px;height:18px;flex:0 0 18px;display:inline-flex;align-items:center;justify-content:center}
+  .shortcut-chip-ico svg{width:18px;height:18px;display:block}
+  .shortcut-chip-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .shortcut-chip-del{width:16px;height:16px;flex:0 0 16px;display:inline-flex;align-items:center;justify-content:center;
+    border-radius:5px;color:var(--muted-2);font-size:12px;font-weight:500;line-height:1;opacity:.55}
+  .shortcut-chip:hover .shortcut-chip-del{opacity:1}
+  .shortcut-chip-del:hover{background:rgba(248,113,113,.18);color:#f87171}
+  .shortcut-fold-btn{flex:0 0 auto;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:var(--glass);
+    color:var(--muted);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
+  .shortcut-fold-btn:hover{color:var(--text);border-color:var(--btn-hov-line);background:var(--btn-hov-bg)}
+  .shortcut-fold-btn.hidden{display:none!important}
+  .shortcut-collapsed-label{flex:1;min-width:0;height:32px;display:flex;align-items:center;font-size:12px;color:var(--muted);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .shortcut-collapsed-label.hidden{display:none!important}
+  .name .star-mark{display:inline-block;margin-right:3px;color:#f5b301;font-size:14px;line-height:1;vertical-align:-1px;
+    text-shadow:0 0 7px rgba(245,179,1,.45);overflow:visible!important}
+  .name .pin-mark{display:inline-block;margin-right:5px;padding:0 4px;border:1px solid var(--chip-on-line);border-radius:5px;
+    background:var(--accent-soft);color:var(--accent);font-size:9px;font-weight:750;line-height:14px;vertical-align:1px;
+    overflow:visible!important;letter-spacing:.2px}
+  .li.sel .name .star-mark{color:#fde047}
+  .li.sel .name .pin-mark{color:#fff;border-color:rgba(255,255,255,.55);background:rgba(255,255,255,.16)}
+  .name:hover .star-mark{color:#f5b301}
+  .name:hover .pin-mark{color:var(--accent)}
+  .li.sel .name:hover .star-mark{color:#fde047}
+  .browse-props-name .star-mark{color:#f5b301;margin-right:2px}
 </style>
 </head>
 <body>
@@ -2726,6 +2765,12 @@
                 </div>
               </div>
               <div class="bm-section">
+                <div class="bm-title">快捷入口</div>
+                <div class="bm-view-grid">
+                  <label class="bm-box" style="grid-column:1/-1"><span>快捷入口折叠</span><input type="checkbox" id="bmShortcutFold" checked><i class="bm-switch"></i></label>
+                </div>
+              </div>
+              <div class="bm-section">
                 <div class="bm-title">文件排序</div>
                 <div class="bm-sort-grid">
                   <button type="button" data-bm-sort="name:1">↑ A-Z</button>
@@ -2759,6 +2804,11 @@
           </div>
         </div>
       </div>
+      <div class="shortcut-bar hidden" id="shortcutBar">
+        <div class="shortcut-chips" id="shortcutChips"></div>
+        <span class="shortcut-collapsed-label hidden" id="shortcutCollapsedLabel"></span>
+        <button class="shortcut-fold-btn" id="btnShortcutFold" type="button" title="折叠快捷入口" aria-expanded="true">收起</button>
+      </div>
       <div class="browse-subbar"><div class="crumbs" id="crumbs"></div></div>
       <!-- 网盘搜索结果(带存储前缀) -->
       <div class="list hidden" id="searchPanel">
@@ -2780,21 +2830,10 @@
         <button class="btn sm ghost" id="btnSelClear">取消选择</button>
       </div>
       <div class="browse-split">
-        <aside class="fav-bar hidden" id="favBar">
-          <div class="fav-head">
-            <button class="fav-btn fav-tri" id="btnFavHide" title="隐藏收藏夹">◀</button>
-            <span class="fav-title">收藏夹</span>
-            <span class="fav-actions">
-              <button class="fav-btn" id="btnFavReload" title="刷新收藏">⟳</button>
-            </span>
-          </div>
-          <div class="fav-list" id="favList"></div>
-          <div class="fav-resizer" id="favResizer" title="拖动调整收藏夹宽度"></div>
-        </aside>
         <div class="browse-files">
           <div class="list" id="browseFileList">
             <div class="lh">
-              <div class="fav-head-cell"><button class="fav-btn fav-tri" id="btnFavToggle" title="展开收藏夹" aria-label="收藏夹"><svg viewBox="0 0 24 24"><path d="M3.5 4.5A1.5 1.5 0 0 1 5 3h14a1.5 1.5 0 0 1 1.5 1.5V21L12 16.5 3.5 21z"/></svg></button><input type="checkbox" id="selAll" class="master-check" title="全选本页"></div>
+              <div class="fav-head-cell"><input type="checkbox" id="selAll" class="master-check" title="全选本页"></div>
               <div class="lh-name-cell">
                 <div class="sort-h" data-sort="name">名称 <span class="sort-i"></span></div>
                 <div class="dir-search">
@@ -2805,24 +2844,6 @@
               <div class="sort-h" data-sort="size">大小 <span class="sort-i"></span></div>
               <div class="lh-type">类型</div>
               <div class="sort-h" data-sort="modified">修改时间 <span class="sort-i"></span></div>
-              <div class="lh-filter">
-                <div class="file-filter">
-                  <button class="btn sm ghost" id="btnFileFilter" aria-haspopup="true" aria-expanded="false" title="默认不勾选显示当前目录全部内容；勾选类型后递归展开当前目录及子目录中匹配的文件">文件筛选 ▾</button>
-                  <div class="file-filter-menu hidden" id="fileFilterMenu">
-                    <label><input type="checkbox" data-fkind="folder"> 文件夹</label>
-                    <label><input type="checkbox" data-fkind="video"> 视频</label>
-                    <label><input type="checkbox" data-fkind="image"> 图片</label>
-                    <label><input type="checkbox" data-fkind="audio"> 音频</label>
-                    <label><input type="checkbox" data-fkind="doc"> 文档 / 字幕</label>
-                    <label><input type="checkbox" data-fkind="archive"> 应用 / 压缩包</label>
-                    <label><input type="checkbox" data-fkind="other"> 其他</label>
-                    <div class="file-filter-foot">
-                      <button type="button" id="fileFilterAll">全选</button>
-                      <button type="button" id="fileFilterNone">全不选</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
             </div>
             <div id="rows"></div>
           </div>
@@ -3512,8 +3533,10 @@
                     <button class="btn sm" type="button" id="dlScopePoolBtn" title="按整个存储池（本地硬盘或网盘账号）匹配文件夹，只选驱动器不能选择目录">存储池搜索</button>
                     <button class="btn sm primary" type="button" id="dlScopeGlobalBtn" title="跨全部存储池与目录匹配文件夹">全局搜索</button>
                   </div>
-                  <button class="btn sm" type="button" id="dlScopePickBtn">选择目录…</button>
-                  <button class="btn sm" type="button" id="dlScopePoolPickBtn">选择存储池…</button>
+                </div>
+                <div class="dl-scope-tools">
+                  <button class="btn sm" type="button" id="dlScopePickBtn" title="打开目录选择窗口，添加固定搜索目录">＋ 添加目录</button>
+                  <button class="btn sm" type="button" id="dlScopePoolPickBtn" title="打开存储池选择窗口">＋ 添加存储池</button>
                 </div>
                 <div class="dl-scope-state"><span class="dl-scope-dot" aria-hidden="true"></span><div id="dlScopeCurrent">正在读取匹配范围…</div></div>
               </div>
@@ -3563,8 +3586,10 @@
                   <button class="btn sm" type="button" id="cpScopePoolBtn" title="按整个存储池（本地硬盘或网盘账号）匹配演员文件夹，只选驱动器不能选择目录">存储池搜索</button>
                   <button class="btn sm primary" type="button" id="cpScopeGlobalBtn" title="跨全部存储池与目录匹配演员文件夹">全局搜索</button>
                 </div>
-                <button class="btn sm" type="button" id="cpScopePickBtn">选择目录…</button>
-                <button class="btn sm" type="button" id="cpScopePoolPickBtn">选择存储池…</button>
+              </div>
+              <div class="dl-scope-tools">
+                <button class="btn sm" type="button" id="cpScopePickBtn" title="打开目录选择窗口，添加固定匹配搜索目录">＋ 添加目录</button>
+                <button class="btn sm" type="button" id="cpScopePoolPickBtn" title="打开存储池选择窗口">＋ 添加存储池</button>
               </div>
               <div class="dl-scope-state"><span class="dl-scope-dot" aria-hidden="true"></span><div id="cpScopeCurrent">正在读取匹配范围…</div></div>
             </div>
@@ -4538,6 +4563,10 @@ let currentStorageDriver = "litepan";
 let activeType = "";
 let searchTimer = null;
 const BROWSE_SORT_LS = "lps.browseSort.v1";
+const BROWSE_LOC_LS = "lps.browseLocation.v1";
+const BROWSE_PINS_LS = "lps.browsePins.v1";
+const BROWSE_STARS_LS = "lps.browseStars.v1";
+const SHORTCUTS_LS = "lps.shortcuts.v1";
 function readBrowseSort(){
   try {
     const raw = JSON.parse(localStorage.getItem(BROWSE_SORT_LS) || "null");
@@ -6920,15 +6949,24 @@ async function bootBrowse(){
       const label = nameCount[a.name] > 1 && driverName ? a.name + " · " + driverName : a.name;
       return '<option value="' + a.id + '">' + esc(label) + '</option>';
     }).join("");
-    const remembered = browse.accountId || settings.accountId || "";
+    const target = pendingBrowseTarget;
+    pendingBrowseTarget = null;
+    const savedLoc = readBrowseLocation();
+    let remembered = browse.accountId || settings.accountId || "";
+    if (savedLoc && savedLoc.accountId && accounts.some(a => String(a.id) === String(savedLoc.accountId))) {
+      remembered = savedLoc.accountId;
+    }
+    if (target && target.accountId != null && accounts.some(a => String(a.id) === String(target.accountId))) {
+      remembered = String(target.accountId);
+    }
     const preferred = accounts.some(a => String(a.id) === String(remembered))
       ? String(remembered) : String(accounts[0].id);
     $("accountSel").value = preferred;
     browse.accountId = preferred;
-    const target = pendingBrowseTarget;
-    pendingBrowseTarget = null;
     if (target && String(target.accountId) === String(preferred)) {
       loadDir(target.parentId, target.path, target.stack);
+    } else if (savedLoc && String(savedLoc.accountId) === String(preferred)) {
+      loadDir(savedLoc.parentId, savedLoc.path, savedLoc.stack);
     } else {
       loadDir("", "", []);
     }
@@ -6967,9 +7005,10 @@ async function loadDir(parentId, path, stack, authRetry, fresh){
     const selAllBox = $("selAll");
     if (selAllBox){ selAllBox.checked = false; selAllBox.indeterminate = false; }
     renderCrumbs(); renderRows();
+    saveBrowseLocation();
+    renderShortcuts();
     if (filterActive()) runFilterScan();
     await checkPending();
-    renderFavorites();
   } catch(err){
     let msg = String(err.message || err);
     const accountId = Number(browse.accountId);
@@ -7075,11 +7114,6 @@ function saveFileFilter(){
   try { localStorage.setItem(FILE_FILTER_LS, JSON.stringify([...fileFilter])); } catch(e){}
 }
 function syncFileFilterBoxes(){
-  document.querySelectorAll("#fileFilterMenu input[data-fkind]").forEach(cb => {
-    cb.checked = fileFilter.has(cb.dataset.fkind);
-  });
-  const btn = $("btnFileFilter");
-  if (btn) btn.textContent = filterActive() ? ("文件筛选 (" + fileFilter.size + ") ▾") : "文件筛选 ▾";
   document.querySelectorAll("#bmFilterGrid [data-bmfkind]").forEach(b => {
     const k = b.dataset.bmfkind;
     b.classList.toggle("on", k === "all" ? !filterActive() : fileFilter.has(k));
@@ -7280,7 +7314,7 @@ async function runFilterScan(){
 /* ---------- 存储页视图偏好 / 分页 / 文件属性 (v0.1.138) ---------- */
 const BROWSE_PREFS_LS = "lps.browsePrefs.v1";
 function readBrowsePrefs(){
-  const def = { viewMode:"list", foldersFirst:true, hideDot:false, showCover:true, pageSize:"1150", propsOpen:true };
+  const def = { viewMode:"list", foldersFirst:true, hideDot:false, showCover:true, pageSize:"1150", propsOpen:true, shortcutFoldEnabled:true, shortcutCollapsed:false };
   try {
     const raw = JSON.parse(localStorage.getItem(BROWSE_PREFS_LS) || "null");
     if (!raw || typeof raw !== "object") return def;
@@ -7290,7 +7324,9 @@ function readBrowsePrefs(){
       hideDot: !!raw.hideDot,
       showCover: raw.showCover !== false,
       pageSize: ["auto","30","50","115","1150"].includes(String(raw.pageSize)) ? String(raw.pageSize) : "1150",
-      propsOpen: raw.propsOpen !== false
+      propsOpen: raw.propsOpen !== false,
+      shortcutFoldEnabled: raw.shortcutFoldEnabled !== false,
+      shortcutCollapsed: raw.shortcutCollapsed === true
     };
   } catch(e){ return def; }
 }
@@ -7351,10 +7387,11 @@ function syncBrowseViewControls(){
   if (gridBtn) gridBtn.classList.toggle("on", browsePrefs.viewMode === "grid");
   const propsBtn = $("btnBrowseProps");
   if (propsBtn) propsBtn.classList.toggle("on", !!browsePrefs.propsOpen);
-  const hideCb = $("bmHideDot"), ffCb = $("bmFoldersFirst"), coverCb = $("bmShowCover");
+  const hideCb = $("bmHideDot"), ffCb = $("bmFoldersFirst"), coverCb = $("bmShowCover"), sfCb = $("bmShortcutFold");
   if (hideCb) hideCb.checked = !!browsePrefs.hideDot;
   if (ffCb) ffCb.checked = !!browsePrefs.foldersFirst;
   if (coverCb) coverCb.checked = !!browsePrefs.showCover;
+  if (sfCb) sfCb.checked = browsePrefs.shortcutFoldEnabled !== false;
   document.querySelectorAll("#browseMoreMenu [data-viewmode]").forEach(b =>
     b.classList.toggle("on", b.dataset.viewmode === browsePrefs.viewMode));
   document.querySelectorAll("#browseMoreMenu [data-bm-sort]").forEach(b => {
@@ -7400,12 +7437,19 @@ function renderPropsPanel(){
   rows.push(["大小", it.is_dir ? "—" : fmtSize(it.size)]);
   rows.push(["修改时间", it.modified || "—"]);
   rows.push(["路径", fullPath]);
+  const isDirItem = !!it.is_dir;
+  const starredItem = isDirItem && isStarred(it);
+  const pinnedItem = isDirItem && isPinned(it);
+  const shortcutItem = isDirItem && hasShortcut(it);
   const tags = ['<span class="tag">' + esc(fileKindLabel(it)) + '</span>'];
+  if (starredItem) tags.push('<span class="tag">★ 星标</span>');
+  if (pinnedItem) tags.push('<span class="tag">置顶</span>');
+  if (shortcutItem) tags.push('<span class="tag">快捷入口</span>');
   if (resText) tags.push('<span class="tag">' + esc(resText) + '</span>');
   if (durText) tags.push('<span class="tag">' + esc(durText) + '</span>');
   body.innerHTML = '<div class="browse-props-item">'
     + '<div class="browse-props-ico">' + browseIconHtml(it, k, metaKey, meta) + '</div>'
-    + '<div class="browse-props-name">' + esc(it.name) + '</div>'
+    + '<div class="browse-props-name">' + (starredItem ? '<span class="star-mark" title="已星标">★</span>' : '') + esc(it.name) + '</div>'
     + '<div class="browse-props-tags">' + tags.join("") + '</div>'
     + '<dl class="browse-props-grid">' + rows.map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>').join("") + '</dl>'
     + '<div class="browse-props-actions">'
@@ -7436,7 +7480,7 @@ function renderRows(){
       + '<input id="newFolderInput" class="folder-name-input" placeholder="输入文件夹名称" autocomplete="off">'
       + '<button class="rename-ok" type="button" title="确认">✓</button>'
       + '<button class="rename-cancel" type="button" title="取消">×</button></div>'
-      + '<div class="dim row-size"></div><div class="dim row-type"></div><div class="dim row-modified"></div><div class="row-filter-cell"></div></div>'
+      + '<div class="dim row-size"></div><div class="dim row-type"></div><div class="dim row-modified"></div></div>'
     : '';
   if (!allDirs.length && !allFiles.length && !browse.creating){
     browse.sorted = [];
@@ -7460,13 +7504,17 @@ function renderRows(){
     if (c0 !== 0) return c0 * dir;
     return String(a._filterRel || "").localeCompare(String(b._filterRel || ""), "zh-CN", { numeric: true }) * dir;
   };
+  const pinnedDirs = allDirs.filter(it => isPinned(it));
+  const normalDirs = allDirs.filter(it => !isPinned(it));
   let all;
   if (browsePrefs.foldersFirst){
-    allDirs.sort(cmp); allFiles.sort(cmp);
-    all = allDirs.concat(allFiles);
+    pinnedDirs.sort(cmp); normalDirs.sort(cmp); allFiles.sort(cmp);
+    all = pinnedDirs.concat(normalDirs, allFiles);
   } else {
-    all = allDirs.concat(allFiles);
-    all.sort(cmp);
+    pinnedDirs.sort(cmp);
+    const rest = normalDirs.concat(allFiles);
+    rest.sort(cmp);
+    all = pinnedDirs.concat(rest);
   }
   browse.sorted = all;
   document.querySelectorAll(".sort-h").forEach(h => {
@@ -7490,11 +7538,15 @@ function renderRows(){
     const editing = browse.editing && String(browse.editing.id) === String(it.id);
     const rel = filtering ? String(it._filterRel || "") : "";
     const relDir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+    const dirPinned = it.is_dir && isPinned(it);
+    const dirStarred = it.is_dir && isStarred(it);
+    const namePrefix = (dirStarred ? '<span class="star-mark" title="已星标" aria-label="已星标">★</span>' : '')
+      + (dirPinned ? '<span class="pin-mark" title="已置顶" aria-label="已置顶">置顶</span>' : '');
     const nameHtml = editing
       ? '<input class="rename-input" id="renameInput" value="' + esc(it.name) + '" autocomplete="off">'
         + '<button class="rename-ok" type="button" title="确认">✓</button>'
         + '<button class="rename-cancel" type="button" title="取消">×</button>'
-      : '<span title="' + esc(rel || it.name) + '">' + esc(it.name)
+      : '<span title="' + esc(rel || it.name) + '">' + namePrefix + esc(it.name)
         + (relDir ? ' <em class="filter-rel">' + esc(relDir) + '</em>' : '')
         + '</span>';
     return '<div class="li' + (checked ? " sel" : "") + '" draggable="true" data-fid="' + esc(String(it.id)) + '">'
@@ -7505,8 +7557,7 @@ function renderRows(){
       + '</div>'
       + '<div class="dim row-size">' + (it.is_dir ? "—" : fmtSize(it.size)) + '</div>'
       + '<div class="dim row-type">' + esc(fileKindLabel(it)) + '</div>'
-      + '<div class="dim row-modified">' + esc(it.modified || "—") + '</div>'
-      + '<div class="row-filter-cell"></div></div>';
+      + '<div class="dim row-modified">' + esc(it.modified || "—") + '</div></div>';
   }).join("");
   const pagerInfo = $("browsePageInfo");
   if (pagerInfo) pagerInfo.textContent = browse.page + " / " + totalPages;
@@ -8018,7 +8069,9 @@ function openCtx(x, y, item, blank){
     dl: '<svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M4 17v4h16v-4"/></svg>',
     up: '<svg viewBox="0 0 24 24"><path d="M12 21V9m0 0 4 4m-4-4-4 4M4 3h16"/></svg>',
     trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13a1.5 1.5 0 0 0 1.5 1.3h7A1.5 1.5 0 0 0 17 20L18 7M9 7V4h6v3"/></svg>',
-    star: '<svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>'
+    star: '<svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>',
+    pin: '<svg viewBox="0 0 24 24"><path d="M9 3h6l-1 7 4 3v2H6v-2l4-3z"/><path d="M12 15v6"/></svg>',
+    shortcut: '<svg viewBox="0 0 24 24"><path d="M13 5h6v6M19 5l-8 8M11 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5"/></svg>'
   };
   const push = (act, ic, label, small, danger) =>
     rows.push('<button data-act="' + act + '"' + (danger ? ' class="danger"' : "") + '>'
@@ -8035,7 +8088,14 @@ function openCtx(x, y, item, blank){
       if (!item.is_dir) push("download", "dl", "下载", "保存到本地");
       push("move", "down", "移动到…", "");
       push("copy", "up", "复制到…", "");
-      if (item.is_dir) push("favorite", "star", "收藏文件夹", "加入左侧收藏夹");
+      if (item.is_dir) {
+        const pinned = isPinned(item);
+        push("pin", "pin", pinned ? "取消置顶" : "置顶文件夹", pinned ? "恢复普通排序" : "排在文件夹最前面");
+        const starred = isStarred(item);
+        push("star", "star", starred ? "取消星标" : "星标", starred ? "移除文件夹旁的五角星" : "在文件夹旁显示五角星");
+        const shortcut = hasShortcut(item);
+        push("shortcut", "shortcut", shortcut ? "取消快捷入口" : "设为快捷入口", shortcut ? "从顶部快捷入口移除" : "显示在存储页顶部快捷入口");
+      }
       if (item.is_dir || String(item.name).toLowerCase().endsWith(".strm"))
         push("poster", "image", "生成海报", item.is_dir ? "扫描该目录(含子目录)全部 strm" : "为这个 strm 生成");
       if (!item.is_dir) push("openfile", isPlayable(item.name) ? "play" : "file", isPlayable(item.name) ? "播放" : "打开", isPlayable(item.name) ? "解析直链播放" : "新标签查看");
@@ -8072,18 +8132,9 @@ function openCtx(x, y, item, blank){
       loadDir(item.id, stack.map(s => s.name).join("/"), stack);
       return;
     }
-    if (act === "favorite"){
-      const p = [currentPath(), item.name].filter(Boolean).join("/");
-      const acc = Number(browse.accountId) || 0;
-      if (favItems.some(f => f.path === p && Number(f.account_id || 0) === acc)){
-        toast("已经在收藏夹里");
-      } else {
-        favItems.unshift({ name: item.name, path: p, account_id: acc });
-        saveFavorites();
-        toast("已收藏:" + item.name);
-      }
-      return;
-    }
+    if (act === "pin"){ togglePin(item); return; }
+    if (act === "star"){ toggleStar(item); return; }
+    if (act === "shortcut"){ toggleShortcut(item); return; }
     if (act === "openfile"){ openFile(item); return; }
     if (act === "play"){ playItem(item); return; }
     if (act === "download"){ downloadItems(multi ? selItems() : [item]); return; }
@@ -8283,112 +8334,203 @@ async function openPath(accountId, path){
   } catch(e){ toast("打开目录失败:" + e.message, true); }
 }
 
-let favItems = [];
-async function loadFavorites(){
+/* ---------- v0.1.139 存储页：快捷入口 / 置顶 / 星标 / 当前目录持久化 ---------- */
+function readJsonLS(key, fallback){
   try {
-    const d = await api("/api/favorites");
-    favItems = Array.isArray(d.items) ? d.items : [];
-    renderFavorites();
-  } catch(e){ /* 未登录或接口异常时静默 */ }
+    const raw = JSON.parse(localStorage.getItem(key) || "null");
+    return raw == null ? fallback : raw;
+  } catch(e){ return fallback; }
 }
-function renderFavorites(){
-  const box = $("favList");
-  if (!box) return;
-  const accountId = Number(browse.accountId || 0);
-  const visible = favItems
-    .map((item, index) => ({ item, index }))
-    .filter(entry => Number(entry.item.account_id || 0) === accountId);
-  if (!visible.length){
-    box.innerHTML = '<div class="sub" style="padding:8px 6px;font-size:11.5px">当前存储还没有收藏。在文件夹上右键 → 收藏文件夹</div>';
+function saveJsonLS(key, value){
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch(e){}
+}
+function readKeySet(ls){
+  const raw = readJsonLS(ls, []);
+  return new Set(Array.isArray(raw) ? raw.map(String) : []);
+}
+function saveKeySet(ls, set){ saveJsonLS(ls, [...set]); }
+let browsePins = readKeySet(BROWSE_PINS_LS);
+let browseStars = readKeySet(BROWSE_STARS_LS);
+function currentAccountValue(){
+  const raw = browse.accountId;
+  if (raw === "" || raw == null) return "";
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : String(raw);
+}
+function browseItemFullPath(it){
+  if (it && it._fullPath) return String(it._fullPath).replace(/^\/+|\/+$/g, "");
+  const base = currentPath();
+  const rel = it && it._relPath ? String(it._relPath).replace(/^\/+|\/+$/g, "") : "";
+  if (rel) return [base, rel].filter(Boolean).join("/");
+  const name = it && it.name ? String(it.name) : "";
+  return [base, name].filter(Boolean).join("/");
+}
+function browseItemMarkKey(it){
+  const id = it && it.id != null && it.id !== "" ? String(it.id) : browseItemFullPath(it);
+  return String(browse.accountId ?? "") + "|" + id;
+}
+function isPinned(it){ return !!it && browsePins.has(browseItemMarkKey(it)); }
+function isStarred(it){ return !!it && browseStars.has(browseItemMarkKey(it)); }
+function togglePin(it){
+  if (!it || !it.is_dir) return;
+  const key = browseItemMarkKey(it);
+  const on = !browsePins.has(key);
+  if (on) browsePins.add(key); else browsePins.delete(key);
+  saveKeySet(BROWSE_PINS_LS, browsePins);
+  renderRows();
+  toast(on ? "已置顶：" + it.name : "已取消置顶：" + it.name);
+}
+function toggleStar(it){
+  if (!it || !it.is_dir) return;
+  const key = browseItemMarkKey(it);
+  const on = !browseStars.has(key);
+  if (on) browseStars.add(key); else browseStars.delete(key);
+  saveKeySet(BROWSE_STARS_LS, browseStars);
+  renderRows();
+  toast(on ? "已星标：" + it.name : "已取消星标：" + it.name);
+}
+function readBrowseLocation(){
+  const raw = readJsonLS(BROWSE_LOC_LS, null);
+  if (!raw || typeof raw !== "object") return null;
+  const stack = Array.isArray(raw.stack) ? raw.stack.map(s => ({
+    id: s && s.id != null ? s.id : "",
+    name: String((s && s.name) || "")
+  })).filter(s => s.name) : [];
+  const path = String(raw.path || stack.map(s => s.name).join("/")).replace(/^\/+|\/+$/g, "");
+  return {
+    accountId: raw.accountId != null ? String(raw.accountId) : "",
+    parentId: raw.parentId != null ? String(raw.parentId) : "",
+    path,
+    stack
+  };
+}
+function saveBrowseLocation(){
+  if (!browse.accountId) return;
+  saveJsonLS(BROWSE_LOC_LS, {
+    accountId: String(browse.accountId),
+    parentId: String(browse.parentId || ""),
+    path: currentPath(),
+    stack: (browse.stack || []).map(s => ({
+      id: s && s.id != null ? s.id : "",
+      name: String((s && s.name) || "")
+    }))
+  });
+}
+let shortcuts = (() => {
+  const raw = readJsonLS(SHORTCUTS_LS, []);
+  if (!Array.isArray(raw)) return [];
+  return raw.map(x => {
+    if (!x || typeof x !== "object") return null;
+    const p = String(x.path || "").replace(/^\/+|\/+$/g, "");
+    if (!p) return null;
+    return {
+      account_id: x.account_id,
+      name: String(x.name || p.split("/").filter(Boolean).pop() || p),
+      path: p,
+      created_at: Number(x.created_at) || 0
+    };
+  }).filter(Boolean);
+})();
+function saveShortcuts(){ saveJsonLS(SHORTCUTS_LS, shortcuts); }
+function shortcutIndexOfItem(it){
+  const acc = String(browse.accountId ?? "");
+  const p = browseItemFullPath(it);
+  return shortcuts.findIndex(s => String(s.account_id ?? "") === acc && String(s.path || "") === p);
+}
+function hasShortcut(it){ return shortcutIndexOfItem(it) >= 0; }
+function toggleShortcut(it){
+  if (!it || !it.is_dir) return;
+  const idx = shortcutIndexOfItem(it);
+  if (idx >= 0){
+    const removed = shortcuts.splice(idx, 1)[0];
+    saveShortcuts();
+    renderShortcuts();
+    try { renderDpickFavs(); } catch(e){}
+    renderPropsPanel();
+    toast("已取消快捷入口：" + (removed.name || removed.path));
     return;
   }
-  const cur = currentPath();
-  box.innerHTML = visible.map(({ item: f, index: i }) => {
-    const on = f.path === cur && Number(f.account_id || 0) === Number(browse.accountId || 0);
-    const name = f.name || String(f.path || "").split("/").filter(Boolean).pop() || f.path;
-    return '<button class="fav-item' + (on ? " on" : "") + '" data-fav="' + i + '" title="/' + esc(f.path) + '">'
-      + '<div class="fav-name">' + esc(name) + '</div>'
-      + '<div class="fav-path">/' + esc(f.path) + '</div>'
-      + '<span class="fav-del" data-favdel="' + i + '" title="仅移除收藏（不会删除网盘文件夹）">×</span></button>';
-  }).join("");
+  const p = browseItemFullPath(it);
+  if (!p){ toast("无法确定文件夹路径", true); return; }
+  shortcuts.unshift({
+    account_id: currentAccountValue(),
+    name: String(it.name || p.split("/").filter(Boolean).pop() || p),
+    path: p,
+    created_at: Date.now()
+  });
+  saveShortcuts();
+  renderShortcuts();
   try { renderDpickFavs(); } catch(e){}
+  renderPropsPanel();
+  toast("已设为快捷入口：" + it.name);
 }
-async function saveFavorites(){
-  try {
-    const d = await api("/api/favorites", { items: favItems });
-    if (Array.isArray(d.items)) favItems = d.items;
-  } catch(e){ toast("保存收藏失败:" + e.message, true); }
-  renderFavorites();
+function renderShortcuts(){
+  const bar = $("shortcutBar"), box = $("shortcutChips"), fold = $("btnShortcutFold"), label = $("shortcutCollapsedLabel");
+  if (!bar || !box) return;
+  const acc = String(browse.accountId ?? "");
+  const visible = shortcuts.map((s, idx) => ({ s, idx })).filter(x => String(x.s.account_id ?? "") === acc);
+  if (!visible.length){
+    bar.classList.add("hidden");
+    box.innerHTML = "";
+    if (label) label.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  const canFold = browsePrefs.shortcutFoldEnabled !== false;
+  const collapsed = canFold && !!browsePrefs.shortcutCollapsed;
+  bar.classList.toggle("collapsed", collapsed);
+  box.classList.toggle("hidden", collapsed);
+  if (fold){
+    fold.classList.toggle("hidden", !canFold);
+    fold.textContent = collapsed ? ("展开 (" + visible.length + ")") : "收起";
+    fold.title = collapsed ? "展开快捷入口" : "折叠快捷入口";
+    fold.setAttribute("aria-expanded", String(!collapsed));
+  }
+  if (label){
+    label.classList.toggle("hidden", !collapsed);
+    label.textContent = collapsed ? ("快捷入口 · " + visible.length + " 个") : "";
+  }
+  box.innerHTML = visible.map(({ s, idx }) => {
+    const name = s.name || String(s.path || "").split("/").filter(Boolean).pop() || s.path || "快捷入口";
+    return '<button class="shortcut-chip" type="button" data-shortcut="' + idx + '" title="/' + esc(s.path) + '">'
+      + '<span class="shortcut-chip-ico" aria-hidden="true">' + ICO_HTML.dir + '</span>'
+      + '<span class="shortcut-chip-name">' + esc(name) + '</span>'
+      + '<span class="shortcut-chip-del" data-shortcut-del="' + idx + '" title="移除快捷入口（不会删除文件夹）" aria-label="移除快捷入口">×</span>'
+      + '</button>';
+  }).join("");
 }
-$("btnFavReload").addEventListener("click", loadFavorites);
-$("favList").addEventListener("click", e => {
-  const del = e.target.closest("[data-favdel]");
+$("shortcutChips").addEventListener("click", e => {
+  const del = e.target.closest("[data-shortcut-del]");
   if (del){
     e.stopPropagation();
-    const i = Number(del.dataset.favdel);
-    if (i >= 0 && i < favItems.length){ favItems.splice(i, 1); saveFavorites(); }
+    const idx = Number(del.dataset.shortcutDel);
+    if (Number.isInteger(idx) && shortcuts[idx]){
+      const removed = shortcuts.splice(idx, 1)[0];
+      saveShortcuts();
+      renderShortcuts();
+      try { renderDpickFavs(); } catch(err){}
+      renderPropsPanel();
+      toast("已取消快捷入口：" + (removed.name || removed.path));
+    }
     return;
   }
-  const item = e.target.closest("[data-fav]");
-  if (!item) return;
-  const f = favItems[Number(item.dataset.fav)];
-  if (f) openPath(f.account_id || browse.accountId, f.path);
+  const chip = e.target.closest("[data-shortcut]");
+  if (!chip) return;
+  const sc = shortcuts[Number(chip.dataset.shortcut)];
+  if (!sc) return;
+  if (String(sc.account_id) === String(browse.accountId) && sc.path === currentPath()){
+    toast("已经在当前目录");
+    return;
+  }
+  openPath(sc.account_id, sc.path);
+});
+$("btnShortcutFold").addEventListener("click", () => {
+  if (browsePrefs.shortcutFoldEnabled === false) return;
+  browsePrefs.shortcutCollapsed = !browsePrefs.shortcutCollapsed;
+  saveBrowsePrefs();
+  renderShortcuts();
 });
 
-// ---- 收藏夹:表头星标展开 / 面板三角形收起 / 拖动调宽 ----
-function applyFavWidth(w){
-  const bar = $("favBar");
-  if (!bar) return;
-  const px = Math.max(130, Math.min(240, Math.round(Number(w) || 170)));
-  bar.style.width = px + "px";
-}
-try {
-  const savedW = localStorage.getItem("lps.fav.width");
-  if (savedW) applyFavWidth(savedW);
-} catch(e){}
-function setFavOpen(on){
-  const bar = $("favBar");
-  if (!bar) return;
-  bar.classList.toggle("hidden", !on);
-  const list = bar.closest(".browse-layout")?.querySelector(".list");
-  if (list) list.classList.toggle("fav-open", !!on);
-  const b = $("btnFavToggle");
-  if (b){
-    b.title = on ? "收起收藏夹" : "展开收藏夹";
-    b.classList.toggle("on", !!on);
-  }
-  if (on) loadFavorites();
-}
-setFavOpen(!$("favBar").classList.contains("hidden"));
-$("btnFavToggle").addEventListener("click", e => {
-  e.stopPropagation();
-  const bar = $("favBar");
-  if (bar) setFavOpen(bar.classList.contains("hidden"));
-});
-const favHideBtn = $("btnFavHide");
-if (favHideBtn) favHideBtn.addEventListener("click", () => setFavOpen(false));
-(function initFavResize(){
-  const bar = $("favBar"), handle = $("favResizer");
-  if (!bar || !handle) return;
-  let drag = null;
-  handle.addEventListener("mousedown", e => {
-    e.preventDefault(); e.stopPropagation();
-    drag = { x: e.clientX, w: bar.getBoundingClientRect().width };
-    document.body.style.userSelect = "none";
-  });
-  window.addEventListener("mousemove", e => {
-    if (!drag) return;
-    applyFavWidth(drag.w + (e.clientX - drag.x));
-  });
-  window.addEventListener("mouseup", () => {
-    if (!drag) return;
-    drag = null;
-    document.body.style.userSelect = "";
-    try { localStorage.setItem("lps.fav.width", String(Math.round(bar.getBoundingClientRect().width))); } catch(e){}
-  });
-})();
-// 收藏夹默认展开；通过表头书签按钮或左箭头收起。
-setFavOpen(true);
 
 // ---- 路径 → 网盘目录 id(收藏跳转 / 拖动移动共用) ----
 async function resolveFolderPath(accountId, path){
@@ -8461,7 +8603,6 @@ $("rows").addEventListener("dragend", () => {
   dragIdsCache = [];
   document.querySelectorAll("#rows .li.dragging").forEach(x => x.classList.remove("dragging"));
   document.querySelectorAll("#rows .li.drop-on").forEach(x => x.classList.remove("drop-on"));
-  document.querySelectorAll("#favList .drop-on").forEach(x => x.classList.remove("drop-on"));
 });
 // 拖动到列表里的文件夹 = 移动进去
 function rowItemById(id){
@@ -8575,109 +8716,43 @@ $("rows").addEventListener("mousedown", e => {
   document.addEventListener("mousemove", rowDragMove, true);
   document.addEventListener("mouseup", rowDragUp, true);
 });
-$("favList").addEventListener("dragover", e => {
-  const item = e.target.closest("[data-fav]");
-  if (!item) return;
-  e.preventDefault();
-  e.dataTransfer.dropEffect = "move";
-  document.querySelectorAll("#favList .fav-item.drop-on").forEach(x => x.classList.remove("drop-on"));
-  item.classList.add("drop-on");
-});
-$("favList").addEventListener("dragleave", e => {
-  const item = e.target.closest("[data-fav]");
-  if (item) item.classList.remove("drop-on");
-});
-$("favList").addEventListener("drop", async e => {
-  const item = e.target.closest("[data-fav]");
-  if (!item) return;
-  e.preventDefault();
-  item.classList.remove("drop-on");
-  const f = favItems[Number(item.dataset.fav)];
-  const ids = dragPayloadIds(e);
-  dragIdsCache = [];
-  if (!f || !ids.length) return;
-  const srcAcc = Number(browse.accountId) || 0;
-  if (Number(f.account_id || 0) && Number(f.account_id) !== srcAcc){
-    toast("只能移动到同一存储账号的收藏目录", true);
-    return;
-  }
-  if (f.path === currentPath()){ toast("已经在当前目录"); return; }
-  const target = await resolveFolderPath(srcAcc, f.path);
-  if (!target){ toast("收藏目录不存在:" + f.path, true); return; }
-  try {
-    await api("/api/litepan/move", Object.assign({}, creds(), {
-      account_id: srcAcc, file_ids: ids,
-      target_parent_id: target.parentId, parent_id: browse.parentId,
-    }));
-    toast("已移动 " + ids.length + " 项到「" + (f.name || f.path) + "」");
-    browse.sel.clear(); updateSelBar();
-    loadDir(browse.parentId, currentPath(), browse.stack);
-  } catch(err){ toast("移动失败:" + err.message, true); }
-});
-
-// ---- 移动/复制弹窗顶部显示收藏目录 ----
+// ---- 移动/复制弹窗顶部显示快捷入口目录 ----
 function renderDpickFavs(){
   const box = $("dpickFavs");
   if (!box) return;
-  box.innerHTML = (favItems || []).map((f, i) =>
-    '<button class="dpick-fav" data-dfav="' + i + '" title="/' + esc(f.path) + '">'
-    + ICO_HTML["dir"] + '<span>' + esc(f.name || f.path) + '</span></button>'
+  const acc = String(dpick.accountId ?? "");
+  const visible = shortcuts.map((s, idx) => ({ s, idx })).filter(x => String(x.s.account_id ?? "") === acc);
+  box.innerHTML = visible.map(({ s, idx }) =>
+    '<button class="dpick-fav" data-dshortcut="' + idx + '" title="/' + esc(s.path) + '">'
+    + ICO_HTML["dir"] + '<span>' + esc(s.name || s.path) + '</span></button>'
   ).join("");
 }
 $("dpickFavs").addEventListener("click", async e => {
-  const b = e.target.closest("[data-dfav]");
+  const b = e.target.closest("[data-dshortcut]");
   if (!b) return;
-  const f = favItems[Number(b.dataset.dfav)];
-  if (!f) return;
-  const acc = Number(f.account_id || 0) || dpick.accountId;
+  const s = shortcuts[Number(b.dataset.dshortcut)];
+  if (!s) return;
+  const acc = Number(s.account_id) || dpick.accountId;
   try {
-    const r = await resolveFolderPath(acc, f.path);
-    if (!r){ toast("收藏目录不存在", true); return; }
+    const r = await resolveFolderPath(acc, s.path);
+    if (!r){ toast("快捷入口目录不存在", true); return; }
     if (Number(acc) !== Number(dpick.accountId)){
       dpick.accountId = acc;
       const sel = $("dpickAcc");
       if (sel) sel.value = String(acc);
     }
-    dpickNav(r.parentId, f.path, r.stack);
-  } catch(err){ toast("打开收藏失败:" + err.message, true); }
+    dpickNav(r.parentId, s.path, r.stack);
+  } catch(err){ toast("打开快捷入口失败:" + err.message, true); }
 });
-// ---- 文件筛选 ----
+// ---- 文件筛选（统一在「更多」菜单中操作，表头不再保留按钮） ----
 syncFileFilterBoxes();
-$("btnFileFilter").addEventListener("click", e => {
-  e.stopPropagation();
-  const menu = $("fileFilterMenu");
-  menu.classList.toggle("hidden");
-  $("btnFileFilter").setAttribute("aria-expanded", String(!menu.classList.contains("hidden")));
-});
-$("fileFilterMenu").addEventListener("click", e => e.stopPropagation());
 document.addEventListener("click", () => {
-  $("fileFilterMenu").classList.add("hidden");
-  $("btnFileFilter").setAttribute("aria-expanded", "false");
-  $("newMenu").classList.add("hidden");
-  $("btnNewMenu").setAttribute("aria-expanded", "false");
+  $("newMenu")?.classList.add("hidden");
+  $("btnNewMenu")?.setAttribute("aria-expanded", "false");
   $("uploadMenu")?.classList.add("hidden");
   $("btnUploadMenu")?.setAttribute("aria-expanded", "false");
   $("browseMoreMenu")?.classList.add("hidden");
   $("btnBrowseMore")?.setAttribute("aria-expanded", "false");
-});
-document.querySelectorAll("#fileFilterMenu input[data-fkind]").forEach(cb => {
-  cb.addEventListener("change", () => {
-    if (cb.checked) fileFilter.add(cb.dataset.fkind);
-    else fileFilter.delete(cb.dataset.fkind);
-    saveFileFilter(); syncFileFilterBoxes();
-    runFilterScan();
-    renderSearchResults();
-  });
-});
-$("fileFilterAll").addEventListener("click", e => {
-  e.stopPropagation();
-  fileFilter = new Set(FILE_FILTER_KINDS);
-  saveFileFilter(); syncFileFilterBoxes(); runFilterScan(); renderSearchResults();
-});
-$("fileFilterNone").addEventListener("click", e => {
-  e.stopPropagation();
-  fileFilter = new Set();
-  saveFileFilter(); syncFileFilterBoxes(); runFilterScan(); renderSearchResults();
 });
 $("btnBrowseDirSearch").addEventListener("click", () => browseSearch("dir", $("browseDirSearchInput").value));
 $("browseDirSearchInput").addEventListener("keydown", e => {
@@ -8831,6 +8906,13 @@ $("browseMoreMenu").addEventListener("change", e => {
   if (id === "bmHideDot") browsePrefs.hideDot = !!e.target.checked;
   else if (id === "bmFoldersFirst") browsePrefs.foldersFirst = !!e.target.checked;
   else if (id === "bmShowCover") browsePrefs.showCover = !!e.target.checked;
+  else if (id === "bmShortcutFold"){
+    browsePrefs.shortcutFoldEnabled = !!e.target.checked;
+    if (!browsePrefs.shortcutFoldEnabled) browsePrefs.shortcutCollapsed = false;
+    saveBrowsePrefs();
+    renderShortcuts();
+    return;
+  }
   else return;
   saveBrowsePrefs();
   browse.page = 1;
@@ -11893,8 +11975,8 @@ function renderDownloaderScope(){
   volBtn.className = "btn sm" + (mode === "volume" ? " primary" : "");
   poolBtn.className = "btn sm" + (mode === "pool" ? " primary" : "");
   globalBtn.className = "btn sm" + (mode === "global" ? " primary" : "");
-  pickBtn.textContent = vols.length ? "＋ 添加目录…" : "选择目录…";
-  poolPickBtn.textContent = pools.length ? "＋ 添加存储池…" : "选择存储池…";
+  pickBtn.textContent = "＋ 添加目录";
+  poolPickBtn.textContent = "＋ 添加存储池";
   pickBtn.style.display = mode === "pool" ? "none" : "";
   poolPickBtn.style.display = mode === "volume" ? "none" : "";
   const volItemsHtml = vols.map((v, i) =>
@@ -11924,7 +12006,7 @@ function renderDownloaderScope(){
       if (pools.length) savedBits.push(pools.length + " 个存储池");
       sub = "当前为全局搜索（跨全部存储池与目录）；已保存：" + savedBits.join(" · ") + "（切换到对应搜索模式后生效）";
     } else {
-      sub = "当前为全局搜索（跨全部存储池与目录）；尚未添加搜索目录或存储池，点击「选择目录…」或「选择存储池…」添加后再切换到对应搜索模式。";
+      sub = "当前为全局搜索（跨全部存储池与目录）；尚未添加搜索目录或存储池，点击「添加目录」或「添加存储池」添加后再切换到对应搜索模式。";
     }
     const groups = [];
     if (vols.length) groups.push('<div class="dl-scope-current-sub">目录搜索（' + vols.length + ' 个）：</div><div class="dl-scope-list">' + volItemsHtml + '</div>');
@@ -12058,8 +12140,8 @@ function renderCloudPushScope(){
   volBtn.className = "btn sm" + (mode === "volume" ? " primary" : "");
   poolBtn.className = "btn sm" + (mode === "pool" ? " primary" : "");
   globalBtn.className = "btn sm" + (mode === "global" ? " primary" : "");
-  pickBtn.textContent = vols.length ? "＋ 添加目录…" : "选择目录…";
-  poolPickBtn.textContent = pools.length ? "＋ 添加存储池…" : "选择存储池…";
+  pickBtn.textContent = "＋ 添加目录";
+  poolPickBtn.textContent = "＋ 添加存储池";
   pickBtn.style.display = mode === "pool" ? "none" : "";
   poolPickBtn.style.display = mode === "volume" ? "none" : "";
   if (badge){
@@ -12093,7 +12175,7 @@ function renderCloudPushScope(){
       if (pools.length) savedBits.push(pools.length + " 个存储池");
       sub = "当前为全局搜索（跨全部存储池与目录）；已保存：" + savedBits.join(" · ") + "（切换到对应搜索模式后生效）";
     } else {
-      sub = "当前为全局搜索（跨全部存储池与目录）；尚未添加搜索目录或存储池，点击「选择目录…」或「选择存储池…」添加后再切换到对应搜索模式。";
+      sub = "当前为全局搜索（跨全部存储池与目录）；尚未添加搜索目录或存储池，点击「添加目录」或「添加存储池」添加后再切换到对应搜索模式。";
     }
     const groups = [];
     if (vols.length) groups.push('<div class="dl-scope-current-sub">目录搜索（' + vols.length + ' 个）：</div><div class="dl-scope-list">' + volItemsHtml + '</div>');
@@ -16815,7 +16897,6 @@ async function start115Login(){
   }
   window.addEventListener("hashchange", () => { handleArkHash(); });
   await refreshStats();
-  loadFavorites();
   setInterval(refreshStats, 30000);
 })();
 </script>
