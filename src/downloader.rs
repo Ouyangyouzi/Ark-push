@@ -200,6 +200,7 @@ fn row_to_json(row: &Row<'_>) -> rusqlite::Result<Value> {
     Ok(json!({
         "id": id,
         "url": row.get::<_, String>("url")?,
+        "referer": row.get::<_, String>("referer").unwrap_or_default(),
         "title": row.get::<_, String>("title")?,
         "file_name": row.get::<_, String>("file_name")?,
         "output_path": row.get::<_, String>("output_path")?,
