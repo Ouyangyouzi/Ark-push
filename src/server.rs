@@ -489,6 +489,7 @@ pub struct AppState {
     pub ffmpeg: Arc<crate::ffmpeg::FfmpegRuntime>,
     pub downloader: Arc<crate::downloader::DownloadStore>,
     pub subscriptions: Arc<crate::subscriptions::SubscriptionStore>,
+    pub crawlers: Arc<crate::crawlers::CrawlerStore>,
     pub actors: Arc<ActorService>,
     pub started_at: String,
 }
@@ -1116,6 +1117,12 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/subscriptions/{id}/stop", post(subscription_stop))
         .route("/api/subscriptions/{id}/check", post(subscription_check))
         .route("/api/subscriptions/{id}/update", post(subscription_update))
+        .route("/api/crawlers", get(crawlers_list).post(crawlers_create))
+        .route("/api/crawlers/guide", get(crawlers_guide))
+        .route("/api/crawlers/validate", post(crawlers_validate))
+        .route("/api/crawlers/test", post(crawlers_test))
+        .route("/api/crawlers/{id}", get(crawlers_get).put(crawlers_update).delete(crawlers_delete))
+        .route("/api/crawlers/{id}/toggle", post(crawlers_toggle))
         .route("/api/plugins", get(plugins_list))
         .route("/api/plugins/summary", get(plugins_summary))
         .route("/api/plugins/nav", get(plugins_nav))
@@ -12406,6 +12413,29 @@ async fn subscriptions_list(State(st): State<Arc<AppState>>) -> Response {
                     v["task"] = downloader_task_brief(&task);
                 }
             }
+            let crawler_entry = st.crawlers.get(&sub.crawler_id).or_else(|| {
+                if sub.crawler_id.trim().is_empty() {
+                    st.crawlers
+                        .resolve_url(&sub.author_url)
+                        .ok()
+                        .map(|(e, _)| e)
+                } else {
+                    None
+                }
+            });
+            if let Some(entry) = crawler_entry {
+                v["crawler_name"] = json!(entry.manifest.name);
+                if let Some(mode) = entry
+                    .manifest
+                    .modes
+                    .iter()
+                    .find(|m| m.value.eq_ignore_ascii_case(&sub.mode))
+                {
+                    if !mode.label.trim().is_empty() {
+                        v["mode_label"] = json!(mode.label);
+                    }
+                }
+            }
             v
         })
         .collect();
@@ -12418,28 +12448,31 @@ async fn subscriptions_preview(State(st): State<Arc<AppState>>, body: Bytes) -> 
     if raw.is_empty() {
         return Err(bad("请填写作者主页链接"));
     }
-    let mut preview = st.subscriptions.preview_author(raw).await.map_err(bad)?;
-    let title = preview
-        .get("latest")
+    let crawler_id = v.get("crawler_id").and_then(Value::as_str).unwrap_or("");
+    let mut preview = st
+        .subscriptions
+        .preview_author(&st, raw, crawler_id)
+        .await
+        .map_err(bad)?;
+    let groups: Vec<Vec<String>> = preview
+        .get("match_groups")
         .and_then(Value::as_array)
-        .and_then(|a| a.first())
-        .and_then(|p| p.get("title"))
-        .and_then(Value::as_str)
-        .or_else(|| {
-            preview
-                .get("first")
-                .and_then(|p| p.get("title"))
-                .and_then(Value::as_str)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|g| {
+                    g.as_array().map(|xs| {
+                        xs.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .filter(|g| !g.is_empty())
+                .collect()
         })
-        .unwrap_or("");
-    let author_name = preview
-        .get("author_name")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
+        .unwrap_or_default();
     let mut candidates: Vec<Value> = Vec::new();
     let mut match_errors: Vec<String> = Vec::new();
-    for prefixes in crate::subscriptions::subscription_match_groups(author_name, title) {
+    for prefixes in groups {
         let (items, errs) = match_folders_core(&st, &prefixes, 0, 12, false, "", None).await;
         match_errors.extend(errs);
         if !items.is_empty() {
@@ -12981,6 +13014,128 @@ async fn runtime_storage(State(st): State<Arc<AppState>>) -> Response {
         }
     }
     ok(json!({"ok": true, "state_dir": st.cfg.state_dir, "state_writable": std::fs::metadata(&st.cfg.state_dir).map(|m| !m.permissions().readonly()).unwrap_or(false), "items": items, "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(), "downloader": st.downloader.stats()}))
+}
+
+// ---------------------------------------------------------------- crawlers (订阅爬虫管理)
+async fn crawlers_list(State(st): State<Arc<AppState>>) -> Response {
+    let mut payload = st.crawlers.list_payload();
+    if let Some(o) = payload.as_object_mut() {
+        o.insert("ok".into(), json!(true));
+    }
+    ok(payload)
+}
+
+async fn crawlers_guide() -> Response {
+    ok(json!({
+        "ok": true,
+        "schema": 1,
+        "guide": crate::crawlers::CRAWLER_AUTHORING_GUIDE,
+    }))
+}
+
+fn crawler_content_from_body(v: &Value) -> Result<String, String> {
+    if let Some(s) = v.get("content").and_then(Value::as_str) {
+        return Ok(s.to_string());
+    }
+    if let Some(c) = v.get("crawler") {
+        return serde_json::to_string(c).map_err(|e| format!("爬虫对象序列化失败：{e}"));
+    }
+    if v.get("schema").is_some() || v.get("url").is_some() {
+        return serde_json::to_string(v).map_err(|e| format!("爬虫对象序列化失败：{e}"));
+    }
+    Err("请提供 content（爬虫 JSON 文件文本）".into())
+}
+
+async fn crawlers_get(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> ApiResult {
+    match st.crawlers.get_full_payload(&id) {
+        Some(item) => Ok(ok(json!({"ok": true, "item": item}))),
+        None => Err(ApiError::new(StatusCode::NOT_FOUND, "爬虫不存在")),
+    }
+}
+
+async fn crawlers_validate(body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let content = crawler_content_from_body(&v).map_err(bad)?;
+    let manifest = crate::crawlers::validate_crawler_content(&content).map_err(bad)?;
+    Ok(ok(json!({"ok": true, "valid": true, "manifest": manifest})))
+}
+
+async fn crawlers_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let content = crawler_content_from_body(&v).map_err(bad)?;
+    let item = st.crawlers.create_from_content(&content).map_err(bad)?;
+    let mut payload = st.crawlers.list_payload();
+    if let Some(o) = payload.as_object_mut() {
+        o.insert("ok".into(), json!(true));
+        o.insert("item".into(), item);
+    }
+    Ok(ok(payload))
+}
+
+async fn crawlers_update(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    let content = crawler_content_from_body(&v).map_err(bad)?;
+    let item = st
+        .crawlers
+        .update_from_content(&id, &content)
+        .map_err(bad)?;
+    let mut payload = st.crawlers.list_payload();
+    if let Some(o) = payload.as_object_mut() {
+        o.insert("ok".into(), json!(true));
+        o.insert("item".into(), item);
+    }
+    Ok(ok(payload))
+}
+
+async fn crawlers_delete(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> ApiResult {
+    let result = st.crawlers.delete(&id).map_err(bad)?;
+    let mut payload = st.crawlers.list_payload();
+    if let Some(o) = payload.as_object_mut() {
+        o.insert("ok".into(), json!(true));
+        o.insert("deleted".into(), result.get("deleted").cloned().unwrap_or(json!(true)));
+    }
+    Ok(ok(payload))
+}
+
+async fn crawlers_toggle(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    let enabled = v
+        .get("enabled")
+        .map(|x| bool_from(Some(x), true));
+    let item = st.crawlers.toggle(&id, enabled).map_err(bad)?;
+    let mut payload = st.crawlers.list_payload();
+    if let Some(o) = payload.as_object_mut() {
+        o.insert("ok".into(), json!(true));
+        o.insert("item".into(), item);
+    }
+    Ok(ok(payload))
+}
+
+async fn crawlers_test(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let raw = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
+    if raw.is_empty() {
+        return Err(bad("请填写要测试的作者主页链接"));
+    }
+    let crawler_id = v.get("crawler_id").and_then(Value::as_str).unwrap_or("");
+    let check_article = v
+        .get("check_article")
+        .map(|x| bool_from(Some(x), true))
+        .unwrap_or(true);
+    let result = st
+        .crawlers
+        .test_crawler(crawler_id, raw, check_article)
+        .await
+        .map_err(bad)?;
+    Ok(ok(json!({"ok": true, "result": result})))
 }
 
 // ---------------------------------------------------------------- plugins

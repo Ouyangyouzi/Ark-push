@@ -1890,6 +1890,37 @@
   .sub-mini-tip .q-tip{margin-left:1px}
   #subPreviewHint:empty,#subMatchStatus:empty,#subTargetBox:empty,[data-ffmpeg-progress]:empty{display:none}
   .sub-style-author input:disabled{opacity:.45;cursor:not-allowed}
+
+  /* ========== v0.1.130：爬虫管理 / 编写说明 / 按爬虫动态匹配规则 ========== */
+  .crawler-list{display:flex;flex-direction:column;gap:9px;margin-top:10px}
+  .crawler-item{border:1px solid var(--line-soft);border-radius:11px;padding:11px 12px;background:var(--glass)}
+  .crawler-item.off{opacity:.66}
+  .crawler-item-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .crawler-item-title{display:flex;align-items:center;gap:3px;flex-wrap:wrap;font-size:13px;font-weight:700;word-break:break-word}
+  .crawler-item-desc{margin-top:4px;font-size:11.5px;color:var(--muted);line-height:1.55;word-break:break-word}
+  .crawler-item-meta{margin-top:5px;font-size:11.5px;color:var(--muted-2);line-height:1.6;word-break:break-word}
+  .crawler-item-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+  .crawler-test-row,.crawler-prompt-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+  .crawler-test-row select{flex:0 0 170px;max-width:100%;padding:7px 10px;font-size:12px}
+  .crawler-test-row input,.crawler-prompt-row input{flex:1;min-width:220px}
+  .crawler-test-result{margin-top:8px}
+  .crawler-test-result:empty,#crawlerTestHint:empty,#crawlerModalHint:empty{display:none}
+  .crawler-result-card{border:1px solid var(--line-soft);border-radius:10px;padding:10px 12px;background:var(--glass-2);font-size:12px;line-height:1.7;color:var(--muted);word-break:break-word}
+  .crawler-result-card b{color:var(--text)}
+  .crawler-result-card .ok{color:#4fc48a}.crawler-result-card .warn{color:#d8b45a}.crawler-result-card .err{color:#e08b8b}
+  .crawler-kw{display:inline-block;margin:2px 4px 0 0;padding:1px 7px;border-radius:999px;border:1px solid var(--line-soft);background:var(--glass);font-size:11px;color:var(--muted)}
+  .crawler-guide-details{margin-top:10px}
+  .crawler-guide-details summary{cursor:pointer;font-size:12px;color:var(--accent);user-select:none}
+  .crawler-guide-pre{margin:8px 0 0;padding:12px;max-height:380px;overflow:auto;border:1px solid var(--line-soft);border-radius:10px;background:rgba(0,0,0,.18);font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;color:var(--muted)}
+  .crawler-modal-card{width:min(920px,95vw);max-height:92vh}
+  .crawler-modal-card .modal-body{display:flex;flex-direction:column;gap:8px}
+  .crawler-modal-tools{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+  .crawler-file-btn{position:relative;overflow:hidden;cursor:pointer}
+  .crawler-file-btn input[type="file"]{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
+  #crawlerContentInput{width:100%;min-height:360px;max-height:55vh;resize:vertical;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--glass-2);color:var(--text);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.55;outline:none;white-space:pre;overflow:auto;tab-size:2}
+  #crawlerContentInput:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--focus-ring)}
+  #crawlerModalHint{font-size:12px;line-height:1.55}
+  .crawler-modal-card textarea[readonly]{opacity:.86}
 </style>
 </head>
 <body>
@@ -2634,6 +2665,7 @@
         <button class="chip" data-enh="poster">海报生成</button>
         <button class="chip" data-enh="m3u8">M3U8 推送</button>
         <button class="chip" data-enh="subs">订阅下载</button>
+        <button class="chip" data-enh="crawler">爬虫</button>
       </div>
 
       <div class="enh-panel" id="enh-panel-strm">
@@ -3052,7 +3084,7 @@
               <div class="enh-hero-main">
                 <span class="enh-hero-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg></span>
                 <div class="enh-hero-copy">
-                  <h3>订阅下载 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="订阅海角网作者主页，后台按作品顺序逐个自动下载。添加后默认未启用，点击「启用」开始自动追更；「停止」会立即取消当前下载并保留队列。">?</span></h3>
+                  <h3>订阅下载 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="订阅作者主页（支持多个网站：按链接自动识别已安装的爬虫），后台按作品顺序逐个自动下载。添加后默认未启用，点击「启用」开始自动追更；「停止」会立即取消当前下载并保留队列。">?</span></h3>
                 </div>
                 <div class="enh-hero-actions">
                   <button class="btn sm ghost" type="button" id="btnSubRefresh">刷新</button>
@@ -3084,6 +3116,51 @@
               </div>
             </div>
             <div id="subList" class="sub-list"><div class="empty">加载中…</div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="enh-panel hidden" id="enh-panel-crawler">
+        <div class="enh-dash">
+          <div class="settings-card crawler-list-card">
+            <div class="sub-list-head">
+              <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.5 0 18M12 3c-3 3.2-3 14.5 0 18"/></svg></span>
+              <div class="sub-list-head-copy">
+                <h3>爬虫管理 <span class="sub-count-pill" id="crawlerListCount">读取中</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="安装爬虫后，在「添加订阅」粘贴对应网站的作者主页链接会自动识别爬虫；订阅模式选项和自动匹配文件夹规则都来自该爬虫的 modes 与 folder_match 定义。"></span></h3>
+                <div class="hint">可导入多个网站的爬虫。添加订阅时会按链接自动识别对应爬虫，并套用它自己的订阅模式与自动匹配文件夹规则。</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn sm ghost" type="button" id="btnCrawlerRefresh">刷新</button>
+                <button class="btn sm primary" type="button" id="btnCrawlerAdd">＋ 添加爬虫</button>
+              </div>
+            </div>
+            <div class="crawler-test-row">
+              <select id="crawlerTestSelect" aria-label="测试指定爬虫"><option value="">自动识别爬虫</option></select>
+              <input id="crawlerTestUrl" type="text" autocomplete="off" placeholder="输入作者主页链接，测试爬虫解析结果">
+              <button class="btn sm primary" type="button" id="btnCrawlerTest">测试链接</button>
+            </div>
+            <div class="hint" id="crawlerTestHint"></div>
+            <div id="crawlerTestResult" class="crawler-test-result"></div>
+            <div id="crawlerList" class="crawler-list"><div class="empty">加载中…</div></div>
+          </div>
+
+          <div class="settings-card crawler-guide-card">
+            <div class="sub-list-head">
+              <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg></span>
+              <div class="sub-list-head-copy">
+                <h3>爬虫编写说明（发给 Agent）<span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="填写目标网址后点击「复制说明并附网址」，把复制内容发给 Agent；Agent 会按真实 HTML 结构输出单个爬虫 JSON 文件，再通过「添加爬虫」导入。"></span></h3>
+                <div class="hint">填写目标网址，复制完整编写说明发给 Agent；说明包含字段规范、模板占位符、订阅模式与自动匹配文件夹规则要求，Agent 可直接据此生成爬虫文件。</div>
+              </div>
+            </div>
+            <div class="crawler-prompt-row">
+              <input id="crawlerPromptUrl" type="text" autocomplete="off" placeholder="目标网址，例如 https://example.com/author/123/">
+              <button class="btn sm primary" type="button" id="btnCrawlerCopyPrompt">复制说明并附网址</button>
+              <button class="btn sm ghost" type="button" id="btnCrawlerCopyGuide">仅复制说明</button>
+            </div>
+            <details class="crawler-guide-details" open>
+              <summary>查看完整编写说明</summary>
+              <pre id="crawlerGuideText" class="crawler-guide-pre">加载中…</pre>
+            </details>
           </div>
         </div>
       </div>
@@ -3165,9 +3242,9 @@
           </div>
           <div class="modal-body">
             <div class="sub-modal-url">
-              <label>作者主页链接 <span class="q-tip" id="subUrlTip" tabindex="0" role="button" aria-label="说明" data-tip="粘贴海角网作者主页链接（形如 https://www.hjw01.com/author/数字/new/），点击「读取作者」自动预览并匹配文件夹。">?</span></label>
+              <label>作者主页链接 <span class="q-tip" id="subUrlTip" tabindex="0" role="button" aria-label="说明" data-tip="粘贴作者主页链接（需匹配「增强功能 → 爬虫」中已启用爬虫的 URL 规则，例如海角网 https://www.hjw01.com/author/数字/new/），点击「读取作者」自动识别爬虫、预览并按该爬虫规则匹配文件夹。">?</span></label>
               <div class="sub-modal-url-row">
-                <input id="subUrl" type="text" autocomplete="off">
+                <input id="subUrl" type="text" autocomplete="off" placeholder="粘贴作者主页链接">
                 <button class="btn sm ghost" type="button" id="subPreviewBtn">读取作者</button>
               </div>
               <div class="hint" id="subPreviewHint"></div>
@@ -3178,13 +3255,13 @@
                   <div class="sub-preview-card" id="subPreviewCard"></div>
                 </div>
                 <div class="field">
-                  <label>订阅模式 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="全新订阅：从第一篇开始按顺序逐个下载全部历史作品；之后每次更新自动下载。&#10;续接订阅：不下载已有历史，只从订阅之后新发布的作品开始自动下载。&#10;两种模式都可以选择一级文件夹和作者文件夹。">?</span></label>
+                  <label>订阅模式 <span class="q-tip" id="subModeTip" tabindex="0" role="button" aria-label="说明" data-tip="订阅模式的选项和说明由当前网站的爬虫定义；读取作者后会自动切换为该爬虫提供的模式。两种模式都可以选择一级文件夹和作者文件夹。">?</span></label>
                   <div class="sub-choice-grid" id="subModeChoices">
                     <button type="button" class="sub-choice" data-sub-mode="full">
-                      <b>全新订阅</b>
+                      <b>全新订阅</b><span>从最早的作品开始按顺序下载全部历史作品，之后持续跟踪新作品。</span>
                     </button>
                     <button type="button" class="sub-choice" data-sub-mode="resume">
-                      <b>续接订阅</b>
+                      <b>续接订阅</b><span>跳过已有的历史作品，只下载订阅后新发布的作品。</span>
                     </button>
                   </div>
                 </div>
@@ -3196,7 +3273,7 @@
               <div class="sub-col">
                 <div class="field sub-opt-box sub-match-box" id="subMatchBox">
                   <div class="sub-match-head">
-                    <label style="margin:0">自动匹配文件夹 <span class="hint" style="font-weight:400;margin:0">（默认采用）</span><span class="q-tip" id="subMatchHint" tabindex="0" role="button" aria-label="说明" data-tip="优先按作者名匹配文件夹；作者名匹配不到时，再按作品标题前面 2~5 个字的前缀匹配；匹配不到时使用默认订阅下载文件夹。点击前缀可切换检索关键词。">?</span></label>
+                    <label style="margin:0">自动匹配文件夹 <span class="hint" style="font-weight:400;margin:0">（按爬虫规则）</span><span class="q-tip" id="subMatchHint" tabindex="0" role="button" aria-label="说明" data-tip="读取作者后按自动识别的爬虫规则匹配文件夹；匹配不到时使用默认订阅下载文件夹。点击关键词可切换检索。">?</span></label>
                     <button class="btn sm ghost" type="button" id="subMatchRefresh">🔄 刷新匹配</button>
                   </div>
                   <div class="sub-prefix-chips" id="subPrefixChips"></div>
@@ -3236,6 +3313,30 @@
           <div class="modal-foot">
             <button class="btn sm ghost" type="button" id="subModalCancel">取消</button>
             <button class="btn sm primary" type="button" id="subModalSubmit">添加订阅</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 爬虫添加 / 编辑 / 查看弹窗 -->
+      <div class="modal-ov" id="crawlerModalOv">
+        <div class="modal-card crawler-modal-card">
+          <div class="modal-head">
+            <b id="crawlerModalTitle">添加爬虫</b>
+            <button class="modal-x" id="crawlerModalClose" type="button" title="关闭">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="hint" style="margin:0">粘贴 Agent 生成的爬虫 JSON，或从文件导入。保存前会自动校验字段、正则、模板占位符、订阅模式与匹配规则。</div>
+            <div class="crawler-modal-tools">
+              <label class="btn sm ghost crawler-file-btn">选择爬虫文件<input id="crawlerFileInput" type="file" accept=".json,.crawler.json,application/json"></label>
+              <button class="btn sm ghost" type="button" id="btnCrawlerModalTemplate">填入内置示例</button>
+              <button class="btn sm ghost" type="button" id="btnCrawlerModalValidate">校验 JSON</button>
+            </div>
+            <textarea id="crawlerContentInput" spellcheck="false" placeholder="在这里粘贴爬虫 JSON 文件内容..."></textarea>
+            <div class="hint" id="crawlerModalHint"></div>
+          </div>
+          <div class="modal-foot">
+            <button class="btn sm ghost" type="button" id="crawlerModalCancel">取消</button>
+            <button class="btn sm primary" type="button" id="crawlerModalSave">保存爬虫</button>
           </div>
         </div>
       </div>
@@ -11163,8 +11264,17 @@ function subBuildTitlePrefixes(title){
   if (!out.length) out.push(raw);
   return out;
 }
-const SUB_MATCH_TIP_BASE = "优先按作者名匹配文件夹；作者名匹配不到时，再按作品标题前面 2~5 个字的前缀匹配；匹配不到时使用默认订阅下载文件夹。点击前缀可切换检索关键词。";
+const SUB_MATCH_TIP_BASE = "读取作者后按自动识别的爬虫规则匹配文件夹；匹配不到时使用默认订阅下载文件夹。点击关键词可切换检索。";
+const DEFAULT_CRAWLER_MODES = [
+  { value: "full", label: "全新订阅", description: "从最早的作品开始按顺序下载全部历史作品，之后持续跟踪新作品。" },
+  { value: "resume", label: "续接订阅", description: "跳过已有的历史作品，只下载订阅后新发布的作品。" }
+];
 function subPrefixesForPreview(pv){
+  const kw = pv && Array.isArray(pv.match_keywords)
+    ? pv.match_keywords.filter(x => typeof x === "string" && x.trim())
+    : [];
+  if (kw.length) return kw.slice(0, 16);
+  // 旧接口/编辑回退：没有 match_keywords 时沿用本地兜底
   const title = (pv && pv.latest && pv.latest.length && pv.latest[0].title)
     || (pv && pv.first && pv.first.title) || "";
   const author = String((pv && pv.author_name) || "").trim();
@@ -11175,6 +11285,55 @@ function subPrefixesForPreview(pv){
   }
   return out.slice(0, 8);
 }
+function subMatchTipFor(st){
+  const crawler = st && st.crawler;
+  const desc = crawler && crawler.folder_match && crawler.folder_match.description;
+  if (desc){
+    const clean = String(desc).replace(/[。.;；\s]+$/, "");
+    const hasDefault = clean.includes("默认订阅下载文件夹");
+    return "当前爬虫「" + (crawler.name || crawler.id || "") + "」的自动匹配规则：" + clean
+      + (hasDefault ? "；点击关键词可切换检索。" : "。所有匹配规则都未命中时使用默认订阅下载文件夹；点击关键词可切换检索。");
+  }
+  return SUB_MATCH_TIP_BASE;
+}
+function renderSubModeChoices(modes, keepMode){
+  const rawList = Array.isArray(modes) && modes.length ? modes : DEFAULT_CRAWLER_MODES;
+  const use = rawList.filter(m => m && (m.value === "full" || m.value === "resume"));
+  const list = use.length ? use : DEFAULT_CRAWLER_MODES;
+  const box = $("subModeChoices");
+  if (!box) return;
+  box.innerHTML = list.map(m =>
+    '<button type="button" class="sub-choice" data-sub-mode="' + esc(m.value) + '">'
+    + '<b>' + esc(m.label || subModeLabel(m.value)) + '</b>'
+    + (m.description ? '<span>' + esc(m.description) + '</span>' : '')
+    + '</button>'
+  ).join("");
+  if (subModalState){
+    const vals = list.map(m => m.value);
+    if (keepMode && vals.includes(keepMode)) subModalState.mode = keepMode;
+    else if (!vals.includes(subModalState.mode)) subModalState.mode = vals[0];
+    subModalState.modes = list;
+    subRenderModalChoices();
+  }
+}
+function applyCrawlerPreviewToModal(st, pv){
+  if (!st) return;
+  pv = pv || {};
+  st.preview = pv;
+  st.crawler = pv.crawler || null;
+  st.crawlerId = (st.crawler && st.crawler.id) || "";
+  st.matchGroups = Array.isArray(pv.match_groups)
+    ? pv.match_groups.map(g => (Array.isArray(g) ? g : [g]).map(x => String(x || "").trim()).filter(Boolean)).filter(g => g.length)
+    : [];
+  st.prefixes = subPrefixesForPreview(pv);
+  st.activePrefix = st.prefixes.length ? st.prefixes[0] : "";
+  const modes = st.crawler && Array.isArray(st.crawler.modes) ? st.crawler.modes : null;
+  if (modes && modes.length) renderSubModeChoices(modes, st.mode);
+  const hint = $("subMatchHint");
+  if (hint) hint.dataset.tip = subMatchTipFor(st);
+  const modeTip = $("subModeTip");
+  if (modeTip) modeTip.dataset.tip = "订阅模式由当前网站的爬虫定义" + (st.crawler && st.crawler.name ? "（" + st.crawler.name + "）" : "") + "；读取作者后自动切换为该爬虫提供的选项与说明。";
+}
 async function loadSubScopeHint(){
   try {
     const d = await api("/api/downloader/settings");
@@ -11182,7 +11341,7 @@ async function loadSubScopeHint(){
     const scope = dlScopeCache || { mode: "global", volume: null };
     const el = $("subScopeHint");
     if (el){
-      el.dataset.tip = "自动文件夹匹配搜索范围：" + subScopeLabel(scope) + "；优先按作者名匹配文件夹，作者名匹配不到时按作品标题前面 2~5 个字的前缀匹配，匹配不到时自动使用默认订阅下载文件夹。";
+      el.dataset.tip = "自动文件夹匹配搜索范围：" + subScopeLabel(scope) + "；匹配关键词与优先级由当前订阅使用的爬虫规则决定，匹配不到时自动使用默认订阅下载文件夹。";
     }
   } catch(e){
     const el = $("subScopeHint");
@@ -11425,7 +11584,8 @@ function renderSubscriptions(){
       + '<div class="sub-card-head">'
       + '<div class="sub-card-title"><a href="' + esc(s.author_url || "#") + '" target="_blank" rel="noopener">' + esc(authorName) + '</a></div>'
       + '<div class="sub-card-tags">'
-      + '<span class="sub-badge mode' + (mode === "full" ? " on" : "") + '">' + subModeLabel(mode) + '</span>'
+      + '<span class="sub-badge mode' + (mode === "full" ? " on" : "") + '">' + esc(s.mode_label || subModeLabel(mode)) + '</span>'
+      + (s.crawler_name ? '<span class="sub-badge">' + esc(s.crawler_name) + '</span>' : '')
       + '<span class="sub-badge ' + status[1] + '">' + esc(status[0]) + '</span>'
       + '</div></div>'
       + '<div class="sub-folder-line"><span class="sub-meta-k">保存</span><span class="sub-badge folder">' + folderMode + '</span><span class="sub-folder-val">' + esc(folderValue) + '</span></div>'
@@ -11629,7 +11789,7 @@ function renderSubCandidates(){
   const hintEl = $("subMatchHint");
   if (!items.length){
     box.innerHTML = "";
-    if (hintEl) hintEl.dataset.tip = SUB_MATCH_TIP_BASE;
+    if (hintEl) hintEl.dataset.tip = subMatchTipFor(st);
     return;
   }
   box.innerHTML = items.map((it, idx) => {
@@ -11643,7 +11803,7 @@ function renderSubCandidates(){
       + '<span class="sub-cand-body"><b>' + esc(label) + pref + '</b>'
       + '<small>' + esc(t.account_name + " · " + (t.path || "根目录")) + '</small></span></button>';
   }).join("");
-  if (hintEl) hintEl.dataset.tip = "点击候选可固定保存到该文件夹；不选则优先按作者名匹配，作者名匹配不到时按作品标题前缀匹配，匹配不到时使用默认订阅下载文件夹。";
+  if (hintEl) hintEl.dataset.tip = "点击候选可固定保存到该文件夹；不选则继续按当前爬虫规则自动匹配。\n" + subMatchTipFor(st);
 }
 function renderSubTargetBox(){
   const st = subModalState;
@@ -11685,18 +11845,22 @@ async function subAutoMatch(){
     if (btn) btn.disabled = false;
     return;
   }
-  if (statusEl){ statusEl.className = "sub-match-status"; statusEl.textContent = "正在按作者名优先、其次标题前缀自动匹配后端文件夹…"; }
+  const groups = (Array.isArray(st.matchGroups) && st.matchGroups.length)
+    ? st.matchGroups
+    : list.map(x => [x]);
+  const cname = (st.crawler && st.crawler.name) ? ("「" + st.crawler.name + "」") : "";
+  if (statusEl){ statusEl.className = "sub-match-status"; statusEl.textContent = "正在按" + (cname || "当前爬虫") + "规则自动匹配后端文件夹…"; }
   const candBox = $("subCandList");
   if (candBox) candBox.innerHTML = '<div class="hint">正在匹配…</div>';
   try {
     let found = [];
     let foundPrefix = "";
-    for (const pref of list){
+    for (const grp of groups){
       if (subModalState !== st || seq !== st.matchSeq) return;
-      const d = await api("/api/downloader/match-folders", { prefixes: [pref], limit: 40 });
+      const d = await api("/api/downloader/match-folders", { prefixes: grp, limit: 40 });
       if (subModalState !== st || seq !== st.matchSeq) return;
       const items = Array.isArray(d.items) ? d.items : [];
-      if (items.length){ found = items; foundPrefix = pref; break; }
+      if (items.length){ found = items; foundPrefix = (items[0] && items[0].matched_prefix) || grp[0] || ""; break; }
     }
     if (subModalState !== st || seq !== st.matchSeq) return;
     if (foundPrefix) st.activePrefix = foundPrefix;
@@ -11707,10 +11871,10 @@ async function subAutoMatch(){
     if (statusEl){
       if (found.length){
         statusEl.className = "sub-match-status ok";
-        statusEl.textContent = "已匹配「" + (foundPrefix || st.activePrefix) + "」" + found.length + " 个候选文件夹，请选择保存位置（不选则自动匹配，匹配不到时使用默认文件夹）：";
+        statusEl.textContent = "已按「" + (foundPrefix || st.activePrefix) + "」匹配 " + found.length + " 个候选文件夹，请选择保存位置（不选则继续自动匹配，匹配不到时使用默认文件夹）：";
       } else {
         statusEl.className = "sub-match-status warn";
-        statusEl.textContent = "作者名和标题前缀均未匹配到文件夹，将自动使用默认订阅下载文件夹；可换前缀或手动选择文件夹。";
+        statusEl.textContent = "当前爬虫的匹配关键词均未命中后端文件夹，将自动使用默认订阅下载文件夹；可切换关键词或手动选择文件夹。";
       }
     }
   } catch(e){
@@ -11734,7 +11898,7 @@ async function subMatchWithPrefix(pref){
   const btn = $("subMatchRefresh");
   const candBox = $("subCandList");
   if (btn) btn.disabled = true;
-  if (statusEl){ statusEl.className = "sub-match-status"; statusEl.textContent = "正在检索「" + pref + "」匹配的后端文件夹…"; }
+    if (statusEl){ statusEl.className = "sub-match-status"; statusEl.textContent = "正在按关键词「" + pref + "」检索匹配的后端文件夹…"; }
   if (candBox) candBox.innerHTML = '<div class="hint">正在匹配…</div>';
   try {
     const d = await api("/api/downloader/match-folders", { prefixes: [pref], limit: 40 });
@@ -11746,7 +11910,7 @@ async function subMatchWithPrefix(pref){
     if (statusEl){
       if (items.length){
         statusEl.className = "sub-match-status ok";
-        statusEl.textContent = "已匹配「" + pref + "」" + items.length + " 个候选文件夹，请选择保存位置（不选则自动匹配，匹配不到时使用默认文件夹）：";
+        statusEl.textContent = "已按关键词「" + pref + "」匹配 " + items.length + " 个候选文件夹，请选择保存位置（不选则自动匹配，匹配不到时使用默认文件夹）：";
       } else {
         statusEl.className = "sub-match-status warn";
         statusEl.textContent = "没找到匹配「" + pref + "」的文件夹，将自动使用默认订阅下载文件夹；可换前缀或手动选择文件夹。";
@@ -11766,17 +11930,18 @@ async function subMatchForEdit(sub){
   const st = subModalState;
   if (!st || String(st.id) !== String(sub.id)) return;
   try {
-    const d = await api("/api/subscriptions/preview", { url: sub.author_url });
+    const d = await api("/api/subscriptions/preview", { url: sub.author_url, crawler_id: sub.crawler_id || "" });
     if (subModalState !== st) return;
-    st.preview = d.preview || {};
-    st.prefixes = subPrefixesForPreview(st.preview);
-    st.activePrefix = st.prefixes.length ? st.prefixes[0] : "";
+    applyCrawlerPreviewToModal(st, d.preview || {});
     renderSubPrefixes();
     await subAutoMatch();
   } catch(_) {
     if (subModalState !== st) return;
-    st.prefixes = subPrefixesForPreview({ author_name: sub.author_name, latest: [{ title: sub.title || "" }] });
-    st.activePrefix = st.prefixes[0] || "";
+    const fallbackPv = { author_name: sub.author_name, latest: [{ title: sub.title || "" }],
+      crawler: sub.crawler_id ? { id: sub.crawler_id, name: sub.crawler_id, modes: DEFAULT_CRAWLER_MODES, folder_match: { description: "" } } : null };
+    applyCrawlerPreviewToModal(st, fallbackPv);
+    st.matchGroups = [];
+    renderSubModeChoices(st.crawler && st.crawler.modes ? st.crawler.modes : DEFAULT_CRAWLER_MODES, st.mode);
     renderSubPrefixes();
     await subAutoMatch();
   }
@@ -11803,6 +11968,10 @@ async function openSubModal(sub){
     activePrefix: "",
     candidates: [],
     preview: null,
+    crawler: null,
+    crawlerId: editing ? String(sub.crawler_id || "") : "",
+    matchGroups: [],
+    modes: DEFAULT_CRAWLER_MODES.slice(),
     matchSeq: 0,
     styleName: editing ? String(sub.style_name || "").trim() : "",
     createAuthorFolder: editing ? !!sub.create_author_folder : false,
@@ -11819,8 +11988,9 @@ async function openSubModal(sub){
   $("subUrl").readOnly = editing;
   $("subPreviewBtn").style.display = editing ? "none" : "";
   $("subUrlTip").dataset.tip = editing
-    ? "编辑订阅时修改该订阅的订阅模式、匹配文件夹与保存模式，作者主页链接保持不变。"
-    : "粘贴海角网作者主页链接（形如 https://www.hjw01.com/author/数字/new/），点击「读取作者」可预览作者与作品数，并自动匹配文件夹。";
+    ? "编辑订阅时修改该订阅的订阅模式、匹配文件夹与保存模式，作者主页链接保持不变；订阅模式与自动匹配规则来自该订阅绑定的爬虫。"
+    : "粘贴作者主页链接（需匹配「增强功能 → 爬虫」中已启用爬虫的 URL 规则；例如海角网 https://www.hjw01.com/author/数字/new/），点击「读取作者」自动识别爬虫、预览并按该爬虫规则匹配文件夹。";
+  if ($("subModeTip")) $("subModeTip").dataset.tip = "订阅模式的选项和说明由当前网站的爬虫定义；读取作者后会自动切换为该爬虫提供的模式。两种模式都可以选择一级文件夹和作者文件夹。";
   $("subPreviewHint").textContent = "";
   $("subPrefixChips").innerHTML = "";
   $("subCandList").innerHTML = "";
@@ -11834,7 +12004,7 @@ async function openSubModal(sub){
     $("subPreviewCardBox").style.display = "";
     $("subPreviewCard").innerHTML =
       '<div><b>' + esc(sub.author_name || sub.title || "未命名作者") + '</b>'
-      + '<span>' + subModeLabel(sub.mode) + '</span>'
+      + '<span>' + esc(sub.mode_label || subModeLabel(sub.mode)) + '</span>'
       + '<span>作者ID：' + esc(sub.author_id || "") + '</span></div>'
       + '<div class="sub-preview-latest">链接：' + esc(sub.author_url || "") + '</div>';
     if (sub.folder_mode === "manual" && sub.target && sub.target.account_id){
@@ -11858,7 +12028,7 @@ async function openSubModal(sub){
   }
   $("subManualCreate").checked = false;
   subRenderDefaultNote();
-  subRenderModalChoices();
+  renderSubModeChoices(DEFAULT_CRAWLER_MODES, subModalState.mode);
   renderSubTargetBox();
   $("subModalOv").classList.add("show");
   loadSubScopeHint();
@@ -11891,22 +12061,24 @@ async function subPreviewAuthor(){
     const d = await api("/api/subscriptions/preview", { url });
     if (seq !== subPreviewSeq || !subModalState || subModalState.id) return;
     const pv = d.preview || {};
-    subModalState.preview = pv;
+    const crawler = pv.crawler || {};
     const latestTitle = pv.latest && pv.latest.length ? (pv.latest[0].title || "") : "";
     const firstTitle = pv.first ? (pv.first.title || "") : "";
     $("subPreviewCardBox").style.display = "";
     $("subPreviewCard").innerHTML =
       '<div><b>' + esc(pv.author_name || "未命名作者") + '</b>'
       + '<span>' + (Number(pv.posts_count) || 0) + ' 篇作品</span>'
+      + '<span class="sub-badge">' + esc(crawler.name || crawler.id || "未识别爬虫") + '</span>'
       + (pv.existing ? '<span class="sub-badge warn">该作者已有订阅</span>' : '') + '</div>'
       + (latestTitle ? '<div class="sub-preview-latest">最新：' + esc(latestTitle) + '</div>' : '')
-      + '<div class="sub-preview-latest">第一篇：' + esc(firstTitle || "—") + '</div>';
+      + '<div class="sub-preview-latest">第一篇：' + esc(firstTitle || "—") + '</div>'
+      + (crawler.folder_match && crawler.folder_match.description
+          ? '<div class="sub-preview-latest">匹配规则：' + esc(crawler.folder_match.description) + '</div>' : '');
     hint.textContent = pv.existing
       ? "该作者已有订阅；如需修改请关闭弹窗后在订阅列表点击「编辑模式」。"
-      : ("读取成功：共 " + (Number(pv.posts_count) || 0) + " 篇作品。");
+      : ("读取成功：已识别爬虫「" + (crawler.name || crawler.id || "未知") + "」，共 " + (Number(pv.posts_count) || 0) + " 篇作品。");
     if (subModalState === null || seq !== subPreviewSeq) return;
-    subModalState.prefixes = subPrefixesForPreview(pv);
-    subModalState.activePrefix = subModalState.prefixes.length ? subModalState.prefixes[0] : "";
+    applyCrawlerPreviewToModal(subModalState, pv);
     renderSubPrefixes();
     await subAutoMatch();
   } catch(e){
@@ -11960,7 +12132,10 @@ async function subSubmitModal(){
     style_name: styleName,
     create_author_folder: !!st.createAuthorFolder
   };
-  if (!editing) payload.url = url;
+  if (!editing) {
+    payload.url = url;
+    payload.crawler_id = st.crawlerId || "";
+  }
   const btn = $("subModalSubmit");
   const oldText = btn.textContent;
   st.submitting = true;
@@ -12009,11 +12184,16 @@ $("subModalOv").addEventListener("mousedown", e => { if (e.target === $("subModa
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && $("subModalOv").classList.contains("show")) closeSubModal();
 });
-document.querySelectorAll("#subModeChoices [data-sub-mode]").forEach(b => b.addEventListener("click", () => {
-  if (!subModalState) return;
-  subModalState.mode = b.dataset.subMode === "full" ? "full" : "resume";
+$("subModeChoices")?.addEventListener("click", e => {
+  const b = e.target.closest("[data-sub-mode]");
+  if (!b || !subModalState) return;
+  const allowed = Array.isArray(subModalState.modes) && subModalState.modes.length
+    ? subModalState.modes.map(x => x.value)
+    : ["full", "resume"];
+  if (!allowed.includes(b.dataset.subMode)) return;
+  subModalState.mode = b.dataset.subMode;
   subRenderModalChoices();
-}));
+});
 $("subStyleAdd")?.addEventListener("click", subAddStyle);
 $("subStyleInput")?.addEventListener("keydown", e => {
   if (e.key === "Enter"){ e.preventDefault(); subAddStyle(); }
@@ -12076,12 +12256,17 @@ $("subUrl").addEventListener("input", () => {
     subModalState.activePrefix = "";
     subModalState.candidates = [];
     subModalState.preferred = null;
+    subModalState.crawler = null;
+    subModalState.crawlerId = "";
+    subModalState.matchGroups = [];
+    renderSubModeChoices(DEFAULT_CRAWLER_MODES, subModalState.mode);
     renderSubPrefixes();
     renderSubCandidates();
     renderSubTargetBox();
     $("subMatchStatus").className = "sub-match-status";
     $("subMatchStatus").textContent = "";
     $("subMatchHint").dataset.tip = SUB_MATCH_TIP_BASE;
+    if ($("subModeTip")) $("subModeTip").dataset.tip = "订阅模式的选项和说明由当前网站的爬虫定义；读取作者后会自动切换为该爬虫提供的模式。";
   }
 });
 $("subMatchRefresh").addEventListener("click", () => { if (subModalState) subAutoMatch(); });
@@ -12178,6 +12363,322 @@ $("subList").addEventListener("click", async e => {
   }
 });
 
+/* ---------------- 增强功能：爬虫管理 ---------------- */
+let crawlerListCache = [];
+let crawlerLoadErrors = [];
+let crawlerBuiltinId = "hjw01";
+let crawlerGuideCache = "";
+let crawlerModalMode = "add";
+let crawlerModalId = "";
+let crawlerModalBusy = false;
+
+function crawlerFind(id){
+  return crawlerListCache.find(x => String(x.id) === String(id));
+}
+function crawlerModeLabels(c){
+  const modes = Array.isArray(c && c.modes) ? c.modes : [];
+  return modes.map(m => (m.label || m.value || "")).filter(Boolean).join(" / ");
+}
+function renderCrawlerList(){
+  const box = $("crawlerList");
+  if (!box) return;
+  const count = $("crawlerListCount");
+  if (count) count.textContent = crawlerListCache.length + " 个爬虫";
+  const sel = $("crawlerTestSelect");
+  if (sel){
+    const old = sel.value;
+    sel.innerHTML = '<option value="">自动识别爬虫</option>' + crawlerListCache.map(c => '<option value="' + esc(c.id) + '">' + esc((c.builtin ? "内置 · " : "") + c.name + (c.enabled === false ? "（已停用）" : "")) + '</option>').join("");
+    if (old && crawlerListCache.some(c => c.id === old)) sel.value = old;
+  }
+  let html = "";
+  if (crawlerLoadErrors.length){
+    html += '<div class="crawler-result-card"><b class="err">有 ' + crawlerLoadErrors.length + ' 个爬虫文件加载失败</b>'
+      + crawlerLoadErrors.map(e => '<div>· ' + esc(e.file || "") + '：' + esc(e.error || "") + '</div>').join("") + '</div>';
+  }
+  if (!crawlerListCache.length){
+    html += '<div class="empty">还没有安装爬虫，点击「＋ 添加爬虫」导入 Agent 生成的文件。</div>';
+  } else {
+    html += crawlerListCache.map(c => {
+      const enabled = c.enabled !== false;
+      const modes = crawlerModeLabels(c);
+      const actions = c.builtin
+        ? '<button class="btn sm ghost" type="button" data-crawler-view="' + esc(c.id) + '">查看 JSON</button>'
+        : '<button class="btn sm ghost" type="button" data-crawler-edit="' + esc(c.id) + '">编辑</button>'
+          + '<button class="btn sm ghost" type="button" data-crawler-toggle="' + esc(c.id) + '">' + (enabled ? "停用" : "启用") + '</button>'
+          + '<button class="btn sm ghost" type="button" data-crawler-del="' + esc(c.id) + '">删除</button>';
+      return '<div class="crawler-item' + (enabled ? "" : " off") + '">'
+        + '<div class="crawler-item-head">'
+        + '<div style="min-width:0;flex:1">'
+        + '<div class="crawler-item-title">' + esc(c.name || c.id)
+        + (c.builtin ? '<span class="sub-badge">内置</span>' : '<span class="sub-badge">自定义</span>')
+        + (enabled ? '<span class="sub-badge on">已启用</span>' : '<span class="sub-badge warn">已停用</span>')
+        + '<span class="sub-badge">v' + esc(c.version || "1.0.0") + '</span></div>'
+        + (c.description ? '<div class="crawler-item-desc">' + esc(c.description) + '</div>' : '')
+        + '<div class="crawler-item-meta">ID：' + esc(c.id)
+        + (modes ? ' · 订阅模式：' + esc(modes) : '')
+        + '</div>'
+        + (c.folder_match_description ? '<div class="crawler-item-meta">自动匹配规则：' + esc(c.folder_match_description) + '</div>' : '')
+        + '</div>'
+        + '<div class="crawler-item-actions">' + actions + '</div>'
+        + '</div></div>';
+    }).join("");
+  }
+  box.innerHTML = html;
+}
+async function loadCrawlers(reloadGuide){
+  try {
+    const d = await api("/api/crawlers");
+    crawlerListCache = Array.isArray(d.items) ? d.items : [];
+    crawlerLoadErrors = Array.isArray(d.errors) ? d.errors : [];
+    if (d.builtin_id) crawlerBuiltinId = d.builtin_id;
+    renderCrawlerList();
+  } catch(e) {
+    const box = $("crawlerList");
+    if (box) box.innerHTML = '<div class="crawler-result-card"><b class="err">加载爬虫列表失败：' + esc(e.message) + '</b></div>';
+  }
+  if (!crawlerGuideCache || reloadGuide){
+    try {
+      const g = await api("/api/crawlers/guide");
+      crawlerGuideCache = String(g.guide || "");
+      const pre = $("crawlerGuideText");
+      if (pre) pre.textContent = crawlerGuideCache || "（编写说明为空）";
+    } catch(e) {
+      const pre = $("crawlerGuideText");
+      if (pre) pre.textContent = "加载编写说明失败：" + e.message;
+    }
+  } else {
+    const pre = $("crawlerGuideText");
+    if (pre && pre.textContent !== crawlerGuideCache) pre.textContent = crawlerGuideCache;
+  }
+}
+function crawlerPromptText(withUrl){
+  const url = String($("crawlerPromptUrl") ? $("crawlerPromptUrl").value : "").trim();
+  const target = url || "（请填入目标网站的作者主页链接）";
+  let guide = crawlerGuideCache || "";
+  if (!withUrl) return guide.split("[[TARGET_URL]]").join("（请填入目标网站的作者主页链接）");
+  if (guide.includes("[[TARGET_URL]]")) return guide.split("[[TARGET_URL]]").join(target);
+  return "目标网址：" + target + "\n\n" + guide;
+}
+async function copyCrawlerPrompt(withUrl){
+  if (!crawlerGuideCache){
+    try { const g = await api("/api/crawlers/guide"); crawlerGuideCache = String(g.guide || ""); } catch(e){ toast("编写说明加载失败：" + e.message, true); return; }
+  }
+  if (withUrl && !String($("crawlerPromptUrl").value || "").trim()){
+    toast("请先填写目标网址，或使用「仅复制说明」", true);
+    $("crawlerPromptUrl").focus();
+    return;
+  }
+  await copyText(crawlerPromptText(withUrl));
+  toast(withUrl ? "已复制编写说明（含目标网址），可直接发给 Agent" : "已复制爬虫编写说明");
+}
+function openCrawlerModal(mode, id){
+  crawlerModalMode = mode || "add";
+  crawlerModalId = id || "";
+  const titles = { add: "添加爬虫", edit: "编辑爬虫", view: "查看爬虫 JSON" };
+  $("crawlerModalTitle").textContent = titles[crawlerModalMode] || "爬虫";
+  const ta = $("crawlerContentInput");
+  ta.value = "";
+  ta.readOnly = crawlerModalMode === "view";
+  $("crawlerModalHint").textContent = "";
+  $("crawlerModalHint").style.color = "";
+  $("crawlerFileInput").value = "";
+  const saveBtn = $("crawlerModalSave");
+  saveBtn.style.display = crawlerModalMode === "view" ? "none" : "";
+  saveBtn.disabled = false;
+  saveBtn.textContent = crawlerModalMode === "edit" ? "保存修改" : "保存爬虫";
+  const tplBtn = $("btnCrawlerModalTemplate");
+  if (tplBtn) tplBtn.style.display = crawlerModalMode === "add" ? "" : "none";
+  const validateBtn = $("btnCrawlerModalValidate");
+  if (validateBtn) validateBtn.style.display = crawlerModalMode === "view" ? "none" : "";
+  $("crawlerModalOv").classList.add("show");
+  if (crawlerModalMode !== "add" && crawlerModalId){
+    $("crawlerModalHint").textContent = "正在读取爬虫内容…";
+    api("/api/crawlers/" + encodeURIComponent(crawlerModalId)).then(d => {
+      if (crawlerModalId !== id) return;
+      ta.value = (d.item && d.item.content) || "";
+      $("crawlerModalHint").textContent = "";
+    }).catch(e => {
+      $("crawlerModalHint").textContent = "读取失败：" + e.message;
+    });
+  } else {
+    setTimeout(() => ta.focus(), 60);
+  }
+}
+function closeCrawlerModal(){
+  if (crawlerModalBusy) return;
+  $("crawlerModalOv").classList.remove("show");
+  crawlerModalMode = "add";
+  crawlerModalId = "";
+}
+async function validateCrawlerModal(){
+  const content = String($("crawlerContentInput").value || "").trim();
+  const hint = $("crawlerModalHint");
+  if (!content){ hint.style.color = "var(--err)"; hint.textContent = "请先粘贴或导入爬虫 JSON 内容"; return; }
+  hint.style.color = ""; hint.textContent = "正在校验爬虫 JSON…";
+  try {
+    const d = await api("/api/crawlers/validate", { content });
+    const m = d.manifest || {};
+    const modes = (m.modes || []).map(x => (x.label || x.value) + "（" + x.value + "）").join(" / ");
+    hint.style.color = "#4fc48a";
+    hint.textContent = "校验通过：" + (m.name || "") + "（ID：" + (m.id || "") + "），订阅模式：" + (modes || "—") + "；自动匹配规则：" + ((m.folder_match && m.folder_match.description) || "—");
+  } catch(e) {
+    hint.style.color = "var(--err)";
+    hint.textContent = "校验失败：" + e.message;
+    toast("爬虫校验失败：" + e.message, true);
+  }
+}
+async function saveCrawlerModal(){
+  if (crawlerModalBusy) return;
+  const content = String($("crawlerContentInput").value || "").trim();
+  const hint = $("crawlerModalHint");
+  if (!content){ hint.style.color = "var(--err)"; hint.textContent = "请先粘贴或导入爬虫 JSON 内容"; return; }
+  const btn = $("crawlerModalSave");
+  crawlerModalBusy = true;
+  const oldText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "保存中…";
+  hint.style.color = ""; hint.textContent = "正在校验并保存爬虫…";
+  try {
+    const editing = crawlerModalMode === "edit";
+    if (editing){
+      await apiPut("/api/crawlers/" + encodeURIComponent(crawlerModalId), { content });
+    } else {
+      await api("/api/crawlers", { content });
+    }
+    crawlerModalBusy = false;
+    closeCrawlerModal();
+    toast(editing ? "爬虫已更新" : "爬虫已添加");
+    await loadCrawlers(false);
+  } catch(e) {
+    crawlerModalBusy = false;
+    btn.disabled = false;
+    btn.textContent = oldText;
+    hint.style.color = "var(--err)";
+    hint.textContent = "保存失败：" + e.message;
+    toast("保存爬虫失败：" + e.message, true);
+  }
+}
+function renderCrawlerTestResult(r){
+  const box = $("crawlerTestResult");
+  if (!box || !r) return;
+  const crawler = r.crawler || {};
+  const kw = Array.isArray(r.match_keywords) ? r.match_keywords : [];
+  const groups = Array.isArray(r.match_groups) ? r.match_groups : [];
+  const latest = Array.isArray(r.latest) ? r.latest : [];
+  const video = r.video || null;
+  let html = '<div class="crawler-result-card">'
+    + '<div><b>爬虫：</b>' + esc(crawler.name || crawler.id || "未知") + ' <span class="sub-badge">' + esc(crawler.id || "") + '</span>'
+    + ' · 作者：<b>' + esc(r.author_name || "未识别") + '</b>'
+    + ' · 作品 <b>' + (Number(r.posts_count) || 0) + '</b> 篇</div>'
+    + '<div><b>标准作者链接：</b>' + esc(r.author_url || "") + '</div>'
+    + (latest.length ? '<div><b>最新作品：</b>' + esc(latest[0].title || "") + '</div>' : '')
+    + '<div><b>自动匹配规则：</b>' + esc((crawler.folder_match && crawler.folder_match.description) || "—") + '</div>'
+    + '<div><b>本次匹配关键词：</b>' + (kw.length ? kw.map(k => '<span class="crawler-kw">' + esc(k) + '</span>').join("") : '（无，将使用默认订阅下载文件夹）') + '</div>'
+    + (groups.length ? '<div><b>规则分组：</b>' + groups.map((g, i) => (i + 1) + '. ' + esc((g || []).join(" / "))).join(" ｜ ") + '</div>' : '')
+    + '<div><b>订阅模式：</b>' + esc((crawler.modes || []).map(m => (m.label || m.value) + "（" + m.value + "）").join(" / ") || "—") + '</div>';
+  if (video){
+    if (video.ok){
+      html += '<div><b>视频解析：</b><span class="ok">成功</span> · ' + esc(video.url || "") + (video.title ? '（' + esc(video.title) + '）' : '') + '</div>';
+    } else {
+      html += '<div><b>视频解析：</b><span class="warn">未通过</span> · ' + esc(video.error || "未解析到 m3u8") + (video.post_url ? ' · ' + esc(video.post_url) : '') + '</div>';
+    }
+  }
+  html += '</div>';
+  box.innerHTML = html;
+}
+async function testCrawlerUrl(){
+  const url = String($("crawlerTestUrl").value || "").trim();
+  const hint = $("crawlerTestHint");
+  const box = $("crawlerTestResult");
+  const btn = $("btnCrawlerTest");
+  if (!url){ hint.textContent = "请先输入要测试的作者主页链接"; toast("请先输入作者主页链接", true); $("crawlerTestUrl").focus(); return; }
+  if (!/^https?:\/\//i.test(url)){ hint.textContent = "链接需以 http:// 或 https:// 开头"; toast("链接需以 http:// 或 https:// 开头", true); return; }
+  const crawlerId = $("crawlerTestSelect") ? $("crawlerTestSelect").value : "";
+  hint.textContent = "正在抓取作者页、作品列表并尝试解析文章视频…";
+  box.innerHTML = "";
+  if (btn) btn.disabled = true;
+  try {
+    const d = await api("/api/crawlers/test", { url, crawler_id: crawlerId, check_article: true });
+    renderCrawlerTestResult(d.result || {});
+    hint.textContent = "测试完成：爬虫解析正常。";
+  } catch(e) {
+    hint.textContent = "测试失败：" + e.message;
+    toast("爬虫测试失败：" + e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+$("btnCrawlerRefresh")?.addEventListener("click", () => loadCrawlers(true));
+$("btnCrawlerAdd")?.addEventListener("click", () => openCrawlerModal("add"));
+$("btnCrawlerTest")?.addEventListener("click", testCrawlerUrl);
+$("crawlerTestUrl")?.addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); testCrawlerUrl(); } });
+$("btnCrawlerCopyPrompt")?.addEventListener("click", () => copyCrawlerPrompt(true));
+$("btnCrawlerCopyGuide")?.addEventListener("click", () => copyCrawlerPrompt(false));
+$("crawlerModalClose")?.addEventListener("click", closeCrawlerModal);
+$("crawlerModalCancel")?.addEventListener("click", closeCrawlerModal);
+$("crawlerModalOv")?.addEventListener("mousedown", e => { if (e.target === $("crawlerModalOv")) closeCrawlerModal(); });
+$("btnCrawlerModalValidate")?.addEventListener("click", validateCrawlerModal);
+$("crawlerModalSave")?.addEventListener("click", saveCrawlerModal);
+$("crawlerFileInput")?.addEventListener("change", e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    $("crawlerContentInput").value = String(reader.result || "");
+    $("crawlerModalHint").style.color = "";
+    $("crawlerModalHint").textContent = "已导入文件：" + f.name + "，请点击「校验 JSON」或「保存爬虫」。";
+  };
+  reader.onerror = () => toast("读取文件失败", true);
+  reader.readAsText(f, "utf-8");
+  e.target.value = "";
+});
+$("btnCrawlerModalTemplate")?.addEventListener("click", async () => {
+  try {
+    const d = await api("/api/crawlers/" + encodeURIComponent(crawlerBuiltinId));
+    $("crawlerContentInput").value = (d.item && d.item.content) || "";
+    $("crawlerModalHint").style.color = "";
+    $("crawlerModalHint").textContent = "已填入内置示例（海角网爬虫）。请修改 id、name、url、正则、modes 和 folder_match 后再保存。";
+    $("crawlerContentInput").focus();
+  } catch(e) { toast("读取内置示例失败：" + e.message, true); }
+});
+$("crawlerList")?.addEventListener("click", async e => {
+  const viewEl = e.target.closest("[data-crawler-view]");
+  if (viewEl){ openCrawlerModal("view", viewEl.dataset.crawlerView); return; }
+  const editEl = e.target.closest("[data-crawler-edit]");
+  if (editEl){ openCrawlerModal("edit", editEl.dataset.crawlerEdit); return; }
+  const toggleEl = e.target.closest("[data-crawler-toggle]");
+  if (toggleEl){
+    const id = toggleEl.dataset.crawlerToggle;
+    const it = crawlerFind(id);
+    try {
+      await api("/api/crawlers/" + encodeURIComponent(id) + "/toggle", { enabled: !(it && it.enabled !== false) });
+      toast("爬虫已" + (it && it.enabled !== false ? "停用" : "启用"));
+      await loadCrawlers(false);
+    } catch(err){ toast("切换爬虫状态失败：" + err.message, true); }
+    return;
+  }
+  const delEl = e.target.closest("[data-crawler-del]");
+  if (delEl){
+    const id = delEl.dataset.crawlerDel;
+    const it = crawlerFind(id);
+    const ok = await showConfirmDialog({
+      title: "删除爬虫",
+      message: "确定删除爬虫「" + ((it && it.name) || id) + "」？若已有订阅绑定该爬虫，删除后这些订阅将无法继续抓取（已下载文件与记录不受影响）。",
+      okText: "删除",
+      danger: true
+    });
+    if (!ok) return;
+    try {
+      await apiDelete("/api/crawlers/" + encodeURIComponent(id));
+      toast("爬虫已删除");
+      await loadCrawlers(false);
+    } catch(err){ toast("删除爬虫失败：" + err.message, true); }
+  }
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $("crawlerModalOv")?.classList.contains("show")) closeCrawlerModal();
+});
+
 function enhShowTab(name){
   enhTab = name;
   document.querySelectorAll("#enhTabs [data-enh]").forEach(b => b.classList.toggle("on", b.dataset.enh === name));
@@ -12187,6 +12688,7 @@ function enhShowTab(name){
   $("enh-panel-poster").classList.toggle("hidden", name !== "poster");
   $("enh-panel-m3u8").classList.toggle("hidden", name !== "m3u8");
   $("enh-panel-subs").classList.toggle("hidden", name !== "subs");
+  $("enh-panel-crawler").classList.toggle("hidden", name !== "crawler");
   if (name === "match"){
     if (!settings.match) loadSettings();
     else renderSvcCard();
@@ -12194,6 +12696,7 @@ function enhShowTab(name){
   if (name === "poster") initPoster();
   if (name === "m3u8") loadDownloaderSettings();
   if (name === "subs") loadSubscriptionsPanel();
+  if (name === "crawler") loadCrawlers(false);
 }
 function strmShowSub(name){
   strmSubTab = name;

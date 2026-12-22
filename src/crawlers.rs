@@ -1,0 +1,2280 @@
+use parking_lot::RwLock;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub const BUILTIN_CRAWLER_ID: &str = "hjw01";
+const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+
+fn default_schema() -> u32 {
+    1
+}
+fn default_version() -> String {
+    "1.0.0".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_page_url() -> String {
+    "{author_url}page/{page}/".to_string()
+}
+fn default_page_start() -> u32 {
+    2
+}
+fn default_max_pages() -> u32 {
+    60
+}
+fn default_new_max_pages() -> u32 {
+    30
+}
+fn default_id_group() -> String {
+    "id".to_string()
+}
+fn default_url_group() -> String {
+    "url".to_string()
+}
+fn default_title_group() -> String {
+    "title".to_string()
+}
+fn default_name_group() -> String {
+    "url".to_string()
+}
+fn default_min_length() -> usize {
+    1
+}
+fn default_max_keywords() -> usize {
+    8
+}
+fn default_trim_chars() -> String {
+    "\"'“”‘’【】[]()（）《》<>·.,，。:：!！?？-_|/\\".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrawlerManifest {
+    #[serde(default = "default_schema")]
+    pub schema: u32,
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_version")]
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub url: CrawlerUrlConfig,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default)]
+    pub author_name: AuthorNameConfig,
+    #[serde(default)]
+    pub posts: PostsConfig,
+    #[serde(default)]
+    pub article: ArticleConfig,
+    #[serde(default)]
+    pub modes: Vec<CrawlerMode>,
+    #[serde(default)]
+    pub folder_match: FolderMatchConfig,
+}
+
+impl Default for CrawlerManifest {
+    fn default() -> Self {
+        Self {
+            schema: 1,
+            id: String::new(),
+            name: String::new(),
+            version: default_version(),
+            description: String::new(),
+            enabled: true,
+            url: CrawlerUrlConfig::default(),
+            headers: BTreeMap::new(),
+            author_name: AuthorNameConfig::default(),
+            posts: PostsConfig::default(),
+            article: ArticleConfig::default(),
+            modes: Vec::new(),
+            folder_match: FolderMatchConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrawlerUrlConfig {
+    #[serde(rename = "match", default)]
+    pub match_regex: String,
+    #[serde(default)]
+    pub author_url: String,
+    #[serde(default = "default_page_url")]
+    pub page_url: String,
+    #[serde(default = "default_page_start")]
+    pub page_start: u32,
+    #[serde(default = "default_max_pages")]
+    pub max_pages: u32,
+    #[serde(default = "default_new_max_pages")]
+    pub new_max_pages: u32,
+    #[serde(default)]
+    pub next_page_regex: String,
+}
+
+impl Default for CrawlerUrlConfig {
+    fn default() -> Self {
+        Self {
+            match_regex: String::new(),
+            author_url: String::new(),
+            page_url: default_page_url(),
+            page_start: default_page_start(),
+            max_pages: default_max_pages(),
+            new_max_pages: default_new_max_pages(),
+            next_page_regex: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct AuthorNameConfig {
+    #[serde(default)]
+    pub regexes: Vec<TextRegexRule>,
+    #[serde(default)]
+    pub fallback: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct TextRegexRule {
+    #[serde(default)]
+    pub regex: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub cut_before: Vec<String>,
+    #[serde(default)]
+    pub cut_after: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PostsConfig {
+    #[serde(default)]
+    pub item_regex: String,
+    #[serde(default = "default_id_group")]
+    pub id_group: String,
+    #[serde(default)]
+    pub id_regex: String,
+    #[serde(default = "default_url_group")]
+    pub url_group: String,
+    #[serde(default)]
+    pub url_template: String,
+    #[serde(default = "default_title_group")]
+    pub title_group: String,
+    #[serde(default)]
+    pub date_group: String,
+}
+
+impl Default for PostsConfig {
+    fn default() -> Self {
+        Self {
+            item_regex: String::new(),
+            id_group: default_id_group(),
+            id_regex: String::new(),
+            url_group: default_url_group(),
+            url_template: String::new(),
+            title_group: default_title_group(),
+            date_group: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArticleConfig {
+    #[serde(default)]
+    pub video_regexes: Vec<VideoRegexRule>,
+    #[serde(default)]
+    pub title_regex: String,
+    #[serde(default = "default_title_group")]
+    pub title_group: String,
+    #[serde(default = "default_true")]
+    pub require_m3u8: bool,
+}
+
+impl Default for ArticleConfig {
+    fn default() -> Self {
+        Self {
+            video_regexes: Vec::new(),
+            title_regex: String::new(),
+            title_group: default_title_group(),
+            require_m3u8: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VideoRegexRule {
+    #[serde(default)]
+    pub regex: String,
+    #[serde(default = "default_name_group")]
+    pub group: String,
+    #[serde(default = "default_true")]
+    pub js_unescape: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrawlerMode {
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct FolderMatchConfig {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub rules: Vec<FolderRule>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderRule {
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub regex: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub all_matches: bool,
+    #[serde(default)]
+    pub cut_before: Vec<String>,
+    #[serde(default)]
+    pub cut_after: Vec<String>,
+    #[serde(default)]
+    pub strip_leading_regex: String,
+    #[serde(default)]
+    pub strip_trailing_regex: String,
+    #[serde(default)]
+    pub split_regex: String,
+    #[serde(default = "default_trim_chars")]
+    pub trim_chars: String,
+    #[serde(default = "default_true")]
+    pub collapse_whitespace: bool,
+    #[serde(default)]
+    pub lengths: Vec<usize>,
+    #[serde(default = "default_min_length")]
+    pub min_length: usize,
+    #[serde(default = "default_max_keywords")]
+    pub max_keywords: usize,
+}
+
+impl Default for FolderRule {
+    fn default() -> Self {
+        Self {
+            kind: String::new(),
+            regex: String::new(),
+            group: String::new(),
+            all_matches: false,
+            cut_before: Vec::new(),
+            cut_after: Vec::new(),
+            strip_leading_regex: String::new(),
+            strip_trailing_regex: String::new(),
+            split_regex: String::new(),
+            trim_chars: default_trim_chars(),
+            collapse_whitespace: true,
+            lengths: Vec::new(),
+            min_length: default_min_length(),
+            max_keywords: default_max_keywords(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CrawlerEntry {
+    pub manifest: CrawlerManifest,
+    pub builtin: bool,
+    pub source_file: String,
+    pub raw: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedUrl {
+    pub raw: String,
+    pub origin: String,
+    pub host: String,
+    pub author_id: String,
+    pub author_url: String,
+    pub vars: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CrawlerPost {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+    pub date: String,
+}
+
+#[derive(Debug, Clone)]
+struct CrawlerLoadError {
+    file: String,
+    error: String,
+}
+
+#[derive(Default)]
+struct CrawlerRegistry {
+    entries: Vec<CrawlerEntry>,
+    errors: Vec<CrawlerLoadError>,
+}
+
+pub struct CrawlerStore {
+    dir: PathBuf,
+    http: reqwest::Client,
+    state: RwLock<CrawlerRegistry>,
+}
+
+fn decode_html_entities(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+}
+
+fn decode_js_url(raw: &str) -> String {
+    let decoded = serde_json::from_str::<String>(&format!("\"{raw}\""))
+        .unwrap_or_else(|_| raw.replace("\\/", "/"));
+    decoded
+        .replace("\\/", "/")
+        .replace("\\u0026", "&")
+        .replace("&amp;", "&")
+}
+
+fn origin_of(u: &url::Url) -> String {
+    let mut out = format!("{}://{}", u.scheme(), u.host_str().unwrap_or(""));
+    if let Some(port) = u.port() {
+        out.push_str(&format!(":{port}"));
+    }
+    out
+}
+
+fn is_valid_placeholder_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(true)
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn template_keys(tpl: &str) -> Result<Vec<String>, String> {
+    let mut keys = Vec::new();
+    let mut rest = tpl;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            return Err("模板中的 { 没有闭合".to_string());
+        };
+        let name = &after[..close];
+        if !is_valid_placeholder_name(name) {
+            return Err(format!("模板占位符 {{{name}}} 无效"));
+        }
+        if !keys.iter().any(|k| k == name) {
+            keys.push(name.to_string());
+        }
+        rest = &after[close + 1..];
+    }
+    if rest.contains('}') {
+        return Err("模板中存在多余的 }".to_string());
+    }
+    Ok(keys)
+}
+
+fn validate_template(tpl: &str, allowed: &HashSet<String>, label: &str) -> Result<Vec<String>, String> {
+    let keys = template_keys(tpl).map_err(|e| format!("{label}: {e}"))?;
+    let mut allowed_list: Vec<&str> = allowed.iter().map(|s| s.as_str()).collect();
+    allowed_list.sort_unstable();
+    for k in &keys {
+        if !allowed.contains(k) {
+            return Err(format!(
+                "{label} 使用了未定义的占位符 {{{k}}}；可用占位符：{}",
+                allowed_list.join(", ")
+            ));
+        }
+    }
+    Ok(keys)
+}
+
+fn expand_template(tpl: &str, vars: &HashMap<String, String>) -> Result<String, String> {
+    let mut out = String::with_capacity(tpl.len() + 32);
+    let mut rest = tpl;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            return Err("模板中的 { 没有闭合".to_string());
+        };
+        let name = &after[..close];
+        if !is_valid_placeholder_name(name) {
+            return Err(format!("模板占位符 {{{name}}} 无效"));
+        }
+        let val = vars
+            .get(name)
+            .ok_or_else(|| format!("模板占位符 {{{name}}} 未定义"))?;
+        out.push_str(val);
+        rest = &after[close + 1..];
+    }
+    if rest.contains('}') {
+        return Err("模板中存在多余的 }".to_string());
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn regex_capture_names(re: &Regex) -> HashSet<String> {
+    re.capture_names()
+        .flatten()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+fn group_exists(re: &Regex, group: &str) -> bool {
+    let g = group.trim();
+    if g.is_empty() {
+        return true;
+    }
+    if let Ok(idx) = g.parse::<usize>() {
+        return idx < re.captures_len();
+    }
+    re.capture_names().flatten().any(|n| n == g)
+}
+
+fn validate_group(re: &Regex, group: &str, label: &str) -> Result<(), String> {
+    if group_exists(re, group) {
+        Ok(())
+    } else {
+        let mut names: Vec<&str> = re.capture_names().flatten().collect();
+        names.sort_unstable();
+        Err(format!(
+            "{label} 使用的捕获组 `{}` 不存在；正则命名捕获组有：{}",
+            group.trim(),
+            if names.is_empty() {
+                "（无，请使用 (?P<名称>...)）".to_string()
+            } else {
+                names.join(", ")
+            }
+        ))
+    }
+}
+
+fn extract_capture(caps: &regex::Captures, group: &str, defaults: &[&str]) -> Option<String> {
+    let g = group.trim();
+    if !g.is_empty() {
+        if let Ok(idx) = g.parse::<usize>() {
+            return caps.get(idx).map(|m| m.as_str().to_string());
+        }
+        return caps.name(g).map(|m| m.as_str().to_string());
+    }
+    for name in defaults {
+        if let Some(m) = caps.name(name) {
+            return Some(m.as_str().to_string());
+        }
+    }
+    caps.get(1).map(|m| m.as_str().to_string())
+}
+
+fn apply_cut_markers(mut s: String, cut_before: &[String], cut_after: &[String]) -> String {
+    for marker in cut_before {
+        if marker.is_empty() {
+            continue;
+        }
+        if let Some(pos) = s.find(marker.as_str()) {
+            s.truncate(pos);
+        }
+    }
+    for marker in cut_after {
+        if marker.is_empty() {
+            continue;
+        }
+        if let Some(pos) = s.find(marker.as_str()) {
+            let next = s[pos + marker.len()..].to_string();
+            s = next;
+        }
+    }
+    s
+}
+
+fn validate_manifest(mut m: CrawlerManifest, allow_builtin_id: bool) -> Result<CrawlerManifest, String> {
+    if m.schema != 1 {
+        return Err(format!("不支持的爬虫 schema：{}（当前仅支持 1）", m.schema));
+    }
+    m.id = m.id.trim().to_ascii_lowercase();
+    if m.id.is_empty() {
+        return Err("缺少 id（小写字母/数字/下划线/连字符）".into());
+    }
+    if m.id.len() > 40
+        || !m
+            .id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+    {
+        return Err("id 只能包含小写字母、数字、下划线和连字符，长度 1~40".into());
+    }
+    if m.id == BUILTIN_CRAWLER_ID && !allow_builtin_id {
+        return Err(format!("id `{BUILTIN_CRAWLER_ID}` 为内置爬虫保留，请换一个 id"));
+    }
+    m.name = m.name.trim().to_string();
+    if m.name.is_empty() {
+        return Err("缺少爬虫名称 name".into());
+    }
+    if m.name.chars().count() > 60 {
+        return Err("name 不能超过 60 个字符".into());
+    }
+    if m.version.trim().is_empty() {
+        m.version = default_version();
+    }
+    m.version = m.version.trim().to_string();
+    m.description = m.description.trim().to_string();
+
+    // ---- url ----
+    let match_re = Regex::new(m.url.match_regex.trim())
+        .map_err(|e| format!("url.match 正则无效：{e}"))?;
+    let url_capture_names = regex_capture_names(&match_re);
+    if !url_capture_names.contains("author_id") {
+        return Err("url.match 必须包含命名捕获组 (?P<author_id>...)，用于提取作者 ID".into());
+    }
+    if m.url.author_url.trim().is_empty() {
+        return Err("缺少 url.author_url（作者主页标准链接模板）".into());
+    }
+    let mut url_allowed: HashSet<String> = url_capture_names.iter().cloned().collect();
+    for k in ["origin", "host", "base", "author_id"] {
+        url_allowed.insert(k.to_string());
+    }
+    validate_template(m.url.author_url.trim(), &url_allowed, "url.author_url")?;
+    let mut page_allowed = url_allowed.clone();
+    for k in ["author_url", "page", "next_page"] {
+        page_allowed.insert(k.to_string());
+    }
+    validate_template(m.url.page_url.trim(), &page_allowed, "url.page_url")?;
+    if m.url.page_start == 0 || m.url.page_start > 20 {
+        return Err("url.page_start 需在 1~20 之间".into());
+    }
+    m.url.max_pages = m.url.max_pages.clamp(1, 200);
+    m.url.new_max_pages = m.url.new_max_pages.clamp(1, 200);
+    let next_pat = m.url.next_page_regex.trim().to_string();
+    if !next_pat.is_empty() {
+        let sample = next_pat.replace("{next_page}", "2").replace("{page}", "2");
+        Regex::new(&sample).map_err(|e| format!("url.next_page_regex 正则无效：{e}"))?;
+    }
+    m.url.match_regex = m.url.match_regex.trim().to_string();
+    m.url.author_url = m.url.author_url.trim().to_string();
+    m.url.page_url = m.url.page_url.trim().to_string();
+    m.url.next_page_regex = next_pat;
+
+    // ---- headers ----
+    for (k, v) in &m.headers {
+        reqwest::header::HeaderName::from_bytes(k.as_bytes())
+            .map_err(|e| format!("headers 名称 `{k}` 无效：{e}"))?;
+        reqwest::header::HeaderValue::from_str(v)
+            .map_err(|e| format!("headers `{k}` 的值无效：{e}"))?;
+    }
+
+    // ---- author_name ----
+    if m.author_name.regexes.is_empty() && m.author_name.fallback.trim().is_empty() {
+        return Err("author_name 至少需要一个 regexes 规则或 fallback".into());
+    }
+    for (i, rule) in m.author_name.regexes.iter().enumerate() {
+        let label = format!("author_name.regexes[{i}]");
+        let re = Regex::new(rule.regex.trim()).map_err(|e| format!("{label} 正则无效：{e}"))?;
+        if !rule.group.trim().is_empty() {
+            validate_group(&re, &rule.group, &label)?;
+        } else if re.captures_len() < 2 {
+            return Err(format!(
+                "{label} 没有捕获组：请在正则里用 (?P<name>...) 捕获作者名，或在 group 指定组名"
+            ));
+        }
+        if rule.regex.trim().is_empty() {
+            return Err(format!("{label} 缺少 regex"));
+        }
+    }
+
+    // ---- posts ----
+    let item_re = Regex::new(m.posts.item_regex.trim())
+        .map_err(|e| format!("posts.item_regex 正则无效：{e}"))?;
+    if m.posts.item_regex.trim().is_empty() {
+        return Err("缺少 posts.item_regex".into());
+    }
+    let item_names = regex_capture_names(&item_re);
+    let id_group = m.posts.id_group.trim().to_string();
+    let id_regex = m.posts.id_regex.trim().to_string();
+    if !id_group.is_empty() {
+        validate_group(&item_re, &id_group, "posts.id_group")?;
+    } else if id_regex.is_empty() {
+        return Err("posts.id_group 为空时必须提供 posts.id_regex".into());
+    }
+    if !id_regex.is_empty() {
+        let re = Regex::new(&id_regex).map_err(|e| format!("posts.id_regex 正则无效：{e}"))?;
+        if re.captures_len() < 2 {
+            return Err("posts.id_regex 需要一个捕获组（例如 /archives/(\\d+)/）".into());
+        }
+    }
+    let title_group = m.posts.title_group.trim().to_string();
+    if title_group.is_empty() {
+        return Err("posts.title_group 不能为空".into());
+    }
+    validate_group(&item_re, &title_group, "posts.title_group")?;
+    let date_group = m.posts.date_group.trim().to_string();
+    if !date_group.is_empty() {
+        validate_group(&item_re, &date_group, "posts.date_group")?;
+    }
+    let url_group = m.posts.url_group.trim().to_string();
+    let url_template = m.posts.url_template.trim().to_string();
+    if url_template.is_empty() && url_group.is_empty() {
+        return Err("posts.url_template 与 posts.url_group 至少需要填写一个".into());
+    }
+    if url_template.is_empty() {
+        validate_group(&item_re, &url_group, "posts.url_group")?;
+    } else {
+        let mut allowed = item_names.clone();
+        for k in [
+            "origin",
+            "host",
+            "base",
+            "author_id",
+            "author_url",
+            "author_name",
+            "page",
+            "url",
+        ] {
+            allowed.insert(k.to_string());
+        }
+        validate_template(&url_template, &allowed, "posts.url_template")?;
+    }
+    m.posts.id_group = id_group;
+    m.posts.id_regex = id_regex;
+    m.posts.url_group = url_group;
+    m.posts.url_template = url_template;
+    m.posts.title_group = title_group;
+    m.posts.date_group = date_group;
+
+    // ---- article ----
+    if m.article.video_regexes.is_empty() {
+        return Err("article.video_regexes 至少需要一条规则".into());
+    }
+    for (i, rule) in m.article.video_regexes.iter().enumerate() {
+        let label = format!("article.video_regexes[{i}]");
+        if rule.regex.trim().is_empty() {
+            return Err(format!("{label} 缺少 regex"));
+        }
+        let re = Regex::new(rule.regex.trim()).map_err(|e| format!("{label} 正则无效：{e}"))?;
+        if rule.group.trim().is_empty() {
+            if re.captures_len() < 2 {
+                return Err(format!(
+                    "{label} 需要捕获组（推荐 (?P<url>...) 并把 group 设为 url）"
+                ));
+            }
+        } else {
+            validate_group(&re, &rule.group, &label)?;
+        }
+    }
+    let title_regex = m.article.title_regex.trim().to_string();
+    let article_title_group = m.article.title_group.trim().to_string();
+    if !title_regex.is_empty() {
+        let re = Regex::new(&title_regex)
+            .map_err(|e| format!("article.title_regex 正则无效：{e}"))?;
+        if article_title_group.is_empty() {
+            if re.captures_len() < 2 {
+                return Err("article.title_regex 需要捕获组，或把 article.title_group 设为组名".into());
+            }
+        } else {
+            validate_group(&re, &article_title_group, "article.title_group")?;
+        }
+    }
+    m.article.title_regex = title_regex;
+    m.article.title_group = article_title_group;
+
+    // ---- modes ----
+    if m.modes.is_empty() {
+        return Err("modes 不能为空：至少定义一个订阅模式（full / resume）".into());
+    }
+    let mut seen_modes = HashSet::new();
+    let mut normalized_modes = Vec::new();
+    for (i, mode) in m.modes.iter().enumerate() {
+        let value = mode.value.trim().to_ascii_lowercase();
+        let default_label = match value.as_str() {
+            "full" => "全新订阅",
+            "resume" => "续接订阅",
+            _ => {
+                return Err(format!(
+                    "modes[{i}].value 无效：`{}`（仅支持 full / resume）",
+                    mode.value
+                ))
+            }
+        };
+        if !seen_modes.insert(value.clone()) {
+            return Err(format!("modes 中出现重复的 value：`{value}`"));
+        }
+        let label = if mode.label.trim().is_empty() {
+            default_label.to_string()
+        } else {
+            mode.label.trim().to_string()
+        };
+        if label.chars().count() > 24 {
+            return Err(format!("modes[{i}].label 不能超过 24 个字符"));
+        }
+        let description = mode.description.trim().to_string();
+        if description.chars().count() > 240 {
+            return Err(format!("modes[{i}].description 不能超过 240 个字符"));
+        }
+        normalized_modes.push(CrawlerMode {
+            value,
+            label,
+            description,
+        });
+    }
+    m.modes = normalized_modes;
+
+    // ---- folder_match ----
+    m.folder_match.description = m.folder_match.description.trim().to_string();
+    if m.folder_match.description.is_empty() {
+        return Err("folder_match.description 不能为空：请用中文写明该网站自动匹配文件夹的规则".into());
+    }
+    if m.folder_match.description.chars().count() > 240 {
+        return Err("folder_match.description 不能超过 240 个字符".into());
+    }
+    if m.folder_match.rules.is_empty() {
+        return Err("folder_match.rules 不能为空：请为该网站定义自动匹配文件夹规则".into());
+    }
+    for (i, rule) in m.folder_match.rules.iter().enumerate() {
+        let label = format!("folder_match.rules[{i}]");
+        let kind = rule.kind.trim().to_ascii_lowercase();
+        match kind.as_str() {
+            "author" | "title_prefix" | "title_regex" => {}
+            _ => {
+                return Err(format!(
+                    "{label}.type 无效：`{}`（仅支持 author / title_prefix / title_regex）",
+                    rule.kind
+                ))
+            }
+        }
+        if kind == "title_regex" && rule.regex.trim().is_empty() {
+            return Err(format!("{label} 类型为 title_regex，必须提供 regex"));
+        }
+        if !rule.regex.trim().is_empty() {
+            let re = Regex::new(rule.regex.trim())
+                .map_err(|e| format!("{label}.regex 正则无效：{e}"))?;
+            if !rule.group.trim().is_empty() {
+                validate_group(&re, &rule.group, &label)?;
+            } else if re.captures_len() < 2 {
+                return Err(format!(
+                    "{label}.regex 需要捕获组（推荐 (?P<keyword>...) 或使用 group 指定）"
+                ));
+            }
+        }
+        for (field, pat) in [
+            ("strip_leading_regex", rule.strip_leading_regex.trim()),
+            ("strip_trailing_regex", rule.strip_trailing_regex.trim()),
+            ("split_regex", rule.split_regex.trim()),
+        ] {
+            if !pat.is_empty() {
+                Regex::new(pat).map_err(|e| format!("{label}.{field} 正则无效：{e}"))?;
+            }
+        }
+        if rule.min_length == 0 || rule.min_length > 20 {
+            return Err(format!("{label}.min_length 需在 1~20 之间"));
+        }
+        if rule.max_keywords == 0 || rule.max_keywords > 8 {
+            return Err(format!("{label}.max_keywords 需在 1~8 之间"));
+        }
+        if rule.lengths.len() > 8 {
+            return Err(format!("{label}.lengths 最多 8 个"));
+        }
+        for &n in &rule.lengths {
+            if n == 0 || n > 20 {
+                return Err(format!("{label}.lengths 中的长度需在 1~20 之间"));
+            }
+        }
+    }
+    for rule in m.folder_match.rules.iter_mut() {
+        rule.kind = rule.kind.trim().to_ascii_lowercase();
+        rule.regex = rule.regex.trim().to_string();
+        rule.group = rule.group.trim().to_string();
+        rule.strip_leading_regex = rule.strip_leading_regex.trim().to_string();
+        rule.strip_trailing_regex = rule.strip_trailing_regex.trim().to_string();
+        rule.split_regex = rule.split_regex.trim().to_string();
+    }
+    Ok(m)
+}
+
+pub fn builtin_manifest() -> CrawlerManifest {
+    CrawlerManifest::default()
+}
+
+fn parse_manifest_content(content: &str, allow_builtin_id: bool) -> Result<CrawlerManifest, String> {
+    let value: Value = serde_json::from_str(content).map_err(|e| format!("JSON 解析失败：{e}"))?;
+    if !value.is_object() {
+        return Err("爬虫文件必须是一个 JSON 对象".into());
+    }
+    let manifest: CrawlerManifest =
+        serde_json::from_value(value).map_err(|e| format!("爬虫字段格式错误：{e}"))?;
+    validate_manifest(manifest, allow_builtin_id)
+}
+
+pub fn validate_crawler_content(content: &str) -> Result<CrawlerManifest, String> {
+    parse_manifest_content(content, false)
+}
+
+pub fn crawler_public_info(entry: &CrawlerEntry) -> Value {
+    let m = &entry.manifest;
+    json!({
+        "id": m.id,
+        "name": m.name,
+        "version": m.version,
+        "description": m.description,
+        "enabled": m.enabled,
+        "builtin": entry.builtin,
+        "source_file": entry.source_file,
+        "modes": m.modes,
+        "folder_match": {
+            "description": m.folder_match.description,
+            "rules": m.folder_match.rules,
+        },
+        "url_match": m.url.match_regex,
+        "url_author_template": m.url.author_url,
+    })
+}
+
+pub fn crawler_item_summary(entry: &CrawlerEntry) -> Value {
+    let m = &entry.manifest;
+    json!({
+        "id": m.id,
+        "name": m.name,
+        "version": m.version,
+        "description": m.description,
+        "enabled": m.enabled,
+        "builtin": entry.builtin,
+        "source_file": entry.source_file,
+        "modes": m.modes,
+        "folder_match_description": m.folder_match.description,
+        "url_match": m.url.match_regex,
+    })
+}
+
+pub fn flatten_match_keywords(groups: &[Vec<String>]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for group in groups {
+        for kw in group {
+            let kw = kw.trim();
+            if !kw.is_empty() && !out.iter().any(|x| x == kw) {
+                out.push(kw.to_string());
+            }
+        }
+    }
+    out
+}
+
+impl CrawlerEntry {
+    pub fn allows_mode(&self, mode: &str) -> bool {
+        self.manifest
+            .modes
+            .iter()
+            .any(|m| m.value.eq_ignore_ascii_case(mode))
+    }
+
+    pub fn modes_text(&self) -> String {
+        self.manifest
+            .modes
+            .iter()
+            .map(|m| format!("{}（{}）", m.label, m.value))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    }
+
+    pub fn folder_match_groups(&self, author_name: &str, title: &str) -> Vec<Vec<String>> {
+        let mut groups = Vec::new();
+        for rule in &self.manifest.folder_match.rules {
+            let keywords = folder_rule_keywords(rule, author_name, title);
+            if !keywords.is_empty() {
+                groups.push(keywords);
+            }
+        }
+        groups
+    }
+
+    pub fn resolve_url(&self, raw: &str) -> Result<ResolvedUrl, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("作者主页链接为空".into());
+        }
+        let u = url::Url::parse(trimmed).map_err(|_| "作者主页链接格式不正确".to_string())?;
+        if u.scheme() != "http" && u.scheme() != "https" {
+            return Err("作者主页链接需以 http:// 或 https:// 开头".into());
+        }
+        let match_re = Regex::new(&self.manifest.url.match_regex)
+            .map_err(|e| format!("爬虫 url.match 正则无效：{e}"))?;
+        let caps = match_re.captures(trimmed).ok_or_else(|| {
+            format!(
+                "该链接不匹配爬虫「{}」的 url.match 规则：{}",
+                self.manifest.name, self.manifest.url.match_regex
+            )
+        })?;
+        let origin = origin_of(&u);
+        let host = u.host_str().unwrap_or("").to_string();
+        let mut vars: HashMap<String, String> = HashMap::new();
+        vars.insert("origin".into(), origin.clone());
+        vars.insert("host".into(), host.clone());
+        vars.insert("base".into(), origin.clone());
+        for (idx, name) in match_re.capture_names().enumerate() {
+            if let (Some(name), Some(m)) = (name, caps.get(idx)) {
+                vars.insert(name.to_string(), decode_html_entities(m.as_str().trim()));
+            }
+        }
+        let author_id = vars
+            .get("author_id")
+            .cloned()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if author_id.is_empty() {
+            return Err("url.match 没有提取到 author_id，请检查命名捕获组 (?P<author_id>...)".into());
+        }
+        vars.insert("author_id".into(), author_id.clone());
+        let author_url = expand_template(self.manifest.url.author_url.trim(), &vars)
+            .map_err(|e| format!("生成作者标准链接失败：{e}"))?;
+        vars.insert("author_url".into(), author_url.clone());
+        Ok(ResolvedUrl {
+            raw: trimmed.to_string(),
+            origin,
+            host,
+            author_id,
+            author_url,
+            vars,
+        })
+    }
+}
+
+fn folder_rule_keywords(rule: &FolderRule, author_name: &str, title: &str) -> Vec<String> {
+    let kind = rule.kind.trim();
+    let source = match kind {
+        "author" => author_name,
+        "title_prefix" | "title_regex" => title,
+        _ => return Vec::new(),
+    };
+    let min_len = rule.min_length.max(1);
+    let max_kw = rule.max_keywords.clamp(1, 8);
+    let lengths: Vec<usize> = if kind == "title_prefix" && rule.lengths.is_empty() {
+        vec![2, 3, 4, 5]
+    } else {
+        rule.lengths.clone()
+    };
+    let trim_chars = rule.trim_chars.as_str();
+    let collapse = rule.collapse_whitespace;
+    let strip_lead = if rule.strip_leading_regex.trim().is_empty() {
+        None
+    } else {
+        Regex::new(rule.strip_leading_regex.trim()).ok()
+    };
+    let strip_trail = if rule.strip_trailing_regex.trim().is_empty() {
+        None
+    } else {
+        Regex::new(rule.strip_trailing_regex.trim()).ok()
+    };
+    let split_re = if rule.split_regex.trim().is_empty() {
+        None
+    } else {
+        Regex::new(rule.split_regex.trim()).ok()
+    };
+
+    let mut bases: Vec<String> = Vec::new();
+    if !rule.regex.trim().is_empty() {
+        let Ok(re) = Regex::new(rule.regex.trim()) else {
+            return Vec::new();
+        };
+        let push_caps = |caps: &regex::Captures, out: &mut Vec<String>| {
+            if let Some(v) = extract_capture(caps, &rule.group, &["keyword", "name"]) {
+                out.push(v);
+            }
+        };
+        if rule.all_matches {
+            for caps in re.captures_iter(source) {
+                push_caps(&caps, &mut bases);
+            }
+        } else if let Some(caps) = re.captures(source) {
+            push_caps(&caps, &mut bases);
+        }
+    } else {
+        bases.push(source.to_string());
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut push_kw = |kw: String, out: &mut Vec<String>, seen: &mut HashSet<String>| {
+        if out.len() >= max_kw {
+            return;
+        }
+        let kw = kw.trim().to_string();
+        if kw.is_empty() || kw.chars().count() < min_len {
+            return;
+        }
+        if seen.insert(kw.clone()) {
+            out.push(kw);
+        }
+    };
+    for base in bases {
+        let s = apply_cut_markers(base, &rule.cut_before, &rule.cut_after);
+        let mut s = decode_html_entities(&s);
+        if let Some(re) = &strip_lead {
+            s = re.replacen(&s, 1, "").to_string();
+        }
+        if let Some(re) = &strip_trail {
+            s = re.replacen(&s, 1, "").to_string();
+        }
+        let pieces: Vec<String> = if let Some(re) = &split_re {
+            re.split(&s).map(|x| x.to_string()).collect()
+        } else {
+            vec![s]
+        };
+        for piece in pieces {
+            let cleaned = clean_keyword(&piece, trim_chars, collapse);
+            if cleaned.is_empty() {
+                continue;
+            }
+            let chars: Vec<char> = cleaned.chars().collect();
+            if lengths.is_empty() {
+                push_kw(cleaned, &mut out, &mut seen);
+            } else {
+                let mut added_here = false;
+                let before = out.len();
+                for &n in &lengths {
+                    if n == 0 || chars.len() < n {
+                        continue;
+                    }
+                    let prefix: String = chars[..n].iter().collect();
+                    let p = clean_keyword(&prefix, trim_chars, collapse);
+                    if !p.is_empty() && p.chars().count() >= min_len {
+                        push_kw(p, &mut out, &mut seen);
+                        added_here = true;
+                    }
+                }
+                if !added_here && out.len() == before && chars.len() >= min_len {
+                    push_kw(cleaned, &mut out, &mut seen);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn clean_keyword(raw: &str, trim_chars: &str, collapse: bool) -> String {
+    let mut s = raw.trim().to_string();
+    if !trim_chars.is_empty() {
+        let tc = trim_chars;
+        s = s.trim_matches(|c: char| tc.contains(c)).trim().to_string();
+    }
+    if collapse {
+        s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    }
+    s.trim().to_string()
+}
+
+fn parse_author_name_with(entry: &CrawlerEntry, html: &str, resolved: &ResolvedUrl) -> String {
+    for rule in &entry.manifest.author_name.regexes {
+        let Ok(re) = Regex::new(rule.regex.trim()) else {
+            continue;
+        };
+        let Some(caps) = re.captures(html) else {
+            continue;
+        };
+        let Some(raw) = extract_capture(&caps, &rule.group, &["name", "title"]) else {
+            continue;
+        };
+        let name = decode_html_entities(&apply_cut_markers(
+            raw,
+            &rule.cut_before,
+            &rule.cut_after,
+        ))
+        .trim()
+        .to_string();
+        if !name.is_empty() {
+            return name;
+        }
+    }
+    let fallback = entry.manifest.author_name.fallback.trim();
+    if fallback.is_empty() {
+        return String::new();
+    }
+    expand_template(fallback, &resolved.vars).unwrap_or_default().trim().to_string()
+}
+
+fn resolve_against(page_url: &str, raw: &str) -> Result<String, String> {
+    let raw = raw.trim();
+    let base = url::Url::parse(page_url).map_err(|e| format!("页面链接无效：{e}"))?;
+    let joined = base
+        .join(raw)
+        .map_err(|e| format!("文章链接 `{raw}` 无法解析：{e}"))?;
+    Ok(joined.to_string())
+}
+
+fn parse_page_posts_with(
+    entry: &CrawlerEntry,
+    html: &str,
+    page_url: &str,
+    resolved: &ResolvedUrl,
+) -> Result<Vec<CrawlerPost>, String> {
+    let cfg = &entry.manifest.posts;
+    let re = Regex::new(cfg.item_regex.trim())
+        .map_err(|e| format!("posts.item_regex 正则无效：{e}"))?;
+    let id_re = if cfg.id_regex.trim().is_empty() {
+        None
+    } else {
+        Some(
+            Regex::new(cfg.id_regex.trim())
+                .map_err(|e| format!("posts.id_regex 正则无效：{e}"))?,
+        )
+    };
+    let mut out: Vec<CrawlerPost> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for caps in re.captures_iter(html) {
+        let mut vars = resolved.vars.clone();
+        for (idx, name) in re.capture_names().enumerate() {
+            if let (Some(name), Some(m)) = (name, caps.get(idx)) {
+                vars.insert(name.to_string(), decode_html_entities(m.as_str().trim()));
+            }
+        }
+        let url = if !cfg.url_template.trim().is_empty() {
+            let expanded = expand_template(cfg.url_template.trim(), &vars)?;
+            resolve_against(page_url, &expanded)?
+        } else {
+            let raw_url = extract_capture(&caps, &cfg.url_group, &["url"])
+                .unwrap_or_default();
+            let raw_url = decode_html_entities(raw_url.trim());
+            if raw_url.is_empty() {
+                continue;
+            }
+            resolve_against(page_url, &raw_url)?
+        };
+        let raw_id = extract_capture(&caps, &cfg.id_group, &["id"]).unwrap_or_default();
+        let mut id = decode_html_entities(raw_id.trim());
+        if id.is_empty() {
+            if let Some(ire) = &id_re {
+                if let Some(c) = ire.captures(&url) {
+                    id = c
+                        .get(1)
+                        .map(|m| m.as_str().trim().to_string())
+                        .unwrap_or_default();
+                }
+            }
+        }
+        if id.is_empty() {
+            id = url.clone();
+        }
+        let raw_title = extract_capture(&caps, &cfg.title_group, &["title"])
+            .unwrap_or_default();
+        let title = decode_html_entities(raw_title.trim());
+        if title.is_empty() {
+            continue;
+        }
+        let date = if cfg.date_group.trim().is_empty() {
+            String::new()
+        } else {
+            decode_html_entities(
+                extract_capture(&caps, &cfg.date_group, &["date"])
+                    .unwrap_or_default()
+                    .trim(),
+            )
+        };
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        out.push(CrawlerPost {
+            id,
+            url,
+            title,
+            date,
+        });
+    }
+    Ok(out)
+}
+
+pub fn parse_article_video_with(entry: &CrawlerEntry, html: &str) -> Option<(String, String)> {
+    let cfg = &entry.manifest.article;
+    let mut video_url: Option<String> = None;
+    for rule in &cfg.video_regexes {
+        let Ok(re) = Regex::new(rule.regex.trim()) else {
+            continue;
+        };
+        let Some(caps) = re.captures(html) else {
+            continue;
+        };
+        let Some(raw) = extract_capture(&caps, &rule.group, &["url"]) else {
+            continue;
+        };
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let decoded = if rule.js_unescape {
+            decode_js_url(raw)
+        } else {
+            decode_html_entities(raw)
+        };
+        let decoded = decoded.trim().to_string();
+        if decoded.is_empty() {
+            continue;
+        }
+        if cfg.require_m3u8 && !decoded.contains(".m3u8") {
+            continue;
+        }
+        video_url = Some(decoded);
+        break;
+    }
+    let video_url = video_url?;
+    let title = if cfg.title_regex.trim().is_empty() {
+        String::new()
+    } else {
+        Regex::new(cfg.title_regex.trim())
+            .ok()
+            .and_then(|re| re.captures(html))
+            .and_then(|caps| extract_capture(&caps, &cfg.title_group, &["title"]))
+            .map(|s| decode_html_entities(s.trim()))
+            .unwrap_or_default()
+    };
+    Some((video_url, title))
+}
+
+impl CrawlerStore {
+    pub fn new(state_dir: &str) -> Self {
+        let dir = Path::new(state_dir).join("crawlers");
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(25))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        let store = Self {
+            dir,
+            http,
+            state: RwLock::new(CrawlerRegistry::default()),
+        };
+        store.reload();
+        store
+    }
+
+    fn reload(&self) {
+        let mut custom: Vec<CrawlerEntry> = Vec::new();
+        let mut errors: Vec<CrawlerLoadError> = Vec::new();
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        if let Ok(rd) = std::fs::read_dir(&self.dir) {
+            let mut files: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|s| s.to_str())
+                        .map(|n| n.ends_with(".json"))
+                        .unwrap_or(false)
+                })
+                .collect();
+            files.sort();
+            for path in files {
+                let file = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                let raw = match std::fs::read_to_string(&path) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        errors.push(CrawlerLoadError {
+                            file,
+                            error: format!("读取文件失败：{e}"),
+                        });
+                        continue;
+                    }
+                };
+                match parse_manifest_content(&raw, false) {
+                    Ok(manifest) => {
+                        if manifest.id == BUILTIN_CRAWLER_ID {
+                            errors.push(CrawlerLoadError {
+                                file,
+                                error: format!("id `{BUILTIN_CRAWLER_ID}` 为内置爬虫保留"),
+                            });
+                            continue;
+                        }
+                        if !seen_ids.insert(manifest.id.clone()) {
+                            errors.push(CrawlerLoadError {
+                                file,
+                                error: format!("爬虫 id `{}` 重复，已忽略该文件", manifest.id),
+                            });
+                            continue;
+                        }
+                        custom.push(CrawlerEntry {
+                            manifest,
+                            builtin: false,
+                            source_file: file,
+                            raw,
+                        });
+                    }
+                    Err(e) => errors.push(CrawlerLoadError { file, error: e }),
+                }
+            }
+        }
+        let entries = custom;
+        let mut reg = self.state.write();
+        reg.entries = entries;
+        reg.errors = errors;
+    }
+
+    pub fn list_payload(&self) -> Value {
+        let reg = self.state.read();
+        let mut items: Vec<Value> = reg
+            .entries
+            .iter()
+            .filter(|e| e.builtin)
+            .map(crawler_item_summary)
+            .collect();
+        for item in reg
+            .entries
+            .iter()
+            .filter(|e| !e.builtin)
+            .map(crawler_item_summary)
+        {
+            items.push(item);
+        }
+        let errors: Vec<Value> = reg
+            .errors
+            .iter()
+            .map(|e| json!({"file": e.file, "error": e.error}))
+            .collect();
+        json!({
+            "items": items,
+            "errors": errors,
+            "guide_version": 1,
+            "builtin_id": BUILTIN_CRAWLER_ID,
+        })
+    }
+
+    pub fn list(&self) -> Vec<CrawlerEntry> {
+        self.state.read().entries.clone()
+    }
+
+    pub fn get(&self, id: &str) -> Option<CrawlerEntry> {
+        let id = id.trim();
+        self.state
+            .read()
+            .entries
+            .iter()
+            .find(|e| e.manifest.id == id)
+            .cloned()
+    }
+
+    pub fn get_full_payload(&self, id: &str) -> Option<Value> {
+        let entry = self.get(id)?;
+        let mut info = crawler_public_info(&entry);
+        if let Some(o) = info.as_object_mut() {
+            o.insert("content".into(), entry.raw.clone().into());
+            o.insert(
+                "normalized".into(),
+                serde_json::to_value(&entry.manifest).unwrap_or(Value::Null),
+            );
+        }
+        Some(info)
+    }
+
+    fn persist_manifest(&self, manifest: &CrawlerManifest, file_name: &str) -> Result<(), String> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| format!("创建爬虫目录失败：{e}"))?;
+        let raw = serde_json::to_string_pretty(manifest)
+            .map_err(|e| format!("序列化爬虫失败：{e}"))?;
+        let final_path = self.dir.join(file_name);
+        let tmp_path = self.dir.join(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4().simple()));
+        std::fs::write(&tmp_path, format!("{raw}\n")).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            format!("写入爬虫文件失败：{e}")
+        })?;
+        std::fs::rename(&tmp_path, &final_path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            format!("保存爬虫文件失败：{e}")
+        })?;
+        Ok(())
+    }
+
+    pub fn create_from_content(&self, content: &str) -> Result<Value, String> {
+        let manifest = parse_manifest_content(content, false)?;
+        if self
+            .state
+            .read()
+            .entries
+            .iter()
+            .any(|e| e.manifest.id == manifest.id)
+        {
+            return Err(format!(
+                "爬虫 id `{}` 已存在；如需修改请使用编辑/更新",
+                manifest.id
+            ));
+        }
+        let file_name = format!("{}.crawler.json", manifest.id);
+        self.persist_manifest(&manifest, &file_name)?;
+        self.reload();
+        let entry = self
+            .get(&manifest.id)
+            .ok_or_else(|| "保存后未能加载爬虫".to_string())?;
+        Ok(crawler_public_info(&entry))
+    }
+
+    pub fn update_from_content(&self, id: &str, content: &str) -> Result<Value, String> {
+        let id = id.trim();
+        let existing = self.get(id).ok_or_else(|| "爬虫不存在".to_string())?;
+        if existing.builtin {
+            return Err("内置爬虫不可修改；可在下方复制说明后新建自定义爬虫".into());
+        }
+        let manifest = parse_manifest_content(content, false)?;
+        if manifest.id != existing.manifest.id {
+            return Err(format!(
+                "爬虫 id 不可修改（文件 id 为 {}，提交内容 id 为 {}）",
+                existing.manifest.id, manifest.id
+            ));
+        }
+        self.persist_manifest(&manifest, &existing.source_file)?;
+        self.reload();
+        let entry = self
+            .get(id)
+            .ok_or_else(|| "更新后未能加载爬虫".to_string())?;
+        Ok(crawler_public_info(&entry))
+    }
+
+    pub fn delete(&self, id: &str) -> Result<Value, String> {
+        let entry = self.get(id).ok_or_else(|| "爬虫不存在".to_string())?;
+        if entry.builtin {
+            return Err("内置爬虫不可删除".into());
+        }
+        let path = self.dir.join(&entry.source_file);
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|e| format!("删除爬虫文件失败：{e}"))?;
+        }
+        self.reload();
+        Ok(json!({"ok": true, "deleted": true, "id": id}))
+    }
+
+    pub fn toggle(&self, id: &str, enabled: Option<bool>) -> Result<Value, String> {
+        let entry = self.get(id).ok_or_else(|| "爬虫不存在".to_string())?;
+        if entry.builtin {
+            return Err("内置爬虫始终启用，不可停用".into());
+        }
+        let mut manifest = entry.manifest.clone();
+        manifest.enabled = enabled.unwrap_or(!manifest.enabled);
+        self.persist_manifest(&manifest, &entry.source_file)?;
+        self.reload();
+        let updated = self.get(id).ok_or_else(|| "更新后未能加载爬虫".to_string())?;
+        Ok(crawler_public_info(&updated))
+    }
+
+    pub fn resolve_entry_url(&self, entry: &CrawlerEntry, raw: &str) -> Result<ResolvedUrl, String> {
+        entry.resolve_url(raw)
+    }
+
+    pub fn resolve_for_request(
+        &self,
+        raw_url: &str,
+        crawler_id: &str,
+    ) -> Result<(CrawlerEntry, ResolvedUrl), String> {
+        let id = crawler_id.trim();
+        if !id.is_empty() {
+            let entry = self
+                .get(id)
+                .ok_or_else(|| format!("指定的爬虫 `{id}` 不存在"))?;
+            let resolved = entry.resolve_url(raw_url)?;
+            return Ok((entry, resolved));
+        }
+        self.resolve_url(raw_url)
+    }
+
+    pub fn resolve_url(&self, raw_url: &str) -> Result<(CrawlerEntry, ResolvedUrl), String> {
+        let trimmed = raw_url.trim();
+        if trimmed.is_empty() {
+            return Err("请填写作者主页链接".into());
+        }
+        let entries = self.state.read().entries.clone();
+        let mut disabled_match: Option<CrawlerEntry> = None;
+        for entry in entries.iter().filter(|e| !e.builtin) {
+            let Ok(re) = Regex::new(&entry.manifest.url.match_regex) else {
+                continue;
+            };
+            if !re.is_match(trimmed) {
+                continue;
+            }
+            if !entry.manifest.enabled {
+                disabled_match = Some(entry.clone());
+                continue;
+            }
+            let resolved = entry.resolve_url(trimmed)?;
+            return Ok((entry.clone(), resolved));
+        }
+        if let Some(entry) = entries.iter().find(|e| e.builtin) {
+            let re = Regex::new(&entry.manifest.url.match_regex)
+                .map_err(|e| format!("内置爬虫正则无效：{e}"))?;
+            if re.is_match(trimmed) {
+                let resolved = entry.resolve_url(trimmed)?;
+                return Ok((entry.clone(), resolved));
+            }
+        }
+        if let Some(entry) = disabled_match {
+            return Err(format!(
+                "匹配的爬虫「{}」已停用，请先在「增强功能 → 爬虫」中启用它",
+                entry.manifest.name
+            ));
+        }
+        Err("未找到匹配该网址的爬虫。请先在「增强功能 → 爬虫」中添加对应网站的爬虫，并确认其 url.match 能匹配该链接。".into())
+    }
+
+    pub fn resolve_for_subscription(
+        &self,
+        crawler_id: &str,
+        author_url: &str,
+    ) -> Result<(CrawlerEntry, ResolvedUrl), String> {
+        let id = crawler_id.trim();
+        if !id.is_empty() {
+            let entry = self
+                .get(id)
+                .ok_or_else(|| format!("订阅绑定的爬虫 `{id}` 不存在，请重新添加对应爬虫"))?;
+            if !entry.manifest.enabled {
+                return Err(format!(
+                    "订阅绑定的爬虫「{}」已停用，请在「增强功能 → 爬虫」中启用",
+                    entry.manifest.name
+                ));
+            }
+            let resolved = entry.resolve_url(author_url).map_err(|e| {
+                format!("订阅绑定的爬虫「{}」无法解析作者链接：{e}", entry.manifest.name)
+            })?;
+            return Ok((entry, resolved));
+        }
+        self.resolve_url(author_url)
+    }
+
+    async fn fetch_text(
+        &self,
+        entry: &CrawlerEntry,
+        url: &str,
+        label: &str,
+    ) -> Result<Option<String>, String> {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::USER_AGENT,
+            reqwest::header::HeaderValue::from_static(USER_AGENT),
+        );
+        headers.insert(
+            reqwest::header::ACCEPT,
+            reqwest::header::HeaderValue::from_static(
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            ),
+        );
+        headers.insert(
+            reqwest::header::ACCEPT_LANGUAGE,
+            reqwest::header::HeaderValue::from_static("zh-CN,zh;q=0.9"),
+        );
+        for (k, v) in &entry.manifest.headers {
+            let name = reqwest::header::HeaderName::from_bytes(k.as_bytes())
+                .map_err(|e| format!("爬虫请求头名称 `{k}` 无效：{e}"))?;
+            let value = reqwest::header::HeaderValue::from_str(v)
+                .map_err(|e| format!("爬虫请求头 `{k}` 的值无效：{e}"))?;
+            headers.insert(name, value);
+        }
+        let resp = self
+            .http
+            .get(url)
+            .headers(headers)
+            .send()
+            .await
+            .map_err(|e| format!("请求{label}失败: {e}"))?;
+        let status = resp.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(format!("{label}返回 HTTP {}", status.as_u16()));
+        }
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| format!("读取{label}失败: {e}"))?;
+        Ok(Some(text))
+    }
+
+    fn page_url_for(
+        &self,
+        entry: &CrawlerEntry,
+        resolved: &ResolvedUrl,
+        page: u32,
+    ) -> Result<String, String> {
+        let cfg = &entry.manifest.url;
+        if page < cfg.page_start.max(1) {
+            return Ok(resolved.author_url.clone());
+        }
+        let mut vars = resolved.vars.clone();
+        vars.insert("author_url".into(), resolved.author_url.clone());
+        vars.insert("page".into(), page.to_string());
+        let next = page.saturating_add(1).to_string();
+        vars.insert("next_page".into(), next);
+        let expanded = expand_template(cfg.page_url.trim(), &vars)?;
+        resolve_against(&resolved.author_url, &expanded)
+    }
+
+    async fn fetch_page(
+        &self,
+        entry: &CrawlerEntry,
+        resolved: &ResolvedUrl,
+        page: u32,
+    ) -> Result<Option<String>, String> {
+        let url = self.page_url_for(entry, resolved, page)?;
+        self.fetch_text(entry, &url, "作者主页").await
+    }
+
+    fn page_has_next(
+        &self,
+        entry: &CrawlerEntry,
+        html: &str,
+        page: u32,
+    ) -> Result<bool, String> {
+        let pat = entry.manifest.url.next_page_regex.trim();
+        if pat.is_empty() {
+            return Ok(true);
+        }
+        let next = page.saturating_add(1).to_string();
+        let expanded = pat
+            .replace("{next_page}", &next)
+            .replace("{page}", &next);
+        let re = Regex::new(&expanded).map_err(|e| format!("翻页正则无效：{e}"))?;
+        Ok(re.is_match(html))
+    }
+
+    pub async fn fetch_all_posts(
+        &self,
+        entry: &CrawlerEntry,
+        resolved: &ResolvedUrl,
+    ) -> Result<(String, Vec<CrawlerPost>), String> {
+        let first_html = self
+            .fetch_page(entry, resolved, 1)
+            .await?
+            .ok_or_else(|| "作者主页不存在（HTTP 404）".to_string())?;
+        let author_name = parse_author_name_with(entry, &first_html, resolved);
+        let first_page_url = self.page_url_for(entry, resolved, 1)?;
+        let mut all: Vec<CrawlerPost> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let max_pages = entry.manifest.url.max_pages.clamp(1, 200);
+        for page in 1..=max_pages {
+            let (html, page_url) = if page == 1 {
+                (first_html.clone(), first_page_url.clone())
+            } else {
+                let page_url = self.page_url_for(entry, resolved, page)?;
+                match self.fetch_text(entry, &page_url, "作者主页").await? {
+                    Some(h) => (h, page_url),
+                    None => break,
+                }
+            };
+            let posts = parse_page_posts_with(entry, &html, &page_url, resolved)?;
+            if posts.is_empty() {
+                break;
+            }
+            let mut new_count = 0usize;
+            for p in posts {
+                if seen.insert(p.id.clone()) {
+                    all.push(p);
+                    new_count += 1;
+                }
+            }
+            if page > 1 && new_count == 0 {
+                break;
+            }
+            if !self.page_has_next(entry, &html, page)? {
+                break;
+            }
+        }
+        if all.is_empty() {
+            return Err(format!(
+                "作者主页（{}）没有找到文章，请检查链接或爬虫「{}」的 posts 规则",
+                resolved.author_id, entry.manifest.name
+            ));
+        }
+        Ok((author_name, all))
+    }
+
+    pub async fn fetch_new_posts(
+        &self,
+        entry: &CrawlerEntry,
+        resolved: &ResolvedUrl,
+        seen: &HashSet<String>,
+    ) -> Result<Vec<CrawlerPost>, String> {
+        let mut out: Vec<CrawlerPost> = Vec::new();
+        let mut emitted: HashSet<String> = HashSet::new();
+        let max_pages = entry.manifest.url.new_max_pages.clamp(1, 200);
+        for page in 1..=max_pages {
+            let page_url = self.page_url_for(entry, resolved, page)?;
+            let Some(html) = self
+                .fetch_text(entry, &page_url, "作者主页")
+                .await?
+            else {
+                break;
+            };
+            let posts = parse_page_posts_with(entry, &html, &page_url, resolved)?;
+            if posts.is_empty() {
+                break;
+            }
+            let mut all_seen = true;
+            for p in posts {
+                if seen.contains(&p.id) {
+                    continue;
+                }
+                all_seen = false;
+                if emitted.insert(p.id.clone()) {
+                    out.push(p);
+                }
+            }
+            if all_seen {
+                break;
+            }
+            if !self.page_has_next(entry, &html, page)? {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn fetch_article_video(
+        &self,
+        entry: &CrawlerEntry,
+        url: &str,
+    ) -> Result<Option<(String, String)>, String> {
+        let html = self
+            .fetch_text(entry, url, "文章页面")
+            .await?
+            .ok_or_else(|| "文章页面不存在（HTTP 404）".to_string())?;
+        let Some((mut video_url, title)) = parse_article_video_with(entry, &html) else {
+            return Ok(None);
+        };
+        if !video_url.starts_with("http://") && !video_url.starts_with("https://") {
+            if let Ok(base) = url::Url::parse(url) {
+                if let Ok(joined) = base.join(&video_url) {
+                    video_url = joined.to_string();
+                }
+            }
+        }
+        Ok(Some((video_url, title)))
+    }
+
+    pub async fn test_crawler(
+        &self,
+        crawler_id: &str,
+        raw_url: &str,
+        check_article: bool,
+    ) -> Result<Value, String> {
+        let (entry, resolved) = if crawler_id.trim().is_empty() {
+            self.resolve_url(raw_url)?
+        } else {
+            let entry = self
+                .get(crawler_id)
+                .ok_or_else(|| format!("指定的爬虫 `{}` 不存在", crawler_id.trim()))?;
+            let resolved = entry.resolve_url(raw_url)?;
+            (entry, resolved)
+        };
+        let (author_name, posts) = self.fetch_all_posts(&entry, &resolved).await?;
+        let latest_title = posts.first().map(|p| p.title.as_str()).unwrap_or("");
+        let groups = entry.folder_match_groups(&author_name, latest_title);
+        let keywords = flatten_match_keywords(&groups);
+        let video = if check_article {
+            if let Some(first_post) = posts.first() {
+                match self.fetch_article_video(&entry, &first_post.url).await {
+                    Ok(Some((url, title))) => json!({
+                        "ok": true,
+                        "url": url,
+                        "title": title,
+                        "post_id": first_post.id,
+                        "post_url": first_post.url,
+                    }),
+                    Ok(None) => json!({
+                        "ok": false,
+                        "error": "文章页面未解析到 m3u8 视频（请检查 article.video_regexes）",
+                        "post_id": first_post.id,
+                        "post_url": first_post.url,
+                    }),
+                    Err(e) => json!({
+                        "ok": false,
+                        "error": e,
+                        "post_id": first_post.id,
+                        "post_url": first_post.url,
+                    }),
+                }
+            } else {
+                json!({"ok": false, "error": "没有作品可测试视频"})
+            }
+        } else {
+            Value::Null
+        };
+        Ok(json!({
+            "crawler": crawler_public_info(&entry),
+            "author_id": resolved.author_id,
+            "author_url": resolved.author_url,
+            "origin": resolved.origin,
+            "author_name": author_name,
+            "posts_count": posts.len(),
+            "latest": posts.iter().take(5).map(|p| json!({"id": p.id, "url": p.url, "title": p.title})).collect::<Vec<_>>(),
+            "first": posts.last().map(|p| json!({"id": p.id, "url": p.url, "title": p.title})),
+            "match_groups": groups,
+            "match_keywords": keywords,
+            "video": video,
+        }))
+    }
+}
+
+pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「M3U8 超级下载器 / Ark-push」的订阅爬虫编写助手。
+请根据下面的目标网址，实际访问并分析该网站的作者主页、作品列表页和文章页 HTML，然后为该网站编写一个可直接导入的爬虫 JSON 文件。
+
+目标网址（作者主页/订阅链接）：[[TARGET_URL]]
+
+==============================
+一、交付要求
+==============================
+1. 只输出一个 JSON 对象（放在一个 ```json 代码块里即可），不要输出脚本、Python/JS 代码或额外解释。
+2. 文件保存为 `<id>.crawler.json`，用户会在「增强功能 → 爬虫 → 添加爬虫」中粘贴或导入。
+3. 运行时没有 Node/Python，爬虫是声明式 JSON 配置；HTML 抓取用 HTTP GET，正则使用 Rust regex 语法：
+   - 命名捕获组必须写 `(?P<name>...)`（不要用 `(?<name>...)`）。
+   - 不支持环视（lookahead/lookbehind）和反向引用（\1）；需要时改用多次简单正则或 split。
+   - HTML 实体（&amp; 等）会自动解码，不需要在正则里额外处理。
+4. 必须实际抓取目标网址和至少一篇作品文章页来确认真实 HTML 结构，再写正则；不要凭空猜测类名或字段。
+5. 若目标网址页面依赖登录、验证码、JS 渲染或你无法访问，请在 JSON 之前用一句话说明无法访问原因；否则直接给最终 JSON。
+6. 该爬虫必须同时写好：
+   - `url.match` 与 `url.author_url`：识别该网站作者主页链接并生成标准作者页链接；
+   - `author_name` / `posts` / `article`：抓作者名、作品列表、分页、文章页 m3u8 视频；
+   - `modes`：这个网站的订阅模式选项（值只能是 full / resume，标签和说明可按该网站语义自定义，可只开放其中一个）；
+   - `folder_match`：这个网站专用的「自动匹配文件夹」规则（含中文 description 与 rules）。
+7. 写完后自查：JSON 能被解析；所有正则能编译；所有 `{占位符}` 都在本文档列出的可用范围内；`url.match` 与 `author_url` 生成的标准链接都能匹配；用目标网址走一遍能解析出作者名、作品列表、标题和文章页 m3u8 地址。
+
+==============================
+二、完整字段规范
+==============================
+顶层字段（不要添加未列出的字段，多余字段会被校验拒绝）：
+- `schema`: 固定为 1
+- `id`: 爬虫唯一标识，小写字母/数字/下划线/连字符，长度 1~40，不能是保留的 `hjw01`；例如 `example_site`
+- `name`: 显示名称（中文，≤60 字），例如 `示例站点`
+- `version`: 版本号，例如 `1.0.0`
+- `description`: 适配的网站/页面说明
+- `enabled`: true 或 false（导入后是否启用）
+- `url`: 链接识别与分页配置（见下）
+- `headers`: 可选，额外 HTTP 请求头对象，例如 `{"Referer": "https://example.com/"}`；不写则用默认浏览器 UA
+- `author_name`: 作者名提取规则
+- `posts`: 作品列表提取规则
+- `article`: 文章页视频提取规则
+- `modes`: 订阅模式数组（至少 1 项）
+- `folder_match`: 自动匹配文件夹规则
+
+1) url 对象
+- `match`（必填）: 正则，匹配用户输入的作者主页链接（如 `https://www.example.com/author/123/`），必须包含命名捕获组 `(?P<author_id>...)` 提取作者 ID（数字或字符串都可以）。注意也要能匹配 `author_url` 模板生成的标准链接，因为后台定时检查时用标准链接。
+- `author_url`（必填）: 作者标准主页链接模板，例如 `{origin}/author/{author_id}/new/`。可用占位符：`{origin}`（协议+域名+端口，如 https://www.example.com）、`{host}`（仅域名）、`{author_id}`（URL 命名捕获值）、以及 `match` 中定义的其他命名捕获组。
+- `page_url`: 第 2 页及以后的分页链接模板，默认 `{author_url}page/{page}/`。可用占位符：`{author_url}`（标准作者主页）、`{page}`（页码，从 2 开始）、`{next_page}`（下一页页码），以及 `author_url` 可用占位符。若网站分页用 `?page=2`，写成 `{author_url}?page={page}`（注意此时 `author_url` 本身不要带问号查询）。
+- `page_start`: 从第几页开始使用 `page_url`，默认 2（第 1 页始终抓 `author_url`）。通常不用改。
+- `max_pages`: 全新订阅最多抓多少页，默认 60
+- `new_max_pages`: 每次检查更新最多抓多少页，默认 30
+- `next_page_regex`: 可选，正则；在页面 HTML 中匹配到才算还有下一页，例如 `"/page/{next_page}/"` 或 `rel="next"`。只支持替换 `{next_page}` / `{page}`（当前页页码，替换成下一页页码）；其他 `{2}` 之类会按正则量词原样保留。留空时运行时会一直翻到某页没有新作品/没有内容或达到 max_pages。
+- 重要：`url.match` 里使用 `^https?://...`，普通域名前若有 www 可选，用 `(?:www\\.)?`；路径末尾用 `(?:/|$)` 兼容带/不带斜杠。
+
+2) author_name 对象
+- `regexes`: 数组，按顺序尝试，取第一个非空结果：
+  - `regex`: 正则，必须包含捕获组（推荐 `(?P<name>...)`）
+  - `group`: 捕获组名，默认空（空时依次尝试 name、title、第 1 个捕获组）
+  - `cut_before`: 可选字符串数组；捕获文本中若出现其中任意标记，只保留标记之前的部分（常用于 `<title>作者的最新发布 - 站点</title>` 去掉后缀）
+  - `cut_after`: 可选字符串数组；只保留标记之后的部分
+- `fallback`: 所有正则都失败时的兜底模板；可用 `{author_id}`、`{origin}`，留空则作者名为空（建议至少保留 `{author_id}` 或站点固定值，避免作者文件夹为空）。
+
+3) posts 对象（作品列表）
+- `item_regex`（必填）: 匹配列表中每篇作品的正则，需带命名捕获组：
+  - 推荐 `(?P<id>...)` 作品 ID、`(?P<title>...)` 标题、可选 `(?P<url>...)` 链接、可选 `(?P<date>...)` 日期
+  - 若标题需从 HTML 属性中取，注意转义和引号；如 `<a\s+href="(?P<url>/archives/\d+/)"[^>]*\stitle="(?P<title>[^"]+)"` 这类写法也可以在同一条正则里同时捕获 `id`，或配合 `id_regex`。
+- `id_group`: 作品 ID 捕获组名，默认 `id`；若列表里没有 ID 可捕获，把它设为 `""` 并提供 `id_regex`
+- `id_regex`: 从最终文章 URL 中提取 ID 的正则（需 1 个捕获组），例如 `/archives/(\d+)/`；用于列表项没有 `(?P<id>...)` 时
+- `url_group`: 文章链接捕获组名，默认 `url`
+- `url_template`: 用捕获值拼文章链接的模板，例如 `{origin}/archives/{id}/`。`url_template` 与 `url_group` 至少填一个；`url_template` 非空时优先。可用占位符：`{origin}`、`{host}`、`{author_id}`、`{author_url}`、`{author_name}`、`{page}`、所有 `item_regex` 的命名捕获组（如 `{id}`、`{url}`）
+- `title_group`: 标题捕获组名，默认 `title`（必填且必须存在于 `item_regex`）
+- `date_group`: 可选日期捕获组名，默认空
+
+4) article 对象（文章页视频）
+- `video_regexes`: 数组，按顺序尝试，用第一个匹配成功且满足 m3u8 要求的结果：
+  - `regex`: 正则，必须包含视频地址捕获组（推荐 `(?P<url>...)`）
+  - `group`: 捕获组名，默认 `url`
+  - `js_unescape`: 默认 true；如果视频 URL 在 JS 字符串里含 `\/`、`\u0026` 等转义，保持 true；若原文 URL 已正常可设 false
+- `title_regex`: 可选，文章标题正则，例如 `(?is)<title[^>]*>(?P<title>.*?)</title>`，在作品标题为空时作为兜底
+- `title_group`: 标题捕获组名，默认 `title`
+- `require_m3u8`: 默认 true；视频地址必须包含 `.m3u8`（下载器只处理 m3u8）。若是相对路径，运行时会自动基于文章 URL 转成绝对地址。
+- 若文章页有多个视频地址或多种写法，按优先级写多条 `video_regexes`；不要把 m3u8 正则写成只匹配某一种引号/转义形式。
+- 注意 JSON 中反斜杠要双写：正则 `\d` 写成 `"\\d"`，`\s` 写成 `"\\s"`；匹配 JS 转义的 `\/` 写成 `"\\\\/"`（在 JSON 里要正确转义）。
+
+5) modes 对象（订阅模式，页面会按爬虫动态显示）
+- 数组，至少 1 项，值只能是 `full` 或 `resume`，不能重复；可只开放一个或调整顺序：
+  - `value`: `"full"` 表示全新订阅（从最早作品开始全部补齐，然后持续跟踪更新）；`"resume"` 表示续接订阅（跳过已有历史，只下载之后新发布的作品）
+  - `label`: 下拉按钮显示名称（≤24 字），默认“全新订阅”/“续接订阅”
+  - `description`: 该模式在这个网站上的说明（≤240 字），会显示在添加订阅弹窗里
+- 例如某网站首次抓取历史分页不稳定，可以只保留 resume；但通常两个都给。
+
+6) folder_match 对象（该网站专用的自动匹配文件夹规则）
+- `description`（必填）: 中文说明，≤240 字，描述这个网站的作品标题/作者名如何转成文件夹匹配关键词，以及匹配优先级；它会显示在添加订阅弹窗的“自动匹配文件夹”提示中。
+- `rules`（必填，至少 1 条）: 按优先级从高到低排列。每条规则生成一组候选关键词；后台先用第 1 组关键词搜索目录，找不到再用第 2 组，以此类推；同一组内任意关键词命中文件夹名即可（文件夹名包含关键词；匹配会自动归一化大小写、符号和中文拼音）。所有规则都没匹配到时才使用默认订阅下载文件夹。
+- 规则公共字段：
+  - `type`: 必填，`"author"`（从作者名生成）、`"title_prefix"`（从作品标题生成前缀）、`"title_regex"`（用正则从作品标题提取关键词）
+  - `regex`: 可选（`title_regex` 必填；author/title_prefix 填了就先从源文本提取捕获组再处理）。必须带捕获组，推荐 `(?P<keyword>...)`
+  - `group`: `regex` 使用的捕获组名；留空时依次尝试 keyword、name、第 1 个捕获组
+  - `all_matches`: 默认 false；true 时提取正则所有匹配（如标题里多个演员），false 只取第一个匹配
+  - `cut_before` / `cut_after`: 可选字符串数组，先按标记截断文本（同 author_name）
+  - `strip_leading_regex` / `strip_trailing_regex`: 可选正则，取关键词前删掉标题前缀/后缀；请用 ^ 或 $ 锚定，例如 `^\\[[^\\]]+\\]\\s*` 去掉 `[字幕组] `
+  - `split_regex`: 可选正则，把文本拆成多段分别作为关键词，例如 `[/、,，|]+`
+  - `trim_chars`: 可选，两端要修剪掉的字符集合，默认会去掉空白和 `"'“”‘’【】[]()（）《》<>·.,，。:：!！?？-_|/\\` 等标点；设为 `""` 可关闭标点修剪
+  - `collapse_whitespace`: 默认 true，把连续空白合并成一个空格
+  - `lengths`: 前缀长度数组，只对 title_prefix 有意义，默认 `[2,3,4,5]`；表示取处理后标题的前 2/3/4/5 个字分别作为关键词（依次生成）
+  - `min_length`: 关键词最短字数，默认 1；用于避免过短误匹配，建议 title_prefix 设为 2
+  - `max_keywords`: 单条规则最多保留几个关键词，默认 8，最大 8
+- 推荐写法示例（按网站选择/组合）：
+  A. 作者名优先 + 标题前 2~5 字兜底（常见）：
+     `{"type":"author"}` 然后 `{"type":"title_prefix","lengths":[2,3,4,5],"min_length":2}`
+  B. 标题带 `[系列]` 前缀，先去前缀再取前 3~6 字：
+     `{"type":"title_prefix","strip_leading_regex":"^\\[[^\\]]+\\]\\s*","lengths":[3,4,5,6],"min_length":2}`
+  C. 标题格式 `[演员] 标题`，按方括号内演员名匹配文件夹：
+     `{"type":"title_regex","regex":"^\\[(?P<keyword>[^\\]]+)\\]","group":"keyword"}`
+  D. 标题里有 `演员：A/B/C` 或多个演员：
+     `{"type":"title_regex","regex":"演员[:：](?P<keyword>[^\\n<|-]+)","split_regex":"[/、,，]+","min_length":2}`
+  E. 站点标题格式是 `作品名 - 演员名`，按末尾演员名匹配：
+     `{"type":"title_regex","regex":"-\\s*(?P<keyword>[^-]+?)\\s*$","group":"keyword","min_length":2}`
+- 选规则前先观察作品标题实际格式和用户网盘里的文件夹命名习惯；若标题前缀会误匹配太广，优先用 title_regex 精确提取，或用 strip_leading_regex 去掉噪声前缀。
+
+==============================
+三、完整示例（不要照抄域名/正则，要按目标网站真实结构修改）
+==============================
+```json
+{
+  "schema": 1,
+  "id": "example_site",
+  "name": "示例站点",
+  "version": "1.0.0",
+  "description": "适配 example.com 作者页与文章页",
+  "enabled": true,
+  "url": {
+    "match": "^https?://(?:www\\.)?example\\.com/author/(?P<author_id>\\d+)(?:/|$)",
+    "author_url": "{origin}/author/{author_id}/new/",
+    "page_url": "{author_url}page/{page}/",
+    "page_start": 2,
+    "max_pages": 60,
+    "new_max_pages": 30,
+    "next_page_regex": "/page/{next_page}/"
+  },
+  "headers": {},
+  "author_name": {
+    "regexes": [
+      {
+        "regex": "<span[^>]*class=\"[^\"]*blogger-name-text[^\"]*\"[^>]*>(?P<name>[^<]+)</span>",
+        "group": "name",
+        "cut_before": [],
+        "cut_after": []
+      },
+      {
+        "regex": "(?is)<title[^>]*>(?P<name>.*?)</title>",
+        "group": "name",
+        "cut_before": ["的最新发布", "|"],
+        "cut_after": []
+      }
+    ],
+    "fallback": "作者-{author_id}"
+  },
+  "posts": {
+    "item_regex": "<a\\s+href=\"/archives/(?P<id>\\d+)/\"[^>]*\\stitle=\"(?P<title>[^\"]+)\"",
+    "id_group": "id",
+    "id_regex": "",
+    "url_group": "url",
+    "url_template": "{origin}/archives/{id}/",
+    "title_group": "title",
+    "date_group": ""
+  },
+  "article": {
+    "video_regexes": [
+      {
+        "regex": "\"video\"\\s*:\\s*\\{\\s*\"url\"\\s*:\\s*\"(?P<url>[^\"]+)\"",
+        "group": "url",
+        "js_unescape": true
+      },
+      {
+        "regex": "(?P<url>https?:\\\\?/\\\\?/[^\"'\\s<>]+?\\.m3u8(?:\\?[^\"'\\s<>]*)?)",
+        "group": "url",
+        "js_unescape": true
+      }
+    ],
+    "title_regex": "(?is)<title[^>]*>(?P<title>.*?)</title>",
+    "title_group": "title",
+    "require_m3u8": true
+  },
+  "modes": [
+    {
+      "value": "full",
+      "label": "全新订阅",
+      "description": "从最早的作品开始按顺序下载全部历史作品，之后持续跟踪新发布的作品。"
+    },
+    {
+      "value": "resume",
+      "label": "续接订阅",
+      "description": "跳过作者已有的历史作品，只下载订阅之后新发布的作品。"
+    }
+  ],
+  "folder_match": {
+    "description": "优先按作者名匹配文件夹；作者名匹配不到时，按作品标题前 2~5 个字的前缀匹配；匹配不到时使用默认订阅下载文件夹。",
+    "rules": [
+      {
+        "type": "author"
+      },
+      {
+        "type": "title_prefix",
+        "lengths": [2, 3, 4, 5],
+        "min_length": 2
+      }
+    ]
+  }
+}
+```
+
+==============================
+四、输出前自检清单
+==============================
+- [ ] `schema` = 1；`id` 唯一且不是 `hjw01`；`name`/`version`/`description` 已填写。
+- [ ] `url.match` 能匹配目标网址，且包含 `(?P<author_id>...)`；`url.author_url` 生成的标准链接也能被 `url.match` 匹配。
+- [ ] `url.page_url` 与 `next_page_regex` 对应真实分页规则（或确认网站没有下一页标记时留空）。
+- [ ] `posts.item_regex` 能从真实列表 HTML 抓到 `id`（或 `id_regex`）和 `title`，能拼出可访问的文章 URL。
+- [ ] `article.video_regexes` 能从真实文章页抓到 `.m3u8` 地址，并注意 JSON 反斜杠转义。
+- [ ] `modes` 至少包含 full 或 resume，label/description 写清该网站模式行为。
+- [ ] `folder_match.description` 与 `rules` 按该网站标题/作者格式设计，并说明优先级。
+- [ ] 没有字段拼写错误或未列出的字段（校验会拒绝未知字段）。
+- [ ] 最终只给一个可导入的 JSON 代码块。"####;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_state(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ark-crawlers-{tag}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sample_custom() -> String {
+        json!({
+            "schema": 1,
+            "id": "demo_site",
+            "name": "演示站",
+            "version": "1.0.0",
+            "description": "测试用",
+            "enabled": true,
+            "url": {
+                "match": "^https?://[^/\\s]+/creator/(?P<author_id>[A-Za-z0-9_-]+)(?:/|$)",
+                "author_url": "{origin}/creator/{author_id}/",
+                "page_url": "{author_url}?page={page}",
+                "page_start": 2,
+                "max_pages": 5,
+                "new_max_pages": 3,
+                "next_page_regex": "page={next_page}"
+            },
+            "headers": {},
+            "author_name": {
+                "regexes": [
+                    {"regex": "<h1[^>]*>(?P<name>[^<]+)</h1>", "group": "name", "cut_before": [], "cut_after": []}
+                ],
+                "fallback": "作者-{author_id}"
+            },
+            "posts": {
+                "item_regex": "<a class=\"post\" href=\"(?P<url>[^\"]+)\" data-id=\"(?P<id>[^\"]+)\"[^>]*>(?P<title>[^<]+)</a>",
+                "id_group": "id",
+                "id_regex": "",
+                "url_group": "url",
+                "url_template": "",
+                "title_group": "title",
+                "date_group": ""
+            },
+            "article": {
+                "video_regexes": [
+                    {"regex": "source:\\s*\"(?P<url>[^\"]+\\.m3u8[^\"]*)\"", "group": "url", "js_unescape": true}
+                ],
+                "title_regex": "(?is)<title[^>]*>(?P<title>.*?)</title>",
+                "title_group": "title",
+                "require_m3u8": true
+            },
+            "modes": [
+                {"value": "resume", "label": "只追新作品", "description": "只下载新发布的作品"},
+                {"value": "full", "label": "补全历史", "description": "补齐历史作品"}
+            ],
+            "folder_match": {
+                "description": "标题按演员名匹配，匹配不到时用作者名",
+                "rules": [
+                    {"type": "title_regex", "regex": "^\\[(?P<keyword>[^\\]]+)\\]", "group": "keyword", "split_regex": "[/、,]+", "min_length": 2},
+                    {"type": "author"}
+                ]
+            }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn builtin_manifest_validates_and_matches_legacy_urls() {
+        let dir = temp_state("builtin");
+        let store = CrawlerStore::new(dir.to_str().unwrap());
+        let list = store.list_payload();
+        let items = list["items"].as_array().unwrap();
+        assert!(items.iter().any(|it| it["id"] == BUILTIN_CRAWLER_ID && it["builtin"] == true));
+
+        let (entry, resolved) = store
+            .resolve_url("https://www.hjw01.com/author/309691/new/")
+            .unwrap();
+        assert_eq!(entry.manifest.id, BUILTIN_CRAWLER_ID);
+        assert_eq!(resolved.author_id, "309691");
+        assert_eq!(resolved.author_url, "https://www.hjw01.com/author/309691/new/");
+        assert_eq!(resolved.origin, "https://www.hjw01.com");
+        assert!(entry.allows_mode("full"));
+        assert!(entry.allows_mode("resume"));
+
+        let html = r#"
+            <span class="blogger-name-text">测试作者</span>
+            <a href="/archives/199663/" title="亲生母子 真实母子 测试标题" >x</a>
+            <a href="/archives/199663/" title="重复链接">x</a>
+            <a href="/archives/198112/" title="第二条 &amp; 内容">x</a>
+        "#;
+        let author = parse_author_name_with(&entry, html, &resolved);
+        assert_eq!(author, "测试作者");
+        let posts = parse_page_posts_with(&entry, html, &resolved.author_url, &resolved).unwrap();
+        assert_eq!(posts.len(), 2);
+        assert_eq!(posts[0].id, "199663");
+        assert_eq!(posts[0].url, "https://www.hjw01.com/archives/199663/");
+        assert_eq!(posts[1].title, "第二条 & 内容");
+
+        let groups = entry.folder_match_groups(" 作者甲 ", "标题测试内容");
+        assert_eq!(groups[0], vec!["作者甲".to_string()]);
+        assert_eq!(
+            groups[1],
+            vec![
+                "标题".to_string(),
+                "标题测".to_string(),
+                "标题测试".to_string(),
+                "标题测试内".to_string()
+            ]
+        );
+        let article = r#"<title>文章标题</title><script>{"video":{"url":"https:\/\/cdn.example.com\/a\/b.m3u8?x=1\u0026y=2"}}</script>"#;
+        let (video, title) = parse_article_video_with(&entry, article).unwrap();
+        assert_eq!(video, "https://cdn.example.com/a/b.m3u8?x=1&y=2");
+        assert_eq!(title, "文章标题");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_crawler_save_resolve_modes_and_folder_rules() {
+        let dir = temp_state("custom");
+        let store = CrawlerStore::new(dir.to_str().unwrap());
+        let created = store.create_from_content(&sample_custom()).unwrap();
+        assert_eq!(created["id"], "demo_site");
+        assert_eq!(created["modes"][0]["label"], "只追新作品");
+        assert_eq!(created["folder_match"]["description"], "标题按演员名匹配，匹配不到时用作者名");
+
+        let (entry, resolved) = store
+            .resolve_url("https://video.example.org/creator/abc_1/works")
+            .unwrap();
+        assert_eq!(entry.manifest.id, "demo_site");
+        assert_eq!(resolved.author_id, "abc_1");
+        assert_eq!(resolved.author_url, "https://video.example.org/creator/abc_1/");
+        assert!(entry.allows_mode("resume"));
+        assert!(entry.allows_mode("full"));
+        assert!(!entry.allows_mode("other"));
+        assert_eq!(entry.modes_text(), "只追新作品（resume） / 补全历史（full）");
+
+        // title_regex rule splits actors; author rule is fallback group.
+        let groups = entry.folder_match_groups("演员甲", "[演员乙/演员丙] 某标题");
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0], vec!["演员乙".to_string(), "演员丙".to_string()]);
+        assert_eq!(groups[1], vec!["演员甲".to_string()]);
+
+        let html = r##"
+            <h1>作者&辛</h1>
+            <a class="post" href="/watch/10" data-id="p10">【系列】标题一 &amp; 二</a>
+            <a class="post" href="/watch/11" data-id="p11">标题二</a>
+        "##;
+        let author = parse_author_name_with(&entry, html, &resolved);
+        assert_eq!(author, "作者&辛");
+        let posts = parse_page_posts_with(&entry, html, &resolved.author_url, &resolved).unwrap();
+        assert_eq!(posts.len(), 2);
+        assert_eq!(posts[0].id, "p10");
+        assert_eq!(posts[0].url, "https://video.example.org/watch/10");
+        assert_eq!(posts[0].title, "【系列】标题一 & 二");
+
+        let article = r#"<title>视频页</title><script>source: "https:\/\/cdn.example.org\/v\/1.m3u8?token=a"</script>"#;
+        let (video, title) = parse_article_video_with(&entry, article).unwrap();
+        assert_eq!(video, "https://cdn.example.org/v/1.m3u8?token=a");
+        assert_eq!(title, "视频页");
+
+        // Reload from disk should persist.
+        let store2 = CrawlerStore::new(dir.to_str().unwrap());
+        assert!(store2.get("demo_site").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_crawler_rejects_invalid_or_builtin_and_supports_toggle_delete() {
+        let dir = temp_state("validate");
+        let store = CrawlerStore::new(dir.to_str().unwrap());
+        let mut v: Value = serde_json::from_str(&sample_custom()).unwrap();
+        // unknown field
+        v["extra"] = json!(1);
+        let unknown_err = store.create_from_content(&v.to_string()).unwrap_err();
+        assert!(unknown_err.contains("extra"), "unexpected error: {unknown_err}");
+        let mut v: Value = serde_json::from_str(&sample_custom()).unwrap();
+        v["url"]["match"] = json!("^https?://x/(?P<id>\\d+)");
+        assert!(store.create_from_content(&v.to_string()).unwrap_err().contains("author_id"));
+        let mut v: Value = serde_json::from_str(&sample_custom()).unwrap();
+        v["url"]["author_url"] = json!("{origin}/creator/{missing}/");
+        assert!(store.create_from_content(&v.to_string()).unwrap_err().contains("未定义"));
+        let mut v: Value = serde_json::from_str(&sample_custom()).unwrap();
+        v["folder_match"]["rules"] = json!([]);
+        assert!(store.create_from_content(&v.to_string()).unwrap_err().contains("folder_match.rules"));
+        let mut v: Value = serde_json::from_str(&sample_custom()).unwrap();
+        v["id"] = json!(BUILTIN_CRAWLER_ID);
+        assert!(store.create_from_content(&v.to_string()).unwrap_err().contains("保留"));
+
+        assert!(store.create_from_content(&sample_custom()).is_ok());
+        let err = store.create_from_content(&sample_custom()).unwrap_err();
+        assert!(err.contains("已存在"));
+        let toggled = store.toggle("demo_site", None).unwrap();
+        assert_eq!(toggled["enabled"], false);
+        assert!(store.resolve_url("https://video.example.org/creator/abc/").is_err());
+        let toggled = store.toggle("demo_site", Some(true)).unwrap();
+        assert_eq!(toggled["enabled"], true);
+        assert!(store.delete(BUILTIN_CRAWLER_ID).is_err());
+        let deleted = store.delete("demo_site").unwrap();
+        assert_eq!(deleted["deleted"], true);
+        assert!(store.get("demo_site").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guide_mentions_key_schema_and_placeholder() {
+        for needle in [
+            "[[TARGET_URL]]",
+            "folder_match",
+            "modes",
+            "author_id",
+            "title_regex",
+            "url_template",
+        ] {
+            assert!(CRAWLER_AUTHORING_GUIDE.contains(needle), "guide missing {needle}");
+        }
+        assert!(validate_crawler_content(&sample_custom()).is_ok());
+    }
+}
