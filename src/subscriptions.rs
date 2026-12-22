@@ -2062,34 +2062,136 @@ fn sub_post_from_crawler(p: CrawlerPost) -> SubPost {
     }
 }
 
+fn subscription_author_folder_name(sub: &Subscription) -> String {
+    let a = sub.author_name.trim();
+    if a.is_empty() {
+        sub.folder_name.trim().to_string()
+    } else {
+        a.to_string()
+    }
+}
+
+fn folder_name_matches_author(name: &str, author: &str) -> bool {
+    let n = crate::server::sanitize_folder_name(name.trim()).to_lowercase();
+    let a = crate::server::sanitize_folder_name(author.trim()).to_lowercase();
+    !n.is_empty() && !a.is_empty() && n == a
+}
+
+/// 在显式选择的文件夹（手动选择或候选文件夹）下按需追加作者文件夹；
+/// 若目标路径最后一段已经是作者文件夹，则直接复用，不重复创建。
+async fn ensure_author_subfolder_under_target(
+    st: &Arc<AppState>,
+    target: &Value,
+    author: &str,
+) -> Result<Value, String> {
+    let account_id = target
+        .get("account_id")
+        .and_then(|x| {
+            x.as_i64()
+                .or_else(|| x.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+        })
+        .unwrap_or(0);
+    if account_id == 0 || account_id == -1 {
+        return Err("保存文件夹账号无效".into());
+    }
+    let account_name = target
+        .get("account_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let base_path = target
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    let path = if author.trim().is_empty() {
+        base_path
+    } else {
+        crate::server::append_folder_segment(&base_path, author)
+    };
+    crate::server::ensure_folder_path_target(st, account_id, &account_name, &path).await
+}
+
+/// 自动匹配模式下开启作者文件夹时，优先复用已存在的同名作者文件夹，避免另建重复目录。
+async fn find_existing_author_folder_target(st: &Arc<AppState>, author: &str) -> Option<Value> {
+    let author = author.trim();
+    if author.is_empty() {
+        return None;
+    }
+    let prefixes = vec![author.to_string()];
+    let mut items = Vec::new();
+    for ignore_scope in [false, true] {
+        let (found, _) =
+            crate::server::match_folders_core(st, &prefixes, 0, 12, ignore_scope, "", None).await;
+        items = found;
+        if !items.is_empty() {
+            break;
+        }
+    }
+    for it in items {
+        let name = it.get("name").and_then(Value::as_str).unwrap_or("");
+        let path = it.get("path").and_then(Value::as_str).unwrap_or("");
+        let normalized_path = path.replace('\\', "/");
+        let last = normalized_path.rsplit('/').next().unwrap_or("");
+        if !folder_name_matches_author(name, author) && !folder_name_matches_author(last, author) {
+            continue;
+        }
+        let aid = it.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+        if aid == 0 || aid == -1 {
+            continue;
+        }
+        let spec = json!({
+            "account_id": aid,
+            "account_name": it.get("account_name").and_then(Value::as_str).unwrap_or(""),
+            "parent_id": it.get("parent_id").cloned().unwrap_or(json!("")),
+            "path": path,
+        });
+        if let Ok(target) = crate::server::resolve_download_target(st, &spec).await {
+            return Some(target);
+        }
+    }
+    None
+}
+
 async fn resolve_subscription_target(
     st: &Arc<AppState>,
     sub: &Subscription,
     title: &str,
     crawler: &CrawlerEntry,
 ) -> Result<Value, String> {
+    let author_folder = subscription_author_folder_name(sub);
     if sub.folder_mode == "manual" {
         if !sub.target.is_object() {
             return Err("未配置手动保存文件夹".into());
         }
+        if sub.create_author_folder && !author_folder.is_empty() {
+            return ensure_author_subfolder_under_target(st, &sub.target, &author_folder).await;
+        }
         return crate::server::resolve_download_target(st, &sub.target).await;
     }
     let style = sub.style_name.trim();
-    let author = if sub.create_author_folder {
-        let a = sub.author_name.trim();
-        Some(if a.is_empty() {
-            sub.folder_name.as_str()
+    if !style.is_empty() {
+        let author = if sub.create_author_folder && !author_folder.is_empty() {
+            Some(author_folder.as_str())
         } else {
-            a
-        })
-    } else {
-        None
-    };
-    if !style.is_empty() || author.is_some() {
+            None
+        };
         return crate::server::ensure_subscription_style_folder(st, style, author).await;
     }
     if sub.preferred_target.is_object() {
+        if sub.create_author_folder && !author_folder.is_empty() {
+            return ensure_author_subfolder_under_target(st, &sub.preferred_target, &author_folder).await;
+        }
         return crate::server::resolve_download_target(st, &sub.preferred_target).await;
+    }
+    if sub.create_author_folder && !author_folder.is_empty() {
+        if let Some(target) = find_existing_author_folder_target(st, &author_folder).await {
+            return Ok(target);
+        }
+        return crate::server::ensure_subscription_style_folder(st, "", Some(author_folder.as_str())).await;
     }
     let mut errors: Vec<String> = Vec::new();
     let groups = crawler.folder_match_groups(&sub.author_name, title);
@@ -2722,6 +2824,25 @@ mod tests {
 
         let parsed = parse_no_video_cleanup_update(&json!({"no_video_cleanup": {"auto_delete": true, "value": 2, "unit": "days"}})).unwrap().unwrap();
         assert_eq!(parsed.delay_secs(), 2 * 86400);
+    }
+
+    #[test]
+    fn append_folder_segment_reuses_existing_author_folder() {
+        assert_eq!(
+            crate::server::append_folder_segment("mswu/订阅下载", "爱意随风"),
+            "mswu/订阅下载/爱意随风"
+        );
+        assert_eq!(
+            crate::server::append_folder_segment("mswu/订阅下载/爱意随风", "爱意随风"),
+            "mswu/订阅下载/爱意随风"
+        );
+        assert_eq!(
+            crate::server::append_folder_segment("", "作者A"),
+            "作者A"
+        );
+        assert!(folder_name_matches_author("爱意随风", "爱意随风"));
+        assert!(folder_name_matches_author(" 作者A ", "作者A"));
+        assert!(!folder_name_matches_author("其他目录", "作者A"));
     }
 
     #[test]
