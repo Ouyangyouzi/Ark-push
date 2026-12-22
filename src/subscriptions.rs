@@ -17,6 +17,9 @@ const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 pub const DEFAULT_CHECK_INTERVAL_SECS: u64 = 180;
 pub const MIN_CHECK_INTERVAL_SECS: u64 = 10;
 pub const MAX_CHECK_INTERVAL_SECS: u64 = 7 * 24 * 60 * 60;
+/// 多个订阅同时到检查时间时，检查完一个订阅后等待的默认间隔（秒）；0 表示不等待。
+pub const DEFAULT_CHECK_GAP_SECS: u64 = 0;
+pub const MAX_CHECK_GAP_SECS: u64 = 24 * 60 * 60;
 const WORKER_TICK_SECS: u64 = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -56,6 +59,7 @@ pub struct NoVideoCleanup {
 fn default_no_video_auto_delete() -> bool { true }
 fn default_no_video_value() -> i64 { 20 }
 fn default_no_video_unit() -> String { "minutes".to_string() }
+fn default_resume_skip_history() -> bool { true }
 
 impl Default for NoVideoCleanup {
     fn default() -> Self {
@@ -163,6 +167,88 @@ pub fn parse_check_interval_update(v: &Value) -> Result<Option<u64>, String> {
         return parse_check_interval_value(value, unit).map(Some);
     }
     Ok(None)
+}
+
+/// 返回逐个订阅检查间隔的界面展示值与单位；0 默认按分钟显示。
+pub fn check_gap_parts(secs: u64) -> (u64, &'static str) {
+    if secs == 0 {
+        (0, "minutes")
+    } else if secs >= 3600 && secs % 3600 == 0 {
+        (secs / 3600, "hours")
+    } else if secs >= 60 && secs % 60 == 0 {
+        (secs / 60, "minutes")
+    } else {
+        (secs, "seconds")
+    }
+}
+
+fn normalize_check_gap_secs(secs: u64) -> Result<u64, String> {
+    if secs > MAX_CHECK_GAP_SECS {
+        return Err(format!(
+            "逐个订阅检查间隔需在 0 秒 ~ {} 小时之间",
+            MAX_CHECK_GAP_SECS / 3600
+        ));
+    }
+    Ok(secs)
+}
+
+fn parse_check_gap_value(value: u64, unit: &str) -> Result<u64, String> {
+    let mult = check_interval_unit_multiplier(unit)
+        .ok_or_else(|| "逐个订阅检查间隔单位无效（支持秒 / 分钟 / 小时 / 天）".to_string())?;
+    let secs = value
+        .checked_mul(mult)
+        .ok_or_else(|| "逐个订阅检查间隔过大".to_string())?;
+    normalize_check_gap_secs(secs)
+}
+
+/// 解析逐个订阅检查间隔：支持
+/// `check_gap: {value, unit}`、`check_gap: 秒数`、`check_gap_secs`，
+/// 以及 `check_gap_value` + `check_gap_unit`。
+pub fn parse_check_gap_update(v: &Value) -> Result<Option<u64>, String> {
+    if let Some(raw) = v.get("check_gap") {
+        if raw.is_null() {
+            return Ok(Some(DEFAULT_CHECK_GAP_SECS));
+        }
+        if let Some(secs) = parse_u64_value(raw) {
+            return normalize_check_gap_secs(secs).map(Some);
+        }
+        if raw.is_object() {
+            let value = raw
+                .get("value")
+                .and_then(parse_u64_value)
+                .ok_or_else(|| "逐个订阅检查间隔需填写非负整数".to_string())?;
+            let unit = raw.get("unit").and_then(Value::as_str).unwrap_or("minutes");
+            return parse_check_gap_value(value, unit).map(Some);
+        }
+        return Err("逐个订阅检查间隔格式无效".into());
+    }
+    if let Some(raw) = v.get("check_gap_secs") {
+        if raw.is_null() {
+            return Ok(Some(DEFAULT_CHECK_GAP_SECS));
+        }
+        let secs = parse_u64_value(raw)
+            .ok_or_else(|| "逐个订阅检查间隔需填写非负整数".to_string())?;
+        return normalize_check_gap_secs(secs).map(Some);
+    }
+    let value_raw = v.get("check_gap_value");
+    let unit_raw = v.get("check_gap_unit");
+    if value_raw.is_some() || unit_raw.is_some() {
+        let value = value_raw
+            .and_then(parse_u64_value)
+            .ok_or_else(|| "逐个订阅检查间隔需填写非负整数".to_string())?;
+        let unit = unit_raw.and_then(Value::as_str).unwrap_or("minutes");
+        return parse_check_gap_value(value, unit).map(Some);
+    }
+    Ok(None)
+}
+
+/// 判断当前是否允许自动检查下一个到期订阅：手动触发始终允许；
+/// 间隔为 0 或从未检查过时立即允许；否则需等上一个订阅检查完成后达到间隔。
+fn check_gap_allows(now: i64, last_finished_at: i64, gap_secs: u64, forced: bool) -> bool {
+    forced
+        || gap_secs == 0
+        || last_finished_at == 0
+        || now.saturating_sub(last_finished_at) >= gap_secs as i64
 }
 
 fn parse_bool_value(raw: &Value) -> Option<bool> {
@@ -399,8 +485,14 @@ pub struct Subscription {
     pub author_name: String,
     pub title: String,
     /// "full" = download all historical posts oldest->newest then follow updates;
-    /// "resume" = skip existing posts, only download newly published posts.
+    /// "resume" = configurable via resume_skip_history / resume_check_downloaded.
     pub mode: String,
+    /// 续接订阅：是否跳过已有历史作品（默认 true，保持旧版续接行为）。
+    #[serde(default = "default_resume_skip_history")]
+    pub resume_skip_history: bool,
+    /// 续接订阅：是否检查已下载作品并从下一篇未下载作品继续（开启时覆盖跳过历史）。
+    #[serde(default)]
+    pub resume_check_downloaded: bool,
     #[serde(default)]
     pub enabled: bool,
     /// "auto" = title-prefix folder matching using current match scope;
@@ -536,6 +628,8 @@ impl Subscription {
             "author_name": self.author_name,
             "author_url": self.author_url,
             "mode": self.mode,
+            "resume_skip_history": self.resume_skip_history,
+            "resume_check_downloaded": self.resume_check_downloaded,
             "enabled": self.enabled,
             "status": status,
             "folder_mode": self.folder_mode,
@@ -560,6 +654,139 @@ impl Subscription {
     }
 }
 
+#[derive(Debug, Clone)]
+struct DownloadedMark {
+    title_key: String,
+    author_key: String,
+    referer_key: String,
+}
+
+fn normalize_progress_key(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn normalize_progress_url(raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    if let Ok(mut u) = url::Url::parse(s) {
+        u.set_query(None);
+        u.set_fragment(None);
+        let mut out = u.to_string();
+        while out.ends_with('/') {
+            out.pop();
+        }
+        return out.to_lowercase();
+    }
+    s.trim_end_matches('/').to_lowercase()
+}
+
+fn collect_downloaded_marks(downloads: &[Value]) -> Vec<DownloadedMark> {
+    downloads
+        .iter()
+        .filter_map(|task| {
+            let status = task.get("status").and_then(Value::as_str).unwrap_or("");
+            if !status.eq_ignore_ascii_case("completed") {
+                return None;
+            }
+            let title_key = normalize_progress_key(
+                task.get("title").and_then(Value::as_str).unwrap_or(""),
+            );
+            let author_key = normalize_progress_key(
+                task.get("author_name").and_then(Value::as_str).unwrap_or(""),
+            );
+            let referer_key = normalize_progress_url(
+                task.get("referer").and_then(Value::as_str).unwrap_or(""),
+            );
+            if title_key.is_empty() && referer_key.is_empty() {
+                return None;
+            }
+            Some(DownloadedMark { title_key, author_key, referer_key })
+        })
+        .collect()
+}
+
+fn post_matches_downloaded(post: &SubPost, author_key: &str, marks: &[DownloadedMark]) -> bool {
+    let post_url = normalize_progress_url(&post.url);
+    let post_title = normalize_progress_key(&post.title);
+    marks.iter().any(|m| {
+        if !post_url.is_empty() && !m.referer_key.is_empty() && m.referer_key == post_url {
+            return true;
+        }
+        if post_title.is_empty() || m.title_key.is_empty() || m.title_key != post_title {
+            return false;
+        }
+        m.author_key.is_empty() || author_key.is_empty() || m.author_key == author_key
+    })
+}
+
+/// Build the initial pending queue. Crawler posts arrive newest -> oldest; the queue is
+/// always built oldest -> newest. Resume without skip_history either queues all history
+/// or, with check_downloaded, only posts not already completed in download records.
+fn build_initial_pending(
+    posts_newest_first: &[SubPost],
+    mode: &str,
+    resume_skip_history: bool,
+    resume_check_downloaded: bool,
+    author_name: &str,
+    downloads: &[Value],
+) -> Vec<SubPost> {
+    let mut queue: Vec<SubPost> = if mode == "full" {
+        posts_newest_first.to_vec()
+    } else if resume_skip_history {
+        Vec::new()
+    } else if resume_check_downloaded {
+        let marks = collect_downloaded_marks(downloads);
+        let author_key = normalize_progress_key(author_name);
+        posts_newest_first
+            .iter()
+            .filter(|p| !post_matches_downloaded(p, &author_key, &marks))
+            .cloned()
+            .collect()
+    } else {
+        posts_newest_first.to_vec()
+    };
+    queue.reverse();
+    for p in &mut queue {
+        p.status = "pending".into();
+    }
+    queue
+}
+
+/// Missing historical posts for full/resume backfill: not already in subscription
+/// history/current/pending and, when check_downloaded is enabled, not already downloaded.
+fn backfill_missing_posts(
+    posts_newest_first: &[SubPost],
+    known_ids: &HashSet<String>,
+    author_name: &str,
+    check_downloaded: bool,
+    downloads: &[Value],
+) -> Vec<SubPost> {
+    let marks = if check_downloaded {
+        collect_downloaded_marks(downloads)
+    } else {
+        Vec::new()
+    };
+    let author_key = normalize_progress_key(author_name);
+    let mut missing: Vec<SubPost> = posts_newest_first
+        .iter()
+        .filter(|p| {
+            !known_ids.contains(&p.id)
+                && !(check_downloaded && post_matches_downloaded(p, &author_key, &marks))
+        })
+        .cloned()
+        .collect();
+    missing.reverse();
+    for p in &mut missing {
+        p.status = "pending".into();
+    }
+    missing
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct SubscriptionSettingsFile {
     #[serde(default)]
@@ -572,6 +799,8 @@ struct SubscriptionSettingsFile {
     max_retries: Value,
     #[serde(default)]
     check_interval_secs: Value,
+    #[serde(default)]
+    check_gap_secs: Value,
     #[serde(default)]
     style_history: Value,
     #[serde(default)]
@@ -586,6 +815,11 @@ pub struct SubscriptionStore {
     no_video_cleanup: RwLock<NoVideoCleanup>,
     max_retries: RwLock<usize>,
     check_interval_secs: RwLock<u64>,
+    check_gap_secs: RwLock<u64>,
+    /// 最近一次订阅检查完成时间（秒）；用于多个订阅之间的逐个检查间隔控制。
+    last_check_finished_at: RwLock<i64>,
+    /// 手动「立即检查」触发的订阅，跳过一次逐个检查间隔等待。
+    forced_checks: RwLock<HashSet<String>>,
     style_history: RwLock<Vec<String>>,
     items: RwLock<Vec<Subscription>>,
 }
@@ -620,6 +854,9 @@ impl SubscriptionStore {
         let check_interval_secs = parse_u64_value(&settings.check_interval_secs)
             .and_then(|n| normalize_check_interval_secs(n).ok())
             .unwrap_or(DEFAULT_CHECK_INTERVAL_SECS);
+        let check_gap_secs = parse_u64_value(&settings.check_gap_secs)
+            .and_then(|n| normalize_check_gap_secs(n).ok())
+            .unwrap_or(DEFAULT_CHECK_GAP_SECS);
         let style_history: Vec<String> = settings
             .style_history
             .as_array()
@@ -684,6 +921,9 @@ impl SubscriptionStore {
             no_video_cleanup: RwLock::new(no_video_cleanup),
             max_retries: RwLock::new(max_retries),
             check_interval_secs: RwLock::new(check_interval_secs),
+            check_gap_secs: RwLock::new(check_gap_secs),
+            last_check_finished_at: RwLock::new(0),
+            forced_checks: RwLock::new(HashSet::new()),
             style_history: RwLock::new(style_history),
             items: RwLock::new(items),
         };
@@ -711,6 +951,7 @@ impl SubscriptionStore {
             no_video_cleanup: self.no_video_cleanup.read().to_value(),
             max_retries: json!(*self.max_retries.read()),
             check_interval_secs: json!(*self.check_interval_secs.read()),
+            check_gap_secs: json!(*self.check_gap_secs.read()),
             style_history: json!(self.style_history.read().clone()),
             updated_at: now_secs(),
         };
@@ -811,6 +1052,34 @@ impl SubscriptionStore {
         self.persist_settings();
         tracing::info!("subscription check interval set to {secs}s");
         Ok(secs)
+    }
+
+    pub fn check_gap_secs(&self) -> u64 {
+        *self.check_gap_secs.read()
+    }
+
+    pub fn set_check_gap_secs(&self, secs: u64) -> Result<u64, String> {
+        let secs = normalize_check_gap_secs(secs)?;
+        *self.check_gap_secs.write() = secs;
+        self.persist_settings();
+        tracing::info!("subscription check gap set to {secs}s");
+        Ok(secs)
+    }
+
+    pub fn mark_check_finished(&self, finished_at: i64) {
+        *self.last_check_finished_at.write() = finished_at;
+    }
+
+    pub fn last_check_finished_at(&self) -> i64 {
+        *self.last_check_finished_at.read()
+    }
+
+    pub fn take_forced_check(&self, id: &str) -> bool {
+        self.forced_checks.write().remove(id)
+    }
+
+    pub fn clear_forced_check(&self, id: &str) {
+        self.forced_checks.write().remove(id);
     }
 
     pub fn style_history(&self) -> Vec<String> {
@@ -955,6 +1224,7 @@ impl SubscriptionStore {
         let idx = items.iter().position(|s| s.id == id)?;
         let removed = items.remove(idx);
         self.save_locked(&items);
+        self.clear_forced_check(id);
         Some(removed)
     }
 
@@ -967,6 +1237,7 @@ impl SubscriptionStore {
     }
 
     pub fn stop(&self, id: &str) -> Option<Subscription> {
+        self.clear_forced_check(id);
         self.mutate(id, |s| {
             s.enabled = false;
             s.last_error.clear();
@@ -993,9 +1264,13 @@ impl SubscriptionStore {
     }
 
     pub fn trigger_check(&self, id: &str) -> Option<Subscription> {
-        self.mutate(id, |s| {
+        let out = self.mutate(id, |s| {
             s.last_checked_at = 0;
-        })
+        });
+        if out.is_some() {
+            self.forced_checks.write().insert(id.to_string());
+        }
+        out
     }
 
     /// 容器异常重启：当前作品仍在解析/尚未提交下载任务时，重新放回队列头等待自动开始。
@@ -1238,6 +1513,14 @@ impl SubscriptionStore {
                 crawler.modes_text()
             ));
         }
+        let resume_check_downloaded = bool_value(v.get("resume_check_downloaded"));
+        let resume_skip_history = if resume_check_downloaded {
+            false
+        } else if v.get("resume_skip_history").is_some() {
+            bool_value(v.get("resume_skip_history"))
+        } else {
+            true
+        };
         let folder_mode = match v
             .get("folder_mode")
             .and_then(Value::as_str)
@@ -1338,16 +1621,20 @@ impl SubscriptionStore {
 
         let now = now_secs();
         let seen_ids: Vec<String> = posts.iter().map(|p| p.id.clone()).collect();
-        let pending = if mode == "full" {
-            let mut q = posts.clone();
-            q.reverse();
-            for p in &mut q {
-                p.status = "pending".into();
-            }
-            q
-        } else {
-            Vec::new()
-        };
+        let downloads: Vec<Value> =
+            if mode == "resume" && resume_check_downloaded && !resume_skip_history {
+                st.downloader.list()
+            } else {
+                Vec::new()
+            };
+        let pending = build_initial_pending(
+            &posts,
+            mode,
+            resume_skip_history,
+            resume_check_downloaded,
+            &author_name,
+            &downloads,
+        );
         let sub = Subscription {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             author_url: author_url.clone(),
@@ -1356,6 +1643,8 @@ impl SubscriptionStore {
             author_name: author_name.clone(),
             title: author_name,
             mode: mode.to_string(),
+            resume_skip_history,
+            resume_check_downloaded,
             enabled: false,
             folder_mode: folder_mode.to_string(),
             auto_create_folder,
@@ -1423,6 +1712,19 @@ impl SubscriptionStore {
                 mode,
                 crawler.modes_text()
             ));
+        }
+        let resume_check_downloaded = if v.get("resume_check_downloaded").is_some() {
+            bool_value(v.get("resume_check_downloaded"))
+        } else {
+            existing.resume_check_downloaded
+        };
+        let mut resume_skip_history = if v.get("resume_skip_history").is_some() {
+            bool_value(v.get("resume_skip_history"))
+        } else {
+            existing.resume_skip_history
+        };
+        if resume_check_downloaded {
+            resume_skip_history = false;
         }
         let folder_mode = match v
             .get("folder_mode")
@@ -1526,9 +1828,18 @@ impl SubscriptionStore {
             existing.preferred_target.clone()
         };
         let mut backfill: Vec<SubPost> = Vec::new();
-        if mode == "full" && existing.mode != "full" {
-            // Switching an existing subscription to 完整订阅: queue all posts that are
-            // neither finished nor already queued, oldest first, before the current queue.
+        let should_backfill = if mode == "full" {
+            existing.mode != "full"
+        } else if mode == "resume" && !resume_skip_history {
+            existing.mode != "resume"
+                || existing.resume_skip_history
+                || existing.resume_check_downloaded != resume_check_downloaded
+                || resume_check_downloaded
+        } else {
+            false
+        };
+        if should_backfill {
+            // 完整订阅 / 续接补全历史（含检查已下载进度）：把缺失作品按旧→新补到队列前部。
             let resolved = crawler.resolve_url(&existing.author_url)?;
             let (_, raw_posts) = st.crawlers.fetch_all_posts(&crawler, &resolved).await?;
             let posts: Vec<SubPost> = raw_posts.into_iter().map(sub_post_from_crawler).collect();
@@ -1539,20 +1850,26 @@ impl SubscriptionStore {
             for p in &existing.pending {
                 known.insert(p.id.clone());
             }
-            let mut missing: Vec<SubPost> = posts
-                .into_iter()
-                .filter(|p| !known.contains(&p.id))
-                .collect();
-            missing.reverse();
-            for p in &mut missing {
-                p.status = "pending".into();
-            }
-            backfill = missing;
+            let check_downloaded = mode == "resume" && resume_check_downloaded;
+            let downloads: Vec<Value> = if check_downloaded {
+                st.downloader.list()
+            } else {
+                Vec::new()
+            };
+            backfill = backfill_missing_posts(
+                &posts,
+                &known,
+                &existing.author_name,
+                check_downloaded,
+                &downloads,
+            );
         }
         let crawler_id_value = crawler.manifest.id.clone();
         let updated = self.mutate(id, |s| {
             s.crawler_id = crawler_id_value;
-            s.mode = mode;
+            s.mode = mode.clone();
+            s.resume_skip_history = if s.mode == "resume" { resume_skip_history } else { true };
+            s.resume_check_downloaded = if s.mode == "resume" { resume_check_downloaded } else { false };
             if !backfill.is_empty() {
                 for p in &backfill {
                     if !s.seen_ids.iter().any(|x| x == &p.id) {
@@ -2150,6 +2467,7 @@ async fn worker_tick(st: &Arc<AppState>) {
         return;
     }
     let check_interval_secs = st.subscriptions.check_interval_secs() as i64;
+    let check_gap_secs = st.subscriptions.check_gap_secs();
     let subs = st.subscriptions.list();
     for sub in subs {
         if !sub.enabled {
@@ -2188,31 +2506,44 @@ async fn worker_tick(st: &Arc<AppState>) {
         let now = now_secs();
         let due = sub.last_checked_at == 0 || now - sub.last_checked_at >= check_interval_secs;
         if due {
-            let seen: HashSet<String> = sub.seen_ids.iter().cloned().collect();
-            let check_result = match st
-                .crawlers
-                .resolve_for_subscription(&sub.crawler_id, &sub.author_url)
-            {
-                Ok((crawler, resolved)) => {
-                    st.crawlers.fetch_new_posts(&crawler, &resolved, &seen).await
+            // 多个订阅同时到期时，检查完一个订阅后按设置的间隔等待，再检查下一个；
+            // 手动「立即检查」可跳过等待，避免用户点击后迟迟不执行。
+            let forced = st.subscriptions.take_forced_check(&sub.id);
+            let allowed = check_gap_allows(
+                now,
+                st.subscriptions.last_check_finished_at(),
+                check_gap_secs,
+                forced,
+            );
+            if allowed {
+                let seen: HashSet<String> = sub.seen_ids.iter().cloned().collect();
+                let check_result = match st
+                    .crawlers
+                    .resolve_for_subscription(&sub.crawler_id, &sub.author_url)
+                {
+                    Ok((crawler, resolved)) => {
+                        st.crawlers.fetch_new_posts(&crawler, &resolved, &seen).await
+                    }
+                    Err(e) => Err(e),
+                };
+                let finished_at = now_secs();
+                match check_result {
+                    Ok(raw_new_posts) => {
+                        let new_posts: Vec<SubPost> =
+                            raw_new_posts.into_iter().map(sub_post_from_crawler).collect();
+                        let _ = st.subscriptions.mutate(&sub.id, |s| {
+                            s.last_checked_at = now;
+                            append_new_posts_chronological(s, new_posts);
+                        });
+                    }
+                    Err(e) => {
+                        let _ = st.subscriptions.mutate(&sub.id, |s| {
+                            s.last_checked_at = now;
+                            s.last_error = format!("检查更新失败: {e}");
+                        });
+                    }
                 }
-                Err(e) => Err(e),
-            };
-            match check_result {
-                Ok(raw_new_posts) => {
-                    let new_posts: Vec<SubPost> =
-                        raw_new_posts.into_iter().map(sub_post_from_crawler).collect();
-                    let _ = st.subscriptions.mutate(&sub.id, |s| {
-                        s.last_checked_at = now;
-                        append_new_posts_chronological(s, new_posts);
-                    });
-                }
-                Err(e) => {
-                    let _ = st.subscriptions.mutate(&sub.id, |s| {
-                        s.last_checked_at = now;
-                        s.last_error = format!("检查更新失败: {e}");
-                    });
-                }
+                st.subscriptions.mark_check_finished(finished_at);
             }
         }
         let Some(sub2) = st.subscriptions.get(&sub.id) else {
@@ -2297,6 +2628,8 @@ mod tests {
             author_name: "测试作者".into(),
             title: "测试作者".into(),
             mode: "full".into(),
+            resume_skip_history: true,
+            resume_check_downloaded: false,
             enabled: true,
             folder_mode: "auto".into(),
             auto_create_folder: false,
@@ -2342,6 +2675,8 @@ mod tests {
             author_name: "测试作者".into(),
             title: "测试作者".into(),
             mode: "full".into(),
+            resume_skip_history: true,
+            resume_check_downloaded: false,
             enabled,
             folder_mode: "auto".into(),
             auto_create_folder: false,
@@ -2682,6 +3017,62 @@ mod tests {
     }
 
     #[test]
+    fn check_gap_setting_parses_persists_and_gates() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-gap-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SubscriptionStore::new(dir.to_str().unwrap());
+        assert_eq!(store.check_gap_secs(), DEFAULT_CHECK_GAP_SECS);
+        assert_eq!(store.check_gap_secs(), 0);
+        assert_eq!(check_gap_parts(0), (0, "minutes"));
+        assert_eq!(check_gap_parts(60), (1, "minutes"));
+        assert_eq!(check_gap_parts(300), (5, "minutes"));
+        assert_eq!(check_gap_parts(3600), (1, "hours"));
+        assert_eq!(check_gap_parts(90), (90, "seconds"));
+
+        assert_eq!(
+            parse_check_gap_update(&json!({"check_gap": {"value": 5, "unit": "minutes"}})).unwrap(),
+            Some(300)
+        );
+        assert_eq!(
+            parse_check_gap_update(&json!({"check_gap": {"value": 0, "unit": "minutes"}})).unwrap(),
+            Some(0)
+        );
+        assert_eq!(
+            parse_check_gap_update(&json!({"check_gap_secs": 180})).unwrap(),
+            Some(180)
+        );
+        assert_eq!(
+            parse_check_gap_update(&json!({"check_gap_value": 1, "check_gap_unit": "hours"})).unwrap(),
+            Some(3600)
+        );
+        assert_eq!(
+            parse_check_gap_update(&json!({"check_gap": 90})).unwrap(),
+            Some(90)
+        );
+        assert_eq!(parse_check_gap_update(&json!({"foo": 1})).unwrap(), None);
+        assert!(parse_check_gap_update(&json!({"check_gap": {"value": "abc", "unit": "minutes"}})).is_err());
+        assert!(parse_check_gap_update(&json!({"check_gap": {"value": 25, "unit": "hours"}})).is_err());
+        assert!(parse_check_gap_update(&json!({"check_gap": {"value": 1, "unit": "weeks"}})).is_err());
+
+        // 间隔判断：0 不等待；从未检查立即检查；否则需达到间隔；手动触发始终放行。
+        assert!(check_gap_allows(1000, 999, 0, false));
+        assert!(check_gap_allows(1000, 0, 300, false));
+        assert!(!check_gap_allows(1000, 800, 300, false));
+        assert!(check_gap_allows(1000, 700, 300, false));
+        assert!(check_gap_allows(1000, 999, 300, true));
+
+        assert_eq!(store.set_check_gap_secs(300).unwrap(), 300);
+        store.mark_check_finished(12345);
+        drop(store);
+        let reopened = SubscriptionStore::new(dir.to_str().unwrap());
+        assert_eq!(reopened.check_gap_secs(), 300);
+        assert_eq!(reopened.last_check_finished_at(), 0);
+        let saved: Value = serde_json::from_slice(&std::fs::read(dir.join("subscription_settings.json")).unwrap()).unwrap();
+        assert_eq!(saved["check_gap_secs"], json!(300));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn new_posts_are_appended_oldest_first_for_both_modes() {
         for mode in ["full", "resume"] {
             let mut sub = test_sub("s1", true, None, vec![], vec![]);
@@ -2713,5 +3104,56 @@ mod tests {
             let ids: Vec<&str> = sub.pending.iter().map(|p| p.id.as_str()).collect();
             assert_eq!(ids, vec!["old", "new1", "new2", "new3", "new4", "new5"], "mode {mode}");
         }
+    }
+
+    #[test]
+    fn resume_progress_queues_only_undownloaded_history() {
+        // Crawler posts arrive newest -> oldest: ids 6..1; chronological queue is 1..6.
+        let posts: Vec<SubPost> = (1..=6)
+            .rev()
+            .map(|i| SubPost {
+                id: i.to_string(),
+                url: format!("https://example.com/archives/{i}/"),
+                title: format!("剧集{i}"),
+                date: String::new(),
+                status: "pending".into(),
+                task_id: String::new(),
+                error: String::new(),
+                finished_at: 0,
+                task_snapshot: Value::Null,
+            })
+            .collect();
+        fn ids(q: &[SubPost]) -> String {
+            q.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(",")
+        }
+
+        let full = build_initial_pending(&posts, "full", true, false, "作者甲", &[]);
+        assert_eq!(ids(&full), "1,2,3,4,5,6");
+
+        let skip = build_initial_pending(&posts, "resume", true, false, "作者甲", &[]);
+        assert!(skip.is_empty(), "default resume skips history");
+
+        let all = build_initial_pending(&posts, "resume", false, false, "作者甲", &[]);
+        assert_eq!(ids(&all), "1,2,3,4,5,6");
+
+        // Works 1-3 are completed: 1 by URL (query/fragment ignored), 2 by title+author,
+        // 3 by normalized title. Error record for 4 and other-author record for 5 are ignored.
+        let downloads = vec![
+            json!({"status":"completed","title":"其他标题","author_name":"作者甲","referer":"https://example.com/archives/1/?utm=1#x"}),
+            json!({"status":"completed","title":"剧集2","author_name":"作者甲","referer":""}),
+            json!({"status":"completed","title":"剧集 3","author_name":"作者甲","referer":"https://example.com/archives/999/"}),
+            json!({"status":"error","title":"剧集4","author_name":"作者甲","referer":"https://example.com/archives/4/"}),
+            json!({"status":"completed","title":"剧集5","author_name":"别的作者","referer":""}),
+            json!({"status":"completed","title":"剧集6","author_name":"作者甲","referer":""}),
+        ];
+        let rest = build_initial_pending(&posts, "resume", false, true, "作者甲", &downloads);
+        assert_eq!(ids(&rest), "4,5");
+        assert!(rest.iter().all(|p| p.status == "pending"));
+
+        let known: HashSet<String> = ["1", "2"].into_iter().map(String::from).collect();
+        let missing = backfill_missing_posts(&posts, &known, "作者甲", true, &downloads);
+        assert_eq!(ids(&missing), "4,5");
+        let missing_all = backfill_missing_posts(&posts, &known, "作者甲", false, &[]);
+        assert_eq!(ids(&missing_all), "3,4,5,6");
     }
 }

@@ -1486,6 +1486,19 @@
   .sub-choice:hover{border-color:var(--chip-on-line);background:var(--btn-hov-bg)}
   .sub-choice.on{border-color:var(--chip-on-line);background:var(--chip-on-bg);box-shadow:inset 0 0 0 1px var(--chip-on-line)}
   .sub-choice.on b{color:var(--accent)}
+  .sub-resume-opts{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+  .sub-resume-opts[hidden]{display:none}
+  .sub-switch{display:flex;align-items:flex-start;gap:9px;padding:7px 9px;border:1px solid var(--line-soft);border-radius:10px;background:var(--glass);cursor:pointer;transition:border-color .15s,background .15s}
+  .sub-switch:hover{border-color:var(--line);background:var(--glass-2)}
+  .sub-switch input{appearance:none;-webkit-appearance:none;flex:0 0 32px;width:32px;height:18px;margin:2px 0 0;border:0;border-radius:999px;background:var(--line);position:relative;cursor:pointer;transition:background .18s;outline:none}
+  .sub-switch input::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.32);transition:transform .18s}
+  .sub-switch input:checked{background:var(--accent)}
+  .sub-switch input:checked::after{transform:translateX(14px)}
+  .sub-switch input:focus-visible{box-shadow:0 0 0 3px var(--focus-ring)}
+  .sub-switch-copy{display:flex;flex-direction:column;gap:1px;min-width:0}
+  .sub-switch-copy b{font-size:11.5px;font-weight:650;color:var(--text);line-height:1.4}
+  .sub-switch-copy small{font-size:10.5px;line-height:1.4;color:var(--muted-2)}
+  .sub-resume-hint{margin-top:5px;font-size:10.5px;line-height:1.45;color:var(--muted-2)}
   .sub-preview-card{padding:11px 12px;border:1px solid var(--line-soft);border-radius:11px;background:var(--glass);font-size:12.5px;line-height:1.7}
   .sub-preview-card b{font-size:14px;margin-right:8px}
   .sub-preview-card span{color:var(--muted-2);font-size:12px;margin-right:6px}
@@ -1939,6 +1952,67 @@
   #crawlerContentInput:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--focus-ring)}
   #crawlerModalHint{font-size:12px;line-height:1.55}
   .crawler-modal-card textarea[readonly]{opacity:.86}
+
+  /* ========== v0.1.136：反代配置单页切换 / 折叠订阅卡片 / 逐个检查间隔 ========== */
+  .proxy-tabs-card{margin-bottom:14px}
+  .proxy-tabs-card .desc{margin-bottom:0}
+  .proxy-pills{margin-top:13px}
+  .proxy-panel[hidden]{display:none}
+  .proxy-panel .settings-card{margin-top:0}
+  .svc-head h3 .sub-badge{vertical-align:middle;margin-left:6px}
+  .proxy-ws{grid-template-columns:200px minmax(0,1fr);margin-top:12px}
+  .proxy-ws-side{min-height:0;padding:10px;gap:6px}
+  .proxy-ws-item{padding:8px}
+  .proxy-ws-main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;padding:14px 16px;align-items:start}
+  .proxy-ws-head,.proxy-ws-err,.proxy-ws-foot,.proxy-ws-span2{grid-column:1/-1}
+  .proxy-ws-err{margin:0}
+  .proxy-ws-single{display:block}
+  .proxy-ws-single .proxy-ws-side{display:none}
+  .proxy-ws-single .proxy-ws-main{padding:14px 16px}
+  .proxy-ws-main .proxy-ws-name{width:min(280px,100%);max-width:280px}
+  .proxy-fnos-status{display:flex;align-items:center;gap:5px;margin-top:4px}
+  .proxy-fnos-status .proxy-ws-dot{width:7px;height:7px;flex:0 0 7px}
+  @media(max-width:760px){
+    .proxy-ws-main{grid-template-columns:1fr}
+    .proxy-ws-head,.proxy-ws-err,.proxy-ws-foot,.proxy-ws-span2{grid-column:auto}
+    .proxy-ws-side{border-right:none;border-bottom:1px solid var(--line);min-height:auto;border-radius:14px 14px 0 0}
+  }
+
+  /* 订阅列表折叠紧凑卡片 */
+  .sub-card{display:block;padding:10px 12px;border-radius:12px}
+  .sub-card-row{display:flex;align-items:flex-start;gap:9px;min-width:0}
+  .sub-fold-btn{flex:0 0 24px;width:24px;height:24px;margin-top:4px;padding:0;border:1px solid var(--line-soft);
+    border-radius:7px;background:var(--glass);color:var(--muted);font-size:11px;line-height:1;
+    display:flex;align-items:center;justify-content:center;cursor:pointer;font-family:inherit;
+    transition:transform .15s,border-color .15s,color .15s,background .15s}
+  .sub-fold-btn:hover{border-color:var(--chip-on-line);color:var(--accent);background:var(--chip-on-bg)}
+  .sub-card.open .sub-fold-btn{transform:rotate(90deg)}
+  .sub-card .sub-card-avatar{width:32px;height:32px;flex:0 0 32px;border-radius:10px;font-size:13px}
+  .sub-card-row .sub-card-body{min-width:0;flex:1;display:flex;flex-direction:column;gap:4px}
+  .sub-summary-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+  .sub-summary-top .sub-card-title{font-size:13.5px;line-height:1.4;min-width:0}
+  .sub-summary-top .sub-card-tags{gap:4px}
+  .sub-summary-count{display:inline-flex;align-items:baseline;gap:3px;font-size:11px;color:var(--muted-2);white-space:nowrap}
+  .sub-summary-count b{font-size:12.5px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
+  .sub-summary-row{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;min-width:0;font-size:11.5px;line-height:1.5;color:var(--muted)}
+  .sub-summary-folder{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;flex:1 1 260px}
+  .sub-summary-folder .sub-folder-val{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+  .sub-summary-recent{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0;flex:0 1 auto}
+  .sub-summary-recent .sub-badge{max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+  .sub-card-detail{display:flex;flex-direction:column;gap:8px;margin-top:9px;padding-top:9px;border-top:1px solid var(--line-soft)}
+  .sub-card-detail[hidden]{display:none}
+  .sub-card-detail .sub-card-stats{margin-top:0}
+  .sub-card-detail .sub-card-foot{margin-top:0}
+  .sub-card-detail .sub-current,.sub-card-detail .sub-err{margin-top:0}
+  .sub-card-detail .sub-card-actions{flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px;padding-left:0;padding-top:2px;border-left:0;border-top:0}
+  .sub-card-detail .sub-act-group{display:flex;gap:6px;flex-wrap:wrap}
+  .sub-card-detail .sub-card-actions .btn{width:auto;padding:6px 11px}
+  .sub-card-detail .sub-act-group:last-of-type{margin-left:auto}
+  @media(max-width:760px){
+    .sub-card{display:block}
+    .sub-card-row{gap:7px}
+    .sub-card-detail .sub-act-group:last-of-type{margin-left:0}
+  }
 </style>
 </head>
 <body>
@@ -2808,168 +2882,181 @@
       </div>
 
       <div class="enh-panel hidden" id="enh-panel-proxy">
-        <div class="settings-card">
-          <div class="svc-head">
-            <div style="flex:1;min-width:0">
-              <h3>Emby/Jellyfin 反代</h3>
-              <div class="desc" style="margin-left:39px">将 Emby/Jellyfin 的 STRM 播放请求转换为网盘 302 直链，避免媒体流量经过媒体服务器中转。</div>
+          <div class="settings-card proxy-tabs-card">
+            <h3>反代配置</h3>
+            <div class="desc">将 Emby/Jellyfin 与飞牛影视的 STRM 播放请求转换为网盘 302 直链，避免媒体流量经过媒体服务器中转；在下方选择要配置的反代类型。</div>
+            <div class="svc-pills proxy-pills" id="proxyPills">
+              <button class="svc-pill on" type="button" data-proxy-tab="emby"><span class="dot" id="proxyEmbyPillDot"></span>Emby / Jellyfin 反代</button>
+              <button class="svc-pill" type="button" data-proxy-tab="fnos"><span class="dot" id="proxyFnosPillDot"></span>飞牛影视反代</button>
             </div>
-            <label class="switch" id="proxyEmbySwitch" title="启用 Emby/Jellyfin 反代"></label>
           </div>
 
-          <div class="proxy-ws">
-            <aside class="proxy-ws-side">
-              <div class="proxy-ws-list" id="proxyEmbyList"></div>
-              <button class="proxy-ws-add" id="btnProxyEmbyAdd" type="button">＋ 添加配置</button>
-            </aside>
-            <section class="proxy-ws-main">
-              <div class="proxy-ws-head">
-                <div style="min-width:0;flex:1">
-                  <div class="proxy-ws-title-line">
-                    <input class="proxy-ws-name" id="proxyEmbyName" type="text" placeholder="例如：家庭媒体服务" autocomplete="off">
-                    <span class="proxy-help" data-tip="修改名称后点「保存」生效。">?</span>
+        <div class="proxy-panel" id="proxyPanelEmby">
+          <div class="settings-card">
+            <div class="svc-head">
+              <div style="flex:1;min-width:0">
+                <h3>Emby/Jellyfin 反代 <span class="sub-badge" id="proxyEmbyStatusText">未启用</span></h3>
+                <div class="desc" style="margin-left:39px">将 Emby/Jellyfin 的 STRM 播放请求转换为网盘 302 直链，避免媒体流量经过媒体服务器中转。</div>
+              </div>
+              <label class="switch" id="proxyEmbySwitch" title="启用 Emby/Jellyfin 反代"></label>
+            </div>
+
+            <div class="proxy-ws">
+              <aside class="proxy-ws-side">
+                <div class="proxy-ws-list" id="proxyEmbyList"></div>
+                <button class="proxy-ws-add" id="btnProxyEmbyAdd" type="button">＋ 添加配置</button>
+              </aside>
+              <section class="proxy-ws-main">
+                <div class="proxy-ws-head">
+                  <div style="min-width:0;flex:1">
+                    <div class="proxy-ws-title-line">
+                      <input class="proxy-ws-name" id="proxyEmbyName" type="text" placeholder="例如：家庭媒体服务" autocomplete="off">
+                      <span class="proxy-help" data-tip="修改名称后点「保存」生效。">?</span>
+                    </div>
+                    <div class="proxy-ws-sub">STRM 直连 · 多媒体服务</div>
                   </div>
-                  <div class="proxy-ws-sub">STRM 直连 · 多媒体服务</div>
+                  <button class="proxy-ws-del hidden" id="btnProxyEmbyDelete" type="button">删除配置</button>
                 </div>
-                <button class="proxy-ws-del hidden" id="btnProxyEmbyDelete" type="button">删除配置</button>
-              </div>
 
-              <div class="proxy-ws-field">
-                <label class="proxy-ws-label" for="proxyEmbyUrl">Emby/Jellyfin 地址
-                  <span class="proxy-help" data-tip="你的 Emby 或 Jellyfin 服务器地址，例如 http://192.168.1.10:8096。给 Ark 连接媒体服务器使用，播放器里不要填这个。">?</span>
-                </label>
-                <input id="proxyEmbyUrl" type="text" placeholder="http://192.168.1.10:8096" autocomplete="off">
-              </div>
-              <div class="proxy-ws-field">
-                <label class="proxy-ws-label" for="proxyEmbyKey">API Key
-                  <span class="proxy-help" data-tip="在 Emby 或 Jellyfin 后台生成 API Key，粘贴到这里，用来连接媒体服务器、扫库和补全媒体信息。已保存时留空表示不修改。">?</span>
-                </label>
-                <input id="proxyEmbyKey" type="password" placeholder="Emby/Jellyfin API Key" autocomplete="new-password">
-              </div>
-              <div class="proxy-ws-field">
-                <label class="proxy-ws-label" for="proxyEmbyPort">反代端口
-                  <span class="proxy-help" data-tip="反代用的端口，随便选一个没被占用的数字就行，别和飞牛影视反代用同一个。留空则不启动反代。">?</span>
-                </label>
-                <input id="proxyEmbyPort" type="text" inputmode="numeric" placeholder="例如 18095" autocomplete="off">
-              </div>
-              <div class="proxy-ws-field">
-                <label class="proxy-ws-label" for="proxyEmbyDirect">STRM 直读客户端
-                  <span class="proxy-help" data-tip="一般无需填写。播放器无法通过反代播放 STRM 时，可让它自己读取 STRM 中的地址。填写客户端关键字，多个用分号隔开，例如 XXXPlay;YYYPlayer；未匹配的播放器仍由反代代取地址，填错了反而播不了。外网播放时，请确保 STRM 的 URL 基础地址可从外网访问。">?</span>
-                </label>
-                <input id="proxyEmbyDirect" type="text" placeholder="默认留空" autocomplete="off">
-              </div>
+                <div class="proxy-ws-field">
+                  <label class="proxy-ws-label" for="proxyEmbyUrl">Emby/Jellyfin 地址
+                    <span class="proxy-help" data-tip="你的 Emby 或 Jellyfin 服务器地址，例如 http://192.168.1.10:8096。给 Ark 连接媒体服务器使用，播放器里不要填这个。">?</span>
+                  </label>
+                  <input id="proxyEmbyUrl" type="text" placeholder="http://192.168.1.10:8096" autocomplete="off">
+                </div>
+                <div class="proxy-ws-field">
+                  <label class="proxy-ws-label" for="proxyEmbyKey">API Key
+                    <span class="proxy-help" data-tip="在 Emby 或 Jellyfin 后台生成 API Key，粘贴到这里，用来连接媒体服务器、扫库和补全媒体信息。已保存时留空表示不修改。">?</span>
+                  </label>
+                  <input id="proxyEmbyKey" type="password" placeholder="Emby/Jellyfin API Key" autocomplete="new-password">
+                </div>
+                <div class="proxy-ws-field">
+                  <label class="proxy-ws-label" for="proxyEmbyPort">反代端口
+                    <span class="proxy-help" data-tip="反代用的端口，随便选一个没被占用的数字就行，别和飞牛影视反代用同一个。留空则不启动反代。">?</span>
+                  </label>
+                  <input id="proxyEmbyPort" type="text" inputmode="numeric" placeholder="例如 18095" autocomplete="off">
+                </div>
+                <div class="proxy-ws-field">
+                  <label class="proxy-ws-label" for="proxyEmbyDirect">STRM 直读客户端
+                    <span class="proxy-help" data-tip="一般无需填写。播放器无法通过反代播放 STRM 时，可让它自己读取 STRM 中的地址。填写客户端关键字，多个用分号隔开，例如 XXXPlay;YYYPlayer；未匹配的播放器仍由反代代取地址，填错了反而播不了。外网播放时，请确保 STRM 的 URL 基础地址可从外网访问。">?</span>
+                  </label>
+                  <input id="proxyEmbyDirect" type="text" placeholder="默认留空" autocomplete="off">
+                </div>
 
-              <div class="proxy-ws-entry">
-                <div class="proxy-ws-label">反代入口
-                  <span class="proxy-help" data-tip="在播放器里添加 Emby 或 Jellyfin 服务器时，填这个地址。注意不是上面的媒体服务器地址，别填混了。">?</span>
+                <div class="proxy-ws-entry">
+                  <div class="proxy-ws-label">反代入口
+                    <span class="proxy-help" data-tip="在播放器里添加 Emby 或 Jellyfin 服务器时，填这个地址。注意不是上面的媒体服务器地址，别填混了。">?</span>
+                  </div>
+                  <div class="proxy-ws-entry-row">
+                    <span class="proxy-ws-entry-url muted" id="proxyEmbyEntryUrl">启动后生成入口</span>
+                    <button class="btn sm" id="btnProxyEmbyCopy" type="button" disabled>复制</button>
+                  </div>
                 </div>
-                <div class="proxy-ws-entry-row">
-                  <span class="proxy-ws-entry-url muted" id="proxyEmbyEntryUrl">启动后生成入口</span>
-                  <button class="btn sm" id="btnProxyEmbyCopy" type="button" disabled>复制</button>
+                <div class="proxy-ws-entry">
+                  <div class="proxy-ws-label">主端口路径入口
+                    <span class="proxy-help" data-tip="走 Ark 主端口的 /emby-proxy 路径，不需要额外映射反代端口。容器只映射了主端口、或要通过 Lucky 等二次反代给手机/外网使用时，填这个地址（也可在 Lucky 里把 /emby-proxy 路径反代到主端口）。">?</span>
+                  </div>
+                  <div class="proxy-ws-entry-row">
+                    <span class="proxy-ws-entry-url muted" id="proxyEmbyPathUrl">启用后生成入口</span>
+                    <button class="btn sm" id="btnProxyEmbyPathCopy" type="button" disabled>复制</button>
+                  </div>
                 </div>
-              </div>
-              <div class="proxy-ws-entry">
-                <div class="proxy-ws-label">主端口路径入口
-                  <span class="proxy-help" data-tip="走 Ark 主端口的 /emby-proxy 路径，不需要额外映射反代端口。容器只映射了主端口、或要通过 Lucky 等二次反代给手机/外网使用时，填这个地址（也可在 Lucky 里把 /emby-proxy 路径反代到主端口）。">?</span>
+                <div class="proxy-ws-err hidden" id="proxyEmbyErr"></div>
+                <div class="proxy-ws-foot">
+                  <button class="btn sm" id="btnProxyEmbyTest" type="button">测试连接</button>
+                  <button class="btn sm" id="btnProxyEmbyRefresh" type="button">手动刷库</button>
+                  <span class="proxy-ws-spacer"></span>
+                  <button class="btn sm primary" id="btnProxyEmbySave" type="button">保存</button>
                 </div>
-                <div class="proxy-ws-entry-row">
-                  <span class="proxy-ws-entry-url muted" id="proxyEmbyPathUrl">启用后生成入口</span>
-                  <button class="btn sm" id="btnProxyEmbyPathCopy" type="button" disabled>复制</button>
-                </div>
-              </div>
-              <div class="proxy-ws-err hidden" id="proxyEmbyErr"></div>
-              <div class="proxy-ws-foot">
-                <button class="btn sm" id="btnProxyEmbyTest" type="button">测试连接</button>
-                <button class="btn sm" id="btnProxyEmbyRefresh" type="button">手动刷库</button>
-                <span class="proxy-ws-spacer"></span>
-                <button class="btn sm primary" id="btnProxyEmbySave" type="button">保存</button>
-              </div>
-            </section>
+              </section>
+            </div>
           </div>
         </div>
 
-        <div class="settings-card" style="margin-top:16px">
-          <div class="svc-head">
-            <div style="flex:1;min-width:0">
-              <h3>飞牛影视反代</h3>
-              <div class="desc" style="margin-left:39px">解决 Vidhub、Senplayer、爆米花等第三方播放器添加飞牛影视源后，无法播放 STRM 的问题。</div>
+        <div class="proxy-panel hidden" id="proxyPanelFnos">
+          <div class="settings-card">
+            <div class="svc-head">
+              <div style="flex:1;min-width:0">
+                <h3>飞牛影视反代 <span class="sub-badge" id="proxyFnosStatusText">未启用</span></h3>
+                <div class="desc" style="margin-left:39px">解决 Vidhub、Senplayer、爆米花等第三方播放器添加飞牛影视源后，无法播放 STRM 的问题。</div>
+              </div>
+              <label class="switch" id="proxyFnosSwitch" title="启用飞牛影视反代"></label>
             </div>
-            <label class="switch" id="proxyFnosSwitch" title="启用飞牛影视反代"></label>
-          </div>
 
-          <div class="proxy-ws">
-            <aside class="proxy-ws-side">
-              <div class="proxy-ws-list">
-                <div class="proxy-ws-item on">
-                  <span class="proxy-ws-ic">▷</span>
-                  <span class="proxy-ws-text">
-                    <b id="proxyFnosSideName">飞牛影视</b>
-                    <small id="proxyFnosSideMeta">未启用</small>
-                  </span>
-                  <span class="proxy-ws-dot" id="proxyFnosSideDot"></span>
-                </div>
-              </div>
-            </aside>
-            <section class="proxy-ws-main">
-              <div class="proxy-ws-head">
-                <div style="min-width:0;flex:1">
-                  <div class="proxy-ws-title-line">
-                    <input class="proxy-ws-name" id="proxyFnosName" type="text" placeholder="例如：飞牛影视" autocomplete="off">
+            <div class="proxy-ws proxy-ws-single">
+              <aside class="proxy-ws-side">
+                <div class="proxy-ws-list">
+                  <div class="proxy-ws-item on">
+                    <span class="proxy-ws-ic">▷</span>
+                    <span class="proxy-ws-text">
+                      <b id="proxyFnosSideName">飞牛影视</b>
+                      <small id="proxyFnosSideMeta">未启用</small>
+                    </span>
+                    <span class="proxy-ws-dot" id="proxyFnosSideDot"></span>
                   </div>
-                  <div class="proxy-ws-sub">STRM 直连 · 飞牛路径转换</div>
                 </div>
-              </div>
+              </aside>
+              <section class="proxy-ws-main">
+                <div class="proxy-ws-head">
+                  <div style="min-width:0;flex:1">
+                    <div class="proxy-ws-title-line">
+                      <input class="proxy-ws-name" id="proxyFnosName" type="text" placeholder="例如：飞牛影视" autocomplete="off">
+                    </div>
+                    <div class="proxy-ws-sub">STRM 直连 · 飞牛路径转换</div>
+                  </div>
+                </div>
 
-              <div class="proxy-ws-field">
-                <label class="proxy-ws-label" for="proxyFnosUrl">飞牛影视地址
-                  <span class="proxy-help" data-tip="你的飞牛影视地址，端口一般是 8005（不是 NAS 管理页的 5666）。给 Ark 连接飞牛影视使用，播放器里不要填这个。">?</span>
-                </label>
-                <input id="proxyFnosUrl" type="text" placeholder="http://192.168.1.50:8005" autocomplete="off">
-              </div>
-              <div class="proxy-ws-field">
-                <label class="proxy-ws-label" for="proxyFnosMaps">飞牛 STRM 目录
-                  <span class="proxy-help" data-tip="把 Docker 里映射到 /app/strm 的宿主机路径填到这里。例如 /vol1/1000/Strm/LitePanGO:/app/strm，填 /vol1/1000/Strm/LitePanGO 即可；两边路径相同可留空。">?</span>
-                </label>
-                <textarea id="proxyFnosMaps" rows="2" placeholder="例如 /vol1/1000/Strm/LitePanGO（与 /app/strm 相同可留空）"></textarea>
-              </div>
-              <div class="proxy-ws-field">
-                <label class="proxy-ws-label" for="proxyFnosPort">反代端口
-                  <span class="proxy-help" data-tip="反代用的端口，随便选一个没被占用的数字就行，别和 Emby/Jellyfin 反代用同一个。留空则不启动反代。">?</span>
-                </label>
-                <input id="proxyFnosPort" type="text" inputmode="numeric" placeholder="例如 18098" autocomplete="off">
-              </div>
-              <div class="proxy-ws-field">
-                <label class="proxy-ws-label" for="proxyFnosDirect">STRM 直读客户端
-                  <span class="proxy-help" data-tip="目前已知只有 Infuse 不支持由反代代取下载地址，需要自己读取 STRM 中的地址。填写这些播放器的客户端关键字，多个用分号隔开，例如 Infuse;XXXPlay；未匹配的播放器仍由反代代取地址，填错了反而播不了。外网播放时，请确保 STRM 的 URL 基础地址可从外网访问。">?</span>
-                </label>
-                <input id="proxyFnosDirect" type="text" placeholder="Infuse;XXXPlay" autocomplete="off">
-              </div>
+                <div class="proxy-ws-field proxy-ws-span2">
+                  <label class="proxy-ws-label" for="proxyFnosUrl">飞牛影视地址
+                    <span class="proxy-help" data-tip="你的飞牛影视地址，端口一般是 8005（不是 NAS 管理页的 5666）。给 Ark 连接飞牛影视使用，播放器里不要填这个。">?</span>
+                  </label>
+                  <input id="proxyFnosUrl" type="text" placeholder="http://192.168.1.50:8005" autocomplete="off">
+                </div>
+                <div class="proxy-ws-field proxy-ws-span2">
+                  <label class="proxy-ws-label" for="proxyFnosMaps">飞牛 STRM 目录
+                    <span class="proxy-help" data-tip="把 Docker 里映射到 /app/strm 的宿主机路径填到这里。例如 /vol1/1000/Strm/LitePanGO:/app/strm，填 /vol1/1000/Strm/LitePanGO 即可；两边路径相同可留空。">?</span>
+                  </label>
+                  <textarea id="proxyFnosMaps" rows="2" placeholder="例如 /vol1/1000/Strm/LitePanGO（与 /app/strm 相同可留空）"></textarea>
+                </div>
+                <div class="proxy-ws-field">
+                  <label class="proxy-ws-label" for="proxyFnosPort">反代端口
+                    <span class="proxy-help" data-tip="反代用的端口，随便选一个没被占用的数字就行，别和 Emby/Jellyfin 反代用同一个。留空则不启动反代。">?</span>
+                  </label>
+                  <input id="proxyFnosPort" type="text" inputmode="numeric" placeholder="例如 18098" autocomplete="off">
+                </div>
+                <div class="proxy-ws-field">
+                  <label class="proxy-ws-label" for="proxyFnosDirect">STRM 直读客户端
+                    <span class="proxy-help" data-tip="目前已知只有 Infuse 不支持由反代代取下载地址，需要自己读取 STRM 中的地址。填写这些播放器的客户端关键字，多个用分号隔开，例如 Infuse;XXXPlay；未匹配的播放器仍由反代代取地址，填错了反而播不了。外网播放时，请确保 STRM 的 URL 基础地址可从外网访问。">?</span>
+                  </label>
+                  <input id="proxyFnosDirect" type="text" placeholder="Infuse;XXXPlay" autocomplete="off">
+                </div>
 
-              <div class="proxy-ws-entry">
-                <div class="proxy-ws-label">反代入口
-                  <span class="proxy-help" data-tip="在播放器里添加飞牛影视服务器时，填这个地址。注意不是上面的飞牛影视地址，别填混了。">?</span>
+                <div class="proxy-ws-entry">
+                  <div class="proxy-ws-label">反代入口
+                    <span class="proxy-help" data-tip="在播放器里添加飞牛影视服务器时，填这个地址。注意不是上面的飞牛影视地址，别填混了。">?</span>
+                  </div>
+                  <div class="proxy-ws-entry-row">
+                    <span class="proxy-ws-entry-url muted" id="proxyFnosEntryUrl">启动后生成入口</span>
+                    <button class="btn sm" id="btnProxyFnosCopy" type="button" disabled>复制</button>
+                  </div>
                 </div>
-                <div class="proxy-ws-entry-row">
-                  <span class="proxy-ws-entry-url muted" id="proxyFnosEntryUrl">启动后生成入口</span>
-                  <button class="btn sm" id="btnProxyFnosCopy" type="button" disabled>复制</button>
+                <div class="proxy-ws-entry">
+                  <div class="proxy-ws-label">主端口路径入口
+                    <span class="proxy-help" data-tip="走 Ark 主端口的 /fnos-proxy 路径，不需要额外映射反代端口。容器只映射了主端口、或要通过 Lucky 等二次反代给手机/外网使用时，填这个地址。">?</span>
+                  </div>
+                  <div class="proxy-ws-entry-row">
+                    <span class="proxy-ws-entry-url muted" id="proxyFnosPathUrl">启用后生成入口</span>
+                    <button class="btn sm" id="btnProxyFnosPathCopy" type="button" disabled>复制</button>
+                  </div>
                 </div>
-              </div>
-              <div class="proxy-ws-entry">
-                <div class="proxy-ws-label">主端口路径入口
-                  <span class="proxy-help" data-tip="走 Ark 主端口的 /fnos-proxy 路径，不需要额外映射反代端口。容器只映射了主端口、或要通过 Lucky 等二次反代给手机/外网使用时，填这个地址。">?</span>
+                <div class="proxy-ws-err hidden" id="proxyFnosErr"></div>
+                <div class="proxy-ws-foot">
+                  <button class="btn sm" id="btnProxyFnosTest" type="button">测试连接</button>
+                  <span class="proxy-ws-spacer"></span>
+                  <button class="btn sm primary" id="btnProxyFnosSave" type="button">保存</button>
                 </div>
-                <div class="proxy-ws-entry-row">
-                  <span class="proxy-ws-entry-url muted" id="proxyFnosPathUrl">启用后生成入口</span>
-                  <button class="btn sm" id="btnProxyFnosPathCopy" type="button" disabled>复制</button>
-                </div>
-              </div>
-              <div class="proxy-ws-err hidden" id="proxyFnosErr"></div>
-              <div class="proxy-ws-foot">
-                <button class="btn sm" id="btnProxyFnosTest" type="button">测试连接</button>
-                <span class="proxy-ws-spacer"></span>
-                <button class="btn sm primary" id="btnProxyFnosSave" type="button">保存</button>
-              </div>
-            </section>
+              </section>
+            </div>
           </div>
         </div>
       </div>
@@ -3255,6 +3342,18 @@
                   </div>
                 </div>
                 <div class="sub-panel-field">
+                  <label for="subPanelCheckGapValue">逐个订阅检查间隔 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="多个订阅同时到检查时间时，检查完一个订阅后等待该间隔再检查下一个，直到全部检查完；例如设为 5 分钟，第 1 个订阅检查完后等 5 分钟再检查第 2 个。设为 0 表示不等待、连续检查。手动点击「立即检查」不受该间隔限制。">?</span></label>
+                  <div class="sub-panel-row">
+                    <input id="subPanelCheckGapValue" type="number" min="0" max="1440" step="1" value="0" aria-label="逐个订阅检查间隔">
+                    <select id="subPanelCheckGapUnit" aria-label="逐个订阅检查间隔单位">
+                      <option value="seconds">秒</option>
+                      <option value="minutes" selected>分钟</option>
+                      <option value="hours">小时</option>
+                    </select>
+                    <span>0 不等待</span>
+                  </div>
+                </div>
+                <div class="sub-panel-field">
                   <label for="subPanelConcurrency">同时下载任务数 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="整个下载器同一时刻最多同时下载的任务数量（1–8），M3U8 推送、手动推送和所有订阅共用这个上限。它表示同时下载几个任务，不是单个任务内部的分片并发数。&#10;订阅始终按作品历史顺序逐个下载：当前作品下载完成，或下载失败并耗尽上面的自动重试次数后，才会开始下一个作品；多个订阅之间可以同时下载，不会打乱单个订阅内的作品顺序。保存后立即生效。">?</span></label>
                   <div class="sub-panel-row">
                     <input id="subPanelConcurrency" type="number" min="1" max="8" step="1" value="2" aria-label="同时下载任务数">
@@ -3299,8 +3398,19 @@
                       <b>完整订阅</b><span>从最早的作品开始按顺序下载全部历史作品，之后持续跟踪新作品。</span>
                     </button>
                     <button type="button" class="sub-choice" data-sub-mode="resume">
-                      <b>续接订阅</b><span>跳过已有的历史作品，只下载订阅后新发布的作品。</span>
+                      <b>续接订阅</b><span>默认跳过已有历史作品，只下载新发布作品；可在下方开关调整续接方式。</span>
                     </button>
+                  </div>
+                  <div class="sub-resume-opts" id="subResumeOpts">
+                    <label class="sub-switch">
+                      <input type="checkbox" id="subResumeSkipHistory" checked>
+                      <span class="sub-switch-copy"><b>跳过历史作品</b><small>不下载作者已有历史作品，只下载订阅后新发布的作品（默认续接方式）。</small></span>
+                    </label>
+                    <label class="sub-switch">
+                      <input type="checkbox" id="subResumeCheckDownloaded">
+                      <span class="sub-switch-copy"><b>检查已下载并续下</b><small>检查已完成下载的作品；例如共 60 集、已下载到第 32 集，就从第 33 集开始下载剩余作品并持续追更。开启会自动关闭「跳过历史作品」。</small></span>
+                    </label>
+                    <div class="sub-resume-hint" id="subResumeHint"></div>
                   </div>
                 </div>
                 <div class="sub-compact-hints">
@@ -4137,7 +4247,7 @@ function loadSettings(){
     };
   }
   matchSvc = settings.match.service || "emby";
-  document.querySelectorAll(".svc-pill").forEach(p => p.classList.toggle("on", p.dataset.svc === matchSvc));
+  document.querySelectorAll("#svcPills .svc-pill").forEach(p => p.classList.toggle("on", p.dataset.svc === matchSvc));
   renderSvcCard();
   // 匹配服务:服务器已保存的配置作为兜底(无痕/换浏览器也能直接看到)
   api("/api/match/config").then(d => {
@@ -4156,7 +4266,7 @@ function loadSettings(){
     const changed = mergeServerMatch(srv);
     if (changed){
       matchSvc = settings.match.service || "emby";
-      document.querySelectorAll(".svc-pill").forEach(p => p.classList.toggle("on", p.dataset.svc === matchSvc));
+      document.querySelectorAll("#svcPills .svc-pill").forEach(p => p.classList.toggle("on", p.dataset.svc === matchSvc));
       renderSvcCard();
       if (!$("view-actors").classList.contains("hidden") && typeof loadActors === "function") loadActors();
       if (!$("view-actrank").classList.contains("hidden") && typeof loadActorRanking === "function") loadActorRanking();
@@ -7908,6 +8018,34 @@ function normalizeSubCheckInterval(cfg){
   }
   return { secs, value: Math.round(value), unit };
 }
+function subCheckGapUnitLabel(unit){
+  return unit === "hours" ? "小时" : unit === "seconds" ? "秒" : "分钟";
+}
+function subCheckGapUnitMax(unit){
+  return unit === "hours" ? 24 : unit === "seconds" ? 86400 : 1440;
+}
+function normalizeSubCheckGap(cfg){
+  const c = cfg && typeof cfg === "object" ? cfg : {};
+  const secs = Math.max(0, Math.round(Number(c.check_gap_secs) || 0));
+  let value = Number(c.check_gap_value);
+  let unit = String(c.check_gap_unit || "");
+  const validUnit = ["seconds", "minutes", "hours"].includes(unit);
+  if (!validUnit || !Number.isFinite(value) || value < 0 || value > subCheckGapUnitMax(unit)){
+    if (secs === 0){ value = 0; unit = "minutes"; }
+    else if (secs >= 3600 && secs % 3600 === 0){ value = secs / 3600; unit = "hours"; }
+    else if (secs >= 60 && secs % 60 === 0){ value = secs / 60; unit = "minutes"; }
+    else { value = secs; unit = "seconds"; }
+  }
+  return { secs, value: Math.round(value), unit };
+}
+function syncSubCheckGapLimits(){
+  const valueEl = $("subPanelCheckGapValue");
+  const unitEl = $("subPanelCheckGapUnit");
+  if (!valueEl || !unitEl) return;
+  const unit = unitEl.value || "minutes";
+  valueEl.min = "0";
+  valueEl.max = String(subCheckGapUnitMax(unit));
+}
 function updateSubSettingsHint(){
   const bar = $("subRecordsSettingsBar");
   if (!bar) return;
@@ -8038,6 +8176,12 @@ function syncSubPanelSettings(cfg){
     const n = parseInt(c.concurrency, 10);
     concEl.value = String(Number.isFinite(n) ? Math.max(1, Math.min(8, n)) : 2);
   }
+  const gap = normalizeSubCheckGap(c);
+  const gapValueEl = $("subPanelCheckGapValue");
+  const gapUnitEl = $("subPanelCheckGapUnit");
+  if (gapValueEl) gapValueEl.value = String(gap.value);
+  if (gapUnitEl) gapUnitEl.value = gap.unit;
+  syncSubCheckGapLimits();
   syncSubPanelNoVideoControls();
 }
 function markSubPanelDirty(){
@@ -8049,6 +8193,7 @@ function markSubPanelDirty(){
     ciValueEl.min = ciUnit === "seconds" ? "10" : "1";
     ciValueEl.max = String(subCheckIntervalUnitMax(ciUnit));
   }
+  syncSubCheckGapLimits();
   syncSubPanelNoVideoControls();
 }
 async function saveSubPanelSettings(){
@@ -8074,6 +8219,13 @@ async function saveSubPanelSettings(){
     toast("自动检查更新作品间隔需在 " + ciMin + " ~ " + ciMax + " " + subCheckIntervalUnitLabel(ciUnit) + "之间", true);
     return;
   }
+  const gapValue = parseInt($("subPanelCheckGapValue")?.value, 10);
+  const gapUnit = $("subPanelCheckGapUnit")?.value || "minutes";
+  const gapMax = subCheckGapUnitMax(gapUnit);
+  if (!Number.isFinite(gapValue) || gapValue < 0 || gapValue > gapMax){
+    toast("逐个订阅检查间隔需在 0 ~ " + gapMax + " " + subCheckGapUnitLabel(gapUnit) + "之间", true);
+    return;
+  }
   const concurrency = parseInt($("subPanelConcurrency")?.value, 10);
   if (!Number.isFinite(concurrency) || concurrency < 1 || concurrency > 8){
     toast("同时下载任务数需在 1 ~ 8 之间", true);
@@ -8086,6 +8238,7 @@ async function saveSubPanelSettings(){
       no_video_cleanup: { auto_delete: auto, value: Number.isFinite(nvValue) ? nvValue : 20, unit: nvUnit },
       max_retries: retries,
       check_interval: { value: ciValue, unit: ciUnit },
+      check_gap: { value: gapValue, unit: gapUnit },
       concurrency: concurrency
     });
     if (card) card.dataset.dirty = "0";
@@ -8100,6 +8253,10 @@ async function saveSubPanelSettings(){
         check_interval_value: d.check_interval_value,
         check_interval_unit: d.check_interval_unit,
         check_interval: d.check_interval,
+        check_gap_secs: d.check_gap_secs,
+        check_gap_value: d.check_gap_value,
+        check_gap_unit: d.check_gap_unit,
+        check_gap: d.check_gap,
         concurrency: d.concurrency
       });
       syncSubPanelSettings(d);
@@ -10367,7 +10524,7 @@ $("svcPills").addEventListener("click", e => {
   matchSvc = pill.dataset.svc;
   if (!settings.match) settings.match = { service:"emby", enabled:true, svcs:{} };
   settings.match.service = matchSvc; saveSettings();
-  document.querySelectorAll(".svc-pill").forEach(p => p.classList.toggle("on", p.dataset.svc === matchSvc));
+  document.querySelectorAll("#svcPills .svc-pill").forEach(p => p.classList.toggle("on", p.dataset.svc === matchSvc));
   renderSvcCard();
 });
 function activeMatchSvc(){
@@ -11392,6 +11549,7 @@ function scheduleLabel(t){
 }
 /* ---------------- 增强功能：M3U8 订阅下载 ---------------- */
 let subListCache = [];
+let subExpandedIds = new Set();
 let subPollTimer = null;
 let subTargetCache = null;
 let subPanelBusy = false;
@@ -11449,7 +11607,7 @@ function subBuildTitlePrefixes(title){
 const SUB_MATCH_TIP_BASE = "读取作者后按自动识别的爬虫规则匹配文件夹；匹配不到时使用默认订阅下载文件夹。点击关键词可切换检索。";
 const DEFAULT_CRAWLER_MODES = [
   { value: "full", label: "完整订阅", description: "从最早的作品开始按顺序下载全部历史作品，之后持续跟踪新作品。" },
-  { value: "resume", label: "续接订阅", description: "跳过已有的历史作品，只下载订阅后新发布的作品。" }
+  { value: "resume", label: "续接订阅", description: "默认跳过已有历史作品，只下载新发布作品；可在下方开关调整续接方式。" }
 ];
 function subPrefixesForPreview(pv){
   const kw = pv && Array.isArray(pv.match_keywords)
@@ -11597,6 +11755,8 @@ function renderSubSettingsEntry(){
   bits.push("失败重试 " + retries + " 次");
   const ci = normalizeSubCheckInterval(cache);
   bits.push("检查更新 " + subCheckIntervalLabel(ci.secs));
+  const gap = normalizeSubCheckGap(cache);
+  bits.push("逐个检查间隔 " + (gap.secs > 0 ? subCheckIntervalLabel(gap.secs) : "不等待"));
   const conc = parseInt(cache.concurrency, 10);
   bits.push("同时下载任务数 " + (Number.isFinite(conc) ? Math.max(1, Math.min(8, conc)) : 2));
   bits.push("无视频记录 " + (nv.auto_delete ? (nv.value + noVideoUnitLabel(nv.unit) + "后自动删除") : "保留"));
@@ -11646,6 +11806,10 @@ async function loadSubscriptionSettings(){
       check_interval_value: d.check_interval_value,
       check_interval_unit: d.check_interval_unit,
       check_interval: d.check_interval,
+      check_gap_secs: d.check_gap_secs,
+      check_gap_value: d.check_gap_value,
+      check_gap_unit: d.check_gap_unit,
+      check_gap: d.check_gap,
       concurrency: d.concurrency,
       style_history: Array.isArray(d.style_history) ? d.style_history : []
     };
@@ -11735,7 +11899,7 @@ function renderSubscriptions(){
     if (!configured){
       hint.dataset.tip = "请先设置默认订阅下载文件夹；设置完成后才能添加、启用和管理订阅下载。";
     } else if (list.length){
-      hint.dataset.tip = "每 5 秒自动刷新 · 添加后默认未启用，点击「启用」开始自动下载，「停止」立即取消当前下载。";
+      hint.dataset.tip = "每 5 秒自动刷新 · 默认折叠显示作者、已下载与保存位置；点击左侧箭头展开详情与操作按钮。";
     } else {
       hint.dataset.tip = "添加作者主页订阅后默认不启用，点击「启用」开始自动下载。";
     }
@@ -11746,6 +11910,8 @@ function renderSubscriptions(){
       : '<div class="empty">尚未设置默认订阅下载文件夹；点击右上角「＋ 添加订阅」会先自动弹出选择默认文件夹</div>';
     return;
   }
+  const liveIds = new Set(list.map(s => String(s.id)));
+  for (const id of Array.from(subExpandedIds)) if (!liveIds.has(id)) subExpandedIds.delete(id);
   box.innerHTML = list.map(s => {
     const mode = s.mode === "full" ? "full" : "resume";
     const enabled = !!s.enabled;
@@ -11775,34 +11941,46 @@ function renderSubscriptions(){
       ? ('<div class="sub-current"><span class="sub-live-dot"></span><span>当前作品</span><b>' + esc(s.current.title || s.current.id) + '</b></div>')
       : "";
     const errText = s.last_error ? '<div class="sub-err">' + esc(s.last_error) + '</div>' : "";
-    const recent = Array.isArray(s.recent) ? s.recent.slice(0, 3) : [];
+    const recent = Array.isArray(s.recent) ? s.recent.slice(0, 2) : [];
     const recentHtml = recent.length
-      ? '<div class="sub-recent"><span class="sub-meta-k">最近</span>' + recent.map(r => {
+      ? '<span class="sub-summary-recent"><span class="sub-meta-k">最近</span>' + recent.map(r => {
           const cls = r.status === "completed" ? "on" : r.status === "skipped" ? "warn" : "err";
           const label = r.status === "completed" ? "已完成" : r.status === "skipped" ? "无视频跳过" : "失败";
           const tip = (r.status === "completed" ? "已完成，点击跳转到订阅下载记录" : "点击跳转到订阅下载记录") + (r.error ? "：" + r.error : "");
           return '<button type="button" class="sub-badge ' + cls + ' sub-recent-link" data-sub-open-record="' + esc(s.id) + '" data-sub-record-post="' + esc(r.id || "") + '" title="' + esc(tip) + '">' + esc((r.title || r.id || "").slice(0, 28)) + ' · ' + label + '</button>';
-        }).join("") + '</div>'
+        }).join("") + '</span>'
       : "";
     const sid = esc(s.id);
+    const expanded = subExpandedIds.has(String(s.id));
     const disabledGate = configured ? "" : " disabled";
     const startBtn = '<button class="btn sm primary" type="button" data-sub-start="' + sid + '"' + (enabled || !configured ? " disabled" : "") + '>启用</button>';
     const stopBtn = '<button class="btn sm ghost" type="button" data-sub-stop="' + sid + '"' + (enabled ? "" : " disabled") + '>停止</button>';
     const editBtn = '<button class="btn sm ghost" type="button" data-sub-edit="' + sid + '"' + disabledGate + '>编辑模式</button>';
     const checkBtn = '<button class="btn sm ghost" type="button" data-sub-check="' + sid + '"' + (enabled && configured ? "" : " disabled") + '>立即检查</button>';
     const delBtn = '<button class="btn sm ghost sub-del-btn" type="button" data-sub-del="' + sid + '">删除</button>';
-    return '<div class="sub-card" data-sub-id="' + sid + '">'
-      + '<div class="sub-card-main">'
+    const errBadge = s.last_error ? '<span class="sub-badge err" title="' + esc(s.last_error) + '">检查失败</span>' : '';
+    return '<div class="sub-card' + (expanded ? ' open' : '') + '" data-sub-id="' + sid + '">'
+      + '<div class="sub-card-row">'
+      + '<button type="button" class="sub-fold-btn" data-sub-toggle="' + sid + '" aria-expanded="' + (expanded ? "true" : "false") + '" title="' + (expanded ? "收起详情" : "展开详情") + '">▸</button>'
       + '<div class="sub-card-avatar" aria-hidden="true">' + esc(initial) + '</div>'
       + '<div class="sub-card-body">'
-      + '<div class="sub-card-head">'
+      + '<div class="sub-summary-top">'
       + '<div class="sub-card-title"><a href="' + esc(s.author_url || "#") + '" target="_blank" rel="noopener">' + esc(authorName) + '</a></div>'
       + '<div class="sub-card-tags">'
       + '<span class="sub-badge mode' + (mode === "full" ? " on" : "") + '">' + esc(s.mode_label || subModeLabel(mode)) + '</span>'
+      + (mode === "resume" ? '<span class="sub-badge">' + esc(s.resume_check_downloaded ? "检查已下载续接" : (s.resume_skip_history === false ? "补全历史" : "跳过历史")) + '</span>' : '')
       + (s.crawler_name ? '<span class="sub-badge">' + esc(s.crawler_name) + '</span>' : '')
       + '<span class="sub-badge ' + status[1] + '">' + esc(status[0]) + '</span>'
+      + errBadge
+      + '</div>'
+      + '<span class="sub-summary-count"><b>' + downloaded + '</b>已下载</span>'
+      + '</div>'
+      + '<div class="sub-summary-row">'
+      + '<span class="sub-summary-folder"><span class="sub-meta-k">保存</span><span class="sub-badge folder">' + folderMode + '</span><span class="sub-folder-val" title="' + esc(folderValue) + '">' + esc(folderValue) + '</span></span>'
+      + recentHtml
+      + '</div>'
       + '</div></div>'
-      + '<div class="sub-folder-line"><span class="sub-meta-k">保存</span><span class="sub-badge folder">' + folderMode + '</span><span class="sub-folder-val">' + esc(folderValue) + '</span></div>'
+      + '<div class="sub-card-detail"' + (expanded ? '' : ' hidden') + '>'
       + '<div class="sub-card-stats">'
       + '<span class="sub-stat"><b>' + downloaded + '</b><small>已下载</small></span>'
       + '<span class="sub-stat' + (pending ? " hot" : "") + '"><b>' + pending + '</b><small>待处理</small></span>'
@@ -11811,17 +11989,34 @@ function renderSubscriptions(){
       + '<span class="sub-stat"><b>' + total + '</b><small>共发现</small></span>'
       + '</div>'
       + '<div class="sub-card-foot"><span>上次检查 <b>' + esc(subTime(s.last_checked_at)) + '</b></span><span>作者 ID <b>' + esc(s.author_id || "—") + '</b></span></div>'
-      + currentText + recentHtml + errText
-      + '</div></div>'
+      + currentText + errText
       + '<div class="sub-card-actions">'
       + '<div class="sub-act-group">' + startBtn + stopBtn + '</div>'
       + '<div class="sub-act-group">' + editBtn + checkBtn + '</div>'
       + delBtn
-      + '</div></div>';
+      + '</div></div></div>';
   }).join("");
 }
 function subFindById(id){
   return subListCache.find(x => String(x.id) === String(id));
+}
+function subResumeHintText(st){
+  if (!st || st.mode !== "resume") return "";
+  if (st.resumeCheckDownloaded) return "当前：检查已下载记录，跳过已完成作品，从下一篇未下载作品继续并持续追更。";
+  if (st.resumeSkipHistory !== false) return "当前：跳过历史作品，只下载订阅后新发布的作品。";
+  return "当前：不跳过历史，补全全部历史作品（等同完整订阅的历史补全，但保留现有队列与记录）。";
+}
+function syncSubResumeOptions(){
+  const st = subModalState;
+  if (!st) return;
+  const box = $("subResumeOpts");
+  if (box) box.hidden = st.mode !== "resume";
+  const skip = $("subResumeSkipHistory");
+  const check = $("subResumeCheckDownloaded");
+  if (skip) skip.checked = st.resumeSkipHistory !== false;
+  if (check) check.checked = !!st.resumeCheckDownloaded;
+  const hint = $("subResumeHint");
+  if (hint) hint.textContent = subResumeHintText(st);
 }
 function subRenderModalChoices(){
   const st = subModalState;
@@ -11829,6 +12024,7 @@ function subRenderModalChoices(){
   document.querySelectorAll("#subModeChoices [data-sub-mode]").forEach(b => {
     b.classList.toggle("on", b.dataset.subMode === st.mode);
   });
+  syncSubResumeOptions();
   renderSubStyleHistory();
 }
 function updateSubStyleControls(){
@@ -12176,6 +12372,10 @@ async function openSubModal(sub){
   subModalState = {
     id: editing ? String(sub.id) : null,
     mode: editing && sub.mode === "full" ? "full" : "resume",
+    resumeSkipHistory: editing
+      ? (sub.resume_check_downloaded ? false : sub.resume_skip_history !== false)
+      : true,
+    resumeCheckDownloaded: editing ? !!sub.resume_check_downloaded : false,
     folderMode: editing && sub.folder_mode === "manual" ? "manual" : "auto",
     preferred: pref,
     prefixes: [],
@@ -12204,7 +12404,7 @@ async function openSubModal(sub){
   $("subUrlTip").dataset.tip = editing
     ? "编辑订阅时修改该订阅的订阅模式、匹配文件夹与保存模式，作者主页链接保持不变；订阅模式与自动匹配规则来自该订阅绑定的爬虫。"
     : "粘贴作者主页链接（需匹配「增强功能 → 爬虫」中已启用爬虫的 URL 规则；例如海角网 https://www.hjw01.com/author/数字/new/），点击「读取作者」自动识别爬虫、预览并按该爬虫规则匹配文件夹。";
-  if ($("subModeTip")) $("subModeTip").dataset.tip = "订阅模式的选项和说明由当前网站的爬虫定义；读取作者后会自动切换为该爬虫提供的模式。两种模式都可以选择一级文件夹和作者文件夹。";
+  if ($("subModeTip")) $("subModeTip").dataset.tip = "订阅模式的选项和说明由当前网站的爬虫定义；读取作者后会自动切换为该爬虫提供的模式。「续接订阅」可在下方选择跳过历史作品，或检查已下载记录并从下一篇未下载作品续下（例如共 60 集已下载到第 32 集，就从第 33 集继续）。两种模式都可以选择一级文件夹和作者文件夹。";
   $("subPreviewHint").textContent = "";
   $("subPrefixChips").innerHTML = "";
   $("subCandList").innerHTML = "";
@@ -12338,6 +12538,8 @@ async function subSubmitModal(){
   const styleName = String(st.styleName || "").trim();
   const payload = {
     mode: st.mode === "full" ? "full" : "resume",
+    resume_skip_history: st.mode === "resume" ? st.resumeSkipHistory !== false : true,
+    resume_check_downloaded: st.mode === "resume" ? !!st.resumeCheckDownloaded : false,
     folder_mode: manualMode ? "manual" : "auto",
     auto_create_folder: false,
     folder_name: "",
@@ -12361,6 +12563,7 @@ async function subSubmitModal(){
       ? await api("/api/subscriptions/" + encodeURIComponent(st.id) + "/update", payload)
       : await api("/api/subscriptions", payload);
     const it = d.item || {};
+    if (it.id) subExpandedIds.add(String(it.id));
     toast(editing ? "订阅设置已保存" : ("订阅已添加：" + (it.author_name || "作者") + "（默认未启用，请点击「启用」开始自动下载）"));
     closeSubModal();
     await loadSubscriptions(false);
@@ -12378,7 +12581,7 @@ $("subPanelSettingsCard")?.addEventListener("change", e => {
   if (e.target && e.target.id && e.target.id.startsWith("subPanel")) markSubPanelDirty();
 });
 $("subPanelSettingsCard")?.addEventListener("input", e => {
-  if (e.target && ["subPanelNoVideoDeleteValue", "subPanelMaxRetries", "subPanelCheckIntervalValue", "subPanelConcurrency"].includes(e.target.id)) markSubPanelDirty();
+  if (e.target && ["subPanelNoVideoDeleteValue", "subPanelMaxRetries", "subPanelCheckIntervalValue", "subPanelCheckGapValue", "subPanelConcurrency"].includes(e.target.id)) markSubPanelDirty();
 });
 $("btnSubPanelSettingsSave")?.addEventListener("click", saveSubPanelSettings);
 $("subSettingsScopeJump")?.addEventListener("click", jumpToSubMatchScopeSettings);
@@ -12412,6 +12615,26 @@ $("subModeChoices")?.addEventListener("click", e => {
 $("subStyleAdd")?.addEventListener("click", subAddStyle);
 $("subStyleInput")?.addEventListener("keydown", e => {
   if (e.key === "Enter"){ e.preventDefault(); subAddStyle(); }
+});
+$("subResumeSkipHistory")?.addEventListener("change", e => {
+  if (!subModalState) return;
+  if (e.target.checked){
+    subModalState.resumeSkipHistory = true;
+    subModalState.resumeCheckDownloaded = false;
+  } else {
+    subModalState.resumeSkipHistory = false;
+  }
+  syncSubResumeOptions();
+});
+$("subResumeCheckDownloaded")?.addEventListener("change", e => {
+  if (!subModalState) return;
+  if (e.target.checked){
+    subModalState.resumeCheckDownloaded = true;
+    subModalState.resumeSkipHistory = false;
+  } else {
+    subModalState.resumeCheckDownloaded = false;
+  }
+  syncSubResumeOptions();
 });
 $("subAuthorFolder")?.addEventListener("change", e => {
   if (!subModalState) return;
@@ -12525,6 +12748,17 @@ $("subTargetPick").addEventListener("click", () => {
 });
 $("subModalSubmit").addEventListener("click", subSubmitModal);
 $("subList").addEventListener("click", async e => {
+  const foldEl = e.target.closest("[data-sub-toggle]");
+  if (foldEl){
+    e.preventDefault();
+    const id = String(foldEl.dataset.subToggle || "");
+    if (id){
+      if (subExpandedIds.has(id)) subExpandedIds.delete(id);
+      else subExpandedIds.add(id);
+      renderSubscriptions();
+    }
+    return;
+  }
   const openRecEl = e.target.closest("[data-sub-open-record]");
   if (openRecEl){
     e.preventDefault();
@@ -13324,6 +13558,7 @@ $("stKeySave").addEventListener("click", async () => {
 });
 
 /* ---------- 反代设置 ---------- */
+let proxyActiveTab = "emby";
 let proxyEmbyState = { enabled: false, items: [] };
 let proxyEmbySelectedId = "";
 let proxyFnosState = {
@@ -13417,6 +13652,14 @@ function updateProxyEmbyMeta(){
   }
   $("btnProxyEmbyDelete").classList.toggle("hidden", !cfg);
   $("btnProxyEmbyRefresh").disabled = !cfg;
+  const runningAny = !!(proxyEmbyState.enabled && proxyEmbyState.items.some(item => item.running && item.proxy_port));
+  const pillDot = $("proxyEmbyPillDot");
+  if (pillDot) pillDot.classList.toggle("ok", runningAny);
+  const statusEl = $("proxyEmbyStatusText");
+  if (statusEl){
+    statusEl.textContent = runningAny ? "运行中" : (proxyEmbyState.enabled ? (proxyEmbyState.items.length ? "未监听" : "未配置") : "未启用");
+    statusEl.className = "sub-badge " + (runningAny ? "on" : (proxyEmbyState.enabled ? "warn" : ""));
+  }
 }
 
 function proxyFillEmbyForm(cfg){
@@ -13520,6 +13763,14 @@ function updateProxyFnosStatus(){
     errEl.textContent = "";
     errEl.classList.add("hidden");
   }
+  const runningNow = !!(proxyFnosState.running && proxyFnosState.enabled);
+  const fnosDot = $("proxyFnosPillDot");
+  if (fnosDot) fnosDot.classList.toggle("ok", runningNow);
+  const fnosStatus = $("proxyFnosStatusText");
+  if (fnosStatus){
+    fnosStatus.textContent = runningNow ? "运行中" : (proxyFnosState.enabled ? "未监听" : "未启用");
+    fnosStatus.className = "sub-badge " + (runningNow ? "on" : (proxyFnosState.enabled ? "warn" : ""));
+  }
 }
 
 async function loadProxySettings(){
@@ -13531,6 +13782,23 @@ async function loadProxySettings(){
     toast("读取反代设置失败:" + e.message, true);
   }
 }
+
+function setProxyTab(tab){
+  proxyActiveTab = tab === "fnos" ? "fnos" : "emby";
+  document.querySelectorAll("#proxyPills [data-proxy-tab]").forEach(btn => {
+    btn.classList.toggle("on", btn.dataset.proxyTab === proxyActiveTab);
+  });
+  const embyPanel = $("proxyPanelEmby");
+  const fnosPanel = $("proxyPanelFnos");
+  if (embyPanel) embyPanel.classList.toggle("hidden", proxyActiveTab !== "emby");
+  if (fnosPanel) fnosPanel.classList.toggle("hidden", proxyActiveTab !== "fnos");
+}
+$("proxyPills")?.addEventListener("click", e => {
+  const btn = e.target.closest("[data-proxy-tab]");
+  if (!btn) return;
+  setProxyTab(btn.dataset.proxyTab);
+});
+setProxyTab(proxyActiveTab);
 
 $("btnProxyEmbyAdd").addEventListener("click", () => {
   proxyFillEmbyForm(null);
