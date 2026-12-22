@@ -12372,7 +12372,7 @@ pub(crate) async fn create_subscription_folder_target(
 
 
 /// 在默认订阅下载文件夹下创建一级文件夹（可选）与作者文件夹，返回可提交下载任务的目录目标。
-/// 一级文件夹 / 作者文件夹优先于自动匹配文件夹；全新订阅与续接订阅勾选对应选项时均会调用。
+/// 一级文件夹 / 作者文件夹优先于自动匹配文件夹；完整订阅与续接订阅勾选对应选项时均会调用。
 pub(crate) async fn ensure_subscription_style_folder(
     st: &AppState,
     style_name: &str,
