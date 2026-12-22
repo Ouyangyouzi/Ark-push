@@ -995,6 +995,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/litepan/offline/torrent/prepare", post(lp_offline_torrent_prepare))
         .route("/api/litepan/offline/torrent", post(lp_offline_torrent_add))
         .route("/api/litepan/list", post(lp_list))
+        .route("/api/litepan/media-info", post(lp_media_info))
         .route("/api/litepan/resolve", post(lp_resolve))
         .route("/api/litepan/search", post(lp_search))
         .route("/api/litepan/offline", post(lp_offline))
@@ -4014,6 +4015,165 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
         }
     }
     Ok(ok(json!({"ok": true, "account_id": account_id, "parent_id": data.get("parent_id").cloned().unwrap_or(json!(parent_id)), "items": data.get("items").cloned().unwrap_or(json!([]))})))
+}
+
+fn media_info_cache() -> &'static parking_lot::RwLock<HashMap<String, (Instant, Value)>> {
+    static CACHE: std::sync::OnceLock<
+        parking_lot::RwLock<HashMap<String, (Instant, Value)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| parking_lot::RwLock::new(HashMap::new()))
+}
+
+async fn probe_media_info_source(
+    st: &Arc<AppState>,
+    payload: &Value,
+    file_id: &str,
+    name: &str,
+    account_id: i64,
+    http: reqwest::Client,
+) -> Result<Option<crate::media_info::MediaProbe>, String> {
+    if file_id.trim().is_empty() {
+        return Err("缺少 file_id".into());
+    }
+    let ua = "Ark-push/1.0";
+    if account_id == LOCAL_ACCOUNT_ID {
+        let path = local_relative_path(st, file_id)?;
+        if !path.is_file() {
+            return Err("本地文件不存在".into());
+        }
+        let probe = crate::media_info::probe_local(&path, name).await?;
+        if probe.is_some() {
+            return Ok(probe);
+        }
+        if let Some(bin) = crate::ffmpeg::which(&st.cfg.state_dir) {
+            return crate::media_info::probe_with_ffmpeg(&bin, &path.to_string_lossy()).await;
+        }
+        return Ok(None);
+    }
+    if native_active_for(st, account_id) {
+        let native_id = if account_id == 0 {
+            NATIVE_ACCOUNT_ID
+        } else {
+            account_id
+        };
+        let url = st.playback.resolve_redirect_url(native_id, file_id, ua).await?;
+        let mut src = crate::media_info::ProbeSource::remote(http, url, ua.to_string());
+        let probe = crate::media_info::probe_source(&mut src, name).await?;
+        if probe.is_some() {
+            return Ok(probe);
+        }
+        return Ok(None);
+    }
+    let client = st
+        .pool
+        .client_for(payload)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut src = crate::media_info::ProbeSource::litepan(
+        client,
+        http,
+        account_id,
+        file_id.to_string(),
+        name.to_string(),
+        ua.to_string(),
+    );
+    let probe = crate::media_info::probe_source(&mut src, name).await?;
+    Ok(probe)
+}
+
+async fn probe_media_info_item(
+    st: Arc<AppState>,
+    payload: Value,
+    item: Value,
+    http: reqwest::Client,
+) -> Value {
+    let file_id = json_str(&item, "file_id");
+    let name = json_str(&item, "name");
+    let size = json_i64(&item, "size", 0);
+    let account_id = json_i64(&payload, "account_id", 0);
+    let cache_key = format!("{account_id}:{file_id}:{size}");
+    if let Some((at, val)) = media_info_cache().read().get(&cache_key).cloned() {
+        if at.elapsed() < Duration::from_secs(7 * 24 * 3600) {
+            return val;
+        }
+    }
+    let result = match probe_media_info_source(&st, &payload, &file_id, &name, account_id, http).await {
+        Ok(Some(probe)) => {
+            let resolution = crate::media_info::resolution_label(probe.width, probe.height);
+            let dur_text = crate::media_info::duration_text(probe.duration);
+            if resolution.is_none() && dur_text.is_none() {
+                json!({"file_id": file_id, "ok": false})
+            } else {
+                json!({
+                    "file_id": file_id,
+                    "ok": true,
+                    "width": probe.width,
+                    "height": probe.height,
+                    "duration": probe.duration,
+                    "resolution": resolution,
+                    "duration_text": dur_text,
+                })
+            }
+        }
+        Ok(None) => json!({"file_id": file_id, "ok": false}),
+        Err(e) => {
+            tracing::debug!("媒体信息探测失败 {account_id}/{file_id}: {e}");
+            json!({"file_id": file_id, "ok": false, "error": e})
+        }
+    };
+    {
+        let mut cache = media_info_cache().write();
+        if cache.len() > 3000 {
+            cache.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(7 * 24 * 3600));
+            if cache.len() > 3000 {
+                cache.clear();
+            }
+        }
+        cache.insert(cache_key, (Instant::now(), result.clone()));
+    }
+    result
+}
+
+async fn lp_media_info(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    if !ark_guard(&st, &headers, &v) {
+        return Ok(ok_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true, "error": "请先登录 Ark-push 或提供正确的 X-Ark-Key"})));
+    }
+    let account_id = json_i64(&v, "account_id", 0);
+    let mut items: Vec<Value> = v
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if items.is_empty() && !json_str(&v, "file_id").is_empty() {
+        items.push(json!({
+            "file_id": json_str(&v, "file_id"),
+            "name": json_str(&v, "name"),
+            "size": json_i64(&v, "size", 0),
+        }));
+    }
+    items.truncate(40);
+    if items.is_empty() {
+        return Ok(ok(json!({"ok": true, "items": []})));
+    }
+    let http = crate::media_info::http_client();
+    let payload = json!({
+        "account_id": account_id,
+        "litepan_url": v.get("litepan_url").cloned().unwrap_or(Value::Null),
+        "username": v.get("username").cloned().unwrap_or(Value::Null),
+        "password": v.get("password").cloned().unwrap_or(Value::Null),
+    });
+    let results: Vec<Value> = futures::stream::iter(items.into_iter())
+        .map(|item| {
+            let st2 = st.clone();
+            let payload2 = payload.clone();
+            let http2 = http.clone();
+            async move { probe_media_info_item(st2, payload2, item, http2).await }
+        })
+        .buffer_unordered(4)
+        .collect()
+        .await;
+    Ok(ok(json!({"ok": true, "items": results})))
 }
 
 async fn lp_resolve(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
@@ -8186,7 +8346,10 @@ fn emby_state_json(st: &AppState, headers: &HeaderMap) -> Value {
                 "id": cfg.id.clone(),
                 "name": cfg.name.clone(),
                 "emby_url": cfg.emby_url.clone(),
+                "auth_mode": cfg.auth_mode.clone(),
+                "username": cfg.username.clone(),
                 "api_key_set": !cfg.api_key.is_empty(),
+                "password_set": !cfg.password.is_empty(),
                 "proxy_port": cfg.proxy_port.clone(),
                 "direct_strm_clients": cfg.direct_strm_clients.clone(),
                 "running": running,
@@ -8396,7 +8559,39 @@ async fn media_proxy_emby_save(
                 api_key = old.api_key.clone();
             }
         }
-        if api_key.is_empty() {
+        let mut auth_mode = obj
+            .get("auth_mode")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if auth_mode != "user" {
+            auth_mode = "key".to_string();
+        }
+        let mut username = obj
+            .get("username")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let mut password = obj
+            .get("password")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if let Some(old) = existing_by_id.get(&id) {
+            if username.is_empty() {
+                username = old.username.clone();
+            }
+            if password.is_empty() {
+                password = old.password.clone();
+            }
+        }
+        if auth_mode == "user" {
+            if username.is_empty() || password.is_empty() {
+                return Err(bad("请填写 Emby/Jellyfin 用户名和密码"));
+            }
+        } else if api_key.is_empty() {
             return Err(bad("请填写 Emby/Jellyfin API Key"));
         }
         let direct_strm_clients = obj
@@ -8410,6 +8605,9 @@ async fn media_proxy_emby_save(
             name,
             emby_url,
             api_key,
+            auth_mode,
+            username,
+            password,
             proxy_port: port,
             direct_strm_clients,
         });
@@ -8549,9 +8747,34 @@ async fn media_proxy_test(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
             .map(str::to_string)
             .or_else(|| old.map(|cfg| cfg.api_key.clone()))
             .unwrap_or_default();
-        crate::media_proxy::test_emby_connection(&url, &api_key)
-            .await
-            .map_err(bad)?;
+        let auth_mode = body
+            .get("auth_mode")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_lowercase())
+            .or_else(|| old.map(|cfg| cfg.auth_mode.clone()))
+            .unwrap_or_else(|| "key".to_string());
+        let username = body
+            .get("username")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| old.map(|cfg| cfg.username.clone()))
+            .unwrap_or_default();
+        let password = body
+            .get("password")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| old.map(|cfg| cfg.password.clone()))
+            .unwrap_or_default();
+        crate::media_proxy::test_emby_connection_auth(
+            &url, &auth_mode, &api_key, &username, &password,
+        )
+        .await
+        .map_err(bad)?;
         return Ok(ok(json!({"ok": true, "kind": "emby"})));
     }
     if kind == "fnos" {
@@ -8589,9 +8812,15 @@ async fn media_proxy_refresh(State(st): State<Arc<AppState>>, body: Bytes) -> Ap
     if cfg.emby_url.trim().is_empty() {
         return Err(bad("请先填写 Emby/Jellyfin 地址"));
     }
-    let result = crate::media_proxy::refresh_emby_library(&cfg.emby_url, &cfg.api_key)
-        .await
-        .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e))?;
+    let result = crate::media_proxy::refresh_emby_library_auth(
+        &cfg.emby_url,
+        &cfg.auth_mode,
+        &cfg.api_key,
+        &cfg.username,
+        &cfg.password,
+    )
+    .await
+    .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e))?;
     Ok(ok(json!({
         "ok": true,
         "config_id": cfg.id.clone(),
@@ -11455,6 +11684,83 @@ fn normalize_scope_volumes(raw: &Value) -> Result<Vec<Value>, String> {
     Ok(out)
 }
 
+fn normalize_scope_pools(raw: &Value) -> Result<Vec<Value>, String> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut seen: HashSet<i64> = HashSet::new();
+    let Some(pools_raw) = raw.get("pools") else {
+        return Ok(out);
+    };
+    if pools_raw.is_null() {
+        return Ok(out);
+    }
+    let arr = pools_raw
+        .as_array()
+        .ok_or_else(|| "存储池搜索列表格式无效".to_string())?;
+    if arr.len() > MAX_MATCH_SCOPE_VOLUMES {
+        return Err(format!("存储池最多选择 {} 个", MAX_MATCH_SCOPE_VOLUMES));
+    }
+    for item in arr {
+        let Some(obj) = item.as_object() else {
+            return Err("存储池格式无效".to_string());
+        };
+        let aid = obj
+            .get("account_id")
+            .and_then(|x| {
+                x.as_i64()
+                    .or_else(|| x.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            })
+            .unwrap_or(0);
+        if aid != LOCAL_ACCOUNT_ID && aid <= 0 {
+            return Err("所选存储池无效（仅支持本地硬盘或网盘引擎存储账号）".to_string());
+        }
+        if !seen.insert(aid) {
+            continue;
+        }
+        let account_name = obj
+            .get("account_name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let mut name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            name = if !account_name.is_empty() {
+                account_name.clone()
+            } else if aid == LOCAL_ACCOUNT_ID {
+                "本地硬盘".to_string()
+            } else {
+                format!("账号 #{aid}")
+            };
+        }
+        out.push(json!({
+            "account_id": aid,
+            "account_name": if account_name.is_empty() { name.clone() } else { account_name },
+            "name": name,
+            "path": "",
+        }));
+    }
+    Ok(out)
+}
+
+fn scope_pool_entries(scope: &Value) -> Vec<(i64, String)> {
+    let mut out: Vec<(i64, String)> = Vec::new();
+    let mut seen: HashSet<i64> = HashSet::new();
+    if let Some(arr) = scope.get("pools").and_then(Value::as_array) {
+        for item in arr {
+            let aid = item.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+            if (aid == LOCAL_ACCOUNT_ID || aid > 0) && seen.insert(aid) {
+                out.push((aid, String::new()));
+            }
+        }
+    }
+    out
+}
+
 fn normalize_match_scope(raw: &Value) -> Result<Value, String> {
     let mode_raw = raw
         .get("mode")
@@ -11463,19 +11769,28 @@ fn normalize_match_scope(raw: &Value) -> Result<Value, String> {
         .trim()
         .to_ascii_lowercase();
     let volumes = normalize_scope_volumes(raw)?;
-    let mode = if mode_raw == "volume" {
-        if volumes.is_empty() {
-            return Err("请先添加至少一个固定搜索目录（存储账号与目录）".to_string());
+    let pools = normalize_scope_pools(raw)?;
+    let mode = match mode_raw.as_str() {
+        "volume" | "dir" => {
+            if volumes.is_empty() {
+                return Err("请先添加至少一个固定搜索目录（存储账号与目录）".to_string());
+            }
+            "volume"
         }
-        "volume"
-    } else {
-        "global"
+        "pool" => {
+            if pools.is_empty() {
+                return Err("请先选择至少一个存储池（本地硬盘或网盘账号）".to_string());
+            }
+            "pool"
+        }
+        _ => "global",
     };
     let volume = volumes.first().cloned().unwrap_or(Value::Null);
     Ok(json!({
         "mode": mode,
         "volume": volume,
         "volumes": volumes,
+        "pools": pools,
         "updated_at": raw.get("updated_at").and_then(Value::as_i64).unwrap_or_else(now_secs),
     }))
 }
@@ -11516,7 +11831,7 @@ fn current_match_scope(st: &AppState) -> Value {
             return v;
         }
     }
-    json!({"mode": "global", "volume": Value::Null, "volumes": []})
+    json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": []})
 }
 
 #[cfg(test)]
@@ -11581,6 +11896,52 @@ mod match_scope_tests {
         assert_eq!(empty["mode"], "global");
         assert_eq!(empty["volumes"].as_array().unwrap().len(), 0);
         assert!(empty["volume"].is_null());
+    }
+
+    #[test]
+    fn normalize_match_scope_supports_storage_pool_search() {
+        let normalized = normalize_match_scope(&json!({
+            "mode": "pool",
+            "pools": [
+                {"account_id": -2, "account_name": "本地硬盘"},
+                {"account_id": 7, "account_name": "115 主号", "name": "115 主号"},
+                {"account_id": 7, "account_name": "重复账号"},
+                {"account_id": 9}
+            ],
+            "volumes": [scope_volume(-2, "a")]
+        }))
+        .unwrap();
+        assert_eq!(normalized["mode"], "pool");
+        let pools = normalized["pools"].as_array().unwrap();
+        assert_eq!(pools.len(), 3);
+        assert_eq!(pools[0]["account_id"], -2);
+        assert_eq!(pools[0]["name"], "本地硬盘");
+        assert_eq!(pools[0]["path"], "");
+        assert_eq!(pools[1]["account_id"], 7);
+        assert_eq!(pools[1]["account_name"], "115 主号");
+        assert_eq!(pools[2]["account_id"], 9);
+        assert_eq!(pools[2]["name"], "账号 #9");
+        assert_eq!(normalized["volumes"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            scope_pool_entries(&normalized),
+            vec![(-2, String::new()), (7, String::new()), (9, String::new())]
+        );
+
+        assert!(normalize_match_scope(&json!({"mode": "pool", "pools": []})).is_err());
+        assert!(normalize_match_scope(&json!({"mode": "pool"})).is_err());
+        assert!(normalize_match_scope(&json!({
+            "mode": "pool",
+            "pools": [{"account_id": -1, "name": "native"}]
+        }))
+        .is_err());
+
+        let global = normalize_match_scope(&json!({
+            "mode": "global",
+            "pools": [{"account_id": 5, "account_name": "网盘"}]
+        }))
+        .unwrap();
+        assert_eq!(global["mode"], "global");
+        assert_eq!(global["pools"].as_array().unwrap().len(), 1);
     }
 
     #[test]
@@ -11835,7 +12196,23 @@ pub(crate) async fn match_folders_core(
         || scope_mode_str.trim().eq_ignore_ascii_case("global")
         || scope_mode_str.trim().eq_ignore_ascii_case("all");
     let requested_scope = if ignore_scope {
-        json!({"mode": "global", "volume": Value::Null, "volumes": []})
+        json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": []})
+    } else if scope_mode_str.trim().eq_ignore_ascii_case("pool") {
+        let override_pools: Vec<Value> = match volume_override {
+            Some(v) if v.is_array() => normalize_scope_pools(&json!({"pools": v.clone()}))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        if override_pools.is_empty() {
+            stored_scope.clone()
+        } else {
+            json!({
+                "mode": "pool",
+                "volume": Value::Null,
+                "volumes": [],
+                "pools": override_pools,
+            })
+        }
     } else if scope_mode_str.trim().eq_ignore_ascii_case("volume") {
         let override_volumes: Vec<Value> = match volume_override {
             Some(v) if v.is_array() => normalize_scope_volumes(&json!({"volumes": v.clone()}))
@@ -11856,10 +12233,10 @@ pub(crate) async fn match_folders_core(
         stored_scope.clone()
     };
     let scope_vols: Vec<(i64, String)> =
-        if requested_scope.get("mode").and_then(Value::as_str) == Some("volume") {
-            scope_volume_entries(&requested_scope)
-        } else {
-            Vec::new()
+        match requested_scope.get("mode").and_then(Value::as_str) {
+            Some("volume") => scope_volume_entries(&requested_scope),
+            Some("pool") => scope_pool_entries(&requested_scope),
+            _ => Vec::new(),
         };
     let scoped = !scope_vols.is_empty();
     let local_scope_paths: Vec<String> = scope_vols
@@ -12173,7 +12550,7 @@ pub(crate) async fn match_folders_core(
     (items, errors)
 }
 
-fn sanitize_folder_name(raw: &str) -> String {
+pub(crate) fn sanitize_folder_name(raw: &str) -> String {
     let cleaned: String = raw
         .trim()
         .chars()
@@ -12188,6 +12565,21 @@ fn sanitize_folder_name(raw: &str) -> String {
         "未命名文件夹".to_string()
     } else {
         cleaned.chars().take(120).collect()
+    }
+}
+
+/// 在已有路径后追加文件夹名；若路径最后一段已经是同名文件夹则直接复用，避免重复创建作者文件夹。
+pub(crate) fn append_folder_segment(path: &str, segment: &str) -> String {
+    let seg = sanitize_folder_name(segment);
+    let base = path.replace('\\', "/").trim_matches('/').to_string();
+    let last = base.rsplit('/').next().unwrap_or("");
+    if !last.is_empty() && last.eq_ignore_ascii_case(&seg) {
+        return base;
+    }
+    if base.is_empty() {
+        seg
+    } else {
+        format!("{base}/{seg}")
     }
 }
 
@@ -12259,13 +12651,29 @@ pub(crate) async fn subscription_base_target(
     st: &AppState,
 ) -> Result<(i64, String, String), String> {
     let scope = current_match_scope(st);
-    if scope.get("mode").and_then(Value::as_str) == Some("volume") {
-        let first_volume = scope
-            .get("volumes")
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.first())
-            .or_else(|| scope.get("volume"));
-        if let Some(vol) = first_volume {
+    let scope_mode = scope.get("mode").and_then(Value::as_str).unwrap_or("");
+    if scope_mode == "volume" || scope_mode == "pool" {
+        let first_volume = if scope_mode == "pool" {
+            scope
+                .get("pools")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.first())
+                .map(|p| {
+                    json!({
+                        "account_id": p.get("account_id").cloned().unwrap_or(Value::Null),
+                        "account_name": p.get("account_name").cloned().unwrap_or(Value::Null),
+                        "path": "",
+                    })
+                })
+        } else {
+            scope
+                .get("volumes")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.first())
+                .cloned()
+                .or_else(|| scope.get("volume").cloned())
+        };
+        if let Some(vol) = first_volume.as_ref() {
             let aid = vol.get("account_id").and_then(Value::as_i64).unwrap_or(0);
             if aid == LOCAL_ACCOUNT_ID || aid > 0 {
                 let path = vol
@@ -12407,15 +12815,10 @@ pub(crate) async fn ensure_subscription_style_folder(
         .to_string();
     let style = style_name.trim();
     if !style.is_empty() {
-        let style = sanitize_folder_name(style);
-        if !path.is_empty() {
-            path.push('/');
-        }
-        path.push_str(&style);
+        path = append_folder_segment(&path, style);
     }
     if let Some(author) = author_name.map(str::trim).filter(|x| !x.is_empty()) {
-        path.push('/');
-        path.push_str(&sanitize_folder_name(author));
+        path = append_folder_segment(&path, author);
     }
     ensure_folder_path_target(st, acc_id, &acc_name, &path).await
 }

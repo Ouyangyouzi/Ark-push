@@ -31,6 +31,9 @@ pub struct ProxyConfig {
     pub upstream: String,
     pub port: u16,
     pub api_key: String,
+    pub auth_mode: String,
+    pub username: String,
+    pub password: String,
     pub direct_clients: String,
     pub path_maps: String,
 }
@@ -45,6 +48,12 @@ pub struct EmbyProxyConfig {
     pub emby_url: String,
     #[serde(default)]
     pub api_key: String,
+    #[serde(default)]
+    pub auth_mode: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
     #[serde(default, deserialize_with = "deserialize_loose_string")]
     pub proxy_port: String,
     #[serde(default)]
@@ -86,6 +95,7 @@ pub struct ProxyState {
     playback: Arc<PlaybackService>,
     http: reqwest::Client,
     sources: Arc<RwLock<HashMap<String, SourceEntry>>>,
+    tokens: Arc<RwLock<HashMap<String, CachedToken>>>,
     /// 主端口路径反代时的路径前缀（例如 `/emby-proxy`），独立端口监听时为空。
     prefix: String,
 }
@@ -96,6 +106,12 @@ struct SourceEntry {
     at: Instant,
 }
 
+#[derive(Clone)]
+struct CachedToken {
+    token: String,
+    at: Instant,
+}
+
 pub struct MediaProxyManager {
     state: Arc<StateStore>,
     playback: Arc<PlaybackService>,
@@ -103,6 +119,7 @@ pub struct MediaProxyManager {
     http: reqwest::Client,
     path_emby_sources: Arc<RwLock<HashMap<String, SourceEntry>>>,
     path_fnos_sources: Arc<RwLock<HashMap<String, SourceEntry>>>,
+    tokens: Arc<RwLock<HashMap<String, CachedToken>>>,
     handles: Arc<RwLock<HashMap<String, tokio::task::JoinHandle<()>>>>,
     last_errors: Arc<RwLock<HashMap<String, String>>>,
 }
@@ -124,6 +141,7 @@ impl MediaProxyManager {
                 .unwrap_or_else(|_| reqwest::Client::new()),
             path_emby_sources: Arc::new(RwLock::new(HashMap::new())),
             path_fnos_sources: Arc::new(RwLock::new(HashMap::new())),
+            tokens: Arc::new(RwLock::new(HashMap::new())),
             handles: Arc::new(RwLock::new(HashMap::new())),
             last_errors: Arc::new(RwLock::new(HashMap::new())),
         }
@@ -142,6 +160,7 @@ impl MediaProxyManager {
             playback: self.playback.clone(),
             http: self.http.clone(),
             sources,
+            tokens: self.tokens.clone(),
             prefix: String::new(),
         })
     }
@@ -212,12 +231,15 @@ impl MediaProxyManager {
 
     fn config_key(cfg: &ProxyConfig) -> String {
         format!(
-            "{}:{:?}:{}:{}:{}:{}:{}",
+            "{}:{:?}:{}:{}:{}:{}:{}:{}:{}:{}",
             cfg.id,
             cfg.kind,
             cfg.port,
             cfg.upstream,
             cfg.api_key,
+            cfg.auth_mode,
+            cfg.username,
+            cfg.password,
             cfg.direct_clients,
             cfg.path_maps
         )
@@ -277,6 +299,9 @@ impl MediaProxyManager {
             api_key: non_empty(self.state.get_str("emby_api_key", ""))
                 .or_else(|| env_str("EMBY_API_KEY"))
                 .unwrap_or_default(),
+            auth_mode: "key".into(),
+            username: String::new(),
+            password: String::new(),
             proxy_port: port.trim().to_string(),
             direct_strm_clients: normalize_client_keywords(
                 &non_empty(self.state.get_str("emby_direct_strm_clients", ""))
@@ -388,6 +413,7 @@ impl MediaProxyManager {
             playback: self.playback.clone(),
             http: self.http.clone(),
             sources: Arc::new(RwLock::new(HashMap::new())),
+            tokens: self.tokens.clone(),
             prefix: String::new(),
         };
         let app = Router::new().fallback(handle).with_state(state);
@@ -452,6 +478,12 @@ fn normalize_emby_config(mut cfg: EmbyProxyConfig, index: usize) -> EmbyProxyCon
     };
     cfg.emby_url = cfg.emby_url.trim().trim_end_matches('/').to_string();
     cfg.api_key = cfg.api_key.trim().to_string();
+    cfg.auth_mode = if cfg.auth_mode.trim().eq_ignore_ascii_case("user") {
+        "user".to_string()
+    } else {
+        "key".to_string()
+    };
+    cfg.username = cfg.username.trim().to_string();
     cfg.proxy_port = cfg.proxy_port.trim().to_string();
     cfg.direct_strm_clients = normalize_client_keywords(&cfg.direct_strm_clients);
     cfg
@@ -474,6 +506,13 @@ fn proxy_from_emby(cfg: &EmbyProxyConfig) -> Option<ProxyConfig> {
         upstream,
         port,
         api_key: cfg.api_key.clone(),
+        auth_mode: if cfg.auth_mode.trim().eq_ignore_ascii_case("user") {
+            "user".to_string()
+        } else {
+            "key".to_string()
+        },
+        username: cfg.username.clone(),
+        password: cfg.password.clone(),
         direct_clients: cfg.direct_strm_clients.clone(),
         path_maps: String::new(),
     })
@@ -496,9 +535,120 @@ fn proxy_from_fnos(cfg: &FnosProxyConfig) -> Option<ProxyConfig> {
         upstream,
         port,
         api_key: cfg.api_key.clone(),
+        auth_mode: "key".to_string(),
+        username: String::new(),
+        password: String::new(),
         direct_clients: cfg.direct_strm_clients.clone(),
         path_maps: cfg.strm_path_maps.clone(),
     })
+}
+
+fn emby_client_authorization() -> &'static str {
+    "MediaBrowser Client=\"Ark-push\", Device=\"Ark-push\", DeviceId=\"ark-push\", Version=\"1.0\""
+}
+
+fn pick_access_token(v: &Value) -> String {
+    for key in ["AccessToken", "accessToken"] {
+        if let Some(s) = v.get(key).and_then(Value::as_str) {
+            if !s.trim().is_empty() {
+                return s.trim().to_string();
+            }
+        }
+    }
+    if let Some(session) = v.get("SessionInfo") {
+        for key in ["AccessToken", "accessToken"] {
+            if let Some(s) = session.get(key).and_then(Value::as_str) {
+                if !s.trim().is_empty() {
+                    return s.trim().to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+/// 用户名密码登录换 AccessToken（同时兼容 Emby 的 /emby 前缀与 Jellyfin 根路径）。
+/// 返回 (AccessToken, 命中的路径前缀)。
+async fn emby_login_token(
+    client: &reqwest::Client,
+    upstream: &str,
+    username: &str,
+    password: &str,
+) -> Result<(String, String), String> {
+    let base = upstream.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("缺少 Emby/Jellyfin 地址".into());
+    }
+    let prefixes: &[&str] = if base.to_ascii_lowercase().ends_with("/emby") {
+        &[""]
+    } else {
+        &["", "/emby"]
+    };
+    let mut last_err = String::new();
+    for prefix in prefixes {
+        let url = format!("{base}{prefix}/Users/AuthenticateByName");
+        let resp = client
+            .post(&url)
+            .header("X-Emby-Authorization", emby_client_authorization())
+            .json(&json!({"Username": username, "Pw": password}))
+            .send()
+            .await;
+        let resp = match resp {
+            Ok(resp) => resp,
+            Err(e) => {
+                last_err = format!("网络不可达: {e}");
+                continue;
+            }
+        };
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            last_err = format!(
+                "HTTP {}: {}",
+                status.as_u16(),
+                text.chars().take(160).collect::<String>()
+            );
+            continue;
+        }
+        let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
+        let token = pick_access_token(&value);
+        if token.is_empty() {
+            last_err = "登录成功但没有返回 AccessToken".into();
+            continue;
+        }
+        return Ok((token, prefix.to_string()));
+    }
+    Err(format!("登录失败: {last_err}"))
+}
+
+/// 反代请求使用的上游令牌：API Key 模式直接返回 Key；账号密码模式登录并缓存 AccessToken。
+async fn proxy_auth_token(st: &ProxyState) -> Result<String, String> {
+    if st.cfg.auth_mode != "user" {
+        return Ok(st.cfg.api_key.clone());
+    }
+    let username = st.cfg.username.trim();
+    let password = st.cfg.password.as_str();
+    if username.is_empty() || password.is_empty() {
+        return Err("Emby/Jellyfin 反代未配置用户名或密码".into());
+    }
+    let cache_key = format!("{}\n{}\n{}", st.cfg.upstream, username, password);
+    {
+        let cache = st.tokens.read();
+        if let Some(entry) = cache.get(&cache_key) {
+            if entry.at.elapsed() < Duration::from_secs(6 * 3600) {
+                return Ok(entry.token.clone());
+            }
+        }
+    }
+    let (token, _) = emby_login_token(&st.http, &st.cfg.upstream, username, password).await?;
+    st.tokens.write().insert(
+        cache_key,
+        CachedToken {
+            token: token.clone(),
+            at: Instant::now(),
+        },
+    );
+    Ok(token)
 }
 
 async fn handle(State(st): State<ProxyState>, req: Request) -> Response {
@@ -623,12 +773,19 @@ async fn ws_bridge(
         }
         request.headers_mut().insert(key.clone(), value.clone());
     }
-    if !st.cfg.api_key.is_empty() {
-        if let Ok(value) = axum::http::HeaderValue::from_str(st.cfg.api_key.trim()) {
+    let token = match proxy_auth_token(&st).await {
+        Ok(token) => token,
+        Err(e) => {
+            tracing::warn!("Emby 反代鉴权失败: {e}");
+            return;
+        }
+    };
+    if !token.is_empty() {
+        if let Ok(value) = axum::http::HeaderValue::from_str(token.trim()) {
             request.headers_mut().insert("X-MediaBrowser-Token", value);
             // Emby 4.8+ 不认 X-Emby-Token；Jellyfin 不一定认 X-MediaBrowser-Token，
             // 同时带 Authorization: MediaBrowser Token="..." 兼容两边。
-            let auth = format!("MediaBrowser Token=\"{}\"", st.cfg.api_key.trim().replace('"', ""));
+            let auth = format!("MediaBrowser Token=\"{}\"", token.trim().replace('"', ""));
             if let Ok(value) = axum::http::HeaderValue::from_str(&auth) {
                 request.headers_mut().insert("Authorization", value);
             }
@@ -739,6 +896,10 @@ async fn handle_playback_info(
             .unwrap_or("")
             .to_string();
     }
+    let auth_token = proxy_auth_token(st).await.unwrap_or_else(|e| {
+        tracing::warn!("Emby 反代鉴权失败: {e}");
+        String::new()
+    });
     if let Some(sources) = payload.get_mut("MediaSources").and_then(Value::as_array_mut) {
         for source in sources {
             if normalize_media_streams(source) {
@@ -779,7 +940,7 @@ async fn handle_playback_info(
                     &direct_id,
                     &id,
                     &path_prefix,
-                    &st.cfg.api_key,
+                    &auth_token,
                 )),
             );
             obj.insert("SupportsDirectStream".into(), Value::Bool(true));
@@ -1252,6 +1413,7 @@ async fn upstream_response(
     }
     let method = reqwest::Method::from_bytes(method.as_str().as_bytes())
         .map_err(|e| format!("无效请求方法: {e}"))?;
+    let token = proxy_auth_token(st).await?;
     let mut req = st.http.request(method, &url);
     for (key, value) in headers {
         let Ok(value) = reqwest::header::HeaderValue::from_bytes(value.as_bytes()) else {
@@ -1270,9 +1432,9 @@ async fn upstream_response(
         }
         req = req.header(key.as_str(), value);
     }
-    if !st.cfg.api_key.is_empty() {
-        req = req.header("X-MediaBrowser-Token", &st.cfg.api_key);
-        let auth = format!("MediaBrowser Token=\"{}\"", st.cfg.api_key.trim().replace('"', ""));
+    if !token.is_empty() {
+        req = req.header("X-MediaBrowser-Token", token.trim());
+        let auth = format!("MediaBrowser Token=\"{}\"", token.trim().replace('"', ""));
         req = req.header(reqwest::header::AUTHORIZATION, auth);
     }
     if !body.is_empty() {
@@ -1491,16 +1653,47 @@ fn apply_media_auth(
     req
 }
 
-pub async fn test_emby_connection(url: &str, api_key: &str) -> Result<(), String> {
+async fn resolve_media_auth(
+    url: &str,
+    auth_mode: &str,
+    api_key: &str,
+    username: &str,
+    password: &str,
+) -> Result<(String, String), String> {
     if url.trim().is_empty() {
         return Err("请先填写 Emby/Jellyfin 地址".into());
+    }
+    let base = url.trim().trim_end_matches('/').to_string();
+    if auth_mode.trim().eq_ignore_ascii_case("user") {
+        if username.trim().is_empty() || password.is_empty() {
+            return Err("请填写 Emby/Jellyfin 用户名和密码".into());
+        }
+        let (token, prefix) =
+            emby_login_token(&control_client(), &base, username.trim(), password).await?;
+        let full_base = if prefix.is_empty() {
+            base
+        } else {
+            format!("{base}{prefix}")
+        };
+        return Ok((full_base, token));
     }
     if api_key.trim().is_empty() {
         return Err("请先填写 Emby/Jellyfin API Key".into());
     }
-    let target = media_server_url(url, "/System/Info", api_key);
+    Ok((base, api_key.trim().to_string()))
+}
+
+pub async fn test_emby_connection_auth(
+    url: &str,
+    auth_mode: &str,
+    api_key: &str,
+    username: &str,
+    password: &str,
+) -> Result<(), String> {
+    let (base, token) = resolve_media_auth(url, auth_mode, api_key, username, password).await?;
+    let target = media_server_url(&base, "/System/Info", &token);
     let client = control_client();
-    let resp = apply_media_auth(client.get(&target), api_key)
+    let resp = apply_media_auth(client.get(&target), &token)
         .send()
         .await
         .map_err(|e| format!("连接 Emby/Jellyfin 失败: {e}"))?;
@@ -1510,6 +1703,10 @@ pub async fn test_emby_connection(url: &str, api_key: &str) -> Result<(), String
     } else {
         Err(format!("Emby/Jellyfin 返回 HTTP {}", status.as_u16()))
     }
+}
+
+pub async fn test_emby_connection(url: &str, api_key: &str) -> Result<(), String> {
+    test_emby_connection_auth(url, "key", api_key, "", "").await
 }
 
 pub async fn test_fnos_connection(url: &str) -> Result<(), String> {
@@ -1529,14 +1726,16 @@ pub async fn test_fnos_connection(url: &str) -> Result<(), String> {
     Err(format!("连接飞牛影视失败: {last_error}"))
 }
 
-pub async fn refresh_emby_library(url: &str, api_key: &str) -> Result<Value, String> {
-    if url.trim().is_empty() {
-        return Err("请先填写 Emby/Jellyfin 地址".into());
-    }
-    if api_key.trim().is_empty() {
-        return Err("请先填写 Emby/Jellyfin API Key".into());
-    }
-    let base = url.trim().trim_end_matches('/');
+pub async fn refresh_emby_library_auth(
+    url: &str,
+    auth_mode: &str,
+    api_key: &str,
+    username: &str,
+    password: &str,
+) -> Result<Value, String> {
+    let (base, token) = resolve_media_auth(url, auth_mode, api_key, username, password).await?;
+    let base = base.as_str();
+    let api_key = token.as_str();
     let client = control_client();
 
     let tasks_url = media_server_url(base, "/ScheduledTasks", api_key);
@@ -1611,6 +1810,10 @@ pub async fn refresh_emby_library(url: &str, api_key: &str) -> Result<Value, Str
     }
 }
 
+pub async fn refresh_emby_library(url: &str, api_key: &str) -> Result<Value, String> {
+    refresh_emby_library_auth(url, "key", api_key, "", "").await
+}
+
 fn env_str(key: &str) -> Option<String> {
     std::env::var(key)
         .ok()
@@ -1649,6 +1852,38 @@ mod tests {
         );
         assert_eq!(request_client_name(&emby_headers), "VidHub");
         assert!(matches_client_keywords(&emby_headers, "VidHub"));
+    }
+
+    #[test]
+    fn emby_user_auth_config_roundtrip() {
+        let cfg = EmbyProxyConfig {
+            id: "c1".into(),
+            name: "家庭 Emby".into(),
+            emby_url: "http://127.0.0.1:8096/".into(),
+            api_key: "".into(),
+            auth_mode: "user".into(),
+            username: " alice ".into(),
+            password: "secret".into(),
+            proxy_port: "18095".into(),
+            direct_strm_clients: "".into(),
+        };
+        let normalized = normalize_emby_config(cfg, 0);
+        assert_eq!(normalized.auth_mode, "user");
+        assert_eq!(normalized.username, "alice");
+        assert_eq!(normalized.password, "secret");
+        let proxy = proxy_from_emby(&normalized).expect("proxy config");
+        assert_eq!(proxy.auth_mode, "user");
+        assert_eq!(proxy.username, "alice");
+        assert_eq!(proxy.password, "secret");
+        let json = serde_json::to_value(&normalized).unwrap();
+        assert_eq!(json["auth_mode"], "user");
+        assert_eq!(json["username"], "alice");
+        let parsed: EmbyProxyConfig = serde_json::from_value(json!({
+            "id": "c2", "emby_url": "http://x", "api_key": "k"
+        }))
+        .unwrap();
+        assert_eq!(parsed.auth_mode, "");
+        assert_eq!(normalize_emby_config(parsed, 1).auth_mode, "key");
     }
 
     #[test]

@@ -250,6 +250,43 @@ fn purge_failed_duplicates_locked(conn: &Connection) -> usize {
     .unwrap_or(0)
 }
 
+/// 删除失败/取消任务残留的未完成输出文件（避免无效视频留在目标目录）。
+fn remove_failed_output_file(path: &str) -> bool {
+    let p = path.trim();
+    if p.is_empty() {
+        return false;
+    }
+    std::fs::remove_file(p).is_ok()
+}
+
+/// 启动时清理历史失败/取消任务留下的输出文件，并清空这些任务的 output_path。
+fn cleanup_failed_output_files_locked(conn: &Connection) -> usize {
+    let rows: Vec<(String, String)> = {
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT id, output_path FROM download_tasks
+             WHERE status IN ('error','cancelled') AND COALESCE(output_path,'') <> ''",
+        ) else {
+            return 0;
+        };
+        stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1).unwrap_or_default()))
+        })
+        .map(|it| it.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+    };
+    let mut removed = 0usize;
+    for (id, path) in rows {
+        if remove_failed_output_file(&path) {
+            removed += 1;
+        }
+        let _ = conn.execute(
+            "UPDATE download_tasks SET output_path='' WHERE id=?1",
+            params![id],
+        );
+    }
+    removed
+}
+
 /// 自动清理超出保留条数的已完成/失败/取消记录，只删除记录行，不删除已下载的视频文件。
 fn prune_records_locked(conn: &Connection, retention: &RecordRetention) -> usize {
     if retention.is_off() {
@@ -574,6 +611,13 @@ impl DownloadStore {
             .unwrap_or_else(|_| reqwest::Client::new());
         let limit = initial_limit.clamp(1, 8);
         let max_retries = initial_max_retries.min(MAX_RETRIES_CAP);
+        let cleaned_outputs = cleanup_failed_output_files_locked(&conn);
+        if cleaned_outputs > 0 {
+            tracing::info!(
+                "downloader removed {} leftover failed output file(s)",
+                cleaned_outputs
+            );
+        }
         let purged_duplicates = purge_failed_duplicates_locked(&conn);
         if purged_duplicates > 0 {
             tracing::info!(
@@ -782,11 +826,16 @@ impl DownloadStore {
             if interrupted {
                 if retries >= max_retries {
                     let msg = format!("服务重启，任务已中断，已自动重试 {} 次仍失败", retries);
-                    let conn = self.conn.lock();
-                    let _ = conn.execute(
-                        "UPDATE download_tasks SET status='error', error=?1, speed=0, updated_at=?2, finished_at=?2 WHERE id=?3 AND status IN ('queued','downloading','merging','uploading')",
-                        params![msg, now, id],
-                    );
+                    {
+                        let conn = self.conn.lock();
+                        let _ = conn.execute(
+                            "UPDATE download_tasks SET status='error', error=?1, output_path='', speed=0, updated_at=?2, finished_at=?2 WHERE id=?3 AND status IN ('queued','downloading','merging','uploading')",
+                            params![msg, now, id],
+                        );
+                    }
+                    if !output_path.is_empty() {
+                        remove_failed_output_file(&output_path);
+                    }
                     tracing::warn!("[downloader {id}] restart recovery failed after {retries} retries");
                     continue;
                 }
@@ -799,7 +848,7 @@ impl DownloadStore {
                     );
                 }
                 if !output_path.is_empty() {
-                    let _ = std::fs::remove_file(&output_path);
+                    remove_failed_output_file(&output_path);
                 }
                 tracing::warn!(
                     "[downloader {id}] interrupted by restart ({}), auto retry {}/{}",
@@ -997,16 +1046,23 @@ impl DownloadStore {
         let now = chrono::Utc::now().timestamp();
         let global_max_retries = self.max_retries() as i64;
         let conn = self.conn.lock();
-        let row: Option<(String, i64, i64)> = conn
+        let row: Option<(String, i64, i64, String)> = conn
             .query_row(
-                "SELECT status, retries, max_retries FROM download_tasks WHERE id=?1",
+                "SELECT status, retries, max_retries, output_path FROM download_tasks WHERE id=?1",
                 params![id],
-                |r| Ok((r.get(0)?, r.get::<_, i64>(1).unwrap_or(0), r.get::<_, i64>(2).unwrap_or(-1))),
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get::<_, i64>(1).unwrap_or(0),
+                        r.get::<_, i64>(2).unwrap_or(-1),
+                        r.get::<_, String>(3).unwrap_or_default(),
+                    ))
+                },
             )
             .optional()
             .ok()
             .flatten();
-        let Some((status, retries, task_max_retries)) = row else {
+        let Some((status, retries, task_max_retries, output_path)) = row else {
             return false;
         };
         if !matches!(status.as_str(), "queued" | "downloading" | "uploading") {
@@ -1019,6 +1075,8 @@ impl DownloadStore {
                 "UPDATE download_tasks SET retries=?1, status='queued', progress=0, size=0, speed=0, error='', output_path='', started_at=0, finished_at=0, updated_at=?2 WHERE id=?3 AND status=?4",
                 params![next, now, id, status],
             );
+            drop(conn);
+            remove_failed_output_file(&output_path);
             tracing::warn!(
                 "[downloader {id}] attempt failed ({message}); auto retry {next}/{max_retries}"
             );
@@ -1030,10 +1088,12 @@ impl DownloadStore {
                 message.to_string()
             };
             let _ = conn.execute(
-                "UPDATE download_tasks SET status='error', error=?1, speed=0, updated_at=?2, finished_at=?2 WHERE id=?3 AND status=?4",
+                "UPDATE download_tasks SET status='error', error=?1, output_path='', speed=0, updated_at=?2, finished_at=?2 WHERE id=?3 AND status=?4",
                 params![final_msg, now, id, status],
             );
-            self.prune_conn(&conn);
+            drop(conn);
+            remove_failed_output_file(&output_path);
+            self.prune_now();
             false
         }
     }
@@ -1438,12 +1498,9 @@ impl DownloadStore {
                         self.mark_cancelled(id);
                     }
                     UploadOutcome::Err(msg) => {
-                        let retry = self.fail_or_retry(
-                            id,
-                            &format!("上传失败: {msg}（本地文件保留在 {}）", out_path.display()),
-                        );
+                        let retry = self.fail_or_retry(id, &format!("上传失败: {msg}"));
+                        let _ = tokio::fs::remove_file(&out_path).await;
                         if retry {
-                            let _ = tokio::fs::remove_file(&out_path).await;
                             return AttemptOutcome::Retry;
                         }
                     }
@@ -1714,6 +1771,64 @@ mod record_retention_tests {
         let r = RecordRetention { mode: "off".into(), limit: 2 };
         assert_eq!(prune_records_locked(&conn, &r), 0);
         assert_eq!(ids(&conn).len(), 5);
+    }
+}
+
+#[cfg(test)]
+mod failed_output_cleanup_tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_removes_only_failed_and_cancelled_outputs() {
+        let dir = std::env::temp_dir().join(format!("ark-dl-cleanup-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let failed = dir.join("failed.mp4");
+        let cancelled = dir.join("cancelled.mp4");
+        let completed = dir.join("completed.mp4");
+        std::fs::write(&failed, b"partial").unwrap();
+        std::fs::write(&cancelled, b"cancelled").unwrap();
+        std::fs::write(&completed, b"valid").unwrap();
+
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE download_tasks (
+                id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                output_path TEXT NOT NULL DEFAULT ''
+            );",
+        )
+        .unwrap();
+        for (id, status, path) in [
+            ("f", "error", failed.to_string_lossy().to_string()),
+            ("c", "cancelled", cancelled.to_string_lossy().to_string()),
+            ("ok", "completed", completed.to_string_lossy().to_string()),
+        ] {
+            conn.execute(
+                "INSERT INTO download_tasks(id,status,output_path) VALUES (?1,?2,?3)",
+                params![id, status, path],
+            )
+            .unwrap();
+        }
+        assert_eq!(cleanup_failed_output_files_locked(&conn), 2);
+        assert!(!failed.exists());
+        assert!(!cancelled.exists());
+        assert!(completed.exists(), "completed output must not be deleted");
+        let left: Vec<(String, String)> = conn
+            .prepare("SELECT id, output_path FROM download_tasks ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(
+            left,
+            vec![
+                ("c".to_string(), String::new()),
+                ("f".to_string(), String::new()),
+                ("ok".to_string(), completed.to_string_lossy().to_string()),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
