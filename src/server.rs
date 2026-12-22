@@ -12044,6 +12044,10 @@ fn subscription_settings_payload(st: &AppState) -> Value {
     let target = st.subscriptions.default_target();
     let retention = st.subscriptions.record_retention();
     let no_video = st.subscriptions.no_video_cleanup();
+    let check_interval_secs = st.subscriptions.check_interval_secs();
+    let (check_interval_value, check_interval_unit) =
+        crate::subscriptions::check_interval_parts(check_interval_secs);
+    let concurrency = st.downloader.concurrency();
     json!({
         "ok": true,
         "configured": target.is_object(),
@@ -12056,6 +12060,15 @@ fn subscription_settings_payload(st: &AppState) -> Value {
         "no_video_delete_value": no_video.value,
         "no_video_delete_unit": no_video.unit,
         "max_retries": st.subscriptions.max_retries(),
+        "check_interval_secs": check_interval_secs,
+        "check_interval_value": check_interval_value,
+        "check_interval_unit": check_interval_unit,
+        "check_interval": {
+            "seconds": check_interval_secs,
+            "value": check_interval_value,
+            "unit": check_interval_unit,
+        },
+        "concurrency": concurrency,
         "style_history": st.subscriptions.style_history(),
     })
 }
@@ -12098,6 +12111,27 @@ async fn subscription_settings_post(
             return Err(bad("订阅下载重试次数需在 0 ~ 10 之间"));
         }
         st.subscriptions.set_max_retries(n as usize);
+        changed = true;
+    }
+    if let Some(secs) =
+        crate::subscriptions::parse_check_interval_update(&v).map_err(bad)?
+    {
+        st.subscriptions
+            .set_check_interval_secs(secs)
+            .map_err(bad)?;
+        changed = true;
+    }
+    if let Some(raw) = v.get("concurrency") {
+        let n = raw
+            .as_i64()
+            .or_else(|| raw.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            .unwrap_or(0);
+        if !(1..=8).contains(&n) {
+            return Err(bad("同时下载任务数需在 1 ~ 8 之间"));
+        }
+        let limit = n as usize;
+        st.state.set_setting("downloader_concurrency", json!(limit));
+        st.downloader.set_concurrency(limit);
         changed = true;
     }
     if !changed {
