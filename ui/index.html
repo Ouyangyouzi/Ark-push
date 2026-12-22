@@ -7,7 +7,7 @@
 <script>
 (function(){
   try{
-    var m = localStorage.getItem("lps.theme") || "auto";
+    var m = localStorage.getItem("lps.theme") || "light";
     var eff = m === "auto"
       ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
       : m;
@@ -754,6 +754,12 @@
   .dpick-ov{position:fixed;inset:0;z-index:95;background:rgba(3,5,10,.62);backdrop-filter:blur(6px);
     display:none;align-items:center;justify-content:center}
   .dpick-ov.show{display:flex}
+  #dpickOv{z-index:130}
+  #dpickOv .dpick{width:min(620px,94vw)}
+  .dpick-head>div:first-child{flex-wrap:wrap}
+  .dpick-head b{flex:0 0 auto;white-space:nowrap}
+  .dpick-head .dpick-acc{flex:0 1 130px;min-width:96px;max-width:150px}
+  .dpick-head .dpick-search{flex:1 1 160px;min-width:120px}
   .dpick{width:min(540px,92vw);max-height:74vh;display:flex;flex-direction:column;background:var(--top-bg);
     backdrop-filter:blur(24px) saturate(1.5);
     border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-lg);overflow:hidden;
@@ -1611,6 +1617,42 @@
   .enh-hero-desc{margin-top:4px;color:var(--muted);font-size:12.5px;line-height:1.6;max-width:760px}
   .enh-hero-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;flex:0 0 auto}
   .enh-grid-2{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,.88fr);gap:14px;align-items:stretch}
+  .cp-config-grid{grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);align-items:stretch}
+  .cp-cache-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
+  @media(max-width:1440px){ .cp-cache-fields{grid-template-columns:1fr;gap:9px} }
+  .cp-config-grid>.enh-card{padding:16px 18px}
+  .cp-scope-card .enh-card-head,.cp-cache-card .enh-card-head{margin-bottom:10px}
+  .cp-scope-card .dl-scope-tools{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;padding:0}
+  .cp-scope-card .dl-scope-tools .btn{justify-self:auto;height:32px;padding:0 11px}
+  .cp-scope-card .dl-scope-state{margin-top:8px;max-height:132px;overflow:auto}
+  .cp-scope-card .dl-scope-bar{gap:6px}
+  .cp-scope-card .dl-scope-seg{min-width:220px;flex-basis:220px}
+  .crawler-grid{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);align-items:start}
+  .crawler-grid>.settings-card{padding:16px 18px}
+  .crawler-grid .crawler-test-row input,.crawler-grid .crawler-prompt-row input{min-width:0}
+  .crawler-grid .crawler-guide-pre{max-height:340px}
+  /* 缓存运行统计 KPI */
+  .cache-metrics{margin-top:14px;padding-top:12px;border-top:1px solid var(--line-soft)}
+  .cache-metrics-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:9px}
+  .cache-metrics-title{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;font-weight:750;color:var(--text)}
+  .cache-metrics-since{flex:1;min-width:120px;font-size:11.5px;color:var(--muted)}
+  .cache-metrics-reset{margin-left:auto;height:28px;padding:0 10px;font-size:11.5px}
+  .cache-metrics-card .enh-card-head{margin-bottom:10px}
+  .cache-kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px}
+  .cache-kpi{min-width:0;padding:9px 10px 8px;border:1px solid var(--line-soft);border-radius:11px;background:var(--glass-2)}
+  .cache-kpi-label{font-size:11px;font-weight:700;letter-spacing:.01em;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cache-kpi-val{display:flex;align-items:baseline;gap:3px;margin-top:4px;font-size:20px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap}
+  .cache-kpi-val small{font-size:10.5px;font-weight:700;color:var(--muted)}
+  .cache-kpi-sub{margin-top:4px;font-size:10.5px;line-height:1.25;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cache-kpi-rate{border-color:rgba(84,104,255,.32);background:linear-gradient(135deg,rgba(84,104,255,.14),rgba(84,104,255,.035))}
+  .cache-kpi-rate .cache-kpi-val{color:var(--accent)}
+  .cache-kpi-bar{height:4px;margin-top:6px;border-radius:999px;background:rgba(84,104,255,.16);overflow:hidden}
+  .cache-kpi-bar>i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),var(--accent-2));transition:width .25s var(--ease)}
+  .cache-kpi.kpi-ok .cache-kpi-val{color:var(--ok)}
+  .cache-kpi.kpi-warn .cache-kpi-val{color:var(--warn)}
+  @media(max-width:1040px){
+    .cp-config-grid,.crawler-grid{grid-template-columns:1fr}
+  }
   .enh-card{padding:18px 20px}
   .enh-card-head{display:flex;align-items:flex-start;gap:11px;margin-bottom:14px}
   .enh-card-head .card-ic,.sub-list-head .card-ic,.sub-default-head .card-ic{width:34px;height:34px;flex:0 0 34px;border-radius:10px}
@@ -2328,6 +2370,262 @@
   .fo-status-copy b{font-size:12px;font-weight:650;color:var(--text);word-break:break-all}
   .fo-summary{font-size:12px;color:var(--muted);line-height:1.55;padding:2px 2px 0}
   .fo-summary.busy{color:var(--accent)}
+  /* ============================================================
+     v0.1.143 视觉焕新:蓝调侧边栏 + 浅蓝内容区(1Panel 风格)
+     ============================================================ */
+  :root{
+    --bg:#0c1526;
+    --text:#eef4ff; --muted:#b4c2da; --muted-2:#8092af;
+    --accent:#6f9dff; --accent-2:#95b4ff;
+    --accent-grad:linear-gradient(135deg,#5a8cff,#86a9ff);
+    --accent-soft:rgba(111,157,255,.14);
+    --ok:#46d39a; --warn:#f2c14e; --err:#ff8686; --gold:#ffd54a;
+    --glass:#15223a; --glass-2:#1a2a46; --glass-3:#203253;
+    --glass-hi:rgba(255,255,255,.06);
+    --line:#2a3d5e; --line-soft:#22334f;
+    --btn-hov-bg:rgba(120,160,255,.12); --btn-hov-line:#3d5888;
+    --chip-on-bg:rgba(111,157,255,.18); --chip-on-line:rgba(111,157,255,.55); --chip-on-text:#cfe0ff;
+    --mark-bg:rgba(251,191,36,.24); --mark-text:#fde68a;
+    --banner-bg:rgba(111,157,255,.12); --banner-line:rgba(111,157,255,.45);
+    --toast-ok-bg:rgba(14,45,35,.95); --toast-ok-line:rgba(70,211,154,.4); --toast-ok-text:#a7e8c9;
+    --toast-err-bg:rgba(52,22,26,.95); --toast-err-line:rgba(255,134,134,.4); --toast-err-text:#f2b5ba;
+    --focus-ring:rgba(111,157,255,.26);
+    --shadow-md:0 8px 26px rgba(2,8,20,.34);
+    --shadow-lg:0 24px 64px rgba(2,8,20,.5);
+    --top-bg:rgba(16,29,50,.92);
+    --fs-xs:12px; --fs-sm:13px; --fs-md:14px; --fs-lg:15.5px; --fs-xl:17.5px;
+    --r-sm:10px; --r-md:14px; --r-lg:16px;
+  }
+  html[data-theme="light"]{
+    --bg:#eef4fb;
+    --text:#17233a; --muted:#55677f; --muted-2:#7d8da4;
+    --accent:#2f6fed; --accent-2:#5b8def;
+    --accent-grad:linear-gradient(135deg,#2f6fed,#5b8def);
+    --accent-soft:rgba(47,111,237,.11);
+    --ok:#149a62; --warn:#c98208; --err:#dc4c4c; --gold:#e8a615;
+    --glass:#ffffff; --glass-2:#f6f9fe; --glass-3:#edf4fd;
+    --glass-hi:rgba(255,255,255,.85);
+    --line:#dce6f3; --line-soft:#eaf1fa;
+    --btn-hov-bg:#eef4fd; --btn-hov-line:#bfd3ee;
+    --chip-on-bg:#e8f1ff; --chip-on-line:#acc8ff; --chip-on-text:#1f5fd6;
+    --mark-bg:#fff0c2; --mark-text:#8a5a00;
+    --banner-bg:#eef6ff; --banner-line:#b9d4ff;
+    --toast-ok-bg:#ecf9f3; --toast-ok-line:#9ad6ba; --toast-ok-text:#116a47;
+    --toast-err-bg:#fdf0f0; --toast-err-line:#efb3b3; --toast-err-text:#9c2f38;
+    --focus-ring:rgba(47,111,237,.18);
+    --shadow-md:0 5px 18px rgba(31,64,118,.075);
+    --shadow-lg:0 18px 48px rgba(20,48,96,.16);
+    --top-bg:rgba(255,255,255,.94);
+    --fs-xs:12px; --fs-sm:13px; --fs-md:14px; --fs-lg:15.5px; --fs-xl:17.5px;
+    --r-sm:10px; --r-md:14px; --r-lg:16px;
+  }
+  html,body{
+    font-family:"MiSans","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+    font-size:14px; line-height:1.62; font-weight:400;
+    -webkit-font-smoothing:subpixel-antialiased; text-rendering:optimizeLegibility;
+    letter-spacing:.005em;
+  }
+  html{background:var(--bg)}
+  body{
+    background:
+      radial-gradient(900px 520px at 100% -5%, rgba(92,145,255,.16), transparent 65%),
+      radial-gradient(760px 460px at 0% 105%, rgba(111,157,255,.12), transparent 62%),
+      var(--bg);
+    color:var(--text);
+  }
+  html[data-theme="dark"] body{
+    background:
+      radial-gradient(900px 520px at 100% -5%, rgba(55,105,220,.20), transparent 65%),
+      radial-gradient(760px 460px at 0% 105%, rgba(47,90,190,.14), transparent 62%),
+      var(--bg);
+  }
+  .aurora::before{background:radial-gradient(circle,rgba(79,134,255,.16),transparent 65%);opacity:.9}
+  .aurora::after{background:radial-gradient(circle,rgba(120,160,255,.13),transparent 65%);opacity:.9}
+  html[data-theme="light"] .aurora::before,html[data-theme="light"] .aurora::after{opacity:.8}
+  .sub{font-size:var(--fs-sm);line-height:1.55;color:var(--muted)}
+  .hint{font-size:12.5px;line-height:1.55;color:var(--muted)}
+  .meta{font-size:var(--fs-sm)}
+
+  /* ---- 移动端顶部栏(桌面隐藏) ---- */
+  .topbar{display:none}
+  .top-actions{gap:8px}
+  .ver-badge{font-weight:650}
+
+  /* ---- 左侧固定导航 ---- */
+  .sidebar{
+    position:fixed; inset:0 auto 0 0; width:236px; z-index:60;
+    display:flex; flex-direction:column; padding:18px 14px 14px;
+    color:#fff; overflow:hidden;
+    background:
+      radial-gradient(120% 55% at 0% 0%, rgba(255,255,255,.18), transparent 55%),
+      radial-gradient(100% 45% at 100% 100%, rgba(5,38,105,.28), transparent 60%),
+      linear-gradient(180deg,#2180f3 0%,#1765d8 46%,#0e4db4 100%);
+    box-shadow:8px 0 32px rgba(15,55,130,.16);
+    transition:transform .28s var(--ease);
+  }
+  html[data-theme="dark"] .sidebar{
+    background:
+      radial-gradient(120% 55% at 0% 0%, rgba(255,255,255,.14), transparent 55%),
+      radial-gradient(100% 45% at 100% 100%, rgba(4,25,75,.4), transparent 60%),
+      linear-gradient(180deg,#1d6fdc 0%,#1559c2 48%,#0d429d 100%);
+    box-shadow:8px 0 34px rgba(2,10,28,.34);
+  }
+  .side-brand{display:flex;align-items:center;gap:11px;padding:4px 6px 16px;flex:0 0 auto;color:#fff}
+  .side-brand .brand-txt{line-height:1.35}
+  .side-brand .brand-mark{
+    width:38px;height:38px;flex:0 0 38px;border-radius:12px;
+    background:rgba(255,255,255,.18);
+    border:1px solid rgba(255,255,255,.2);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 16px rgba(5,35,90,.18);
+  }
+  .side-brand .brand-mark svg{width:20px;height:20px}
+  .side-brand .brand-txt b{font-size:17.5px;font-weight:750;letter-spacing:.2px;color:#fff}
+  .side-brand .brand-txt span{font-size:12px;color:rgba(255,255,255,.72);letter-spacing:.2px}
+  .side-caption{flex:0 0 auto;padding:0 10px 8px;font-size:12px;font-weight:650;letter-spacing:.09em;color:rgba(255,255,255,.62);text-transform:uppercase}
+  .side-nav{
+    display:flex;flex-direction:column;gap:4px;flex:1 1 auto;min-height:0;
+    overflow-y:auto;padding:2px 0 10px;margin:0;scrollbar-width:thin;
+    scrollbar-color:rgba(255,255,255,.28) transparent;
+  }
+  .side-nav::-webkit-scrollbar{width:4px}
+  .side-nav::-webkit-scrollbar-thumb{background:rgba(255,255,255,.26);border:none;border-radius:4px}
+  .side-nav .tnav{
+    display:flex;align-items:center;justify-content:flex-start;gap:12px;width:100%;
+    padding:12px 14px;border-radius:12px;border:0;background:transparent;
+    color:rgba(255,255,255,.9);font-size:15px;font-weight:550;text-align:left;
+    box-shadow:none;transition:background .16s var(--ease),color .16s var(--ease),box-shadow .16s var(--ease);
+  }
+  .side-nav .tnav svg{width:20px;height:20px;flex:0 0 20px;stroke:currentColor;color:inherit;fill:none}
+  .side-nav .tnav:hover{background:rgba(255,255,255,.14);color:#fff}
+  .side-nav .tnav:hover svg{transform:none}
+  .side-nav .tnav.on{
+    background:#fff;color:#1766d9;font-weight:700;
+    box-shadow:0 8px 20px rgba(6,36,90,.22);
+  }
+  .side-nav .tnav.on svg{stroke:#1766d9}
+  .side-foot{
+    flex:0 0 auto;margin-top:auto;padding:14px 4px 2px;
+    border-top:1px solid rgba(255,255,255,.16);
+    display:flex;flex-direction:column;gap:10px;
+  }
+  .side-utils{display:flex;align-items:center;gap:8px}
+  .side-utils .icon-btn,.side-utils .theme-btn{
+    width:34px;height:34px;border-radius:10px;
+    border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.12);
+    color:#fff;box-shadow:none;backdrop-filter:none;
+  }
+  .side-utils .icon-btn:hover,.side-utils .theme-btn:hover{
+    background:rgba(255,255,255,.24);border-color:rgba(255,255,255,.36);color:#fff;transform:translateY(-1px);
+  }
+  .side-utils .icon-btn svg,.side-utils .theme-btn svg{width:17px;height:17px}
+  .side-foot .ver-badge{
+    align-self:flex-start;color:rgba(255,255,255,.95);background:rgba(255,255,255,.12);
+    border:1px solid rgba(255,255,255,.2);padding:5px 11px;font-size:12px;border-radius:999px;
+  }
+  .side-foot .drawer-foot{margin:0;padding:0 2px;color:rgba(255,255,255,.62);font-size:11.5px;line-height:1.5}
+  .side-ov{background:rgba(8,25,60,.45);backdrop-filter:blur(3px)}
+
+  /* ---- 主内容区 ---- */
+  .main{
+    margin-left:236px; min-height:100vh; padding:24px 28px 64px;
+    background:transparent;
+  }
+  .wrap{max-width:1320px;margin:0 auto}
+  .page-head{margin:2px 2px 20px;align-items:center}
+  .page-head h1{font-size:23px;font-weight:800;letter-spacing:.1px;color:var(--text)}
+  .page-head .sub{color:var(--muted);margin:0 0 2px}
+  .stat-pill{
+    font-size:12px;font-weight:600;color:var(--muted);border:1px solid var(--line);
+    border-radius:999px;padding:6px 13px;background:var(--glass);box-shadow:var(--shadow-md);
+    backdrop-filter:none;white-space:nowrap;
+  }
+
+  /* ---- 卡片与表单 ---- */
+  .card,.settings-card,.svc-card{
+    background:var(--glass);border:1px solid var(--line);border-radius:16px;
+    box-shadow:var(--shadow-md),inset 0 1px 0 var(--glass-hi);
+    backdrop-filter:none;
+  }
+  .toolbar{
+    background:var(--glass);border:1px solid var(--line);border-radius:16px;
+    box-shadow:var(--shadow-md),inset 0 1px 0 var(--glass-hi);
+    backdrop-filter:none;
+  }
+  .fav-bar{
+    background:var(--glass);border:1px solid var(--line);box-shadow:var(--shadow-md);
+    backdrop-filter:none;
+  }
+  .list{
+    background:var(--glass);border:1px solid var(--line);box-shadow:var(--shadow-md);
+    backdrop-filter:none;
+  }
+  .lh{background:var(--glass-2)}
+  .li.sel{background:linear-gradient(90deg,#2f6fed,#5b8def);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+  input[type=search],input[type=text],input[type=password],input[type=number],textarea,select{
+    background:var(--glass);border-color:var(--line);color:var(--text);
+  }
+  input:focus,textarea:focus,select:focus{background:var(--glass);border-color:var(--accent)}
+  input::placeholder,textarea::placeholder{color:var(--muted-2)}
+  .btn{
+    background:var(--glass);border-color:var(--line);color:var(--text);
+    box-shadow:0 1px 2px rgba(31,64,118,.04);
+  }
+  .btn:hover{background:var(--btn-hov-bg);border-color:var(--btn-hov-line)}
+  .btn.primary{
+    background:var(--accent-grad);border-color:transparent;color:#fff;font-weight:650;
+    box-shadow:0 5px 16px rgba(47,111,237,.28),inset 0 1px 0 rgba(255,255,255,.32);
+  }
+  .btn.primary:hover{filter:brightness(1.04);box-shadow:0 7px 20px rgba(47,111,237,.34),inset 0 1px 0 rgba(255,255,255,.32)}
+  .btn.ghost{background:transparent;box-shadow:none}
+  .chip{background:var(--glass);box-shadow:0 1px 2px rgba(31,64,118,.04)}
+  .chip.on{box-shadow:0 2px 10px rgba(47,111,237,.16)}
+  .tnav-menu,.file-filter-menu{background:var(--glass);backdrop-filter:none;border:1px solid var(--line);box-shadow:var(--shadow-lg)}
+  .toast{box-shadow:var(--shadow-lg)}
+  .empty{background:var(--glass-2);border-color:var(--line);color:var(--muted)}
+  .q-tip{color:var(--muted-2)}
+  .help-tip{color:var(--muted-2)}
+
+  /* 固定偏移:桌面无顶部悬浮条 */
+  .toolbar.browse-toolbar{top:16px}
+  .fav-bar{top:16px;max-height:calc(100vh - 32px)}
+  .browse-props{top:16px;max-height:calc(100vh - 32px)}
+  .settings-nav{top:16px}
+
+  /* ---- 响应式 ---- */
+  @media (max-width:1023px){
+    .topbar{
+      display:flex;position:fixed;top:0;left:0;right:0;z-index:50;
+      width:100%;height:58px;transform:none;border-radius:0;border:0;
+      border-bottom:1px solid var(--line);
+      background:var(--top-bg);backdrop-filter:blur(18px) saturate(1.4);
+      box-shadow:0 4px 18px rgba(31,64,118,.08);
+      align-items:center;gap:10px;padding:0 14px;
+    }
+    .topbar .brand-mark{width:32px;height:32px;flex-basis:32px;border-radius:10px}
+    .topbar .brand-mark svg{width:17px;height:17px}
+    .topbar .brand-txt b{font-size:14px;color:var(--text)}
+    .topbar .brand-txt span{display:none}
+    .menu-btn{display:flex;width:36px;height:36px;border-radius:10px}
+    .sidebar{
+      width:min(276px,84vw);z-index:80;transform:translateX(-105%);
+      box-shadow:18px 0 48px rgba(8,25,60,.25);
+    }
+    .sidebar.open{transform:none}
+    .side-ov{z-index:79}
+    .main{margin-left:0;padding:76px 14px 80px}
+    .toolbar.browse-toolbar{top:72px}
+    .fav-bar{top:72px;max-height:calc(100vh - 92px)}
+    .browse-props,.settings-nav{top:72px}
+    .page-head h1{font-size:20px}
+  }
+  .crawler-guide-pre{background:var(--glass-2);color:var(--muted);border-color:var(--line)}
+  .sub-rec-records,.m3u8-rec-group-body{background:var(--glass-2)}
+  .side-foot .drawer-foot{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  @media (max-width:720px){
+    .main{padding:72px 12px 76px}
+    .wrap{max-width:none}
+    .topbar{height:54px}
+  }
 </style>
 </head>
 <body>
@@ -2400,9 +2698,9 @@
   </defs>
 </svg>
 
-<!-- 顶部悬浮玻璃导航 -->
+<!-- 移动端顶部栏(桌面端使用左侧固定导航) -->
 <header class="topbar" id="topbar">
-  <button class="icon-btn menu-btn" id="btnMenu" title="菜单">
+  <button class="icon-btn menu-btn" id="btnMenu" title="菜单" aria-label="打开导航菜单">
     <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
   </button>
   <div class="brand">
@@ -2411,7 +2709,18 @@
     </div>
     <div class="brand-txt"><b>Ark-push</b><span>Media Library Workbench</span></div>
   </div>
-  <nav class="topnav" id="mainTabs">
+</header>
+
+<!-- 左侧固定导航(移动端为抽屉) -->
+<aside class="sidebar" id="sidebar">
+  <div class="brand side-brand">
+    <div class="brand-mark">
+      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z" fill="#fff" stroke="none"/></svg>
+    </div>
+    <div class="brand-txt"><b>Ark-push</b><span>Media Library Workbench</span></div>
+  </div>
+  <div class="side-caption">工作台导航</div>
+  <nav class="side-nav" id="mainTabs">
     <button class="tnav" data-view="dashboard"><svg viewBox="0 0 24 24"><path d="M4 19a8 8 0 1 1 16 0"/><path d="m12 15 4-4"/><path d="M12 19h.01"/></svg><span>仪表盘</span></button>
     <button class="tnav on" data-view="actors"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="16.5" cy="9" r="2.5"/><path d="M16.5 14c2.2.3 3.7 1.8 4.2 4.4"/></svg><span>演员</span></button>
     <button class="tnav" data-view="browse"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>存储</span></button>
@@ -2419,43 +2728,24 @@
     <button class="tnav" data-view="enhance"><svg viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/><path d="m5 3 .7 1.8L7.5 5l-1.8.7L5 7.5l-.7-1.8L2.5 5l1.8-.7z"/></svg><span>增强功能</span></button>
     <button class="tnav" data-view="accounts"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c.4-3.5 2.3-5.5 5.5-5.5s5.1 2 5.5 5.5"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 14.5c2.2.5 3.5 2.3 3.8 5"/></svg><span>存储账号</span></button>
     <button class="tnav" data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/></svg><span>设置</span></button>
-
   </nav>
-  <span class="ver-badge" id="verBadge" title="版本">版本：加载中</span>
-  <div class="top-actions">
-    <button class="icon-btn" id="btnSearchOpen" title="搜索 (Ctrl+K)">
-      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    </button>
-    <button class="theme-btn" id="btnTheme" title="主题:自动(点击切换)">
-      <svg id="themeIcoAuto" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.2v15.6a7.8 7.8 0 0 1 0-15.6z"/></svg>
-      <svg id="themeIcoLight" viewBox="0 0 24 24" class="hidden"><circle cx="12" cy="12" r="4.5"/><path d="M4.5 12H2m20 0h-2.5M12 4.5V2m0 20v-2.5M6.3 6.3 4.6 4.6m14.8 14.8-1.7-1.7m0-12.7 1.7-1.7M4.6 19.4l1.7-1.7" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
-      <svg id="themeIcoDark" viewBox="0 0 24 24" class="hidden"><path d="M20.3 14.6A8.6 8.6 0 0 1 9.4 3.7 9 9 0 1 0 20.3 14.6z"/></svg>
-    </button>
-    <a class="icon-btn gh-btn" href="https://github.com/Ouyangyouzi/Ark-push" target="_blank" rel="noopener noreferrer" title="GitHub 项目主页" aria-label="GitHub 项目主页">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .8C5.7.8.6 5.9.6 12.2c0 5 3.3 9.3 7.8 10.8.6.1.8-.3.8-.6v-2c-3.2.7-3.8-1.4-3.8-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.1 1.7 1.1 1 1.6 2.5 1.1 3.1.9.1-.7.4-1.1.7-1.4-2.6-.3-5.3-1.3-5.3-5.8 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2.9-.3 1.9-.4 2.9-.4s2 .2 2.9.4c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.5-2.7 5.5-5.3 5.8.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6 4.5-1.5 7.8-5.8 7.8-10.8C23.4 5.9 18.3.8 12 .8z"/></svg>
-    </a>
-  </div>
-</header>
-
-<!-- 移动端抽屉导航 -->
-<aside class="drawer" id="sidebar">
-  <div class="brand" style="padding:4px 8px 12px">
-    <div class="brand-mark">
-      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z" fill="#fff" stroke="none"/></svg>
+  <div class="side-foot">
+    <div class="side-utils">
+      <button class="icon-btn side-icon" id="btnSearchOpen" title="搜索 (Ctrl+K)" aria-label="搜索">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      </button>
+      <button class="theme-btn side-icon" id="btnTheme" title="主题:亮色" aria-label="切换主题">
+        <svg id="themeIcoAuto" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.2v15.6a7.8 7.8 0 0 1 0-15.6z"/></svg>
+        <svg id="themeIcoLight" viewBox="0 0 24 24" class="hidden"><circle cx="12" cy="12" r="4.5"/><path d="M4.5 12H2m20 0h-2.5M12 4.5V2m0 20v-2.5M6.3 6.3 4.6 4.6m14.8 14.8-1.7-1.7m0-12.7 1.7-1.7M4.6 19.4l1.7-1.7" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
+        <svg id="themeIcoDark" viewBox="0 0 24 24" class="hidden"><path d="M20.3 14.6A8.6 8.6 0 0 1 9.4 3.7 9 9 0 1 0 20.3 14.6z"/></svg>
+      </button>
+      <a class="icon-btn gh-btn side-icon" href="https://github.com/Ouyangyouzi/Ark-push" target="_blank" rel="noopener noreferrer" title="GitHub 项目主页" aria-label="GitHub 项目主页">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .8C5.7.8.6 5.9.6 12.2c0 5 3.3 9.3 7.8 10.8.6.1.8-.3.8-.6v-2c-3.2.7-3.8-1.4-3.8-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.1 1.7 1.1 1 1.6 2.5 1.1 3.1.9.1-.7.4-1.1.7-1.4-2.6-.3-5.3-1.3-5.3-5.8 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2.9-.3 1.9-.4 2.9-.4s2 .2 2.9.4c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.5-2.7 5.5-5.3 5.8.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6 4.5-1.5 7.8-5.8 7.8-10.8C23.4 5.9 18.3.8 12 .8z"/></svg>
+      </a>
     </div>
-    <div class="brand-txt"><b>Ark-push</b><span>Media Library Workbench</span></div>
+    <span class="ver-badge" id="verBadge" title="版本">版本：加载中</span>
+    <div class="drawer-foot" id="verFoot">插件 API 1.0 · 沙箱运行</div>
   </div>
-  <nav class="drawer-nav">
-    <button class="tnav" data-view="dashboard"><svg viewBox="0 0 24 24"><path d="M4 19a8 8 0 1 1 16 0"/><path d="m12 15 4-4"/><path d="M12 19h.01"/></svg><span>仪表盘</span></button>
-    <button class="tnav on" data-view="actors"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="16.5" cy="9" r="2.5"/><path d="M16.5 14c2.2.3 3.7 1.8 4.2 4.4"/></svg><span>演员总览</span></button>
-    <button class="tnav" data-view="browse"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>存储管理</span></button>
-    <button class="tnav" type="button" data-view="pending"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>记录</span></button>
-    <button class="tnav" data-view="enhance"><svg viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/><path d="m5 3 .7 1.8L7.5 5l-1.8.7L5 7.5l-.7-1.8L2.5 5l1.8-.7z"/></svg><span>增强功能</span></button>
-    <button class="tnav" data-view="accounts"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c.4-3.5 2.3-5.5 5.5-5.5s5.1 2 5.5 5.5"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 14.5c2.2.5 3.5 2.3 3.8 5"/></svg><span>存储账号</span></button>
-    <button class="tnav" data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/></svg><span>设置</span></button>
-
-  </nav>
-  <div class="drawer-foot" id="verFoot">Ark-push · 插件 API 1.0 · 沙箱运行</div>
 </aside>
 <div class="side-ov" id="sideOv"></div>
 
@@ -3596,6 +3886,14 @@
               <label class="dl-field-block" style="display:flex;align-items:center;gap:8px;margin:0"><input type="checkbox" id="m3u8CacheEmbyVerify" checked><span>到期未命中时用 Emby 校验保留</span></label>
               <label class="dl-field-block" style="margin:0"><div class="dl-field-label"><span>缓存有效期（小时）</span></div><input id="m3u8CacheTtl" type="number" min="1" max="8760" value="24"></label>
             </div>
+            <div class="cache-metrics">
+              <div class="cache-metrics-head">
+                <div class="cache-metrics-title">缓存运行统计 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="命中率 = 缓存命中次数 ÷（命中次数 + 未命中次数）。命中表示后端直接复用缓存记录，不再扫描存储池或网盘；未命中表示需要回源检索并写入缓存。当前使用单一固定缓存周期，按剩余有效期划分：长期缓存（稳定）剩余有效期超过 50%，短期缓存（临期）剩余有效期不超过 50%，待复检为已到期等待后台校验的记录。">?</span></div>
+                <span class="cache-metrics-since" id="m3u8CacheStatsSince"></span>
+                <button class="btn sm ghost cache-metrics-reset" type="button" id="btnm3u8CacheReset">重置统计</button>
+              </div>
+              <div class="cache-kpi-grid" id="m3u8CacheMetrics"></div>
+            </div>
             <div class="hint" id="m3u8CacheStatus" style="margin-top:10px">读取缓存状态中…</div>
             <div style="display:flex;gap:8px;margin-top:10px">
               <button class="btn sm primary" type="button" id="btnm3u8CacheSave">保存缓存设置</button>
@@ -3628,7 +3926,8 @@
             </div>
           </div>
 
-          <div class="settings-card enh-card">
+          <div class="enh-grid-2 cp-config-grid">
+          <div class="settings-card enh-card cp-scope-card">
             <div class="enh-card-head">
               <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v2"/><circle cx="16" cy="16" r="3.2"/><path d="m18.4 18.4 2.1 2.1"/></svg></span>
               <div class="enh-card-copy">
@@ -3654,24 +3953,35 @@
             <div id="cpSettingsStatus" class="dl-save-status"></div>
           </div>
 
-          <div class="settings-card enh-card" id="cpCacheCard">
+          <div class="settings-card enh-card cp-cache-card" id="cpCacheCard">
             <div class="enh-card-head">
               <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="7" ry="3"/><path d="M5 5v6c0 1.7 3.1 3 7 3s7-1.3 7-3V5M5 11v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg></span>
               <div class="enh-card-copy">
                 <div class="enh-card-title">缓存设置 · 云推送演员匹配 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="云推送演员文件夹匹配与番号匹配缓存，使用单一固定缓存周期（默认 24 小时，可修改）。到期后先走后台普通检索/匹配，匹配到就续期并跳过 Emby；只有普通检索未命中时才用 Emby 校验保留。Emby 里没有但网盘/本地仍存在的目录继续按普通缓存处理。删除事件会实时清理匹配缓存。与 M3U8 自动匹配缓存完全独立。">?</span></div>
               </div>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px">
+            <div class="cp-cache-fields">
               <label class="dl-field-block" style="display:flex;align-items:center;gap:8px;margin:0"><input type="checkbox" id="cpCacheEnabled" checked><span>启用缓存</span></label>
               <label class="dl-field-block" style="display:flex;align-items:center;gap:8px;margin:0"><input type="checkbox" id="cpCacheEmbyVerify" checked><span>到期未命中时用 Emby 校验保留</span></label>
               <label class="dl-field-block" style="margin:0"><div class="dl-field-label"><span>缓存有效期（小时）</span></div><input id="cpCacheTtl" type="number" min="1" max="8760" value="24"></label>
             </div>
-            <div class="hint" id="cpCacheStatus" style="margin-top:10px">读取缓存状态中…</div>
             <div style="display:flex;gap:8px;margin-top:10px">
               <button class="btn sm primary" type="button" id="btncpCacheSave">保存缓存设置</button>
               <button class="btn sm" type="button" id="btncpCacheClear">清空缓存</button>
             </div>
           </div>
+          </div>
+          <div class="settings-card enh-card cache-metrics-card" id="cpCacheMetricsCard">
+            <div class="enh-card-head">
+              <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19V5m0 14h16"/><path d="M8 16v-4m4 4V8m4 8v-6"/></svg></span>
+              <div class="enh-card-copy">
+                <div class="enh-card-title">缓存运行统计 · 云推送演员匹配 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="与 M3U8 自动匹配缓存完全独立统计。命中率 = 缓存命中次数 ÷（命中次数 + 未命中次数）。命中表示演员目录/番号匹配直接复用缓存记录，不再扫描存储池；未命中表示需要回源检索并写入缓存。单一固定缓存周期下，长期缓存（稳定）剩余有效期超过 50%，短期缓存（临期）剩余有效期不超过 50%，待复检为已到期等待后台校验的记录。">?</span></div>
+                <div class="enh-card-sub" id="cpCacheStatsSince">读取统计中…</div>
+              </div>
+              <button class="btn sm ghost cache-metrics-reset" type="button" id="btncpCacheReset">重置统计</button>
+            </div>
+            <div class="cache-kpi-grid" id="cpCacheMetrics"></div>
+            <div class="hint" id="cpCacheStatus" style="margin-top:10px">读取缓存状态中…</div>
           </div>
         </div>
       </div>
@@ -3721,6 +4031,7 @@
 
       <div class="enh-panel hidden" id="enh-panel-crawler">
         <div class="enh-dash">
+          <div class="enh-grid-2 crawler-grid">
           <div class="settings-card crawler-list-card">
             <div class="sub-list-head">
               <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.5 0 18M12 3c-3 3.2-3 14.5 0 18"/></svg></span>
@@ -3760,6 +4071,7 @@
               <summary>查看完整编写说明</summary>
               <pre id="crawlerGuideText" class="crawler-guide-pre">加载中…</pre>
             </details>
+          </div>
           </div>
         </div>
       </div>
@@ -4700,9 +5012,9 @@ let actorFilterTimer = null;
 const themeMql = window.matchMedia("(prefers-color-scheme: light)");
 const THEME_ORDER = ["auto", "light", "dark"];
 const THEME_TITLE = { auto: "主题:自动(跟随系统)", light: "主题:亮色", dark: "主题:暗色" };
-let themeMode = "auto";
-try { themeMode = localStorage.getItem(THEME_LS) || "auto"; } catch(e){}
-if (!THEME_ORDER.includes(themeMode)) themeMode = "auto";
+let themeMode = "light";
+try { themeMode = localStorage.getItem(THEME_LS) || "light"; } catch(e){}
+if (!THEME_ORDER.includes(themeMode)) themeMode = "light";
 function applyTheme(mode){
   const effective = mode === "auto" ? (themeMql.matches ? "light" : "dark") : mode;
   document.documentElement.dataset.theme = effective;
@@ -12549,6 +12861,50 @@ function renderCloudPushScope(){
 function cacheOwnerPrefix(owner){
   return owner === "cloud_push" ? "cp" : "m3u8";
 }
+function cacheFmtNum(n){
+  n = Number(n || 0);
+  if (!Number.isFinite(n)) return "0";
+  return n >= 10000 ? (n / 10000).toFixed(n >= 100000 ? 1 : 2) + "万" : n.toLocaleString("zh-CN");
+}
+function cacheKpiHtml(label, value, sub, cls){
+  return '<div class="cache-kpi' + (cls ? ' ' + cls : '') + '"><div class="cache-kpi-label">' + esc(label) + '</div>'
+    + '<div class="cache-kpi-val">' + esc(value) + '</div>'
+    + '<div class="cache-kpi-sub">' + esc(sub || "") + '</div></div>';
+}
+function renderCacheMetrics(owner, sm){
+  const pre = cacheOwnerPrefix(owner);
+  const m = (sm && sm.metrics) || {};
+  const hits = Number(m.hits || 0);
+  const misses = Number(m.misses || 0);
+  const lookups = Number(m.lookups || (hits + misses));
+  const writes = Number(m.writes || 0);
+  const entries = Number(m.entries != null ? m.entries : (sm && sm.total) || 0);
+  const stable = Number(m.stable || (sm && sm.stable) || 0);
+  const expiring = Number(m.expiring || (sm && sm.expiring) || 0);
+  const due = Number(m.due != null ? m.due : (sm && sm.due) || 0);
+  const rate = lookups > 0 ? Number(m.hit_rate || (hits * 100 / lookups)) : null;
+  const rateText = rate == null ? "—" : rate.toFixed(1) + "<small>%</small>";
+  const pct = rate == null ? 0 : Math.max(0, Math.min(100, rate));
+  const rateTile = '<div class="cache-kpi cache-kpi-rate"><div class="cache-kpi-label">缓存命中率</div>'
+    + '<div class="cache-kpi-val">' + rateText + '</div>'
+    + '<div class="cache-kpi-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>'
+    + '<div class="cache-kpi-sub">' + esc(cacheFmtNum(hits) + " / " + cacheFmtNum(lookups) + " 次查询") + '</div></div>';
+  const html = rateTile
+    + cacheKpiHtml("缓存命中", cacheFmtNum(hits), "累计命中次数")
+    + cacheKpiHtml("缓存未命中", cacheFmtNum(misses), "回源检索次数")
+    + cacheKpiHtml("缓存写入", cacheFmtNum(writes), "累计写入次数")
+    + cacheKpiHtml("缓存条目", cacheFmtNum(entries), "当前有效记录")
+    + cacheKpiHtml("长期缓存", cacheFmtNum(stable), "稳定 · 剩余 > 50%", "kpi-ok")
+    + cacheKpiHtml("短期缓存", cacheFmtNum(expiring), "临期 · 剩余 ≤ 50%", "kpi-warn")
+    + cacheKpiHtml("待复检", cacheFmtNum(due), "已到期等待校验");
+  if ($(pre + "CacheMetrics")) $(pre + "CacheMetrics").innerHTML = html;
+  if ($(pre + "CacheStatsSince")) {
+    const since = m.since_text || "";
+    $(pre + "CacheStatsSince").textContent = lookups > 0 && since
+      ? ("自 " + since + " 起累计")
+      : "暂无缓存查询记录";
+  }
+}
 function renderCacheSettings(owner, d){
   const pre = cacheOwnerPrefix(owner);
   const p = (d && d.policy) || {};
@@ -12556,8 +12912,9 @@ function renderCacheSettings(owner, d){
   if ($(pre + "CacheEmbyVerify")) $(pre + "CacheEmbyVerify").checked = p.emby_verify !== false;
   if ($(pre + "CacheTtl")) $(pre + "CacheTtl").value = p.ttl_hours || 24;
   const sm = (d && d.summary) || {};
+  renderCacheMetrics(owner, sm);
   const bits = [
-    "缓存 " + (sm.total || 0),
+    "缓存 " + (sm.total || 0) + " 条（长期 " + (sm.stable || 0) + " / 短期 " + (sm.expiring || 0) + "）",
     "待复检 " + (sm.due || 0),
     "最近记录 " + (sm.last_record_at_text || "—"),
     "下次复检 " + (sm.next_check_at_text || "—")
@@ -12605,12 +12962,21 @@ async function clearCacheSettings(owner){
     toast(owner === "cloud_push" ? "云推送缓存已清空" : "M3U8 缓存已清空");
   } catch(e){ toast("清空缓存失败：" + e.message, true); }
 }
+async function resetCacheStats(owner){
+  if (!window.confirm(owner === "cloud_push" ? "确定重置云推送缓存运行统计？" : "确定重置 M3U8 缓存运行统计？")) return;
+  try {
+    const d = await api("/api/match-cache/reset-stats", { owner });
+    renderCacheSettings(owner, d);
+    toast(owner === "cloud_push" ? "云推送缓存统计已重置" : "M3U8 缓存统计已重置");
+  } catch(e){ toast("重置统计失败：" + e.message, true); }
+}
 document.addEventListener("click", e => {
-  const btn = e.target.closest && e.target.closest("#btnm3u8CacheSave,#btncpCacheSave,#btnm3u8CacheClear,#btncpCacheClear");
+  const btn = e.target.closest && e.target.closest("#btnm3u8CacheSave,#btncpCacheSave,#btnm3u8CacheClear,#btncpCacheClear,#btnm3u8CacheReset,#btncpCacheReset");
   if (!btn) return;
   const owner = btn.id.indexOf("cp") >= 0 ? "cloud_push" : "m3u8";
   if (btn.id.endsWith("CacheSave")) saveCacheSettings(owner);
   else if (btn.id.endsWith("CacheClear")) clearCacheSettings(owner);
+  else if (btn.id.endsWith("CacheReset")) resetCacheStats(owner);
 });
 
 async function loadCloudPushSettings(){
@@ -17297,7 +17663,7 @@ async function start115Login(){
       vb.title = info;
     }
     const vf = $("verFoot");
-    if (vf && d.version) vf.textContent = "Ark-push " + d.version + " · 插件 API 1.0 · 沙箱运行";
+    if (vf && d.version) vf.textContent = "插件 API 1.0 · 沙箱运行";
   }).catch(() => {});
   loadSettings();
   loadNativeSettings();

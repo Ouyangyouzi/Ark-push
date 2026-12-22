@@ -257,9 +257,29 @@ impl CacheRecord {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct CacheStats {
+    #[serde(default)]
+    pub hits: u64,
+    #[serde(default)]
+    pub misses: u64,
+    #[serde(default)]
+    pub writes: u64,
+    #[serde(default)]
+    pub since: i64,
+    #[serde(default)]
+    pub last_hit_at: i64,
+    #[serde(default)]
+    pub last_miss_at: i64,
+    #[serde(default)]
+    pub last_write_at: i64,
+}
+
 pub struct MatchCacheStore {
     path: PathBuf,
+    stats_path: PathBuf,
     map: RwLock<HashMap<String, CacheRecord>>,
+    stats: RwLock<HashMap<String, CacheStats>>,
 }
 
 impl MatchCacheStore {
@@ -281,9 +301,25 @@ impl MatchCacheStore {
                 map.insert(rec.key.clone(), rec);
             }
         }
+        let stats_path = Path::new(state_dir).join("match_cache_stats.json");
+        let stats_raw = read_json(&stats_path).unwrap_or(Value::Null);
+        let stats_obj = stats_raw
+            .get("owners")
+            .and_then(Value::as_object)
+            .cloned()
+            .or_else(|| stats_raw.as_object().cloned())
+            .unwrap_or_default();
+        let mut stats = HashMap::new();
+        for (k, v) in stats_obj {
+            if let Ok(st) = serde_json::from_value::<CacheStats>(v) {
+                stats.insert(k, st);
+            }
+        }
         Self {
             path,
+            stats_path,
             map: RwLock::new(map),
+            stats: RwLock::new(stats),
         }
     }
 
@@ -381,8 +417,87 @@ impl MatchCacheStore {
     }
 
 
-    pub fn summary(&self, owner: &str) -> Value {
+    fn bump_stats<F>(&self, owner: &str, f: F)
+    where
+        F: FnOnce(&mut CacheStats, i64),
+    {
         let now = now_ts();
+        {
+            let mut stats = self.stats.write();
+            let entry = stats.entry(owner.to_string()).or_insert_with(|| CacheStats {
+                since: now,
+                ..Default::default()
+            });
+            if entry.since <= 0 {
+                entry.since = now;
+            }
+            f(entry, now);
+        }
+        self.save_stats();
+    }
+
+    pub fn record_lookup(&self, owner: &str, hits: u64, misses: u64) {
+        if hits == 0 && misses == 0 {
+            return;
+        }
+        self.bump_stats(owner, |st, now| {
+            st.hits = st.hits.saturating_add(hits);
+            st.misses = st.misses.saturating_add(misses);
+            if hits > 0 {
+                st.last_hit_at = now;
+            }
+            if misses > 0 {
+                st.last_miss_at = now;
+            }
+        });
+    }
+
+    pub fn record_hit(&self, owner: &str) {
+        self.record_lookup(owner, 1, 0);
+    }
+
+    pub fn record_miss(&self, owner: &str) {
+        self.record_lookup(owner, 0, 1);
+    }
+
+    pub fn record_write(&self, owner: &str) {
+        self.bump_stats(owner, |st, now| {
+            st.writes = st.writes.saturating_add(1);
+            st.last_write_at = now;
+        });
+    }
+
+    pub fn reset_stats(&self, owner: &str) {
+        let now = now_ts();
+        {
+            let mut stats = self.stats.write();
+            stats.insert(
+                owner.to_string(),
+                CacheStats {
+                    since: now,
+                    ..Default::default()
+                },
+            );
+        }
+        self.save_stats();
+    }
+
+    pub fn stats_for(&self, owner: &str) -> CacheStats {
+        self.stats.read().get(owner).cloned().unwrap_or_default()
+    }
+
+    fn save_stats(&self) {
+        let snapshot = self.stats.read().clone();
+        let payload = json!({"version": 1, "owners": snapshot});
+        if let Ok(raw) = serde_json::to_vec(&payload) {
+            let _ = atomic_write(&self.stats_path, &raw, None);
+        }
+    }
+
+    pub fn summary(&self, owner: &str, ttl_hours: i64) -> Value {
+        let now = now_ts();
+        let ttl_secs = ttl_hours.max(1) * 3600;
+        let half = (ttl_secs / 2).max(1);
         let rows: Vec<CacheRecord> = self
             .map
             .read()
@@ -391,12 +506,23 @@ impl MatchCacheStore {
             .cloned()
             .collect();
         let mut due = 0usize;
+        let mut fresh = 0usize;
+        let mut stable = 0usize;
+        let mut expiring = 0usize;
         let mut next_check = 0i64;
         let mut last_checked = 0i64;
         let mut last_record = 0i64;
         for rec in &rows {
             if rec.is_due(now) {
                 due += 1;
+            } else {
+                fresh += 1;
+                let remaining = rec.next_check_at.saturating_sub(now);
+                if remaining > half {
+                    stable += 1;
+                } else {
+                    expiring += 1;
+                }
             }
             if rec.next_check_at > 0 && (next_check == 0 || rec.next_check_at < next_check) {
                 next_check = rec.next_check_at;
@@ -408,9 +534,20 @@ impl MatchCacheStore {
                 last_record = rec.created_at;
             }
         }
+        let stats = self.stats_for(owner);
+        let lookups = stats.hits.saturating_add(stats.misses);
+        let hit_rate = if lookups > 0 {
+            ((stats.hits as f64 * 1000.0) / lookups as f64).round() / 10.0
+        } else {
+            0.0
+        };
+        let since = if stats.since > 0 { stats.since } else { now };
         let recent: Vec<Value> = rows.iter().take(20).map(|r| r.summary_json()).collect();
         json!({
             "total": rows.len(),
+            "fresh": fresh,
+            "stable": stable,
+            "expiring": expiring,
             "due": due,
             "next_check_at": next_check,
             "next_check_at_text": format_ts(next_check),
@@ -418,6 +555,27 @@ impl MatchCacheStore {
             "last_checked_at_text": format_ts(last_checked),
             "last_record_at": last_record,
             "last_record_at_text": format_ts(last_record),
+            "metrics": {
+                "hits": stats.hits,
+                "misses": stats.misses,
+                "lookups": lookups,
+                "hit_rate": hit_rate,
+                "writes": stats.writes,
+                "entries": rows.len(),
+                "fresh": fresh,
+                "stable": stable,
+                "expiring": expiring,
+                "due": due,
+                "ttl_hours": ttl_hours.max(1),
+                "since": since,
+                "since_text": format_ts(since),
+                "last_hit_at": stats.last_hit_at,
+                "last_hit_at_text": format_ts(stats.last_hit_at),
+                "last_miss_at": stats.last_miss_at,
+                "last_miss_at_text": format_ts(stats.last_miss_at),
+                "last_write_at": stats.last_write_at,
+                "last_write_at_text": format_ts(stats.last_write_at),
+            },
             "entries": recent,
         })
     }
@@ -535,5 +693,110 @@ impl M3u8PoolCache {
             "total_folders": map.values().map(|s| s.folders.len()).sum::<usize>(),
             "pools": pools,
         })
+    }
+}
+
+#[cfg(test)]
+mod cache_stats_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ark_match_cache_{}_{}_{}",
+            tag,
+            std::process::id(),
+            now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn target(path: &str) -> CacheTarget {
+        CacheTarget {
+            account_id: 1,
+            path: path.to_string(),
+            name: path.rsplit('/').next().unwrap_or("").to_string(),
+            parent_id: String::new(),
+            account_name: "test".to_string(),
+        }
+    }
+
+    #[test]
+    fn summary_classifies_long_short_due_and_hit_rate() {
+        let dir = temp_dir("summary");
+        let store = MatchCacheStore::new(dir.to_str().unwrap());
+        let policy = CachePolicy::default();
+        let now = now_ts();
+
+        let mut stable = CacheRecord::new(
+            OWNER_M3U8,
+            KIND_M3U8_FOLDER,
+            "stable".into(),
+            "a".into(),
+            1,
+            String::new(),
+            "a".into(),
+            vec![target("root/a")],
+            String::new(),
+            String::new(),
+            &policy,
+        );
+        stable.next_check_at = now + 20 * 3600;
+        store.put(stable);
+
+        let mut expiring = CacheRecord::new(
+            OWNER_M3U8,
+            KIND_M3U8_FOLDER,
+            "expiring".into(),
+            "b".into(),
+            1,
+            String::new(),
+            "b".into(),
+            vec![target("root/b")],
+            String::new(),
+            String::new(),
+            &policy,
+        );
+        expiring.next_check_at = now + 2 * 3600;
+        store.put(expiring);
+
+        let mut due = CacheRecord::new(
+            OWNER_M3U8,
+            KIND_M3U8_FOLDER,
+            "due".into(),
+            "c".into(),
+            1,
+            String::new(),
+            "c".into(),
+            vec![target("root/c")],
+            String::new(),
+            String::new(),
+            &policy,
+        );
+        due.next_check_at = now - 10;
+        store.put(due);
+
+        store.record_lookup(OWNER_M3U8, 7, 3);
+        store.record_write(OWNER_M3U8);
+
+        let summary = store.summary(OWNER_M3U8, 24);
+        assert_eq!(summary["total"], 3);
+        assert_eq!(summary["stable"], 1);
+        assert_eq!(summary["expiring"], 1);
+        assert_eq!(summary["due"], 1);
+        let m = &summary["metrics"];
+        assert_eq!(m["hits"], 7);
+        assert_eq!(m["misses"], 3);
+        assert_eq!(m["lookups"], 10);
+        assert_eq!(m["hit_rate"], 70.0);
+        assert_eq!(m["writes"], 1);
+        assert_eq!(m["entries"], 3);
+
+        store.reset_stats(OWNER_M3U8);
+        let after = store.summary(OWNER_M3U8, 24);
+        assert_eq!(after["metrics"]["hits"], 0);
+        assert_eq!(after["metrics"]["hit_rate"], 0.0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
