@@ -11,6 +11,7 @@ mod netcache;
 mod indexer;
 mod jobs;
 mod litepan;
+mod match_cache;
 mod media_info;
 mod media_proxy;
 mod organize;
@@ -156,6 +157,8 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
     ));
     let actor_paths = Arc::new(server::ActorPathCache::new(&cfg.state_dir));
     let bucket_cache = Arc::new(server::BucketCache::new(&cfg.state_dir));
+    let match_cache = Arc::new(match_cache::MatchCacheStore::new(&cfg.state_dir));
+    let m3u8_pool_cache = Arc::new(match_cache::M3u8PoolCache::default());
     Ok(Arc::new(server::AppState {
         cfg,
         state,
@@ -171,6 +174,8 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         dir_cache: Arc::new(server::DirCache::default()),
         actor_paths,
         bucket_cache,
+        match_cache,
+        m3u8_pool_cache,
         pending,
         upload_records,
         jobs,
@@ -189,6 +194,7 @@ async fn cmd_serve(cfg: Config) -> anyhow::Result<()> {
     st.media_proxy.clone().spawn_all();
     delete_sync::spawn(st.clone());
     server::spawn_netcache_sync(st.clone());
+    server::spawn_match_cache_worker(st.clone());
     server::resume_auto_pending(&st);
     st.downloader.resume_after_restart();
     st.subscriptions.recover_after_restart();
