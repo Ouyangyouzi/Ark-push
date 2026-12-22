@@ -77,6 +77,9 @@ pub struct LitePanClient {
     logged_in: AtomicBool,
     /// net-search 插件 404 后短时间内不再请求，避免每次搜索白等超时
     net_search_off: AtomicI64,
+    /// 账号列表短缓存：每次文件夹匹配都走一次 /api/public/accounts 网络往返
+    /// 会拖慢命中后端缓存的请求，这里缓存 60 秒。
+    accounts_cache: RwLock<Option<(i64, Vec<Value>)>>,
     login_lock: tokio::sync::Mutex<()>,
     timeout: Duration,
 }
@@ -122,6 +125,7 @@ impl LitePanClient {
             jar,
             logged_in: AtomicBool::new(false),
             net_search_off: AtomicI64::new(0),
+            accounts_cache: RwLock::new(None),
             login_lock: tokio::sync::Mutex::new(()),
             timeout: Duration::from_secs(30),
         };
@@ -341,16 +345,26 @@ impl LitePanClient {
     }
 
     pub async fn accounts(&self) -> LpResult<Vec<Value>> {
+        let now = chrono::Utc::now().timestamp();
+        if let Some((at, cached)) = self.accounts_cache.read().as_ref() {
+            if now - *at <= 60 {
+                return Ok(cached.clone());
+            }
+        }
         let data = self.request(Method::GET, "/api/public/accounts", None, None).await?;
         let value = if let Some(obj) = data.as_object() {
             dig(&data, &["accounts", "list", "items"]).cloned().unwrap_or_else(|| Value::Array(vec![]))
         } else {
             data
         };
-        Ok(match value {
+        let accounts = match value {
             Value::Array(a) => a,
             _ => Vec::new(),
-        })
+        };
+        if !accounts.is_empty() {
+            *self.accounts_cache.write() = Some((now, accounts.clone()));
+        }
+        Ok(accounts)
     }
 
     pub async fn pick_account(&self, account_id: Option<i64>) -> LpResult<Value> {

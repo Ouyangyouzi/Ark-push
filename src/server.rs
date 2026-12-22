@@ -10,7 +10,7 @@ use crate::match_cache::{
     load_policy as load_cache_policy, norm_pool_root, now_ts as cache_now_ts, pool_key,
     CachePolicy, CacheRecord, CacheTarget, PoolFolder, PoolSnapshot, KIND_CLOUD_ACTOR,
     KIND_CLOUD_CODE, KIND_M3U8_FOLDER, M3U8_POLICY_SETTING, CLOUD_POLICY_SETTING,
-    OWNER_CLOUD, OWNER_M3U8, TIER_LONG, TIER_MEDIUM, TIER_SHORT,
+    OWNER_CLOUD, OWNER_M3U8,
 };
 use crate::media_proxy::{EmbyProxyConfig, FnosProxyConfig, ProxyKind};
 use crate::organize::{options_from, organize_dir, organize_summary, OrganizeBackend};
@@ -383,6 +383,49 @@ impl ActorPathCache {
         self.save();
     }
 
+    /// Remove cached actor directory paths matching a deleted cloud/local path
+    /// or a deleted item name (used by the deletion watchers).
+    pub fn remove_matching(&self, account_id: i64, path_lower: &str, name_lower: &str) -> usize {
+        let prefix = format!("{account_id}:");
+        let path_lower = path_lower.trim_matches('/').to_lowercase();
+        let name_lower = name_lower.trim().to_lowercase();
+        if path_lower.is_empty() && name_lower.is_empty() {
+            return 0;
+        }
+        let mut removed = 0usize;
+        {
+            let mut map = self.map.write();
+            map.retain(|key, dirs| {
+                if !key.starts_with(&prefix) {
+                    return true;
+                }
+                let before = dirs.len();
+                dirs.retain(|raw| {
+                    let p = raw
+                        .replace('\\', "/")
+                        .trim_matches('/')
+                        .to_lowercase();
+                    if p.is_empty() {
+                        return false;
+                    }
+                    let path_hit = !path_lower.is_empty()
+                        && (p == path_lower
+                            || p.starts_with(&format!("{path_lower}/"))
+                            || path_lower.starts_with(&format!("{p}/")));
+                    let name_hit = !name_lower.is_empty()
+                        && p.rsplit('/').next().map(|s| s == name_lower).unwrap_or(false);
+                    !(path_hit || name_hit)
+                });
+                removed += before - dirs.len();
+                !dirs.is_empty()
+            });
+        }
+        if removed > 0 {
+            self.save();
+        }
+        removed
+    }
+
     pub fn clear_all(&self) {
         self.map.write().clear();
         self.save();
@@ -501,6 +544,7 @@ pub struct AppState {
     pub bucket_cache: Arc<BucketCache>,
     pub match_cache: Arc<crate::match_cache::MatchCacheStore>,
     pub m3u8_pool_cache: Arc<crate::match_cache::M3u8PoolCache>,
+    pub cache_watch: Arc<crate::cache_watch::CacheWatchLog>,
     pub pending: Arc<PendingStore>,
     pub upload_records: Arc<UploadRecordStore>,
     pub jobs: Arc<JobStore>,
@@ -786,7 +830,9 @@ async fn actor_store_for_account(st: &AppState, account_id: i64) -> Option<Actor
 
 fn invalidate_actor_caches(st: &AppState, cache_account_id: i64) {
     st.dir_cache.clear();
-    st.actor_paths.clear_account(cache_account_id);
+    for alias in cache_account_aliases(cache_account_id) {
+        st.actor_paths.clear_account(alias);
+    }
     clear_cloud_actor_records_for_account(st, cache_account_id);
     st.bucket_cache.clear_account(cache_account_id);
     invalidate_m3u8_cache_for_account(st, cache_account_id);
@@ -811,6 +857,7 @@ fn invalidate_actor_caches_for_payload(st: &AppState, payload: &Value) {
     } else {
         st.dir_cache.clear();
         if account_id == LOCAL_ACCOUNT_ID {
+            st.actor_paths.clear_account(LOCAL_ACCOUNT_ID);
             clear_cloud_actor_records_for_account(st, LOCAL_ACCOUNT_ID);
             invalidate_m3u8_cache_for_account(st, LOCAL_ACCOUNT_ID);
         } else {
@@ -4325,7 +4372,10 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
                 .and_then(Value::as_str)
                 .unwrap_or(parent_id)
                 .to_string();
-            st.fileindex.replace_dir(0, &base, &pid, items);
+            let (_, removed) = st.fileindex.replace_dir_with_removed(0, &base, &pid, items);
+            if !removed.is_empty() {
+                cache_watch_paths_deleted(&st, "cloud_sync", NATIVE_CACHE_ACCOUNT, &removed, &[], "网盘目录列表发现已删除项");
+            }
         }
         return Ok(ok(json!({
             "ok": true, "account_id": NATIVE_ACCOUNT_ID,
@@ -4364,7 +4414,10 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
                                 .and_then(Value::as_str)
                                 .unwrap_or(&parent2)
                                 .to_string();
-                            st2.fileindex.replace_dir(account_id, &base2, &pid, items);
+                            let (_, removed) = st2.fileindex.replace_dir_with_removed(account_id, &base2, &pid, items);
+                            if !removed.is_empty() {
+                                cache_watch_paths_deleted(&st2, "cloud_sync", account_id, &removed, &[], "网盘目录刷新发现已删除项");
+                            }
                         }
                     }
                 });
@@ -4396,7 +4449,10 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
             base = st.fileindex.path_for_file_id(account_id, &pid).unwrap_or_default();
         }
         if !base.is_empty() || pid.is_empty() {
-            st.fileindex.replace_dir(account_id, &base, &pid, items);
+            let (_, removed) = st.fileindex.replace_dir_with_removed(account_id, &base, &pid, items);
+            if !removed.is_empty() {
+                cache_watch_paths_deleted(&st, "cloud_sync", account_id, &removed, &[], "网盘目录列表发现已删除项");
+            }
         }
     }
     Ok(ok(json!({"ok": true, "account_id": account_id, "parent_id": data.get("parent_id").cloned().unwrap_or(json!(parent_id)), "items": data.get("items").cloned().unwrap_or(json!([]))})))
@@ -7000,6 +7056,8 @@ async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let ids = string_array(&v, "file_ids");
     if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
         let deleted = local_delete_paths(&st, &ids).map_err(bad)?;
+        cache_watch_paths_deleted(&st, "backend", LOCAL_ACCOUNT_ID, &ids, &[], "后端删除本地文件/目录");
+        st.actor_paths.clear_account(LOCAL_ACCOUNT_ID);
         st.dir_cache.clear();
         invalidate_m3u8_cache_for_account(&st, LOCAL_ACCOUNT_ID);
         clear_cloud_actor_records_for_account(&st, LOCAL_ACCOUNT_ID);
@@ -7025,6 +7083,8 @@ async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             }
         }
         st.fileindex.remove_file_ids(cache_aid, &ids);
+        let path_list: Vec<String> = removed_paths.iter().cloned().collect();
+        cache_watch_paths_deleted(&st, "backend", NATIVE_CACHE_ACCOUNT, &path_list, &ids, "后端删除 115 网盘文件/目录");
         invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
         wake_netcache(&st);
         return Ok(ok(json!({"ok": true, "deleted": ids.len(), "native": true})));
@@ -7059,6 +7119,13 @@ async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             .and_then(|a| a.get("id").and_then(Value::as_i64))
             .unwrap_or(0)
     };
+    let record_aid = if requested_aid > 0 {
+        requested_aid
+    } else {
+        cache_actor_aid
+    };
+    let path_list: Vec<String> = removed_paths.iter().cloned().collect();
+    cache_watch_paths_deleted(&st, "backend", record_aid, &path_list, &ids, "后端删除网盘文件/目录");
     if cache_actor_aid > 0 {
         invalidate_actor_caches(&st, cache_actor_aid);
     } else {
@@ -7080,6 +7147,7 @@ async fn lp_move(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         .unwrap_or("");
     if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
         let moved = local_move_paths(&st, &ids, target_parent).map_err(bad)?;
+        st.actor_paths.clear_account(LOCAL_ACCOUNT_ID);
         st.dir_cache.clear();
         invalidate_m3u8_cache_for_account(&st, LOCAL_ACCOUNT_ID);
         clear_cloud_actor_records_for_account(&st, LOCAL_ACCOUNT_ID);
@@ -7128,6 +7196,7 @@ async fn lp_copy(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             .and_then(Value::as_str)
             .unwrap_or("");
         let copied = local_copy_paths(&st, &ids, target_parent).map_err(bad)?;
+        st.actor_paths.clear_account(LOCAL_ACCOUNT_ID);
         st.dir_cache.clear();
         invalidate_m3u8_cache_for_account(&st, LOCAL_ACCOUNT_ID);
         clear_cloud_actor_records_for_account(&st, LOCAL_ACCOUNT_ID);
@@ -7198,6 +7267,7 @@ async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
             &name,
         )
         .map_err(bad)?;
+        st.actor_paths.clear_account(LOCAL_ACCOUNT_ID);
         invalidate_m3u8_cache_for_account(&st, LOCAL_ACCOUNT_ID);
         clear_cloud_actor_records_for_account(&st, LOCAL_ACCOUNT_ID);
         st.dir_cache.clear();
@@ -8141,7 +8211,10 @@ async fn pan115_list(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
         let items = resolved.get("items").cloned().unwrap_or(json!([]));
         let pid = parent_id.as_str().unwrap_or("").to_string();
         if let Some(rows) = items.as_array() {
-            st.fileindex.replace_dir(0, path.trim_matches('/'), &pid, rows);
+            let (_, removed) = st.fileindex.replace_dir_with_removed(0, path.trim_matches('/'), &pid, rows);
+            if !removed.is_empty() {
+                cache_watch_paths_deleted(&st, "cloud_sync", NATIVE_CACHE_ACCOUNT, &removed, &[], "115 目录列表发现已删除项");
+            }
         }
         return Ok(ok(json!({
             "ok": true, "path": path.trim_matches('/'), "parent_id": parent_id,
@@ -8163,7 +8236,10 @@ async fn pan115_list(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
     } else {
         st.fileindex.path_for_file_id(0, parent_id).unwrap_or_default()
     };
-    st.fileindex.replace_dir(0, &base, parent_id, &items);
+    let (_, removed) = st.fileindex.replace_dir_with_removed(0, &base, parent_id, &items);
+    if !removed.is_empty() {
+        cache_watch_paths_deleted(&st, "cloud_sync", NATIVE_CACHE_ACCOUNT, &removed, &[], "115 目录列表发现已删除项");
+    }
     Ok(ok(json!({"ok": true, "parent_id": parent_id, "items": items, "account_id": 0})))
 }
 
@@ -8380,6 +8456,8 @@ async fn pan115_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         }
     }
     st.fileindex.remove_file_ids(0, &ids);
+    let path_list: Vec<String> = removed_paths.iter().cloned().collect();
+    cache_watch_paths_deleted(&st, "backend", NATIVE_CACHE_ACCOUNT, &path_list, &ids, "后端删除 115 网盘文件/目录");
     invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
     wake_netcache(&st);
     Ok(ok(json!({"ok": true, "deleted": ids.len()})))
@@ -9395,7 +9473,7 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 }
             })
             .collect();
-        upsert_tiered_record(
+        upsert_cache_record(
             &st,
             OWNER_CLOUD,
             KIND_CLOUD_CODE,
@@ -10890,7 +10968,10 @@ async fn sync_netcache_account(st: &Arc<AppState>, account: CacheAccount, refres
     if st.fileindex.root_last_scan(cache_id) < stale_before {
         match netcache_list_dir(st, &account, "").await {
             Ok(items) => {
-                st.fileindex.replace_dir(cache_id, "", "", &items);
+                let (_, removed) = st.fileindex.replace_dir_with_removed(cache_id, "", "", &items);
+                if !removed.is_empty() {
+                    cache_watch_paths_deleted(st, "cloud_sync", cache_id, &removed, &[], "网盘后台同步发现已删除项");
+                }
                 scanned += 1;
             }
             Err(e) => {
@@ -10927,7 +11008,10 @@ async fn sync_netcache_account(st: &Arc<AppState>, account: CacheAccount, refres
         for (path, dir_id, res) in results {
             match res {
                 Ok(items) => {
-                    st.fileindex.replace_dir(cache_id, &path, &dir_id, &items);
+                    let (_, removed) = st.fileindex.replace_dir_with_removed(cache_id, &path, &dir_id, &items);
+                    if !removed.is_empty() {
+                        cache_watch_paths_deleted(st, "cloud_sync", cache_id, &removed, &[], "网盘后台同步发现已删除项");
+                    }
                     scanned += 1;
                     progressed = true;
                 }
@@ -12802,7 +12886,7 @@ fn ensure_cloud_pool_snapshot(
     let snap = PoolSnapshot {
         folders,
         built_at: now,
-        expires_at: now + policy.base_ttl_minutes.max(1) * 60,
+        expires_at: now + policy.ttl_hours.max(1) * 3600,
         negative: HashMap::new(),
     };
     st.m3u8_pool_cache.put(key, snap.clone());
@@ -12823,42 +12907,124 @@ fn ensure_local_pool_snapshot(
     let snap = PoolSnapshot {
         folders,
         built_at: now,
-        expires_at: now + policy.base_ttl_minutes.max(1) * 60,
+        expires_at: now + policy.ttl_hours.max(1) * 3600,
         negative: HashMap::new(),
     };
     st.m3u8_pool_cache.put(key, snap.clone());
     snap
 }
 
-fn local_cache_target_exists(st: &AppState, rel: &str) -> bool {
-    let Ok(root) = local_root_path(st) else {
-        return false;
-    };
-    let rel = rel.replace('\\', "/").trim_matches('/').to_string();
-    if rel.is_empty() {
-        return root.is_dir();
+#[derive(Clone, Debug)]
+enum CacheLiveState {
+    Exists,
+    Missing,
+    Error(String),
+}
+
+fn cache_error_is_missing(msg: &str) -> bool {
+    let lower = msg.to_lowercase();
+    msg.contains("不存在")
+        || lower.contains("notfound")
+        || lower.contains("not found")
+        || lower.contains("http 404")
+}
+
+async fn store_verify_dir_fresh(store: &ActorStore, path: &str) -> Result<bool, String> {
+    let clean = path.replace('\\', "/").trim_matches('/').to_string();
+    if clean.is_empty() {
+        return Ok(true);
     }
-    match safe_join(&root, &rel) {
-        Some(p) => p.is_dir(),
-        None => false,
+    match store {
+        ActorStore::Native(pan) => {
+            let res = tokio::time::timeout(
+                Duration::from_secs(15),
+                pan.resolve_dir(&clean, false),
+            )
+            .await
+            .map_err(|_| "timeout".to_string())?;
+            match res {
+                Ok(_) => Ok(true),
+                Err(e) => {
+                    let msg = e.to_string();
+                    if cache_error_is_missing(&msg) {
+                        Ok(false)
+                    } else {
+                        Err(msg)
+                    }
+                }
+            }
+        }
+        ActorStore::LitePan { client, account_id } => {
+            let mut pid = String::new();
+            for seg in clean.split('/').filter(|seg| !seg.trim().is_empty()) {
+                let listed = tokio::time::timeout(
+                    Duration::from_secs(12),
+                    client.list_dir_fresh(*account_id, &pid, "", Some(12)),
+                )
+                .await
+                .map_err(|_| "timeout".to_string())?
+                .map_err(|e| e.to_string())?;
+                let items = listed
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let hit = items.iter().find(|it| {
+                    json_bool(it, "is_dir", false)
+                        && json_str(it, "name").eq_ignore_ascii_case(seg)
+                });
+                let Some(hit) = hit else {
+                    return Ok(false);
+                };
+                let id = json_str(hit, "id");
+                if id.is_empty() {
+                    return Err("目录缺少 ID".to_string());
+                }
+                pid = id;
+            }
+            Ok(true)
+        }
     }
 }
 
-fn cache_target_exists_fast(st: &AppState, target: &CacheTarget) -> bool {
+async fn cache_target_live_check(st: &AppState, target: &CacheTarget) -> CacheLiveState {
     let rel = target.norm_path();
     if rel.is_empty() {
-        return false;
+        return CacheLiveState::Missing;
     }
     if target.account_id == LOCAL_ACCOUNT_ID {
-        return local_cache_target_exists(st, &rel);
+        let root = match local_root_path(st) {
+            Ok(root) => root,
+            Err(e) => return CacheLiveState::Error(e),
+        };
+        return match safe_join(&root, &rel) {
+            Some(p) if p.is_dir() => CacheLiveState::Exists,
+            Some(_) => CacheLiveState::Missing,
+            None => CacheLiveState::Missing,
+        };
     }
-    let file_aid = if target.account_id == NATIVE_CACHE_ACCOUNT {
-        0
-    } else {
-        target.account_id
+    let Some(store) = actor_store_for_account(st, target.account_id).await else {
+        return CacheLiveState::Error("存储账号不可用".to_string());
     };
-    st.fileindex.exists_dir(file_aid, &rel)
-        || st.m3u8_pool_cache.contains_folder(target.account_id, &rel)
+    match store_verify_dir_fresh(&store, &rel).await {
+        Ok(true) => CacheLiveState::Exists,
+        Ok(false) => CacheLiveState::Missing,
+        Err(e) => {
+            if cache_error_is_missing(&e) {
+                CacheLiveState::Missing
+            } else {
+                CacheLiveState::Error(e)
+            }
+        }
+    }
+}
+
+fn cache_retry_later(mut rec: CacheRecord, now: i64, note: String) -> CacheRecord {
+    rec.last_checked_at = now;
+    rec.next_check_at = now + 600;
+    rec.updated_at = now;
+    rec.last_note = note;
+    rec
 }
 
 fn sample_code_for_targets(st: &AppState, targets: &[CacheTarget]) -> (String, String) {
@@ -12880,7 +13046,13 @@ fn sample_code_for_targets(st: &AppState, targets: &[CacheTarget]) -> (String, S
             for entry in rd.flatten().take(80) {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if let Some(code) = detect_code(&name) {
-                    return (code, entry.path().to_string_lossy().to_string());
+                    let path = entry.path();
+                    let rel_file = path
+                        .strip_prefix(&root)
+                        .unwrap_or(path.as_path())
+                        .to_string_lossy().to_string()
+                        .replace('\\', "/");
+                    return (code, rel_file);
                 }
             }
             continue;
@@ -12899,37 +13071,16 @@ fn sample_code_for_targets(st: &AppState, targets: &[CacheTarget]) -> (String, S
     (String::new(), String::new())
 }
 
-fn advance_cache_record_if_due(mut rec: CacheRecord, policy: &CachePolicy, now: i64) {
-    if !rec.is_due(now) {
-        return;
-    }
-    match rec.tier.as_str() {
-        TIER_SHORT => {
-            rec.tier = TIER_MEDIUM.to_string();
-            rec.checks_ok = rec.checks_ok.saturating_add(1);
-            rec.last_checked_at = now;
-            rec.next_check_at = now + policy.medium_days.max(1) * 86_400;
-            rec.last_note = "校验一致，升级为中期缓存".to_string();
-        }
-        TIER_MEDIUM => {
-            rec.checks_ok = rec.checks_ok.saturating_add(1);
-            rec.last_checked_at = now;
-            if policy.long_term_enabled {
-                rec.tier = TIER_LONG.to_string();
-                rec.next_check_at = now + policy.long_term_recheck_days.max(1) * 86_400;
-                rec.last_note = "二次校验一致，升级为长期缓存".to_string();
-            } else {
-                rec.next_check_at = now + policy.medium_days.max(1) * 86_400;
-                rec.last_note = "校验一致，保持中期缓存".to_string();
-            }
-        }
-        _ => {}
-    }
+fn refresh_cache_record(mut rec: CacheRecord, policy: &CachePolicy, now: i64) -> CacheRecord {
+    rec.last_checked_at = now;
+    rec.next_check_at = now + policy.ttl_hours.max(1) * 3600;
+    rec.updated_at = now;
+    rec
 }
 
-/// Store a cache record after a successful match.  If the same targets are
-/// recorded again when the record is due, promote short -> medium -> long-term.
-fn upsert_tiered_record(
+/// Store a cache record after a successful match.  A single fixed cache period
+/// is used; when the same targets are seen again after expiry, just renew it.
+fn upsert_cache_record(
     st: &AppState,
     owner: &str,
     kind: &str,
@@ -12947,12 +13098,9 @@ fn upsert_tiered_record(
     let now = cache_now_ts();
     if let Some(existing) = st.match_cache.get(&key) {
         if existing.targets_equal(&targets) {
-            let mut rec = existing;
-            advance_cache_record_if_due(rec.clone(), policy, now);
-            if rec.tier != st.match_cache.get(&key).map(|r| r.tier).unwrap_or_default()
-                || rec.next_check_at != st.match_cache.get(&key).map(|r| r.next_check_at).unwrap_or(0)
-            {
-                rec.updated_at = now;
+            if existing.next_check_at <= 0 || existing.is_due(now) {
+                let mut rec = refresh_cache_record(existing, policy, now);
+                rec.last_note = "后台检索匹配到，按普通缓存续期".to_string();
                 st.match_cache.put(rec);
             }
             return;
@@ -13048,7 +13196,7 @@ fn record_m3u8_folder_matches(
         }
         for ((aid, root), targets) in groups {
             let key = m3u8_folder_record_key(aid, &root, prefix);
-            upsert_tiered_record(
+            upsert_cache_record(
                 st,
                 OWNER_M3U8,
                 KIND_M3U8_FOLDER,
@@ -13314,58 +13462,542 @@ fn invalidate_record_target(st: &AppState, rec: &CacheRecord) {
     }
 }
 
-async fn validate_long_term_record_if_due(
+async fn evaluate_due_record(
     st: &AppState,
     mut rec: CacheRecord,
     policy: &CachePolicy,
 ) -> Option<CacheRecord> {
     let now = cache_now_ts();
-    if rec.tier != TIER_LONG || !rec.is_due(now) {
+    if !rec.is_due(now) {
         return Some(rec);
     }
-    if !policy.emby_verify {
-        rec.last_checked_at = now;
-        rec.next_check_at = now + policy.long_term_recheck_days.max(1) * 86_400;
-        rec.last_note = "已关闭 Emby 校验，保持长期缓存".to_string();
-        rec.updated_at = now;
+    if rec.targets.is_empty() {
+        invalidate_record_target(st, &rec);
+        st.match_cache.remove(&rec.key);
+        return None;
+    }
+    // 1) 正常缓存流程优先：后台实时检查目标是否仍然存在；命中则按普通缓存续期并跳过 Emby。
+    let mut existing: Vec<CacheTarget> = Vec::new();
+    let mut missing: Vec<CacheTarget> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    for target in &rec.targets {
+        match cache_target_live_check(st, target).await {
+            CacheLiveState::Exists => existing.push(target.clone()),
+            CacheLiveState::Missing => missing.push(target.clone()),
+            CacheLiveState::Error(e) => errors.push(e),
+        }
+    }
+    if !existing.is_empty() {
+        let pruned = !missing.is_empty();
+        if pruned {
+            for target in &missing {
+                let aid = target.account_id;
+                st.m3u8_pool_cache.invalidate_account(aid);
+                let aliases = cache_account_aliases(aid);
+                for alias in aliases {
+                    st.actor_paths.remove_matching(
+                        alias,
+                        &target.norm_path().to_lowercase(),
+                        &target.name.trim().to_lowercase(),
+                    );
+                }
+                record_cache_deletion_event(
+                    st,
+                    "cache_recheck",
+                    aid,
+                    "",
+                    &target.path,
+                    &target.name,
+                    0,
+                    "到期实时检查发现目标已不存在，已从缓存目标中移除",
+                );
+            }
+            rec.targets = existing;
+        }
+        rec = refresh_cache_record(rec, policy, now);
+        rec.last_note = if pruned {
+            format!(
+                "后台实时检查命中 {} 个目标，已移除 {} 个失效目标，按普通缓存续期（跳过 Emby）",
+                rec.targets.len(),
+                missing.len()
+            )
+        } else {
+            "后台实时检查命中，按普通缓存续期（跳过 Emby）".to_string()
+        };
         st.match_cache.put(rec.clone());
         return Some(rec);
     }
-    if rec.sample_code.is_empty() && !rec.targets.is_empty() {
-        let (code, path) = sample_code_for_targets(st, &rec.targets);
-        if !code.is_empty() {
-            rec.sample_code = code;
-            rec.sample_path = path;
+
+    let all_definitely_missing = missing.len() == rec.targets.len() && errors.is_empty();
+    // 2) 正常检查没有命中时，Emby 只负责校验缓存是否还值得保留。
+    if policy.emby_verify {
+        if rec.sample_code.is_empty() {
+            let (code, path) = sample_code_for_targets(st, &rec.targets);
+            if !code.is_empty() {
+                rec.sample_code = code;
+                rec.sample_path = path;
+            }
+        }
+        if rec.sample_code.is_empty() && rec.kind == KIND_CLOUD_CODE && !rec.lookup.is_empty() {
+            rec.sample_code = rec.lookup.clone();
+        }
+        match emby_verify_cache_target(st, &rec).await {
+            Ok((true, item_id, item_path)) => {
+                rec.emby_item_id = item_id;
+                rec.emby_path = item_path;
+                rec = refresh_cache_record(rec, policy, now);
+                rec.last_note = if all_definitely_missing {
+                    "普通检索未命中，Emby 校验存在，保留缓存".to_string()
+                } else {
+                    "普通检索暂时失败，Emby 校验存在，保留缓存".to_string()
+                };
+                st.match_cache.put(rec.clone());
+                return Some(rec);
+            }
+            Ok((false, _, _)) => {
+                if all_definitely_missing {
+                    let reason = "普通检索实时检查确认目标不存在，Emby 也未找到，清理缓存".to_string();
+                    invalidate_record_target(st, &rec);
+                    st.match_cache.remove(&rec.key);
+                    let mut targets = rec.targets.clone();
+                    let first = targets.pop().unwrap_or_else(|| CacheTarget {
+                        account_id: rec.scope_account,
+                        path: String::new(),
+                        name: rec.display.clone(),
+                        parent_id: String::new(),
+                        account_name: String::new(),
+                    });
+                    record_cache_deletion_event(
+                        st,
+                        "emby_verify",
+                        first.account_id,
+                        "",
+                        &first.path,
+                        &first.name,
+                        1,
+                        &reason,
+                    );
+                    return None;
+                }
+                let note = "普通检索暂时失败，Emby 也未命中，保留缓存稍后重试".to_string();
+                rec = cache_retry_later(rec, now, note);
+                st.match_cache.put(rec.clone());
+                return Some(rec);
+            }
+            Err(err) => {
+                if all_definitely_missing {
+                    let reason = "普通检索实时检查确认目标不存在，Emby 暂不可用，按缓存到期清理".to_string();
+                    invalidate_record_target(st, &rec);
+                    st.match_cache.remove(&rec.key);
+                    let mut targets = rec.targets.clone();
+                    let first = targets.pop().unwrap_or_else(|| CacheTarget {
+                        account_id: rec.scope_account,
+                        path: String::new(),
+                        name: rec.display.clone(),
+                        parent_id: String::new(),
+                        account_name: String::new(),
+                    });
+                    record_cache_deletion_event(
+                        st,
+                        "cache_expired",
+                        first.account_id,
+                        "",
+                        &first.path,
+                        &first.name,
+                        1,
+                        &reason,
+                    );
+                    return None;
+                }
+                let note = format!("普通检索暂时失败，Emby 校验也失败，稍后重试：{err}");
+                rec = cache_retry_later(rec, now, note);
+                st.match_cache.put(rec.clone());
+                return Some(rec);
+            }
         }
     }
-    if rec.sample_code.is_empty() && rec.kind == KIND_CLOUD_CODE && !rec.lookup.is_empty() {
-        rec.sample_code = rec.lookup.clone();
+    if all_definitely_missing {
+        let reason = "缓存到期，普通检索实时检查确认目标不存在，清理缓存".to_string();
+        invalidate_record_target(st, &rec);
+        st.match_cache.remove(&rec.key);
+        let mut targets = rec.targets.clone();
+        let first = targets.pop().unwrap_or_else(|| CacheTarget {
+            account_id: rec.scope_account,
+            path: String::new(),
+            name: rec.display.clone(),
+            parent_id: String::new(),
+            account_name: String::new(),
+        });
+        record_cache_deletion_event(
+            st,
+            "cache_expired",
+            first.account_id,
+            "",
+            &first.path,
+            &first.name,
+            1,
+            &reason,
+        );
+        return None;
     }
-    match emby_verify_cache_target(st, &rec).await {
-        Ok((true, item_id, item_path)) => {
-            rec.emby_item_id = item_id;
-            rec.emby_path = item_path;
-            rec.last_checked_at = now;
-            rec.next_check_at = now + policy.long_term_recheck_days.max(1) * 86_400;
-            rec.last_note = "Emby 校验存在，保持长期缓存".to_string();
-            rec.updated_at = now;
-            st.match_cache.put(rec.clone());
-            Some(rec)
+    let note = format!(
+        "普通检索暂时失败{}，保留缓存稍后重试",
+        if errors.is_empty() {
+            String::new()
+        } else {
+            format!("：{}", errors.first().cloned().unwrap_or_default())
         }
-        Ok((false, _, _)) => {
-            invalidate_record_target(st, &rec);
-            st.match_cache.remove(&rec.key);
-            None
-        }
-        Err(e) => {
-            rec.last_checked_at = now;
-            rec.next_check_at = now + 3600;
-            rec.last_note = format!("Emby 校验暂不可用：{e}");
-            rec.updated_at = now;
-            st.match_cache.put(rec.clone());
-            Some(rec)
+    );
+    rec = cache_retry_later(rec, now, note);
+    st.match_cache.put(rec.clone());
+    Some(rec)
+}
+
+
+fn cache_account_canon(account_id: i64) -> i64 {
+    if account_id == 0 || account_id == NATIVE_CACHE_ACCOUNT {
+        NATIVE_CACHE_ACCOUNT
+    } else {
+        account_id
+    }
+}
+
+fn cache_account_aliases(account_id: i64) -> Vec<i64> {
+    let mut out = Vec::new();
+    let canon = cache_account_canon(account_id);
+    for id in [account_id, canon, 0, NATIVE_CACHE_ACCOUNT] {
+        if canon == NATIVE_CACHE_ACCOUNT && (id == 0 || id == NATIVE_CACHE_ACCOUNT) && !out.contains(&id) {
+            out.push(id);
+        } else if canon != NATIVE_CACHE_ACCOUNT && id == account_id && !out.contains(&id) {
+            out.push(id);
         }
     }
+    out
+}
+
+fn cache_path_relation(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    a == b
+        || a.starts_with(&format!("{b}/"))
+        || b.starts_with(&format!("{a}/"))
+}
+
+fn cache_record_matches_deletion(
+    rec: &CacheRecord,
+    account_id: i64,
+    path_lower: &str,
+    name_lower: &str,
+) -> bool {
+    let want_aid = cache_account_canon(account_id);
+    let sample_path = rec
+        .sample_path
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_lowercase();
+    for target in &rec.targets {
+        if cache_account_canon(target.account_id) != want_aid {
+            continue;
+        }
+        let tp = target.norm_path().to_lowercase();
+        if !path_lower.is_empty() {
+            if cache_path_relation(&tp, path_lower) {
+                return true;
+            }
+            if !sample_path.is_empty() && cache_path_relation(&sample_path, path_lower) {
+                return true;
+            }
+            continue;
+        }
+        if name_lower.is_empty() {
+            continue;
+        }
+        let target_name = target.name.trim().to_lowercase();
+        if !target_name.is_empty() && target_name == name_lower {
+            return true;
+        }
+        if tp.rsplit('/').next().map(|s| s == name_lower).unwrap_or(false) {
+            return true;
+        }
+        let display = rec.display.trim().to_lowercase();
+        if !display.is_empty() && display == name_lower {
+            return true;
+        }
+        let sample_code = rec.sample_code.trim().to_lowercase();
+        if sample_code.len() >= 3 && name_lower.contains(&sample_code) {
+            return true;
+        }
+        if rec.kind == KIND_CLOUD_CODE {
+            let lookup = rec.lookup.trim().to_lowercase();
+            if lookup.len() >= 2 && (lookup == name_lower || name_lower.contains(&lookup)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn record_cache_deletion_event(
+    st: &AppState,
+    source: &str,
+    account_id: i64,
+    file_id: &str,
+    path: &str,
+    name: &str,
+    cleared: usize,
+    note: &str,
+) -> usize {
+    tracing::info!(
+        "缓存删除事件 source={source} account={account_id} file_id={file_id} path={path} name={name} cleared={cleared} note={note}"
+    );
+    st.cache_watch.push(crate::cache_watch::DeletionEvent {
+        at: cache_now_ts(),
+        source: source.to_string(),
+        account_id,
+        file_id: file_id.to_string(),
+        path: path.to_string(),
+        name: name.to_string(),
+        cleared,
+        note: note.to_string(),
+    });
+    cleared
+}
+
+fn cache_watch_scrub_actor_paths(st: &AppState, account_id: i64, path_lower: &str, name_lower: &str) {
+    for alias in cache_account_aliases(account_id) {
+        st.actor_paths.remove_matching(alias, path_lower, name_lower);
+    }
+}
+
+fn cache_watch_invalidate_account_caches(st: &AppState, account_id: i64) {
+    let mut targets = cache_account_aliases(account_id);
+    targets.push(account_id);
+    for alias in targets {
+        st.bucket_cache.clear_account(alias);
+        st.m3u8_pool_cache.invalidate_account(alias);
+    }
+    st.dir_cache.clear();
+}
+
+/// Clear every cache record whose target matches a detected deletion and
+/// persist a deletion event for diagnostics/UI.
+pub(crate) fn cache_watch_deleted(
+    st: &AppState,
+    source: &str,
+    account_id: i64,
+    file_id: &str,
+    path: &str,
+    name: &str,
+    note: &str,
+) -> usize {
+    let path_lower = path.replace('\\', "/").trim_matches('/').to_lowercase();
+    let name_lower = name.trim().to_lowercase();
+    if path_lower.is_empty() && name_lower.is_empty() && file_id.trim().is_empty() {
+        return 0;
+    }
+    let removed = st.match_cache.remove_where_records(|rec| {
+        cache_record_matches_deletion(rec, account_id, &path_lower, &name_lower)
+    });
+    let mut affected: HashSet<i64> = HashSet::new();
+    for rec in &removed {
+        invalidate_record_target(st, rec);
+        for target in &rec.targets {
+            if cache_account_canon(target.account_id) == cache_account_canon(account_id) {
+                affected.insert(target.account_id);
+            }
+        }
+        affected.insert(rec.scope_account);
+        for target in &rec.targets {
+            let tp = target.norm_path().to_lowercase();
+            if !tp.is_empty() {
+                for alias in cache_account_aliases(target.account_id) {
+                    st.actor_paths.remove_matching(alias, &tp, &target.name.trim().to_lowercase());
+                }
+            }
+        }
+    }
+    cache_watch_scrub_actor_paths(st, account_id, &path_lower, &name_lower);
+    let cleared = removed.len();
+    if cleared > 0 || !path_lower.is_empty() {
+        if affected.is_empty() {
+            affected.insert(account_id);
+        }
+        for aid in affected {
+            cache_watch_invalidate_account_caches(st, aid);
+        }
+    }
+    record_cache_deletion_event(
+        st,
+        source,
+        account_id,
+        file_id,
+        &path_lower,
+        &name_lower,
+        cleared,
+        note,
+    )
+}
+
+pub(crate) fn cache_watch_paths_deleted(
+    st: &AppState,
+    source: &str,
+    account_id: i64,
+    paths: &[String],
+    ids: &[String],
+    note: &str,
+) -> usize {
+    let mut total = 0usize;
+    let mut any_path = false;
+    for raw in paths {
+        let path = raw.replace('\\', "/").trim_matches('/').to_string();
+        if path.is_empty() {
+            continue;
+        }
+        any_path = true;
+        let name = path.rsplit('/').next().unwrap_or("").to_string();
+        total += cache_watch_deleted(st, source, account_id, "", &path, &name, note);
+    }
+    if !any_path {
+        for id in ids {
+            if id.trim().is_empty() {
+                continue;
+            }
+            total += cache_watch_deleted(st, source, account_id, id, "", "", note);
+        }
+    }
+    total
+}
+
+async fn run_local_cache_watch(st: &AppState) {
+    let Ok(root) = local_root_path(st) else {
+        return;
+    };
+    let records = st.match_cache.snapshot();
+    let mut events: Vec<(String, String)> = Vec::new();
+    for rec in &records {
+        let local_target = rec
+            .targets
+            .iter()
+            .find(|t| t.account_id == LOCAL_ACCOUNT_ID);
+        let Some(target) = local_target else {
+            continue;
+        };
+        let rel = target.norm_path();
+        if !rel.is_empty() {
+            if let Some(p) = safe_join(&root, &rel) {
+                if !p.exists() {
+                    events.push((rel.clone(), target.name.clone()));
+                    continue;
+                }
+            }
+        }
+        let sample = rec
+            .sample_path
+            .replace('\\', "/")
+            .trim_matches('/')
+            .to_string();
+        if !sample.is_empty() {
+            if let Some(p) = safe_join(&root, &sample) {
+                if !p.exists() {
+                    let name = sample.rsplit('/').next().unwrap_or("").to_string();
+                    events.push((sample, name.to_string()));
+                }
+            }
+        }
+    }
+    for (path, name) in events {
+        cache_watch_deleted(
+            st,
+            "local_watch",
+            LOCAL_ACCOUNT_ID,
+            "",
+            &path,
+            &name,
+            "本地存储实时检查发现文件/目录已被删除",
+        );
+    }
+}
+
+async fn run_115_recycle_watch(st: &Arc<AppState>, logged_error: &mut bool) {
+    let res = tokio::time::timeout(Duration::from_secs(20), st.pan115.recycle_items(100, 0)).await;
+    let data = match res {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => {
+            if !*logged_error {
+                tracing::warn!("115 回收站删除监听失败: {e}");
+                *logged_error = true;
+            }
+            return;
+        }
+        Err(_) => {
+            if !*logged_error {
+                tracing::warn!("115 回收站删除监听超时");
+                *logged_error = true;
+            }
+            return;
+        }
+    };
+    *logged_error = false;
+    let mut items: Vec<(String, String, i64)> = Vec::new();
+    if let Some(arr) = data.get("items").and_then(Value::as_array) {
+        for it in arr {
+            let tid = json_str(it, "tid");
+            if tid.is_empty() {
+                continue;
+            }
+            items.push((tid, json_str(it, "name"), json_i64(it, "deleted_at", 0)));
+        }
+    }
+    let (initialized, new_items) = st.cache_watch.rb_diff(&items);
+    let now = cache_now_ts();
+    if !initialized {
+        st.cache_watch.rb_mark_seen(&items, now);
+        tracing::info!("115 回收站删除监听已建立基线（{} 条）", items.len());
+        return;
+    }
+    for (tid, name, deleted_at) in &new_items {
+        let cleared = cache_watch_deleted(
+            st,
+            "115_recycle",
+            NATIVE_CACHE_ACCOUNT,
+            "",
+            "",
+            name,
+            "115 回收站检测到新删除记录",
+        );
+        tracing::info!(
+            "115 回收站检测到新删除 tid={} name={} deleted_at={} cleared={}",
+            tid,
+            name,
+            deleted_at,
+            cleared
+        );
+    }
+    st.cache_watch.rb_mark_seen(&items, now);
+}
+
+pub fn spawn_cache_watch_worker(st: Arc<AppState>) {
+    tokio::spawn(async move {
+        let rb_interval = std::env::var("CACHE_WATCH_RB_INTERVAL_SEC")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(30)
+            .clamp(10, 3600);
+        let mut tick = tokio::time::interval(Duration::from_secs(10));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_rb = 0i64;
+        let mut rb_error_logged = false;
+        loop {
+            tick.tick().await;
+            run_local_cache_watch(&st).await;
+            let now = cache_now_ts();
+            if st.pan115.is_connected() && now - last_rb >= rb_interval as i64 {
+                last_rb = now;
+                run_115_recycle_watch(&st, &mut rb_error_logged).await;
+            }
+        }
+    });
 }
 
 fn cloud_actor_cache_set(st: &AppState, account_id: i64, name: &str, dirs: &[String]) {
@@ -13400,7 +14032,7 @@ fn cloud_actor_cache_set(st: &AppState, account_id: i64, name: &str, dirs: &[Str
             })
         })
         .collect();
-    upsert_tiered_record(
+    upsert_cache_record(
         st,
         OWNER_CLOUD,
         KIND_CLOUD_ACTOR,
@@ -13423,14 +14055,11 @@ async fn cloud_actor_cache_get(st: &AppState, account_id: i64, name: &str) -> Ve
     let key = cloud_actor_record_key(account_id, name);
     if let Some(mut rec) = st.match_cache.get(&key) {
         let now = cache_now_ts();
-        if rec.tier == TIER_LONG && rec.is_due(now) && policy.emby_verify {
-            match validate_long_term_record_if_due(st, rec.clone(), &policy).await {
+        if rec.is_due(now) {
+            match evaluate_due_record(st, rec.clone(), &policy).await {
                 Some(updated) => rec = updated,
                 None => return Vec::new(),
             }
-        }
-        if rec.tier != TIER_LONG && rec.is_due(now) {
-            return Vec::new();
         }
         let dirs: Vec<String> = rec
             .targets
@@ -13462,11 +14091,8 @@ async fn cloud_code_cache_lookup(
     }
     let mut rec = st.match_cache.get(key)?;
     let now = cache_now_ts();
-    if rec.tier == TIER_LONG && rec.is_due(now) && policy.emby_verify {
-        rec = validate_long_term_record_if_due(st, rec, policy).await?;
-    }
-    if rec.tier != TIER_LONG && rec.is_due(now) {
-        return None;
+    if rec.is_due(now) {
+        rec = evaluate_due_record(st, rec, policy).await?;
     }
     let mut dirs: Vec<String> = Vec::new();
     for t in &rec.targets {
@@ -13575,6 +14201,7 @@ fn cache_settings_payload(st: &AppState, owner: &str) -> Value {
         "policy": policy.to_value(),
         "summary": summary,
         "emby_configured": emby_config_from_state(st).is_some(),
+        "deletions": st.cache_watch.summary(),
     })
 }
 
@@ -13646,48 +14273,7 @@ async fn run_match_cache_due(
         if current.as_ref().map(|r| r.updated_at) != Some(rec.updated_at) {
             continue;
         }
-        if rec.tier == TIER_LONG {
-            let _ = validate_long_term_record_if_due(st, rec, &policy).await;
-            continue;
-        }
-        let unchanged = !rec.targets.is_empty()
-            && rec.targets.iter().all(|t| cache_target_exists_fast(st, t));
-        if !unchanged {
-            invalidate_record_target(st, &rec);
-            st.match_cache.remove(&rec.key);
-            continue;
-        }
-        if rec.sample_code.is_empty() && !rec.targets.is_empty() {
-            let (code, path) = sample_code_for_targets(st, &rec.targets);
-            if !code.is_empty() {
-                rec.sample_code = code;
-                rec.sample_path = path;
-            }
-        }
-        match rec.tier.as_str() {
-            TIER_SHORT => {
-                rec.tier = TIER_MEDIUM.to_string();
-                rec.checks_ok = rec.checks_ok.saturating_add(1);
-                rec.last_checked_at = now;
-                rec.next_check_at = now + policy.medium_days.max(1) * 86_400;
-                rec.last_note = "后台校验一致，升级为中期缓存".to_string();
-            }
-            TIER_MEDIUM => {
-                rec.checks_ok = rec.checks_ok.saturating_add(1);
-                rec.last_checked_at = now;
-                if policy.long_term_enabled {
-                    rec.tier = TIER_LONG.to_string();
-                    rec.next_check_at = now + policy.long_term_recheck_days.max(1) * 86_400;
-                    rec.last_note = "后台二次校验一致，升级为长期缓存".to_string();
-                } else {
-                    rec.next_check_at = now + policy.medium_days.max(1) * 86_400;
-                    rec.last_note = "后台校验一致，保持中期缓存".to_string();
-                }
-            }
-            _ => {}
-        }
-        rec.updated_at = cache_now_ts();
-        st.match_cache.put(rec);
+        let _ = evaluate_due_record(st, rec, &policy).await;
     }
 }
 
@@ -13954,39 +14540,20 @@ pub(crate) async fn match_folders_core(
                 };
                 for root in roots {
                     let key = pool_key(aid, &root);
-                    let mut snap = if policy.enabled {
-                        st.m3u8_pool_cache.get_fresh(&key, now).unwrap_or_else(|| {
-                            let snap = PoolSnapshot {
-                                folders: build_cloud_pool_folders(st, aid, &root),
-                                built_at: now,
-                                expires_at: now + policy.base_ttl_minutes.max(1) * 60,
-                                negative: HashMap::new(),
-                            };
-                            st.m3u8_pool_cache.put(key.clone(), snap.clone());
-                            snap
-                        })
-                    } else {
-                        PoolSnapshot {
-                            folders: build_cloud_pool_folders(st, aid, &root),
-                            built_at: now,
-                            expires_at: now + 60,
-                            negative: HashMap::new(),
-                        }
-                    };
+                    let mut snap: Option<PoolSnapshot> = None;
                     let mut need_live: Vec<String> = Vec::new();
                     for p in &prefixes {
                         let mut covered = false;
                         if policy.enabled {
                             let rkey = m3u8_folder_record_key(aid, &root, p);
                             if let Some(mut rec) = st.match_cache.get(&rkey) {
-                                if rec.tier == TIER_LONG && rec.is_due(now) && policy.emby_verify {
-                                    match validate_long_term_record_if_due(st, rec.clone(), &policy).await {
+                                if rec.is_due(now) {
+                                    match evaluate_due_record(st, rec.clone(), &policy).await {
                                         Some(updated) => rec = updated,
                                         None => rec.targets.clear(),
                                     }
                                 }
-                                let stale = rec.tier != TIER_LONG && rec.is_due(now);
-                                if !stale && !rec.targets.is_empty() {
+                                if !rec.is_due(now) && !rec.targets.is_empty() {
                                     let mut added = false;
                                     for t in &rec.targets {
                                         if t.account_id != aid {
@@ -14017,17 +14584,43 @@ pub(crate) async fn match_folders_core(
                         if covered {
                             continue;
                         }
+                        // 只有缓存记录没有覆盖到的前缀才需要池快照；全部命中缓存时
+                        // 不再克隆整池目录列表，避免大存储池下白白消耗时间。
+                        if snap.is_none() {
+                            let built = if policy.enabled {
+                                st.m3u8_pool_cache.get_fresh(&key, now).unwrap_or_else(|| {
+                                    let fresh = PoolSnapshot {
+                                        folders: build_cloud_pool_folders(st, aid, &root),
+                                        built_at: now,
+                                        expires_at: now + policy.ttl_hours.max(1) * 3600,
+                                        negative: HashMap::new(),
+                                    };
+                                    st.m3u8_pool_cache.put(key.clone(), fresh.clone());
+                                    fresh
+                                })
+                            } else {
+                                PoolSnapshot {
+                                    folders: build_cloud_pool_folders(st, aid, &root),
+                                    built_at: now,
+                                    expires_at: now + 60,
+                                    negative: HashMap::new(),
+                                }
+                            };
+                            snap = Some(built);
+                        }
                         let mut snap_hit = false;
-                        for f in &snap.folders {
-                            if !path_within_scope(&f.path, Some(root.as_str())) {
-                                continue;
-                            }
-                            if !match_keyword(p, &f.name) {
-                                continue;
-                            }
-                            snap_hit = true;
-                            if dir_seen.insert(f.path.clone()) {
-                                dirs.push((f.id.clone(), f.path.clone(), f.name.clone()));
+                        if let Some(snap_ref) = snap.as_ref() {
+                            for f in &snap_ref.folders {
+                                if !path_within_scope(&f.path, Some(root.as_str())) {
+                                    continue;
+                                }
+                                if !match_keyword(p, &f.name) {
+                                    continue;
+                                }
+                                snap_hit = true;
+                                if dir_seen.insert(f.path.clone()) {
+                                    dirs.push((f.id.clone(), f.path.clone(), f.name.clone()));
+                                }
                             }
                         }
                         if !snap_hit {
@@ -14036,11 +14629,13 @@ pub(crate) async fn match_folders_core(
                     }
                     if !need_live.is_empty() && dirs.len() < 200 {
                         let mut call_list: Vec<String> = Vec::new();
-                        for p in need_live.iter().take(4) {
-                            let nk = p.trim().to_lowercase();
-                            let until = snap.negative.get(&nk).copied().unwrap_or(0);
-                            if until <= now {
-                                call_list.push(p.clone());
+                        if let Some(snap_ref) = snap.as_ref() {
+                            for p in need_live.iter().take(4) {
+                                let nk = p.trim().to_lowercase();
+                                let until = snap_ref.negative.get(&nk).copied().unwrap_or(0);
+                                if until <= now {
+                                    call_list.push(p.clone());
+                                }
                             }
                         }
                         if !call_list.is_empty() {
@@ -14058,50 +14653,55 @@ pub(crate) async fn match_folders_core(
                                 })
                                 .collect();
                             let results = futures::future::join_all(tasks).await;
-                            for (idx, items) in results.into_iter().enumerate() {
-                                let p = &call_list[idx];
-                                let mut found = false;
-                                for it in items {
-                                    if !json_bool(&it, "is_dir", false) {
-                                        continue;
+                            if let Some(snap_mut) = snap.as_mut() {
+                                for (idx, items) in results.into_iter().enumerate() {
+                                    let p = &call_list[idx];
+                                    let mut found = false;
+                                    for it in items {
+                                        if !json_bool(&it, "is_dir", false) {
+                                            continue;
+                                        }
+                                        let path = json_str(&it, "path")
+                                            .replace('\\', "/")
+                                            .trim_matches('/')
+                                            .to_string();
+                                        let name = json_str(&it, "name");
+                                        if path.is_empty()
+                                            || name.is_empty()
+                                            || !path_within_scope(&path, Some(root.as_str()))
+                                        {
+                                            continue;
+                                        }
+                                        found = true;
+                                        let id = json_str(&it, "id");
+                                        if dir_seen.insert(path.clone()) {
+                                            dirs.push((id.clone(), path.clone(), name.clone()));
+                                        }
+                                        if !snap_mut
+                                            .folders
+                                            .iter()
+                                            .any(|f| f.path.eq_ignore_ascii_case(&path))
+                                        {
+                                            snap_mut.folders.push(PoolFolder {
+                                                id,
+                                                name,
+                                                path,
+                                            });
+                                        }
                                     }
-                                    let path = json_str(&it, "path")
-                                        .replace('\\', "/")
-                                        .trim_matches('/')
-                                        .to_string();
-                                    let name = json_str(&it, "name");
-                                    if path.is_empty()
-                                        || name.is_empty()
-                                        || !path_within_scope(&path, Some(root.as_str()))
-                                    {
-                                        continue;
+                                    if !found {
+                                        snap_mut
+                                            .negative
+                                            .insert(p.trim().to_lowercase(), now + 300);
                                     }
-                                    found = true;
-                                    let id = json_str(&it, "id");
-                                    if dir_seen.insert(path.clone()) {
-                                        dirs.push((id.clone(), path.clone(), name.clone()));
-                                    }
-                                    if !snap
-                                        .folders
-                                        .iter()
-                                        .any(|f| f.path.eq_ignore_ascii_case(&path))
-                                    {
-                                        snap.folders.push(PoolFolder {
-                                            id,
-                                            name,
-                                            path,
-                                        });
-                                    }
-                                }
-                                if !found {
-                                    snap.negative
-                                        .insert(p.trim().to_lowercase(), now + 60);
                                 }
                             }
                         }
                     }
                     if policy.enabled {
-                        st.m3u8_pool_cache.put(key, snap);
+                        if let Some(snap) = snap {
+                            st.m3u8_pool_cache.put(key, snap);
+                        }
                     }
                 }
                 for (id, path, name) in dirs {
