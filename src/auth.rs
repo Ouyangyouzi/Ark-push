@@ -82,13 +82,113 @@ mod hex {
     }
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ApiKeyEntry {
+    pub id: String,
+    pub name: String,
+    pub key: String,
+    #[serde(default = "default_api_key_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub last_used_at: i64,
+}
+
+fn default_api_key_enabled() -> bool {
+    true
+}
+
+fn random_api_key_id() -> String {
+    let mut buf = [0u8; 6];
+    rand::rngs::OsRng.fill_bytes(&mut buf);
+    format!(
+        "key_{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
+    )
+}
+
+fn load_api_keys(state: &StateStore) -> Vec<ApiKeyEntry> {
+    let mut keys: Vec<ApiKeyEntry> = state
+        .get_setting("api_keys", serde_json::json!([]))
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| serde_json::from_value::<ApiKeyEntry>(v.clone()).ok())
+                .filter(|k| !k.key.trim().is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if keys.is_empty() {
+        let legacy_key = state.get_str("api_key", "");
+        if !legacy_key.trim().is_empty() {
+            let created_at = state
+                .get_setting("api_key_created_at", serde_json::json!(0))
+                .as_i64()
+                .unwrap_or(0);
+            let last_used_at = state
+                .get_setting("api_key_last_used_at", serde_json::json!(0))
+                .as_i64()
+                .unwrap_or(0);
+            let enabled = state.get_bool("api_key_enabled", Some(true)).unwrap_or(true);
+            keys.push(ApiKeyEntry {
+                id: random_api_key_id(),
+                name: "默认 API Key".to_string(),
+                key: legacy_key.trim().to_string(),
+                enabled,
+                created_at,
+                last_used_at,
+            });
+            if let Ok(raw) = serde_json::to_value(&keys) {
+                state.set_setting("api_keys", raw);
+            }
+        }
+    }
+    keys
+}
+
+fn mask_api_key_value(key: &str) -> String {
+    let chars: Vec<char> = key.chars().collect();
+    if chars.len() > 14 {
+        let head: String = chars[..8].iter().collect();
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("{head}…{tail}")
+    } else if !chars.is_empty() {
+        "••••••••".to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn validate_custom_api_key(raw: &str) -> Result<String, String> {
+    let key = raw.trim();
+    let len = key.chars().count();
+    if !(8..=128).contains(&len) {
+        return Err("API Key 长度需在 8 ~ 128 个字符之间".into());
+    }
+    if !key.chars().all(|c| c.is_ascii_graphic()) {
+        return Err("API Key 只能包含可见 ASCII 字符，不能有空格或中文".into());
+    }
+    Ok(key.to_string())
+}
+
+fn clean_api_key_name(raw: &str, existing: &[ApiKeyEntry]) -> String {
+    let name = raw.trim();
+    if name.is_empty() {
+        format!("API Key {}", existing.len() + 1)
+    } else {
+        name.chars().take(64).collect()
+    }
+}
+
 pub struct AuthStore {
     state: Arc<StateStore>,
     ttl: i64,
     sessions: RwLock<HashMap<String, i64>>,
     fails: RwLock<HashMap<String, Vec<i64>>>,
     locked_until: RwLock<HashMap<String, i64>>,
-    api_key_last_used: RwLock<i64>,
+    api_keys: RwLock<Vec<ApiKeyEntry>>,
+    api_key_last_persist: RwLock<i64>,
 }
 
 impl AuthStore {
@@ -104,9 +204,11 @@ impl AuthStore {
                 }
             }
         }
-        let api_key_last_used = state
-            .get_setting("api_key_last_used_at", serde_json::json!(0))
-            .as_i64()
+        let api_keys = load_api_keys(&state);
+        let api_key_last_persist = api_keys
+            .iter()
+            .map(|k| k.last_used_at)
+            .max()
             .unwrap_or(0);
         let store = Self {
             state,
@@ -114,7 +216,8 @@ impl AuthStore {
             sessions: RwLock::new(sessions),
             fails: RwLock::new(HashMap::new()),
             locked_until: RwLock::new(HashMap::new()),
-            api_key_last_used: RwLock::new(api_key_last_used),
+            api_keys: RwLock::new(api_keys),
+            api_key_last_persist: RwLock::new(api_key_last_persist),
         };
         if store.state.auth_creds().as_object().map(|m| m.is_empty()).unwrap_or(true) {
             let _ = store.state.set_auth_creds(Some(DEFAULT_USER), None);
@@ -229,134 +332,193 @@ impl AuthStore {
     }
 
     // ---------------------------------------------------------------- API Key
-    pub fn api_key(&self) -> String {
-        self.state.get_str("api_key", "")
+    pub fn first_api_key_id(&self) -> Option<String> {
+        self.api_keys.read().first().map(|k| k.id.clone())
     }
 
-    pub fn api_key_enabled(&self) -> bool {
-        if self.api_key().is_empty() {
-            return false;
+    fn persist_api_keys(&self) {
+        let snapshot = self.api_keys.read().clone();
+        let mut patch = serde_json::Map::new();
+        patch.insert(
+            "api_keys".into(),
+            serde_json::to_value(&snapshot).unwrap_or(serde_json::json!([])),
+        );
+        // 兼容旧版本读取的单 Key 字段。
+        if let Some(first) = snapshot.first() {
+            patch.insert(
+                "api_key".into(),
+                serde_json::Value::String(first.key.clone()),
+            );
+            patch.insert(
+                "api_key_enabled".into(),
+                serde_json::Value::Bool(first.enabled),
+            );
+            patch.insert(
+                "api_key_created_at".into(),
+                serde_json::json!(first.created_at),
+            );
+            patch.insert(
+                "api_key_last_used_at".into(),
+                serde_json::json!(first.last_used_at),
+            );
+        } else {
+            patch.insert("api_key".into(), serde_json::Value::String(String::new()));
+            patch.insert("api_key_enabled".into(), serde_json::Value::Bool(false));
+            patch.insert("api_key_created_at".into(), serde_json::json!(0));
+            patch.insert("api_key_last_used_at".into(), serde_json::json!(0));
         }
-        self.state
-            .get_bool("api_key_enabled", Some(true))
-            .unwrap_or(true)
+        self.state.set_settings(patch);
     }
 
-    pub fn api_key_created_at(&self) -> i64 {
-        self.state
-            .get_setting("api_key_created_at", serde_json::json!(0))
-            .as_i64()
-            .unwrap_or(0)
-    }
-
-    pub fn api_key_last_used_at(&self) -> i64 {
-        *self.api_key_last_used.read()
+    pub fn reload_api_keys(&self) {
+        let keys = load_api_keys(&self.state);
+        *self.api_key_last_persist.write() = keys.iter().map(|k| k.last_used_at).max().unwrap_or(0);
+        *self.api_keys.write() = keys;
     }
 
     pub fn check_api_key(&self, key: Option<&str>) -> bool {
         let Some(key) = key.map(str::trim).filter(|s| !s.is_empty()) else {
             return false;
         };
-        let stored = self.api_key();
-        if stored.is_empty() || !self.api_key_enabled() {
-            return false;
-        }
-        if !constant_eq(key.as_bytes(), stored.as_bytes()) {
-            return false;
-        }
-        self.touch_api_key();
-        true
-    }
-
-    fn touch_api_key(&self) {
         let now = chrono::Utc::now().timestamp();
-        let mut last = self.api_key_last_used.write();
-        if now - *last >= 30 {
-            *last = now;
-            drop(last);
-            self.state
-                .set_setting("api_key_last_used_at", serde_json::json!(now));
+        let matched = {
+            let mut keys = self.api_keys.write();
+            let mut hit = false;
+            for entry in keys.iter_mut() {
+                if entry.enabled
+                    && !entry.key.is_empty()
+                    && constant_eq(key.as_bytes(), entry.key.as_bytes())
+                {
+                    entry.last_used_at = now;
+                    hit = true;
+                    break;
+                }
+            }
+            hit
+        };
+        if matched {
+            let mut last = self.api_key_last_persist.write();
+            if now - *last >= 30 {
+                *last = now;
+                drop(last);
+                self.persist_api_keys();
+            }
         }
+        matched
     }
 
-    fn save_api_key(&self, key: &str) {
-        let now = chrono::Utc::now().timestamp();
-        let mut patch = serde_json::Map::new();
-        patch.insert("api_key".into(), serde_json::Value::String(key.to_string()));
-        patch.insert("api_key_enabled".into(), serde_json::Value::Bool(true));
-        patch.insert("api_key_created_at".into(), serde_json::json!(now));
-        patch.insert("api_key_last_used_at".into(), serde_json::json!(0));
-        self.state.set_settings(patch);
-        *self.api_key_last_used.write() = 0;
-    }
-
-    pub fn generate_api_key(&self) -> String {
-        let mut buf = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut buf);
-        let key = format!(
-            "ark_{}",
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
-        );
-        self.save_api_key(&key);
-        key
-    }
-
-    pub fn set_api_key_value(&self, key: &str) -> Result<(), String> {
-        let key = key.trim();
-        let len = key.chars().count();
-        if !(8..=128).contains(&len) {
-            return Err("API Key 长度需在 8 ~ 128 个字符之间".into());
+    pub fn create_api_key(&self, name: &str, custom_key: Option<&str>) -> Result<serde_json::Value, String> {
+        let key = match custom_key.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => validate_custom_api_key(raw)?,
+            None => {
+                let mut buf = [0u8; 32];
+                rand::rngs::OsRng.fill_bytes(&mut buf);
+                format!(
+                    "ark_{}",
+                    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
+                )
+            }
+        };
+        let mut keys = self.api_keys.write();
+        if keys.iter().any(|k| k.key == key) {
+            return Err("该 API Key 已存在，请更换自定义 Key".into());
         }
-        if !key.chars().all(|c| c.is_ascii_graphic()) {
-            return Err("API Key 只能包含可见 ASCII 字符，不能有空格或中文".into());
-        }
-        self.save_api_key(key);
-        Ok(())
+        let entry = ApiKeyEntry {
+            id: random_api_key_id(),
+            name: clean_api_key_name(name, &keys),
+            key,
+            enabled: true,
+            created_at: chrono::Utc::now().timestamp(),
+            last_used_at: 0,
+        };
+        keys.push(entry);
+        drop(keys);
+        self.persist_api_keys();
+        Ok(self.api_key_info())
     }
 
-    pub fn set_api_key_enabled(&self, enabled: bool) -> Result<(), String> {
-        if self.api_key().is_empty() {
-            return Err("尚未生成 API Key".into());
+    pub fn update_api_key(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        key: Option<&str>,
+        enabled: Option<bool>,
+    ) -> Result<serde_json::Value, String> {
+        let id = id.trim();
+        let mut keys = self.api_keys.write();
+        let Some(idx) = keys.iter().position(|k| k.id == id) else {
+            return Err("API Key 不存在".into());
+        };
+        if let Some(name) = name {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                keys[idx].name = trimmed.chars().take(64).collect();
+            }
         }
-        self.state
-            .set_setting("api_key_enabled", serde_json::Value::Bool(enabled));
-        Ok(())
+        if let Some(raw) = key {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let new_key = validate_custom_api_key(trimmed)?;
+                if keys.iter().enumerate().any(|(i, k)| i != idx && k.key == new_key) {
+                    return Err("该 API Key 已存在，请更换自定义 Key".into());
+                }
+                keys[idx].key = new_key;
+            }
+        }
+        if let Some(enabled) = enabled {
+            keys[idx].enabled = enabled;
+        }
+        drop(keys);
+        self.persist_api_keys();
+        Ok(self.api_key_info())
     }
 
-    pub fn delete_api_key(&self) {
-        let mut patch = serde_json::Map::new();
-        patch.insert("api_key".into(), serde_json::Value::String(String::new()));
-        patch.insert("api_key_enabled".into(), serde_json::Value::Bool(false));
-        patch.insert("api_key_created_at".into(), serde_json::json!(0));
-        patch.insert("api_key_last_used_at".into(), serde_json::json!(0));
-        self.state.set_settings(patch);
-        *self.api_key_last_used.write() = 0;
+    pub fn delete_api_key_by_id(&self, id: &str) -> Result<serde_json::Value, String> {
+        let id = id.trim();
+        {
+            let mut keys = self.api_keys.write();
+            let before = keys.len();
+            keys.retain(|k| k.id != id);
+            if keys.len() == before {
+                return Err("API Key 不存在".into());
+            }
+        }
+        self.persist_api_keys();
+        Ok(self.api_key_info())
+    }
+
+    pub fn delete_all_api_keys(&self) {
+        self.api_keys.write().clear();
+        self.persist_api_keys();
     }
 
     pub fn api_key_info(&self) -> serde_json::Value {
-        let key = self.api_key();
-        let exists = !key.is_empty();
-        let enabled = exists && self.api_key_enabled();
-        let masked = if exists {
-            let chars: Vec<char> = key.chars().collect();
-            if chars.len() > 14 {
-                let head: String = chars[..8].iter().collect();
-                let tail: String = chars[chars.len() - 4..].iter().collect();
-                format!("{head}…{tail}")
-            } else {
-                "••••••••".to_string()
-            }
-        } else {
-            String::new()
-        };
+        let entries = self.api_keys.read().clone();
+        let keys: Vec<serde_json::Value> = entries
+            .iter()
+            .map(|k| {
+                serde_json::json!({
+                    "id": k.id,
+                    "name": k.name,
+                    "key": k.key,
+                    "masked": mask_api_key_value(&k.key),
+                    "enabled": k.enabled,
+                    "created_at": k.created_at,
+                    "last_used_at": k.last_used_at,
+                })
+            })
+            .collect();
+        let first = entries.first();
         serde_json::json!({
             "ok": true,
-            "exists": exists,
-            "enabled": enabled,
-            "key": key,
-            "masked": masked,
-            "created_at": self.api_key_created_at(),
-            "last_used_at": self.api_key_last_used_at(),
+            "exists": !entries.is_empty(),
+            "enabled": entries.iter().any(|k| k.enabled),
+            "count": entries.len(),
+            "key": first.map(|k| k.key.clone()).unwrap_or_default(),
+            "masked": first.map(|k| mask_api_key_value(&k.key)).unwrap_or_default(),
+            "created_at": first.map(|k| k.created_at).unwrap_or(0),
+            "last_used_at": first.map(|k| k.last_used_at).unwrap_or(0),
+            "keys": keys,
         })
     }
 

@@ -1548,6 +1548,50 @@
     background:var(--glass-2);font-size:12px;color:var(--muted);line-height:1.9;word-break:break-all}
   .api-key-usage code{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
     font-size:11.5px;color:var(--text);background:var(--glass-3);padding:1px 5px;border-radius:5px}
+  .apikey-head-row{margin:4px 0 12px;gap:10px;flex-wrap:wrap}
+  .apikey-list{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+  .apikey-empty{padding:16px 14px;border:1.5px dashed var(--line);border-radius:11px;background:var(--glass-2);
+    color:var(--muted-2);font-size:12.5px;text-align:center}
+  .apikey-row{display:flex;align-items:center;gap:11px;padding:11px 12px;border:1px solid var(--line);
+    border-radius:12px;background:var(--glass);transition:border-color var(--dur-1),background var(--dur-1)}
+  .apikey-row:hover{border-color:var(--btn-hov-line);background:var(--glass-2)}
+  .apikey-row.off{opacity:.72}
+  .apikey-row.fresh{border-color:rgba(61,220,151,.55);box-shadow:0 0 0 3px rgba(61,220,151,.10)}
+  .apikey-row-ic{width:36px;height:36px;flex:0 0 36px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;
+    background:var(--accent-soft);color:var(--accent);border:1px solid var(--chip-on-line)}
+  .apikey-row-ic svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .apikey-row-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+  .apikey-row-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+  .apikey-row-top b{font-size:13px;font-weight:700;color:var(--text);word-break:break-word}
+  .apikey-row-key{display:flex;align-items:center;gap:6px;min-width:0}
+  .apikey-row-key code{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+    font-size:11.5px;color:var(--text);background:var(--glass-3);border:1px solid var(--line-soft);border-radius:7px;
+    padding:4px 8px;word-break:break-all;user-select:all}
+  .apikey-row-key .btn{padding:4px 9px;font-size:11px;flex:0 0 auto}
+  .apikey-row-meta{font-size:11px;color:var(--muted-2);line-height:1.5}
+  .apikey-row-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex:0 0 auto}
+  .apikey-row-actions .btn{padding:5px 10px;font-size:11.5px}
+  .apikey-row-actions .apikey-del{color:var(--err);border-color:rgba(248,113,113,.35)}
+  .apikey-new-panel{margin:12px 0 4px;padding:13px 14px;border:1px solid var(--line);border-radius:12px;background:var(--glass-2)}
+  .apikey-new-head{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;margin-bottom:10px}
+  .apikey-new-head b{font-size:13.5px}
+  .apikey-new-head .sub{font-size:11.5px;margin:0}
+  .apikey-new-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .apikey-new-grid .field{margin:0}
+  .apikey-new-grid label{display:block;margin-bottom:5px;font-size:12px;font-weight:600;color:var(--muted)}
+  .apikey-new-grid input{height:38px;padding:7px 11px;font-size:12.5px}
+  .apikey-new-actions{margin-top:10px;gap:8px}
+  .apikey-new-result{margin-top:10px;padding:10px 12px;border:1px solid rgba(61,220,151,.4);border-radius:10px;
+    background:rgba(61,220,151,.08);font-size:12px;color:var(--text);line-height:1.7;word-break:break-all}
+  .apikey-new-result code{display:inline-block;margin-top:4px;padding:4px 8px;border-radius:7px;background:var(--glass-3);
+    border:1px solid var(--line-soft);font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+    font-size:11.5px;color:var(--text);user-select:all}
+  .apikey-new-result .btn{margin-left:6px;padding:4px 9px;font-size:11px}
+  @media (max-width:720px){
+    .apikey-row{align-items:flex-start;flex-wrap:wrap}
+    .apikey-row-actions{width:100%;justify-content:flex-start}
+    .apikey-new-grid{grid-template-columns:1fr}
+  }
 
 
   /* ========== 增强功能：M3U8 推送 / 订阅下载 页面重排 ========== */
@@ -1980,6 +2024,137 @@
   /* ========== v0.1.137：文件筛选递归结果 / 当前目录搜索 ========== */
   .filter-rel{font-style:normal;font-size:11px;font-weight:450;color:var(--muted-2)}
   .li.sel .filter-rel{color:rgba(255,255,255,.72)}
+
+
+  /* ========== v0.1.138：存储页布局（仿 115 云盘） ========== */
+  .browse-toolbar{gap:8px;padding:10px 12px}
+  .browse-toolbar input[type="search"]{height:34px;padding:6px 11px;font-size:12.5px;border-radius:9px}
+  .browse-toolbar .btn.sm{height:34px;padding:0 11px;display:inline-flex;align-items:center;gap:4px}
+  .browse-toolbar select{height:34px;padding:0 10px;border-radius:9px;font-size:12.5px}
+  .browse-toolbar-spacer{flex:1;min-width:4px}
+  .browse-view-tools{display:flex;align-items:center;gap:4px;flex:0 0 auto}
+  .browse-icon-btn{width:34px;padding:0!important;justify-content:center}
+  .browse-icon-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .browse-icon-btn.on{color:var(--accent);border-color:var(--chip-on-line);background:var(--accent-soft)}
+  .browse-subbar{display:flex;align-items:center;gap:10px;min-height:28px;margin:-6px 0 12px;padding:0 4px}
+  .browse-subbar .crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:0}
+  .browse-split{gap:12px}
+  .list .lh,.list .li{grid-template-columns:52px minmax(0,1fr) 96px 112px 140px 104px;gap:8px;padding-left:14px;padding-right:14px}
+  .browse-files .list .lh{font-size:11.5px}
+  .browse-files .list .li{min-height:56px;padding-top:7px;padding-bottom:7px}
+  .browse-files .list .lh>div,.browse-files .list .li>div{min-width:0}
+  .lh-type{color:var(--muted-2)}
+  .row-type{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
+  .row-size,.row-modified{white-space:nowrap;font-size:11.5px;color:var(--muted-2)}
+  .li.sel .row-type,.li.sel .row-size,.li.sel .row-modified{color:rgba(255,255,255,.78)}
+  .lh-name-cell .dir-search{flex:0 1 190px;margin-left:6px}
+  .lh-name-cell .sort-h{font-size:12px}
+  .row-filter-cell{min-width:0}
+  .ico.k-video{position:relative;width:42px;height:46px;flex:0 0 42px;flex-direction:column;justify-content:flex-start;padding-top:1px;overflow:visible}
+  .ico.k-video svg{width:34px;height:34px;position:relative;z-index:0}
+  .ico.k-video .res-badge{position:absolute;left:50%;top:20px;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;
+    padding:0 2px;height:11px;border-radius:2px;background:rgba(6,10,22,.42);color:#fff;font-size:7.5px;font-weight:800;line-height:1;letter-spacing:0;white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.65);z-index:2}
+  .ico.k-video .dur-badge{position:absolute;left:50%;top:34px;bottom:auto;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;
+    padding:0 3px;height:12px;border-radius:3px;background:rgba(4,8,18,.72);color:#fff;font-size:7.5px;font-weight:750;line-height:1;letter-spacing:.1px;white-space:nowrap;z-index:2;font-variant-numeric:tabular-nums}
+  html[data-theme="light"] .ico.k-video .res-badge{background:rgba(15,23,42,.58);color:#fff}
+  html[data-theme="light"] .ico.k-video .dur-badge{background:rgba(15,23,42,.82);color:#fff}
+  .ico.k-video.has-meta{width:42px;flex-basis:42px;height:46px;margin:0}
+  .ico.k-video .res-badge[hidden],.ico.k-video .dur-badge[hidden]{display:none}
+  #browseFileList.grid-view .lh{display:none}
+  #browseFileList.grid-view #rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:10px;padding:12px}
+  #browseFileList.grid-view #rows>.li{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:5px;min-height:140px;padding:14px 10px 10px;border:1px solid var(--line);border-radius:12px;background:var(--glass-2);position:relative;text-align:center}
+  #browseFileList.grid-view #rows>.li:hover{background:var(--btn-hov-bg);border-color:var(--btn-hov-line);transform:translateY(-1px)}
+  #browseFileList.grid-view #rows>.li.sel{background:#1d4ed8;border-color:rgba(96,165,250,.65)}
+  #browseFileList.grid-view .row-check-cell{position:absolute;left:8px;top:8px;z-index:2}
+  #browseFileList.grid-view .name{flex-direction:column;align-items:center;gap:6px;width:100%;margin-top:6px}
+  #browseFileList.grid-view .name>span{max-width:100%;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;line-height:1.35;text-align:center;word-break:break-word}
+  #browseFileList.grid-view .ico.k-dir svg,#browseFileList.grid-view .ico.k-dir-empty svg{width:46px;height:46px}
+  #browseFileList.grid-view .ico.k-video{width:46px;height:48px;flex:0 0 48px}
+  #browseFileList.grid-view .ico.k-video svg{width:38px;height:38px}
+  #browseFileList.grid-view .ico.k-video .res-badge{top:22px}
+  #browseFileList.grid-view .ico.k-video .dur-badge{top:37px}
+  #browseFileList.grid-view .row-type{font-size:10.5px;max-width:100%}
+  #browseFileList.grid-view .row-size,#browseFileList.grid-view .row-modified{font-size:10.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+  #browseFileList.grid-view .row-filter-cell{display:none}
+  #browseFileList.grid-view.hide-cover #rows .ico{visibility:hidden}
+  #browseFileList.grid-view #rows>.empty{grid-column:1/-1}
+  #browseFileList #rows>.empty{border:0;background:transparent;margin:0}
+  .browse-more-menu{width:332px;max-width:min(92vw,332px);padding:12px;border-radius:12px;background:var(--top-bg);box-shadow:var(--shadow-lg);right:0;top:calc(100% + 8px);max-height:min(78vh,620px);overflow:auto}
+  .bm-section{padding:0 0 11px;margin-bottom:10px;border-bottom:1px solid var(--line-soft)}
+  .bm-title{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:8px}
+  .bm-view-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .bm-box{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 9px;border:1px solid var(--line-soft);border-radius:9px;background:var(--glass-2);font-size:11.5px;color:var(--text);min-height:46px;cursor:pointer}
+  .bm-box>span{font-size:11px;font-weight:600;color:var(--muted)}
+  .bm-view-modes{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+  .bm-view-modes button{width:28px;height:24px;border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:13px}
+  .bm-view-modes button.on{background:var(--accent);color:#fff}
+  .bm-box input{display:none}
+  .bm-switch{width:30px;height:17px;border-radius:999px;background:var(--line);position:relative;flex:0 0 30px;transition:background .15s;cursor:pointer}
+  .bm-switch::after{content:"";position:absolute;left:2px;top:2px;width:13px;height:13px;border-radius:50%;background:#fff;transition:transform .15s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+  .bm-box input:checked+.bm-switch{background:#35c77a}
+  .bm-box input:checked+.bm-switch::after{transform:translateX(13px)}
+  .bm-sort-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .bm-sort-grid button{height:30px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--text);font-size:11px;cursor:pointer;white-space:nowrap;padding:0 4px}
+  .bm-sort-grid button:hover{background:var(--btn-hov-bg)}
+  .bm-sort-grid button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .bm-filter-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .bm-filter-grid button{height:30px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--text);font-size:11.5px;cursor:pointer;padding:0 5px}
+  .bm-filter-grid button:hover{background:var(--btn-hov-bg)}
+  .bm-filter-grid button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .bm-quick-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+  .bm-quick-grid button{display:flex;flex-direction:column;align-items:center;gap:5px;padding:9px 3px;border:1px solid var(--line-soft);border-radius:10px;background:var(--glass-2);color:var(--text);font-size:10px;cursor:pointer}
+  .bm-quick-grid button span{font-size:16px;line-height:1}
+  .bm-quick-grid button:hover{border-color:var(--btn-hov-line);background:var(--btn-hov-bg)}
+  .browse-props{width:208px;flex:0 0 208px;position:sticky;top:84px;max-height:calc(100vh - 104px);overflow:auto;
+    border:1px solid var(--line);border-radius:var(--r-lg);background:var(--glass);backdrop-filter:blur(16px) saturate(1.4);
+    box-shadow:var(--shadow-md),inset 0 1px 0 var(--glass-hi);padding:10px 11px}
+  .browse-props.hidden{display:none}
+  .browse-props-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:9px;border-bottom:1px solid var(--line-soft);margin-bottom:9px}
+  .browse-props-head b{font-size:12.5px;font-weight:750}
+  .browse-props-collapse{border:0;background:transparent;color:var(--muted);font-size:11px;cursor:pointer;padding:2px 4px;border-radius:5px}
+  .browse-props-collapse:hover{color:var(--text);background:var(--btn-hov-bg)}
+  .browse-props-empty{padding:28px 6px;text-align:center;color:var(--muted-2);font-size:11.5px;line-height:1.6}
+  .browse-props-item{display:flex;flex-direction:column;align-items:center;gap:7px;text-align:center}
+  .browse-props-ico{width:58px;height:58px;display:flex;align-items:center;justify-content:center;border-radius:12px;background:var(--glass-2);border:1px solid var(--line-soft)}
+  .browse-props-ico .ico{width:48px;height:48px;flex-basis:48px}
+  .browse-props-ico .ico svg{width:40px;height:40px}
+  .browse-props-ico .ico.k-dir svg{width:46px;height:46px}
+  .browse-props-name{font-size:12.5px;font-weight:700;line-height:1.45;word-break:break-word;max-width:100%}
+  .browse-props-tags{display:flex;gap:5px;flex-wrap:wrap;justify-content:center}
+  .browse-props-tags .tag{font-size:10px;padding:1px 7px}
+  .browse-props-grid{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 8px;margin:4px 0 0;font-size:11px;text-align:left}
+  .browse-props-grid dt{color:var(--muted-2)}
+  .browse-props-grid dd{margin:0;color:var(--text);word-break:break-word}
+  .browse-props-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:6px}
+  .browse-props-actions .btn{padding:5px 9px;font-size:11px}
+  .browse-props-actions .danger{color:var(--err);border-color:rgba(248,113,113,.35)}
+  .browse-props-multi{width:100%;display:flex;flex-direction:column;gap:6px}
+  .browse-props-multi .prop-file{display:flex;align-items:center;gap:7px;min-width:0;padding:5px 6px;border:1px solid var(--line-soft);border-radius:8px;background:var(--glass-2);font-size:11px}
+  .browse-props-multi .prop-file b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+  .browse-footer{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+  .browse-footer .sub{flex:1;min-width:160px}
+  .browse-pager{display:flex;align-items:center;gap:5px;flex:0 0 auto;margin-left:auto}
+  .browse-page-size{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted)}
+  .browse-page-size select{height:26px;padding:0 8px;border-radius:7px;border:1px solid var(--line);background:var(--glass-2);color:var(--text);font-size:11px}
+  .browse-pager .btn{height:26px;min-width:26px;padding:0 7px;font-size:13px;line-height:1}
+  .browse-page-info{font-size:11px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+  @media (max-width:1280px){
+    .browse-props{width:188px;flex-basis:188px}
+    .list .lh,.list .li{grid-template-columns:48px minmax(0,1fr) 86px 96px 124px 92px}
+  }
+  @media (max-width:1080px){
+    .browse-props{display:none!important}
+    #btnBrowseProps{display:none}
+  }
+  @media (max-width:820px){
+    .browse-view-tools #browseViewList,.browse-view-tools #browseViewGrid{display:none}
+    .list .lh,.list .li{grid-template-columns:44px minmax(0,1fr) 92px;gap:8px}
+    .list .lh>div:nth-child(3),.list .li>div:nth-child(3),
+    .list .lh>div:nth-child(4),.list .li>div:nth-child(4),
+    .list .lh>div:nth-child(6),.list .li>div:nth-child(6){display:none}
+    .list .lh>div:nth-child(5),.list .li>div:nth-child(5){display:block;text-align:right}
+    .browse-more-menu{position:fixed;right:12px;left:auto;top:120px}
+  }
 
   /* ========== v0.1.130：爬虫管理 / 编写说明 / 按爬虫动态匹配规则 ========== */
   .crawler-list{display:flex;flex-direction:column;gap:9px;margin-top:10px}
@@ -2505,25 +2680,86 @@
       <div class="browse-layout">
         <div class="browse-main">
       <div class="toolbar browse-toolbar">
-        <select id="accountSel" style="max-width:200px"></select>
-        <button class="btn sm primary" id="btnCloudDownload" type="button">云下载</button>
+        <select id="accountSel" style="max-width:170px" title="当前存储账号"></select>
         <div class="file-filter">
-          <button class="btn sm" id="btnNewMenu" type="button" aria-haspopup="true" aria-expanded="false">新建 ▾</button>
-          <div class="file-filter-menu hidden" id="newMenu">
-            <button type="button" data-new="folder">📁 新建文件夹</button>
-            <button type="button" data-new="file">⬆ 上传文件</button>
-            <button type="button" data-new="dir">📁 上传文件夹</button>
+          <button class="btn sm primary" id="btnUploadMenu" type="button" aria-haspopup="true" aria-expanded="false">
+            <svg class="bic" viewBox="0 0 24 24"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 17v3h16v-3"/></svg>上传 ▾
+          </button>
+          <div class="file-filter-menu hidden" id="uploadMenu">
+            <button type="button" data-upload="file">上传文件</button>
+            <button type="button" data-upload="dir">上传文件夹</button>
+            <button type="button" id="btnCloudDownload" data-upload="cloud">添加云下载</button>
           </div>
         </div>
+        <div class="file-filter">
+          <button class="btn sm" id="btnNewMenu" type="button" aria-haspopup="true" aria-expanded="false">＋ 新建 ▾</button>
+          <div class="file-filter-menu hidden" id="newMenu">
+            <button type="button" data-new="folder">新建文件夹</button>
+            <button type="button" data-new="file">上传文件</button>
+            <button type="button" data-new="dir">上传文件夹</button>
+          </div>
+        </div>
+        <button class="btn sm ghost browse-icon-btn" id="btnRefresh" type="button" title="刷新当前目录" aria-label="刷新">↻</button>
         <input id="browseUploadFile" type="file" multiple hidden>
         <input id="browseUploadDir" type="file" webkitdirectory directory multiple hidden>
-        <div class="crumbs" id="crumbs"></div>
-        <input id="browseSearch" type="search" placeholder="搜索网盘文件 / 文件夹…" style="max-width:240px">
+        <div class="browse-toolbar-spacer"></div>
+        <input id="browseSearch" type="search" placeholder="搜索网盘文件 / 文件夹…" style="max-width:220px">
         <button class="btn sm" id="btnBrowseSearch" type="button" title="只在当前存储池内搜索">当前存储池搜索</button>
         <button class="btn sm" id="btnBrowseGlobalSearch" type="button" title="跨全部存储池与本地索引搜索">全局搜索</button>
         <button class="btn sm ghost hidden" id="btnBrowseClear">返回目录</button>
-        <button class="btn sm ghost" id="btnRefresh">刷新</button>
+        <div class="browse-view-tools">
+          <button class="btn sm ghost browse-icon-btn on" id="browseViewList" type="button" title="列表视图" aria-label="列表视图"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+          <button class="btn sm ghost browse-icon-btn" id="browseViewGrid" type="button" title="网格视图" aria-label="网格视图"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button>
+          <button class="btn sm ghost browse-icon-btn on" id="btnBrowseProps" type="button" title="显示/隐藏文件属性" aria-label="文件属性"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 4v16M12 9h5m-5 4h5"/></svg></button>
+          <div class="file-filter">
+            <button class="btn sm" id="btnBrowseMore" type="button" aria-haspopup="true" aria-expanded="false">⋮ 更多</button>
+            <div class="file-filter-menu browse-more-menu hidden" id="browseMoreMenu">
+              <div class="bm-section">
+                <div class="bm-title">视图设置</div>
+                <div class="bm-view-grid">
+                  <div class="bm-box"><span>视图模式</span>
+                    <div class="bm-view-modes"><button type="button" class="on" data-viewmode="list" title="列表视图">☰</button><button type="button" data-viewmode="grid" title="网格视图">▦</button></div>
+                  </div>
+                  <label class="bm-box"><span>隐藏模式</span><input type="checkbox" id="bmHideDot"><i class="bm-switch"></i></label>
+                  <label class="bm-box"><span>文件夹置顶</span><input type="checkbox" id="bmFoldersFirst" checked><i class="bm-switch"></i></label>
+                  <label class="bm-box"><span>显示封面</span><input type="checkbox" id="bmShowCover" checked><i class="bm-switch"></i></label>
+                </div>
+              </div>
+              <div class="bm-section">
+                <div class="bm-title">文件排序</div>
+                <div class="bm-sort-grid">
+                  <button type="button" data-bm-sort="name:1">↑ A-Z</button>
+                  <button type="button" data-bm-sort="modified:-1">↻ 最新</button>
+                  <button type="button" data-bm-sort="size:-1">▢ 最大</button>
+                  <button type="button" data-bm-sort="name:-1">↓ Z-A</button>
+                  <button type="button" data-bm-sort="modified:1">↺ 最旧</button>
+                  <button type="button" data-bm-sort="size:1">◈ 最小</button>
+                </div>
+              </div>
+              <div class="bm-section">
+                <div class="bm-title">文件筛选</div>
+                <div class="bm-filter-grid" id="bmFilterGrid">
+                  <button type="button" data-bmfkind="all">全部</button>
+                  <button type="button" data-bmfkind="folder">文件夹</button>
+                  <button type="button" data-bmfkind="video">视频</button>
+                  <button type="button" data-bmfkind="audio">音频</button>
+                  <button type="button" data-bmfkind="image">图片</button>
+                  <button type="button" data-bmfkind="doc">文档</button>
+                  <button type="button" data-bmfkind="archive">压缩包</button>
+                  <button type="button" data-bmfkind="other">其他</button>
+                </div>
+              </div>
+              <div class="bm-quick-grid">
+                <button type="button" id="bmQuickRefresh"><span>↻</span>刷新目录</button>
+                <button type="button" id="bmQuickDownload"><span>☁</span>云下载</button>
+                <button type="button" id="bmQuickNewFolder"><span>＋</span>新建文件夹</button>
+                <button type="button" id="bmQuickPoster"><span>▣</span>生成海报</button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
+      <div class="browse-subbar"><div class="crumbs" id="crumbs"></div></div>
       <!-- 网盘搜索结果(带存储前缀) -->
       <div class="list hidden" id="searchPanel">
         <div class="lh" style="grid-template-columns:44px 1fr 120px 190px"><div></div><div>名称 / 路径</div><div>存储</div><div style="text-align:right">操作</div></div>
@@ -2556,7 +2792,7 @@
           <div class="fav-resizer" id="favResizer" title="拖动调整收藏夹宽度"></div>
         </aside>
         <div class="browse-files">
-          <div class="list">
+          <div class="list" id="browseFileList">
             <div class="lh">
               <div class="fav-head-cell"><button class="fav-btn fav-tri" id="btnFavToggle" title="展开收藏夹" aria-label="收藏夹"><svg viewBox="0 0 24 24"><path d="M3.5 4.5A1.5 1.5 0 0 1 5 3h14a1.5 1.5 0 0 1 1.5 1.5V21L12 16.5 3.5 21z"/></svg></button><input type="checkbox" id="selAll" class="master-check" title="全选本页"></div>
               <div class="lh-name-cell">
@@ -2567,8 +2803,8 @@
                 </div>
               </div>
               <div class="sort-h" data-sort="size">大小 <span class="sort-i"></span></div>
+              <div class="lh-type">类型</div>
               <div class="sort-h" data-sort="modified">修改时间 <span class="sort-i"></span></div>
-              <div>操作</div>
               <div class="lh-filter">
                 <div class="file-filter">
                   <button class="btn sm ghost" id="btnFileFilter" aria-haspopup="true" aria-expanded="false" title="默认不勾选显示当前目录全部内容；勾选类型后递归展开当前目录及子目录中匹配的文件">文件筛选 ▾</button>
@@ -2593,8 +2829,26 @@
           <div class="browse-footer">
             <span class="browse-count" id="browseCount" title="当前目录文件数">文件 0 · 文件夹 0</span>
             <div class="sub" id="browseHint"></div>
+            <div class="browse-pager" id="browsePager">
+              <label class="browse-page-size">每页
+                <select id="browsePageSize" title="每页显示数量">
+                  <option value="auto">自适应</option>
+                  <option value="30">30个</option>
+                  <option value="50">50个</option>
+                  <option value="115">115个</option>
+                  <option value="1150" selected>1150个</option>
+                </select>
+              </label>
+              <button class="btn sm ghost" id="browsePagePrev" type="button" title="上一页" aria-label="上一页">‹</button>
+              <span class="browse-page-info" id="browsePageInfo">1 / 1</span>
+              <button class="btn sm ghost" id="browsePageNext" type="button" title="下一页" aria-label="下一页">›</button>
+            </div>
           </div>
         </div>
+        <aside class="browse-props" id="browseProps">
+          <div class="browse-props-head"><b>文件属性</b><button class="browse-props-collapse" id="btnPropsCollapse" type="button">收起</button></div>
+          <div class="browse-props-body" id="browsePropsBody"><div class="browse-props-empty">选中文件或文件夹，查看属性</div></div>
+        </aside>
       </div>
         </div>
       </div>
@@ -2747,38 +3001,39 @@
 
         <div class="settings-card">
           <h3>API Key</h3>
-          <div class="desc">用 API Key 直接调用本容器的接口（无需登录会话），适合脚本、自动化工具或第三方客户端。请求时在 Header 携带 <code>X-API-Key: &lt;你的 Key&gt;</code>，或 <code>Authorization: Bearer &lt;你的 Key&gt;</code>；也支持查询参数 <code>?api_key=</code>。</div>
-          <div class="row" style="margin-bottom:10px;gap:10px;flex-wrap:wrap">
-            <span class="badge off" id="apiKeyState">未生成</span>
-            <span class="sub" id="apiKeyMeta" style="margin:0">尚未生成 API Key</span>
+          <div class="desc">用 API Key 直接调用本容器的接口（无需登录会话），适合脚本、自动化工具或第三方客户端。支持创建多个带备注名称的 API Key，分别启用、停用或删除。请求时在 Header 携带 <code>X-API-Key: &lt;你的 Key&gt;</code>，或 <code>Authorization: Bearer &lt;你的 Key&gt;</code>；也支持查询参数 <code>?api_key=</code>。</div>
+          <div class="row apikey-head-row">
+            <span class="badge off" id="apiKeyState">共 0 个</span>
+            <span class="sub" id="apiKeyMeta" style="margin:0">尚未创建 API Key</span>
+            <span style="flex:1"></span>
+            <button class="btn sm primary" id="btnApiKeyNew" type="button">＋ 新建 API Key</button>
           </div>
-          <div class="row" style="flex-wrap:wrap;gap:8px">
-            <button class="btn sm primary" id="btnApiKeyGenerate" type="button">生成新 Key</button>
-            <button class="btn sm" id="btnApiKeyToggle" type="button" disabled>停用</button>
-            <button class="btn sm ghost" id="btnApiKeyDelete" type="button" disabled>删除</button>
-          </div>
-          <div class="api-key-box">
-            <div class="field">
-              <label>当前 API Key（仅登录会话可查看）</label>
-              <div class="input-btn">
-                <input id="apiKeyValue" type="password" readonly placeholder="尚未生成 API Key" autocomplete="off">
-                <button class="btn sm" id="btnApiKeyReveal" type="button">显示</button>
-                <button class="btn sm" id="btnApiKeyCopy" type="button">复制</button>
+          <div class="apikey-new-panel hidden" id="apiKeyNewPanel">
+            <div class="apikey-new-head"><b>新建 API Key</b><span class="sub">先填写备注名称，保存后自动生成 Key 并显示在下方列表</span></div>
+            <div class="apikey-new-grid">
+              <div class="field">
+                <label for="apiKeyNewName">备注名称</label>
+                <input id="apiKeyNewName" type="text" maxlength="64" placeholder="例如：Sickbeard、NzbDrone、Emby" autocomplete="off">
+              </div>
+              <div class="field">
+                <label for="apiKeyNewCustom">自定义 Key（可选，留空自动生成）</label>
+                <input id="apiKeyNewCustom" type="text" placeholder="8 ~ 128 位可见 ASCII 字符" autocomplete="off" spellcheck="false">
               </div>
             </div>
-            <div class="field">
-              <label>设置自定义 Key（8 ~ 128 位可见 ASCII 字符）</label>
-              <div class="input-btn">
-                <input id="apiKeyCustom" type="text" placeholder="输入自定义 API Key" autocomplete="off" spellcheck="false">
-                <button class="btn sm" id="btnApiKeySaveCustom" type="button">保存并使用</button>
-              </div>
+            <div class="row apikey-new-actions">
+              <button class="btn sm primary" id="btnApiKeyNewSave" type="button">保存</button>
+              <button class="btn sm ghost" id="btnApiKeyNewCancel" type="button">取消</button>
             </div>
+            <div class="apikey-new-result hidden" id="apiKeyNewResult"></div>
+          </div>
+          <div class="apikey-list" id="apiKeyList">
+            <div class="apikey-empty">尚未创建 API Key；点击「新建 API Key」填写备注名称并保存。</div>
           </div>
           <div class="api-key-usage">
             <div><b>调用示例</b></div>
             <div><code>curl -H "X-API-Key: &lt;KEY&gt;" https://你的域名/api/config</code></div>
             <div><code>curl -H "Authorization: Bearer &lt;KEY&gt;" https://你的域名/api/config</code></div>
-            <div>停用或删除后，旧 Key 立即失效；管理 API Key 本身仍需登录会话（<code>/api/auth/apikey</code>）。</div>
+            <div>每个 API Key 独立启用/停用；停用或删除后该 Key 立即失效；管理 API Key 本身仍需登录会话（<code>/api/auth/apikey</code>）。</div>
           </div>
         </div>
       </div>
@@ -2829,6 +3084,7 @@
         <button class="chip" data-enh="proxy">反代配置</button>
         <button class="chip" data-enh="poster">海报生成</button>
         <button class="chip" data-enh="m3u8">M3U8 推送</button>
+        <button class="chip" data-enh="cloudpush">云推送</button>
         <button class="chip" data-enh="subs">订阅下载</button>
         <button class="chip" data-enh="crawler">爬虫</button>
       </div>
@@ -3274,6 +3530,45 @@
               <div class="hint" data-ffmpeg-progress style="margin-top:2px"></div>
             </div>
             <button class="btn sm primary" type="button" data-ffmpeg-install>安装 FFmpeg</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="enh-panel hidden" id="enh-panel-cloudpush">
+        <div class="enh-dash">
+          <div class="settings-card enh-hero">
+            <div class="enh-hero-main">
+              <span class="enh-hero-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M17.5 19a4.5 4.5 0 0 0 .4-9A7 7 0 0 0 4.7 12 4 4 0 0 0 6 19.9h11.5z"/><path d="M12 16V8m0 0-3 3m3-3 3 3"/></svg></span>
+              <div class="enh-hero-copy">
+                <h3>云推送 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="油猴脚本「Ark 离线推送 / 云推送」使用的演员文件夹自动匹配。这里设置自动文件夹匹配的搜索范围，保存后会立即生效并清理后端演员目录缓存；油猴脚本请求 /api/match、/api/actor/dirs 时只会返回范围内的结果。">?</span></h3>
+                <div class="enh-hero-desc">用于油猴脚本「Ark 离线推送」的演员文件夹匹配。可锁定自动匹配搜索范围，避免全盘扫描和命中范围外的演员文件夹。</div>
+              </div>
+              <div class="enh-hero-actions"><span class="sub-badge" id="cloudPushScopeBadge">全局搜索</span></div>
+            </div>
+          </div>
+
+          <div class="settings-card enh-card">
+            <div class="enh-card-head">
+              <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v2"/><circle cx="16" cy="16" r="3.2"/><path d="m18.4 18.4 2.1 2.1"/></svg></span>
+              <div class="enh-card-copy">
+                <div class="enh-card-title">功能设置 · 自动文件夹匹配 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="云推送自动文件夹匹配范围：目录搜索固定在已添加的一个或多个目录；存储池搜索按整个驱动器/存储账号；全局搜索跨全部存储池与目录。修改范围后后端会清理演员路径、目录与桶缓存，立即按新范围匹配。">?</span></div>
+                <div class="enh-card-sub">锁定的搜索结果将限定在所选范围内的演员文件夹</div>
+              </div>
+            </div>
+            <div class="dl-field-block">
+              <div class="dl-field-label"><span>搜索范围</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="目录搜索固定在已添加的一个或多个目录下查找（可跨本地硬盘与网盘账号，支持添加多个目录）；存储池搜索按整个存储池（每个驱动器/存储账号）查找，只选驱动器不能选择子目录；全局搜索跨全部存储池与目录查找。手动选择文件夹不受此范围限制。">?</span></div>
+              <div class="dl-scope-bar">
+                <div class="dl-scope-seg">
+                  <button class="btn sm" type="button" id="cpScopeVolBtn" title="只在已添加的固定目录内匹配演员文件夹（支持添加多个目录）">目录搜索</button>
+                  <button class="btn sm" type="button" id="cpScopePoolBtn" title="按整个存储池（本地硬盘或网盘账号）匹配演员文件夹，只选驱动器不能选择目录">存储池搜索</button>
+                  <button class="btn sm primary" type="button" id="cpScopeGlobalBtn" title="跨全部存储池与目录匹配演员文件夹">全局搜索</button>
+                </div>
+                <button class="btn sm" type="button" id="cpScopePickBtn">选择目录…</button>
+                <button class="btn sm" type="button" id="cpScopePoolPickBtn">选择存储池…</button>
+              </div>
+              <div class="dl-scope-state"><span class="dl-scope-dot" aria-hidden="true"></span><div id="cpScopeCurrent">正在读取匹配范围…</div></div>
+            </div>
+            <div id="cpSettingsStatus" class="dl-save-status"></div>
           </div>
         </div>
       </div>
@@ -4252,7 +4547,7 @@ function readBrowseSort(){
   } catch(e){ return { key: "name", dir: 1 }; }
 }
 const initialBrowseSort = readBrowseSort();
-let browse = { accountId:"", parentId:"", stack:[], items:[], sortKey:initialBrowseSort.key, sortDir:initialBrowseSort.dir, sel:new Set(), creating:false, creatingCommitting:false, filterResults:[], filterLoading:false, treeItems:null, treeKey:"", filterScanSeq:0, treeTruncated:false };
+let browse = { accountId:"", parentId:"", stack:[], items:[], sortKey:initialBrowseSort.key, sortDir:initialBrowseSort.dir, page:1, sel:new Set(), creating:false, creatingCommitting:false, filterResults:[], filterLoading:false, treeItems:null, treeKey:"", filterScanSeq:0, treeTruncated:false };
 let pendingBrowseTarget = null;
 const authRefreshInFlight = new Map();
 let actors = [];
@@ -4570,7 +4865,7 @@ async function loadPickerAccounts(kind){
   if (localStatus && localStatus.configured){
     add({ id: -2, name: localStatus.name || (localStatus.account && localStatus.account.name) || "本地存储", native_local: true, driver: "localfs" });
   }
-  if (kind === "dl_scope" || kind === "sub_target" || kind === "sub_default") return out.filter(a => a.id !== -1);
+  if (kind === "dl_scope" || kind === "cloudpush_scope" || kind === "sub_target" || kind === "sub_default") return out.filter(a => a.id !== -1);
   return out;
 }
 function dpickCrumbsHtml(){
@@ -4717,6 +5012,7 @@ async function openNetdiskPicker(kind){
     cloud_dl: "选择离线下载保存目录",
     dl_save: "选择下载保存文件夹",
     dl_scope: "添加固定匹配搜索目录",
+    cloudpush_scope: "添加云推送固定匹配搜索目录",
     sub_target: "选择订阅保存文件夹（可新建文件夹）",
     sub_default: "选择默认订阅下载文件夹",
     move: "移动到…(选择目标目录)", copy: "复制到…(选择目标目录)" };
@@ -4724,6 +5020,7 @@ async function openNetdiskPicker(kind){
   $("dpickOk").textContent = kind === "move" ? "移动到此处目录"
     : kind === "copy" ? "复制到此处目录"
     : kind === "dl_scope" ? "添加此目录到目录搜索"
+    : kind === "cloudpush_scope" ? "添加此目录到云推送范围"
     : kind === "sub_target" ? "保存到当前目录"
     : kind === "sub_default" ? "设为默认订阅下载文件夹"
     : (kind === "cloud_dl" || kind === "dl_save") ? "保存到当前目录" : "选择此目录";
@@ -4763,9 +5060,11 @@ async function openNetdiskPicker(kind){
       $("dpickAcc").disabled = false;
     }
     $("dpickAcc").value = String(dpick.accountId);
-    if (kind === "dl_save" || kind === "dl_scope" || kind === "sub_target" || kind === "sub_default"){
-      const scopeSaved = kind === "dl_scope" ? (scopeVolumes(dlScopeCache).slice(-1)[0] || (dlScopeCache && dlScopeCache.volume)) : null;
-      const saved = (kind === "dl_save" ? dlTargetCache : kind === "dl_scope" ? scopeSaved : kind === "sub_default" ? (subSettingsCache && subSettingsCache.default_target) : subTargetCache) || {};
+    if (kind === "dl_save" || kind === "dl_scope" || kind === "cloudpush_scope" || kind === "sub_target" || kind === "sub_default"){
+      const scopeSaved = kind === "dl_scope"
+        ? (scopeVolumes(dlScopeCache).slice(-1)[0] || (dlScopeCache && dlScopeCache.volume))
+        : (kind === "cloudpush_scope" ? (scopeVolumes(cpScopeCache).slice(-1)[0] || (cpScopeCache && cpScopeCache.volume)) : null);
+      const saved = (kind === "dl_save" ? dlTargetCache : (kind === "dl_scope" || kind === "cloudpush_scope") ? scopeSaved : kind === "sub_default" ? (subSettingsCache && subSettingsCache.default_target) : subTargetCache) || {};
       let opened = false;
       if (saved.path && String(saved.account_id) === String(dpick.accountId)) {
         try {
@@ -5660,6 +5959,34 @@ $("dpickOk").addEventListener("click", async () => {
       const saved = scopeVolumes(dlScopeCache);
       toast("已添加固定搜索目录:" + accountName + " / " + (path || "根目录") + (saved.length > 1 ? "（共 " + saved.length + " 个）" : ""));
       $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:目录搜索（" + saved.length + " 个目录：" + dlScopeVolumesText(saved) + "）";
+    } catch(err){ toast("添加搜索目录失败:" + err.message, true); }
+    return;
+  }
+  if (dpick.target === "cloudpush_scope"){
+    const accountId = Number(dpick.accountId) || 0;
+    const accountName = dpickAccName();
+    const path = String(dpick.path || "").replace(/^\/+|\/+$/g, "");
+    if (!accountId){ toast("请选择存储账号", true); return; }
+    const existing = scopeVolumes(cpScopeCache);
+    if (existing.some(v => Number(v.account_id) === accountId && String(v.path || "") === path)){
+      $("dpickOv").classList.remove("show");
+      toast("该目录已在云推送目录搜索列表中", true);
+      return;
+    }
+    try {
+      await saveCloudPushMatchScope({
+        mode: "volume",
+        volumes: existing.concat([{
+          account_id: accountId,
+          account_name: accountName,
+          path: path,
+          name: path.split("/").filter(Boolean).pop() || "根目录"
+        }])
+      });
+      $("dpickOv").classList.remove("show");
+      const saved = scopeVolumes(cpScopeCache);
+      toast("已添加云推送固定搜索目录:" + accountName + " / " + (path || "根目录") + (saved.length > 1 ? "（共 " + saved.length + " 个）" : ""));
+      $("cpSettingsStatus").textContent = "云推送自动文件夹匹配范围已保存：目录搜索（" + saved.length + " 个目录：" + dlScopeVolumesText(saved) + "）";
     } catch(err){ toast("添加搜索目录失败:" + err.message, true); }
     return;
   }
@@ -6618,6 +6945,7 @@ function refreshStorageAuthOnce(accountId){
 }
 async function loadDir(parentId, path, stack, authRetry, fresh){
   browse.editing = null;
+  browse.page = 1;
   if (!browse.accountId) return;
   resetBrowseSearch();
   $("rows").innerHTML = '<div class="empty">加载中…</div>';
@@ -6752,6 +7080,10 @@ function syncFileFilterBoxes(){
   });
   const btn = $("btnFileFilter");
   if (btn) btn.textContent = filterActive() ? ("文件筛选 (" + fileFilter.size + ") ▾") : "文件筛选 ▾";
+  document.querySelectorAll("#bmFilterGrid [data-bmfkind]").forEach(b => {
+    const k = b.dataset.bmfkind;
+    b.classList.toggle("on", k === "all" ? !filterActive() : fileFilter.has(k));
+  });
 }
 /* ---------- 视频分辨率 / 时长：按文件懒加载并本地缓存 ---------- */
 const MEDIA_INFO_LS = "lps.mediaInfo.v1";
@@ -6791,7 +7123,7 @@ function saveMediaInfoCache(){
 function paintVideoMeta(key){
   const meta = mediaInfoCache.get(key);
   const resText = meta && !meta.none && meta.resolution ? String(meta.resolution) : "";
-  const durText = meta && !meta.none && meta.duration_text ? String(meta.duration_text) : "";
+  const durText = mediaMetaDuration(meta);
   document.querySelectorAll("[data-video-meta-key]").forEach(ico => {
     if (ico.dataset.videoMetaKey !== key) return;
     const res = ico.querySelector(".res-badge");
@@ -6800,6 +7132,7 @@ function paintVideoMeta(key){
     if (dur){ dur.hidden = !durText; dur.textContent = durText; }
     ico.classList.toggle("has-meta", !!(resText || durText));
   });
+  if (typeof renderPropsPanel === "function" && browse.sel.size === 1) renderPropsPanel();
 }
 let mediaInfoQueue = [];
 let mediaInfoBusy = false;
@@ -6844,7 +7177,8 @@ async function runMediaInfoQueue(){
               height: r.height || 0,
               duration: r.duration || 0,
               resolution: r.resolution || "",
-              duration_text: r.duration_text || ""
+              duration_text: r.duration_text || "",
+              duration_clock: r.duration_clock || formatClockDuration(r.duration) || ""
             });
           } else {
             mediaInfoCache.set(x.key, { none: true, at: Date.now() });
@@ -6943,9 +7277,148 @@ async function runFilterScan(){
   renderRows();
   renderSearchResults();
 }
+/* ---------- 存储页视图偏好 / 分页 / 文件属性 (v0.1.138) ---------- */
+const BROWSE_PREFS_LS = "lps.browsePrefs.v1";
+function readBrowsePrefs(){
+  const def = { viewMode:"list", foldersFirst:true, hideDot:false, showCover:true, pageSize:"1150", propsOpen:true };
+  try {
+    const raw = JSON.parse(localStorage.getItem(BROWSE_PREFS_LS) || "null");
+    if (!raw || typeof raw !== "object") return def;
+    return {
+      viewMode: raw.viewMode === "grid" ? "grid" : "list",
+      foldersFirst: raw.foldersFirst !== false,
+      hideDot: !!raw.hideDot,
+      showCover: raw.showCover !== false,
+      pageSize: ["auto","30","50","115","1150"].includes(String(raw.pageSize)) ? String(raw.pageSize) : "1150",
+      propsOpen: raw.propsOpen !== false
+    };
+  } catch(e){ return def; }
+}
+let browsePrefs = readBrowsePrefs();
+function saveBrowsePrefs(){
+  try { localStorage.setItem(BROWSE_PREFS_LS, JSON.stringify(browsePrefs)); } catch(e){}
+}
+function formatClockDuration(secs){
+  const n = Number(secs);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const total = Math.max(1, Math.round(n));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const p = v => String(v).padStart(2, "0");
+  return h > 0 ? (p(h) + ":" + p(m) + ":" + p(s)) : (p(m) + ":" + p(s));
+}
+function mediaMetaDuration(meta){
+  if (!meta || meta.none) return "";
+  return meta.duration_clock || formatClockDuration(meta.duration) || meta.duration_text || "";
+}
+function fileKindLabel(it){
+  if (it && it.is_dir) return "文件夹";
+  const name = String((it && it.name) || "");
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot + 1).toUpperCase() : "";
+  const kind = fileKind(name, false);
+  const names = { video:"视频", image:"图片", audio:"音频", doc:"文档", archive:"压缩包", strm:"STRM", other:"文件" };
+  return (ext ? ext + " " : "") + (names[kind] || "文件");
+}
+function browseIconHtml(it, k, metaKey, meta){
+  if (k === "video"){
+    const hasRes = !!(meta && !meta.none && meta.resolution);
+    const durText = mediaMetaDuration(meta);
+    const hasDur = !!durText;
+    return '<i class="ico k-video' + ((hasRes || hasDur) ? ' has-meta' : '') + '" title="' + esc(it.name) + '" data-video-meta-key="' + esc(metaKey || "") + '">'
+      + ICO_HTML[k]
+      + '<span class="res-badge"' + (hasRes ? '' : ' hidden') + '>' + esc(hasRes ? meta.resolution : '') + '</span>'
+      + '<span class="dur-badge"' + (hasDur ? '' : ' hidden') + '>' + esc(hasDur ? durText : '') + '</span>'
+      + '</i>';
+  }
+  return '<i class="ico k-' + k + '" title="' + esc(it.name) + '">' + ICO_HTML[k] + '</i>';
+}
+function browsePageSizeValue(){
+  const raw = String(browsePrefs.pageSize || "1150");
+  if (raw === "auto") return 99999;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 1150;
+}
+function syncBrowseViewControls(){
+  const listEl = $("browseFileList");
+  if (listEl){
+    listEl.classList.toggle("grid-view", browsePrefs.viewMode === "grid");
+    listEl.classList.toggle("hide-cover", !browsePrefs.showCover);
+  }
+  const listBtn = $("browseViewList"), gridBtn = $("browseViewGrid");
+  if (listBtn) listBtn.classList.toggle("on", browsePrefs.viewMode !== "grid");
+  if (gridBtn) gridBtn.classList.toggle("on", browsePrefs.viewMode === "grid");
+  const propsBtn = $("btnBrowseProps");
+  if (propsBtn) propsBtn.classList.toggle("on", !!browsePrefs.propsOpen);
+  const hideCb = $("bmHideDot"), ffCb = $("bmFoldersFirst"), coverCb = $("bmShowCover");
+  if (hideCb) hideCb.checked = !!browsePrefs.hideDot;
+  if (ffCb) ffCb.checked = !!browsePrefs.foldersFirst;
+  if (coverCb) coverCb.checked = !!browsePrefs.showCover;
+  document.querySelectorAll("#browseMoreMenu [data-viewmode]").forEach(b =>
+    b.classList.toggle("on", b.dataset.viewmode === browsePrefs.viewMode));
+  document.querySelectorAll("#browseMoreMenu [data-bm-sort]").forEach(b => {
+    const parts = String(b.dataset.bmSort || "").split(":");
+    const on = browse.sortKey === parts[0] && Number(browse.sortDir) === Number(parts[1]);
+    b.classList.toggle("on", on);
+  });
+  const sel = $("browsePageSize");
+  if (sel && sel.value !== browsePrefs.pageSize) sel.value = browsePrefs.pageSize;
+}
+function renderPropsPanel(){
+  const aside = $("browseProps"), body = $("browsePropsBody");
+  if (!aside || !body) return;
+  aside.classList.toggle("hidden", !browsePrefs.propsOpen);
+  const btn = $("btnBrowseProps");
+  if (btn) btn.classList.toggle("on", !!browsePrefs.propsOpen);
+  const source = filterActive() ? (browse.filterResults || []) : browse.items;
+  const selected = source.filter(i => browse.sel.has(String(i.id)));
+  if (!selected.length){
+    body.innerHTML = '<div class="browse-props-empty">选中文件或文件夹，查看属性</div>';
+    return;
+  }
+  if (selected.length > 1){
+    body.innerHTML = '<div class="browse-props-multi">'
+      + '<div class="browse-props-name">已选 ' + selected.length + ' 项</div>'
+      + selected.slice(0, 8).map(it => '<div class="prop-file"><b>' + esc(it.name) + '</b></div>').join("")
+      + (selected.length > 8 ? '<div class="browse-props-empty" style="padding:4px">…还有 ' + (selected.length - 8) + ' 项</div>' : '')
+      + '</div>';
+    return;
+  }
+  const it = selected[0];
+  const k = fileKind(it.name, it.is_dir);
+  const metaKey = k === "video" ? mediaInfoKey(browse.accountId, it) : "";
+  const meta = metaKey ? mediaInfoCache.get(metaKey) : null;
+  const resText = meta && !meta.none && meta.resolution ? String(meta.resolution) : "";
+  const durText = mediaMetaDuration(meta);
+  const rel = it._filterRel || "";
+  const fullPath = (currentPath() ? currentPath() + "/" : "") + (rel || it.name);
+  const rows = [];
+  rows.push(["类型", fileKindLabel(it)]);
+  if (resText) rows.push(["分辨率", resText]);
+  if (durText) rows.push(["时长", durText]);
+  rows.push(["大小", it.is_dir ? "—" : fmtSize(it.size)]);
+  rows.push(["修改时间", it.modified || "—"]);
+  rows.push(["路径", fullPath]);
+  const tags = ['<span class="tag">' + esc(fileKindLabel(it)) + '</span>'];
+  if (resText) tags.push('<span class="tag">' + esc(resText) + '</span>');
+  if (durText) tags.push('<span class="tag">' + esc(durText) + '</span>');
+  body.innerHTML = '<div class="browse-props-item">'
+    + '<div class="browse-props-ico">' + browseIconHtml(it, k, metaKey, meta) + '</div>'
+    + '<div class="browse-props-name">' + esc(it.name) + '</div>'
+    + '<div class="browse-props-tags">' + tags.join("") + '</div>'
+    + '<dl class="browse-props-grid">' + rows.map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>').join("") + '</dl>'
+    + '<div class="browse-props-actions">'
+      + '<button class="btn sm" type="button" data-props-act="open">' + (it.is_dir ? "打开" : (isPlayable(it.name) ? "播放" : "打开")) + '</button>'
+      + '<button class="btn sm" type="button" data-props-act="rename">重命名</button>'
+      + (!it.is_dir ? '<button class="btn sm" type="button" data-props-act="download">下载</button>' : '')
+      + '<button class="btn sm danger" type="button" data-props-act="delete">删除</button>'
+    + '</div></div>';
+}
 function renderRows(){
   const filtering = filterActive();
-  const sourceItems = filtering ? (browse.filterResults || []) : browse.items;
+  let sourceItems = filtering ? (browse.filterResults || []) : browse.items;
+  if (browsePrefs.hideDot) sourceItems = sourceItems.filter(i => !String(i.name || "").startsWith("."));
   const origDirs = browse.items.filter(i => i.is_dir).length;
   const origFiles = browse.items.length - origDirs;
   const allDirs = sourceItems.filter(i => i.is_dir);
@@ -6956,21 +7429,26 @@ function renderRows(){
       ? ("筛选结果 " + sourceItems.length + " 项" + (browse.filterLoading ? "（扫描中…）" : "") + " · 当前目录 文件 " + origFiles + " · 文件夹 " + origDirs)
       : ("文件 " + origFiles + " · 文件夹 " + origDirs);
   }
+  syncBrowseViewControls();
   const creatingRow = browse.creating
     ? '<div class="li new-folder-row"><div class="row-check-cell"></div>'
       + '<div class="name"><i class="ico k-dir new-folder-ico">' + ICO_HTML.dir + '</i>'
       + '<input id="newFolderInput" class="folder-name-input" placeholder="输入文件夹名称" autocomplete="off">'
       + '<button class="rename-ok" type="button" title="确认">✓</button>'
       + '<button class="rename-cancel" type="button" title="取消">×</button></div>'
-      + '<div class="dim"></div><div class="dim"></div><div class="ops"></div><div class="row-filter-cell"></div></div>'
+      + '<div class="dim row-size"></div><div class="dim row-type"></div><div class="dim row-modified"></div><div class="row-filter-cell"></div></div>'
     : '';
-  if (!allDirs.length && !allFiles.length){
+  if (!allDirs.length && !allFiles.length && !browse.creating){
     browse.sorted = [];
     const emptyText = filtering
       ? (browse.filterLoading ? "正在扫描当前目录及子目录中的匹配文件…" : "当前目录及子目录没有匹配所选类型的文件")
       : "这个目录是空的 · 右键可新建文件夹";
     $("rows").innerHTML = creatingRow + '<div class="empty">' + emptyText + '</div>';
     const sa0 = $("selAll"); if (sa0) sa0.checked = false;
+    const pagerInfo = $("browsePageInfo"); if (pagerInfo) pagerInfo.textContent = "1 / 1";
+    const prev = $("browsePagePrev"), next = $("browsePageNext");
+    if (prev) prev.disabled = true; if (next) next.disabled = true;
+    renderPropsPanel();
     bindNewFolderInput();
     return;
   }
@@ -6982,26 +7460,34 @@ function renderRows(){
     if (c0 !== 0) return c0 * dir;
     return String(a._filterRel || "").localeCompare(String(b._filterRel || ""), "zh-CN", { numeric: true }) * dir;
   };
-  allDirs.sort(cmp); allFiles.sort(cmp);
-  const all = allDirs.concat(allFiles);
+  let all;
+  if (browsePrefs.foldersFirst){
+    allDirs.sort(cmp); allFiles.sort(cmp);
+    all = allDirs.concat(allFiles);
+  } else {
+    all = allDirs.concat(allFiles);
+    all.sort(cmp);
+  }
   browse.sorted = all;
   document.querySelectorAll(".sort-h").forEach(h => {
-    h.querySelector(".sort-i").textContent = h.dataset.sort === key ? (dir > 0 ? "▲" : "▼") : "";
+    const arrow = h.querySelector(".sort-i");
+    if (!arrow) return;
+    arrow.textContent = h.dataset.sort === key ? (dir > 0 ? "▲" : "▼") : "";
     h.style.color = h.dataset.sort === key ? "var(--text)" : "";
   });
-  $("rows").innerHTML = creatingRow + all.map((it, idx) => {
+  const pageSize = browsePageSizeValue();
+  const totalPages = Math.max(1, Math.ceil(all.length / pageSize));
+  if (!Number.isFinite(Number(browse.page)) || Number(browse.page) < 1) browse.page = 1;
+  if (browse.page > totalPages) browse.page = totalPages;
+  const startIdx = (browse.page - 1) * pageSize;
+  const pageItems = all.slice(startIdx, startIdx + pageSize);
+  $("rows").innerHTML = creatingRow + pageItems.map((it, i) => {
+    const idx = startIdx + i;
     const k = fileKind(it.name, it.is_dir);
     const metaKey = k === "video" ? mediaInfoKey(browse.accountId, it) : "";
-    const cachedMeta = metaKey ? mediaInfoCache.get(metaKey) : null;
-    const meta = cachedMeta && !cachedMeta.none && !mediaInfoExpired(cachedMeta) ? cachedMeta : null;
-    const hasRes = !!(meta && meta.resolution);
-    const hasDur = !!(meta && meta.duration_text);
+    const meta = metaKey ? mediaInfoCache.get(metaKey) : null;
     const checked = browse.sel.has(String(it.id)) ? " checked" : "";
     const editing = browse.editing && String(browse.editing.id) === String(it.id);
-    const ops = []
-      + (it.is_dir ? "" : '<button class="op" data-open="' + idx + '" title="' + (isPlayable(it.name) ? "播放" : "打开") + '">' + (isPlayable(it.name) ? "▶" : "↗") + '</button>')
-      + '<button class="op" data-rename="' + idx + '" title="重命名"><svg viewBox="0 0 24 24"><path d="M4 20h4L18 10l-4-4L4 16z"/><path d="m13 7 4 4"/></svg></button>'
-      + '<button class="op danger" data-del="' + idx + '" title="删除（需二次确认）"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6m4-6v6"/></svg></button>';
     const rel = filtering ? String(it._filterRel || "") : "";
     const relDir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
     const nameHtml = editing
@@ -7014,19 +7500,34 @@ function renderRows(){
     return '<div class="li' + (checked ? " sel" : "") + '" draggable="true" data-fid="' + esc(String(it.id)) + '">'
       + '<div class="row-check-cell"><input type="checkbox" class="pcheck row-check" data-sel="' + esc(String(it.id)) + '"' + checked + '></div>'
       + '<div class="name" data-idx="' + idx + '">'
-      + (k === "video"
-        ? '<i class="ico k-video' + ((hasRes || hasDur) ? ' has-meta' : '') + '" title="' + esc(it.name) + '" data-video-meta-key="' + esc(metaKey) + '">'
-          + ICO_HTML[k]
-          + '<span class="res-badge"' + (hasRes ? '' : ' hidden') + '>' + esc(hasRes ? meta.resolution : '') + '</span>'
-          + '<span class="dur-badge"' + (hasDur ? '' : ' hidden') + '>' + esc(hasDur ? meta.duration_text : '') + '</span>'
-          + '</i>'
-        : '<i class="ico k-' + k + '" title="' + esc(it.name) + '">' + ICO_HTML[k] + '</i>')
+      + browseIconHtml(it, k, metaKey, meta)
       + nameHtml
       + '</div>'
-      + '<div class="dim">' + (it.is_dir ? "—" : fmtSize(it.size)) + '</div>'
-      + '<div class="dim">' + esc(it.modified || "—") + '</div>'
-      + '<div class="ops">' + ops + '</div><div class="row-filter-cell"></div></div>';
+      + '<div class="dim row-size">' + (it.is_dir ? "—" : fmtSize(it.size)) + '</div>'
+      + '<div class="dim row-type">' + esc(fileKindLabel(it)) + '</div>'
+      + '<div class="dim row-modified">' + esc(it.modified || "—") + '</div>'
+      + '<div class="row-filter-cell"></div></div>';
   }).join("");
+  const pagerInfo = $("browsePageInfo");
+  if (pagerInfo) pagerInfo.textContent = browse.page + " / " + totalPages;
+  const prev = $("browsePagePrev"), next = $("browsePageNext");
+  if (prev) prev.disabled = browse.page <= 1;
+  if (next) next.disabled = browse.page >= totalPages;
+  const pageSizeSel = $("browsePageSize");
+  if (pageSizeSel) pageSizeSel.value = browsePrefs.pageSize;
+  $("rows").querySelectorAll(".li").forEach(row => {
+    row.addEventListener("click", ev => {
+      if (ev.target.closest(".row-check-cell,input,button,.name")) return;
+      const fid = row.dataset.fid;
+      if (!fid) return;
+      if (ev.ctrlKey || ev.metaKey){
+        if (browse.sel.has(fid)) browse.sel.delete(fid); else browse.sel.add(fid);
+      } else {
+        browse.sel = new Set([fid]);
+      }
+      renderRows(); updateSelBar();
+    });
+  });
   $("rows").querySelectorAll(".name").forEach(el => el.addEventListener("click", () => {
     if (browse.editing || browse.creating) return;
     const it = all[Number(el.dataset.idx)];
@@ -7056,7 +7557,8 @@ function renderRows(){
   bindNewFolderInput();
   const sa = $("selAll");
   if (sa) sa.checked = all.length > 0 && all.every(i => browse.sel.has(String(i.id)));
-  queueMediaInfo(browse.accountId, all.filter(it => !it.is_dir && fileKind(it.name, false) === "video"));
+  renderPropsPanel();
+  queueMediaInfo(browse.accountId, pageItems.filter(it => !it.is_dir && fileKind(it.name, false) === "video"));
 }
 /* ---------- 多选:勾选 / 全选 / 批量操作条 ---------- */
 function updateSelBar(){
@@ -7466,6 +7968,7 @@ $("rows").addEventListener("change", e => {
   cb.closest(".li")?.classList.toggle("sel", cb.checked);
   updateSelBar();
   syncMasterCheck();
+  renderPropsPanel();
 });
 function syncMasterCheck(){
   const sa = $("selAll");
@@ -8152,6 +8655,10 @@ document.addEventListener("click", () => {
   $("btnFileFilter").setAttribute("aria-expanded", "false");
   $("newMenu").classList.add("hidden");
   $("btnNewMenu").setAttribute("aria-expanded", "false");
+  $("uploadMenu")?.classList.add("hidden");
+  $("btnUploadMenu")?.setAttribute("aria-expanded", "false");
+  $("browseMoreMenu")?.classList.add("hidden");
+  $("btnBrowseMore")?.setAttribute("aria-expanded", "false");
 });
 document.querySelectorAll("#fileFilterMenu input[data-fkind]").forEach(cb => {
   cb.addEventListener("change", () => {
@@ -8266,12 +8773,129 @@ async function doGenerate(){
 }
 $("btnGenerate").addEventListener("click", doGenerate);
 $("btnDismiss").addEventListener("click", () => $("banner").classList.add("hidden"));
+/* ---------- v0.1.138 存储页：上传/更多/视图/分页/属性事件 ---------- */
+$("btnUploadMenu").addEventListener("click", e => {
+  e.stopPropagation();
+  const menu = $("uploadMenu");
+  menu.classList.toggle("hidden");
+  $("btnUploadMenu").setAttribute("aria-expanded", String(!menu.classList.contains("hidden")));
+});
+$("uploadMenu").addEventListener("click", e => {
+  e.stopPropagation();
+  const act = e.target.closest("button[data-upload]")?.dataset.upload;
+  $("uploadMenu").classList.add("hidden");
+  $("btnUploadMenu").setAttribute("aria-expanded", "false");
+  if (act === "file") $("browseUploadFile").click();
+  if (act === "dir") $("browseUploadDir").click();
+});
+$("btnBrowseMore").addEventListener("click", e => {
+  e.stopPropagation();
+  const menu = $("browseMoreMenu");
+  menu.classList.toggle("hidden");
+  $("btnBrowseMore").setAttribute("aria-expanded", String(!menu.classList.contains("hidden")));
+});
+$("browseMoreMenu").addEventListener("click", e => {
+  e.stopPropagation();
+  const viewBtn = e.target.closest("[data-viewmode]");
+  if (viewBtn){
+    browsePrefs.viewMode = viewBtn.dataset.viewmode === "grid" ? "grid" : "list";
+    saveBrowsePrefs();
+    renderRows();
+    return;
+  }
+  const sortBtn = e.target.closest("[data-bm-sort]");
+  if (sortBtn){
+    const parts = String(sortBtn.dataset.bmSort || "").split(":");
+    browse.sortKey = parts[0] === "size" || parts[0] === "modified" ? parts[0] : "name";
+    browse.sortDir = Number(parts[1]) === -1 ? -1 : 1;
+    try { localStorage.setItem(BROWSE_SORT_LS, JSON.stringify({ key: browse.sortKey, dir: browse.sortDir })); } catch(err){}
+    browse.page = 1;
+    renderRows();
+    return;
+  }
+  const filterBtn = e.target.closest("[data-bmfkind]");
+  if (filterBtn){
+    const kind = filterBtn.dataset.bmfkind;
+    if (kind === "all") fileFilter.clear();
+    else if (fileFilter.has(kind)) fileFilter.delete(kind);
+    else fileFilter.add(kind);
+    saveFileFilter(); syncFileFilterBoxes();
+    browse.page = 1;
+    runFilterScan();
+    renderSearchResults();
+    return;
+  }
+});
+$("browseMoreMenu").addEventListener("change", e => {
+  const id = e.target && e.target.id;
+  if (id === "bmHideDot") browsePrefs.hideDot = !!e.target.checked;
+  else if (id === "bmFoldersFirst") browsePrefs.foldersFirst = !!e.target.checked;
+  else if (id === "bmShowCover") browsePrefs.showCover = !!e.target.checked;
+  else return;
+  saveBrowsePrefs();
+  browse.page = 1;
+  renderRows();
+});
+$("bmQuickRefresh").addEventListener("click", () => { $("browseMoreMenu").classList.add("hidden"); $("btnRefresh").click(); });
+$("bmQuickDownload").addEventListener("click", () => { $("browseMoreMenu").classList.add("hidden"); openCloudDownload(); });
+$("bmQuickNewFolder").addEventListener("click", () => { $("browseMoreMenu").classList.add("hidden"); startNewFolder(); });
+$("bmQuickPoster").addEventListener("click", () => { $("browseMoreMenu").classList.add("hidden"); posterForSelection(); });
+function setBrowseViewMode(mode){
+  browsePrefs.viewMode = mode === "grid" ? "grid" : "list";
+  saveBrowsePrefs();
+  renderRows();
+}
+$("browseViewList").addEventListener("click", () => setBrowseViewMode("list"));
+$("browseViewGrid").addEventListener("click", () => setBrowseViewMode("grid"));
+function toggleBrowseProps(open){
+  browsePrefs.propsOpen = open != null ? !!open : !browsePrefs.propsOpen;
+  saveBrowsePrefs();
+  renderPropsPanel();
+}
+$("btnBrowseProps").addEventListener("click", () => toggleBrowseProps());
+$("btnPropsCollapse").addEventListener("click", () => toggleBrowseProps(false));
+$("browsePropsBody").addEventListener("click", e => {
+  const btn = e.target.closest("[data-props-act]");
+  if (!btn) return;
+  const source = filterActive() ? (browse.filterResults || []) : browse.items;
+  const selected = source.filter(i => browse.sel.has(String(i.id)));
+  const it = selected[0];
+  if (!it) return;
+  const act = btn.dataset.propsAct;
+  if (act === "open"){
+    if (it.is_dir){
+      if (filterActive() && it._fullPath) openPath(Number(browse.accountId), it._fullPath);
+      else {
+        const stack = browse.stack.concat([{ id: it.id, name: it.name }]);
+        loadDir(it.id, stack.map(s => s.name).join("/"), stack);
+      }
+    } else openFile(it);
+  } else if (act === "rename") renameItem(it);
+  else if (act === "download") downloadItems([it]);
+  else if (act === "delete") deleteItems([it.id], it.name);
+});
+$("browsePageSize").addEventListener("change", e => {
+  const v = String(e.target.value || "1150");
+  browsePrefs.pageSize = ["auto","30","50","115","1150"].includes(v) ? v : "1150";
+  saveBrowsePrefs();
+  browse.page = 1;
+  renderRows();
+});
+$("browsePagePrev").addEventListener("click", () => {
+  if (browse.page > 1){ browse.page--; renderRows(); $("browseFileList")?.scrollIntoView({ block:"start", behavior:"smooth" }); }
+});
+$("browsePageNext").addEventListener("click", () => {
+  const total = Math.max(1, Math.ceil((browse.sorted || []).length / browsePageSizeValue()));
+  if (browse.page < total){ browse.page++; renderRows(); $("browseFileList")?.scrollIntoView({ block:"start", behavior:"smooth" }); }
+});
+
 $("btnRefresh").addEventListener("click", () => loadDir(browse.parentId, currentPath(), browse.stack, false, true));
 document.querySelectorAll(".sort-h").forEach(h => h.addEventListener("click", () => {
   const k = h.dataset.sort;
   if (browse.sortKey === k) browse.sortDir = -browse.sortDir;
   else { browse.sortKey = k; browse.sortDir = 1; }
   try { localStorage.setItem(BROWSE_SORT_LS, JSON.stringify({ key: browse.sortKey, dir: browse.sortDir })); } catch(e){}
+  browse.page = 1;
   renderRows();
 }));
 $("accountSel").addEventListener("change", e => {
@@ -11412,6 +12036,174 @@ $("dlScopeCurrent").addEventListener("click", async e => {
   } catch(err){ toast("移除存储池失败:" + err.message, true); poolRemove.disabled = false; }
 });
 
+/* ---------------- 增强功能：云推送自动文件夹匹配 ---------------- */
+let cpScopeCache = { mode: "global", volume: null, volumes: [], pools: [] };
+function cloudPushScopeMode(scope){
+  const s = scope || cpScopeCache;
+  const vols = scopeVolumes(s);
+  const pools = scopePools(s);
+  if (s && s.mode === "volume" && vols.length) return "volume";
+  if (s && s.mode === "pool" && pools.length) return "pool";
+  return "global";
+}
+function renderCloudPushScope(){
+  const volBtn = $("cpScopeVolBtn"), poolBtn = $("cpScopePoolBtn"), globalBtn = $("cpScopeGlobalBtn");
+  const pickBtn = $("cpScopePickBtn"), poolPickBtn = $("cpScopePoolPickBtn"), label = $("cpScopeCurrent");
+  const badge = $("cloudPushScopeBadge");
+  if (!volBtn || !poolBtn || !globalBtn || !pickBtn || !poolPickBtn || !label) return;
+  const scope = cpScopeCache || { mode: "global", volume: null, volumes: [], pools: [] };
+  const vols = scopeVolumes(scope);
+  const pools = scopePools(scope);
+  const mode = cloudPushScopeMode(scope);
+  volBtn.className = "btn sm" + (mode === "volume" ? " primary" : "");
+  poolBtn.className = "btn sm" + (mode === "pool" ? " primary" : "");
+  globalBtn.className = "btn sm" + (mode === "global" ? " primary" : "");
+  pickBtn.textContent = vols.length ? "＋ 添加目录…" : "选择目录…";
+  poolPickBtn.textContent = pools.length ? "＋ 添加存储池…" : "选择存储池…";
+  pickBtn.style.display = mode === "pool" ? "none" : "";
+  poolPickBtn.style.display = mode === "volume" ? "none" : "";
+  if (badge){
+    badge.textContent = mode === "volume" ? ("目录搜索 · " + vols.length + " 个") : (mode === "pool" ? ("存储池搜索 · " + pools.length + " 个") : "全局搜索");
+    badge.className = "sub-badge " + (mode === "global" ? "" : "on");
+  }
+  const volItemsHtml = vols.map((v, i) =>
+    '<div class="dl-scope-item">'
+      + '<span class="dl-scope-item-idx">' + (i + 1) + '</span>'
+      + '<span class="dl-scope-item-path">' + esc(dlScopeVolumeLabel(v)) + '</span>'
+      + '<button type="button" class="dl-scope-item-rm" data-cp-scope-remove="' + i + '" title="移除此目录" aria-label="移除 ' + esc(dlScopeVolumeLabel(v)) + '">✕</button>'
+    + '</div>').join("");
+  const poolItemsHtml = pools.map((p, i) =>
+    '<div class="dl-scope-item">'
+      + '<span class="dl-scope-item-idx">' + (i + 1) + '</span>'
+      + '<span class="dl-scope-item-path">' + esc(dlScopePoolLabel(p)) + '</span>'
+      + '<button type="button" class="dl-scope-item-rm" data-cp-pool-remove="' + i + '" title="移除此存储池" aria-label="移除 ' + esc(dlScopePoolLabel(p)) + '">✕</button>'
+    + '</div>').join("");
+  if (mode === "volume"){
+    label.innerHTML = '<div class="dl-scope-current-title">当前固定搜索目录（' + vols.length + ' 个）</div>'
+      + '<div class="dl-scope-list">' + volItemsHtml + '</div>';
+  } else if (mode === "pool"){
+    label.innerHTML = '<div class="dl-scope-current-title">当前存储池搜索（' + pools.length + ' 个整池）</div>'
+      + '<div class="dl-scope-current-sub">只在选中的存储池内整池查找，不限定子目录。</div>'
+      + '<div class="dl-scope-list">' + poolItemsHtml + '</div>';
+  } else {
+    let sub = "当前为全局搜索（跨全部存储池与目录）";
+    if (vols.length || pools.length){
+      const savedBits = [];
+      if (vols.length) savedBits.push(vols.length + " 个固定目录");
+      if (pools.length) savedBits.push(pools.length + " 个存储池");
+      sub = "当前为全局搜索（跨全部存储池与目录）；已保存：" + savedBits.join(" · ") + "（切换到对应搜索模式后生效）";
+    } else {
+      sub = "当前为全局搜索（跨全部存储池与目录）；尚未添加搜索目录或存储池，点击「选择目录…」或「选择存储池…」添加后再切换到对应搜索模式。";
+    }
+    const groups = [];
+    if (vols.length) groups.push('<div class="dl-scope-current-sub">目录搜索（' + vols.length + ' 个）：</div><div class="dl-scope-list">' + volItemsHtml + '</div>');
+    if (pools.length) groups.push('<div class="dl-scope-current-sub">存储池搜索（' + pools.length + ' 个）：</div><div class="dl-scope-list">' + poolItemsHtml + '</div>');
+    label.innerHTML = '<div class="dl-scope-current-title">' + sub + '</div>' + groups.join("");
+  }
+}
+async function loadCloudPushSettings(){
+  try {
+    const d = await api("/api/cloud-push/settings");
+    cpScopeCache = (d && d.match_scope) || { mode: "global", volume: null, volumes: [], pools: [] };
+    renderCloudPushScope();
+    if ($("cpSettingsStatus")) $("cpSettingsStatus").textContent = "";
+  } catch(e){
+    if ($("cpScopeCurrent")) $("cpScopeCurrent").textContent = "读取云推送匹配范围失败：" + e.message;
+    if ($("cpSettingsStatus")) $("cpSettingsStatus").textContent = "读取云推送设置失败：" + e.message;
+  }
+}
+async function saveCloudPushMatchScope(scope){
+  const vols = scope && Array.isArray(scope.volumes) ? scopeVolumes(scope) : scopeVolumes(cpScopeCache);
+  const pools = scope && Array.isArray(scope.pools) ? scopePools(scope) : scopePools(cpScopeCache);
+  const mode = scope && (scope.mode === "volume" || scope.mode === "pool") ? scope.mode : "global";
+  const payload = { mode, volume: vols[0] || null, volumes: vols, pools };
+  const d = await api("/api/cloud-push/settings", { match_scope: payload });
+  cpScopeCache = (d && d.match_scope) || payload;
+  renderCloudPushScope();
+  return d;
+}
+function openCloudPushScopePicker(){
+  const vols = scopeVolumes(cpScopeCache);
+  const last = vols.length ? vols[vols.length - 1] : {};
+  dpick.accountId = Number(last.account_id) || 0;
+  openNetdiskPicker("cloudpush_scope");
+}
+$("cpScopeVolBtn").addEventListener("click", async () => {
+  const vols = scopeVolumes(cpScopeCache);
+  if (!vols.length){ toast("请先添加至少一个要固定搜索的目录", true); openCloudPushScopePicker(); return; }
+  const btn = $("cpScopeVolBtn");
+  btn.disabled = true;
+  try {
+    await saveCloudPushMatchScope({ mode: "volume", volumes: vols });
+    $("cpSettingsStatus").textContent = "云推送自动文件夹匹配范围已保存：目录搜索（" + vols.length + " 个目录：" + dlScopeVolumesText(vols) + "）";
+    toast("云推送已启用目录搜索，固定搜索 " + vols.length + " 个目录");
+  } catch(e){ toast("保存失败:" + e.message, true); }
+  finally { btn.disabled = false; }
+});
+$("cpScopePoolBtn").addEventListener("click", async () => {
+  const pools = scopePools(cpScopeCache);
+  if (!pools.length){ toast("请先选择至少一个要整池搜索的存储池", true); openScopePoolPicker("cloudpush"); return; }
+  const btn = $("cpScopePoolBtn");
+  btn.disabled = true;
+  try {
+    await saveCloudPushMatchScope({ mode: "pool", pools });
+    $("cpSettingsStatus").textContent = "云推送自动文件夹匹配范围已保存：存储池搜索（" + pools.length + " 个存储池：" + dlScopePoolsText(pools) + "）";
+    toast("云推送已启用存储池搜索，按 " + pools.length + " 个存储池整池匹配演员文件夹");
+  } catch(e){ toast("保存失败:" + e.message, true); }
+  finally { btn.disabled = false; }
+});
+$("cpScopeGlobalBtn").addEventListener("click", async () => {
+  const btns = [$("cpScopeVolBtn"), $("cpScopePoolBtn"), $("cpScopeGlobalBtn")];
+  btns.forEach(b => { b.disabled = true; });
+  try {
+    await saveCloudPushMatchScope({ mode: "global" });
+    $("cpSettingsStatus").textContent = "云推送自动文件夹匹配范围已保存：全局搜索";
+    toast("云推送已启用全局搜索，跨全部存储池与目录匹配演员文件夹");
+  } catch(e){ toast("保存失败:" + e.message, true); }
+  finally { btns.forEach(b => { b.disabled = false; }); }
+});
+$("cpScopePickBtn").addEventListener("click", () => openCloudPushScopePicker());
+$("cpScopePoolPickBtn").addEventListener("click", () => openScopePoolPicker("cloudpush"));
+$("cpScopeCurrent").addEventListener("click", async e => {
+  const volRemove = e.target.closest("[data-cp-scope-remove]");
+  const poolRemove = e.target.closest("[data-cp-pool-remove]");
+  if (!volRemove && !poolRemove) return;
+  const scope = cpScopeCache || { mode: "global", volume: null, volumes: [], pools: [] };
+  if (volRemove){
+    const vols = scopeVolumes(scope);
+    const idx = Number(volRemove.dataset.cpScopeRemove);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= vols.length) return;
+    const removed = vols[idx];
+    const remaining = vols.filter((_, i) => i !== idx);
+    const pools = scopePools(scope);
+    const nextMode = remaining.length ? (scope.mode === "volume" ? "volume" : "global") : (scope.mode === "pool" && pools.length ? "pool" : "global");
+    volRemove.disabled = true;
+    try {
+      await saveCloudPushMatchScope({ mode: nextMode, volumes: remaining, pools });
+      $("cpSettingsStatus").textContent = remaining.length
+        ? "已移除云推送固定搜索目录：" + dlScopeVolumeLabel(removed) + "（剩余 " + remaining.length + " 个）"
+        : "已移除全部固定搜索目录，切换为" + (nextMode === "pool" ? "存储池搜索" : "全局搜索");
+      toast(remaining.length ? "已移除目录，剩余 " + remaining.length + " 个固定搜索目录" : "已移除全部目录");
+    } catch(err){ toast("移除目录失败:" + err.message, true); volRemove.disabled = false; }
+    return;
+  }
+  const pools = scopePools(scope);
+  const idx = Number(poolRemove.dataset.cpPoolRemove);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= pools.length) return;
+  const removedPool = pools[idx];
+  const remainingPools = pools.filter((_, i) => i !== idx);
+  const vols = scopeVolumes(scope);
+  const nextMode = remainingPools.length ? (scope.mode === "pool" ? "pool" : "global") : (scope.mode === "volume" && vols.length ? "volume" : "global");
+  poolRemove.disabled = true;
+  try {
+    await saveCloudPushMatchScope({ mode: nextMode, pools: remainingPools, volumes: vols });
+    $("cpSettingsStatus").textContent = remainingPools.length
+      ? "已移除云推送存储池：" + dlScopePoolLabel(removedPool) + "（剩余 " + remainingPools.length + " 个）"
+      : "已移除全部存储池，切换为" + (nextMode === "volume" ? "目录搜索" : "全局搜索");
+    toast(remainingPools.length ? "已移除存储池，剩余 " + remainingPools.length + " 个" : "已移除全部存储池");
+  } catch(err){ toast("移除存储池失败:" + err.message, true); poolRemove.disabled = false; }
+});
+
 /* ---------- 存储池选择弹窗（整池搜索：只选存储池，不选目录） ---------- */
 let scopePoolOptions = [];
 let scopePoolDraft = new Set();
@@ -11458,12 +12250,15 @@ function renderScopePoolPicker(){
       + '</label>';
   }).join("");
 }
-async function openScopePoolPicker(){
+let scopePoolContext = "dl";
+async function openScopePoolPicker(context){
+  scopePoolContext = context === "cloudpush" ? "cloudpush" : "dl";
   const ov = $("scopePoolOv");
   if (!ov) return;
   ov.classList.add("show");
   scopePoolOptions = [];
-  scopePoolDraft = new Set(scopePools(dlScopeCache).map(p => String(p.account_id)));
+  const baseScope = scopePoolContext === "cloudpush" ? cpScopeCache : dlScopeCache;
+  scopePoolDraft = new Set(scopePools(baseScope).map(p => String(p.account_id)));
   const box = $("scopePoolList");
   if (box) box.innerHTML = '<div class="hint" style="margin:0">正在读取存储池…</div>';
   scopePoolOptions = await fetchScopePoolOptions();
@@ -11489,10 +12284,17 @@ $("scopePoolSave")?.addEventListener("click", async () => {
   const btn = $("scopePoolSave");
   if (btn) btn.disabled = true;
   try {
-    await saveDownloaderMatchScope({ mode: "pool", pools: selected });
-    closeScopePoolPicker();
-    $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:存储池搜索（" + selected.length + " 个存储池：" + dlScopePoolsText(selected) + "）";
-    toast("已启用存储池搜索，按 " + selected.length + " 个存储池整池匹配文件夹");
+    if (scopePoolContext === "cloudpush"){
+      await saveCloudPushMatchScope({ mode: "pool", pools: selected });
+      closeScopePoolPicker();
+      $("cpSettingsStatus").textContent = "云推送自动文件夹匹配范围已保存：存储池搜索（" + selected.length + " 个存储池：" + dlScopePoolsText(selected) + "）";
+      toast("云推送已启用存储池搜索，按 " + selected.length + " 个存储池整池匹配演员文件夹");
+    } else {
+      await saveDownloaderMatchScope({ mode: "pool", pools: selected });
+      closeScopePoolPicker();
+      $("dlSettingsStatus").textContent = "自动文件夹匹配范围已保存:存储池搜索（" + selected.length + " 个存储池：" + dlScopePoolsText(selected) + "）";
+      toast("已启用存储池搜索，按 " + selected.length + " 个存储池整池匹配文件夹");
+    }
   } catch(err){ toast("保存失败:" + err.message, true); }
   finally { if (btn) btn.disabled = false; }
 });
@@ -11950,42 +12752,53 @@ $("btnAuthLogout").addEventListener("click", async () => {
 });
 
 /* ---------------- 设置 → 账号与安全:API Key ---------------- */
-let apiKeyInfo = { exists:false, enabled:false, key:"", masked:"", created_at:0, last_used_at:0 };
-let apiKeyRevealed = false;
+let apiKeyInfo = { exists:false, enabled:false, count:0, keys:[] };
+let apiKeyFreshId = "";
+function fmtApiKeyTime(ts){
+  const n = Number(ts || 0);
+  return n > 0 ? new Date(n * 1000).toLocaleString() : "";
+}
+function apiKeyRowMeta(k){
+  const bits = [];
+  if (k && k.created_at) bits.push("创建于 " + fmtApiKeyTime(k.created_at));
+  if (k && k.last_used_at) bits.push("最近使用 " + fmtApiKeyTime(k.last_used_at));
+  else bits.push("尚未使用");
+  return bits.join(" · ");
+}
 function renderApiKey(){
   const info = apiKeyInfo || {};
-  const stateEl = $("apiKeyState"), meta = $("apiKeyMeta");
-  const input = $("apiKeyValue");
-  const toggle = $("btnApiKeyToggle"), del = $("btnApiKeyDelete");
-  if (!stateEl || !meta || !input) return;
-  if (!info.exists){
-    stateEl.textContent = "未生成";
+  const keys = Array.isArray(info.keys) ? info.keys : [];
+  const stateEl = $("apiKeyState"), meta = $("apiKeyMeta"), list = $("apiKeyList");
+  if (!stateEl || !meta || !list) return;
+  if (!keys.length){
+    stateEl.textContent = "共 0 个";
     stateEl.className = "badge off";
-    meta.textContent = "尚未生成 API Key；生成或设置后即可用 API Key 调用接口";
-    input.value = "";
-    input.type = "password";
-    input.placeholder = "尚未生成 API Key";
-    apiKeyRevealed = false;
-    $("btnApiKeyReveal").textContent = "显示";
-    toggle.disabled = true;
-    del.disabled = true;
-    toggle.textContent = "停用";
+    meta.textContent = "尚未创建 API Key；点击「新建 API Key」填写备注名称并保存";
+    list.innerHTML = '<div class="apikey-empty">尚未创建 API Key；点击「新建 API Key」填写备注名称并保存。</div>';
     return;
   }
-  stateEl.textContent = info.enabled ? "已启用" : "已停用";
-  stateEl.className = "badge " + (info.enabled ? "ok" : "off");
-  const bits = [];
-  if (info.created_at) bits.push("创建于 " + new Date(info.created_at * 1000).toLocaleString());
-  if (info.last_used_at) bits.push("最近使用 " + new Date(info.last_used_at * 1000).toLocaleString());
-  else bits.push("尚未使用");
-  meta.textContent = bits.join(" · ");
-  input.value = info.key || "";
-  input.type = apiKeyRevealed ? "text" : "password";
-  input.placeholder = "";
-  $("btnApiKeyReveal").textContent = apiKeyRevealed ? "隐藏" : "显示";
-  toggle.disabled = false;
-  toggle.textContent = info.enabled ? "停用" : "启用";
-  del.disabled = false;
+  const enabledCount = keys.filter(k => k.enabled).length;
+  stateEl.textContent = "共 " + keys.length + " 个" + (enabledCount ? " · 已启用 " + enabledCount : " · 全部停用");
+  stateEl.className = "badge " + (enabledCount ? "ok" : "off");
+  meta.textContent = "API Key 仅登录会话可见；停用或删除立即生效";
+  list.innerHTML = keys.map(k => {
+    const id = String(k.id || "");
+    const enabled = !!k.enabled;
+    const fresh = id && id === apiKeyFreshId;
+    return '<div class="apikey-row' + (enabled ? '' : ' off') + (fresh ? ' fresh' : '') + '" data-apikey-row="' + esc(id) + '">'
+      + '<span class="apikey-row-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-2 2 2 2m-4 0 2 2"/></svg></span>'
+      + '<div class="apikey-row-main">'
+        + '<div class="apikey-row-top"><b>' + esc(k.name || "未命名 API Key") + '</b>'
+          + '<span class="badge ' + (enabled ? 'ok' : 'off') + '">' + (enabled ? '已启用' : '已停用') + '</span></div>'
+        + '<div class="apikey-row-key"><code>' + esc(k.key || "") + '</code>'
+          + '<button class="btn sm ghost" type="button" data-apikey-copy="' + esc(id) + '">复制</button></div>'
+        + '<div class="apikey-row-meta">' + esc(apiKeyRowMeta(k)) + '</div>'
+      + '</div>'
+      + '<div class="apikey-row-actions">'
+        + '<button class="btn sm" type="button" data-apikey-toggle="' + esc(id) + '">' + (enabled ? '停用' : '启用') + '</button>'
+        + '<button class="btn sm ghost apikey-del" type="button" data-apikey-del="' + esc(id) + '">删除</button>'
+      + '</div></div>';
+  }).join("");
 }
 async function loadApiKey(){
   try {
@@ -12003,50 +12816,82 @@ async function apiKeyAction(body, okMsg){
     apiKeyInfo = d || {};
     renderApiKey();
     if (okMsg) toast(okMsg);
-    return true;
-  } catch(e){ toast("操作失败：" + e.message, true); return false; }
+    return d || {};
+  } catch(e){ toast("操作失败：" + e.message, true); return null; }
 }
-$("btnApiKeyGenerate").addEventListener("click", async () => {
-  if (apiKeyInfo.exists){
-    const ok = await showConfirmDialog({ title: "重新生成 API Key", message: "重新生成后旧的 API Key 会立即失效，需要更新所有使用旧 Key 的脚本或客户端。", okText: "重新生成", danger: true });
-    if (!ok) return;
+function apiKeyById(id){
+  return ((apiKeyInfo && apiKeyInfo.keys) || []).find(k => String(k.id) === String(id)) || null;
+}
+function resetApiKeyNewPanel(keepResult){
+  $("apiKeyNewName").value = "";
+  $("apiKeyNewCustom").value = "";
+  if (!keepResult){
+    $("apiKeyNewResult").classList.add("hidden");
+    $("apiKeyNewResult").innerHTML = "";
   }
-  apiKeyRevealed = true;
-  if (await apiKeyAction({ action: "generate" }, "已生成新的 API Key")) renderApiKey();
+}
+$("btnApiKeyNew").addEventListener("click", () => {
+  const panel = $("apiKeyNewPanel");
+  panel.classList.remove("hidden");
+  resetApiKeyNewPanel(false);
+  $("apiKeyNewName").focus();
 });
-$("btnApiKeyToggle").addEventListener("click", async () => {
-  if (!apiKeyInfo.exists) return;
-  const enable = !apiKeyInfo.enabled;
-  await apiKeyAction({ action: enable ? "enable" : "disable" }, enable ? "API Key 已启用" : "API Key 已停用，旧 Key 立即失效");
+$("btnApiKeyNewCancel").addEventListener("click", () => {
+  $("apiKeyNewPanel").classList.add("hidden");
+  resetApiKeyNewPanel(false);
 });
-$("btnApiKeyDelete").addEventListener("click", async () => {
-  if (!apiKeyInfo.exists) return;
-  const ok = await showConfirmDialog({ title: "删除 API Key", message: "删除后 API Key 立即失效且无法恢复，需要重新生成或设置。", okText: "删除", danger: true });
-  if (!ok) return;
-  apiKeyRevealed = false;
-  await apiKeyAction({ action: "delete" }, "API Key 已删除");
-});
-$("btnApiKeyReveal").addEventListener("click", () => {
-  if (!apiKeyInfo.exists) return;
-  apiKeyRevealed = !apiKeyRevealed;
+$("btnApiKeyNewSave").addEventListener("click", async () => {
+  const name = $("apiKeyNewName").value.trim();
+  const key = $("apiKeyNewCustom").value.trim();
+  if (!name){ toast("请填写 API Key 的备注名称", true); $("apiKeyNewName").focus(); return; }
+  if (key){
+    if (key.length < 8 || key.length > 128){ toast("API Key 长度需在 8 ~ 128 个字符之间", true); return; }
+    if (!/^[\x21-\x7e]+$/.test(key)){ toast("API Key 只能包含可见 ASCII 字符，不能有空格或中文", true); return; }
+  }
+  const oldIds = new Set(((apiKeyInfo && apiKeyInfo.keys) || []).map(k => String(k.id)));
+  const body = { action: "create", name };
+  if (key) body.key = key;
+  const d = await apiKeyAction(body, "API Key 已创建");
+  if (!d) return;
+  const created = ((d.keys || []).find(k => !oldIds.has(String(k.id))) || (d.keys || [])[(d.keys || []).length - 1] || null);
+  apiKeyFreshId = created ? String(created.id) : "";
   renderApiKey();
-});
-$("btnApiKeyCopy").addEventListener("click", async () => {
-  if (!apiKeyInfo.exists){ toast("尚未生成 API Key", true); return; }
-  await copyText(apiKeyInfo.key || "");
-});
-$("btnApiKeySaveCustom").addEventListener("click", async () => {
-  const key = $("apiKeyCustom").value.trim();
-  if (key.length < 8 || key.length > 128){ toast("API Key 长度需在 8 ~ 128 个字符之间", true); return; }
-  if (!/^[\x21-\x7e]+$/.test(key)){ toast("API Key 只能包含可见 ASCII 字符，不能有空格或中文", true); return; }
-  if (apiKeyInfo.exists){
-    const ok = await showConfirmDialog({ title: "设置自定义 API Key", message: "保存后旧 API Key 会立即失效，需要更新所有使用旧 Key 的脚本或客户端。", okText: "保存并使用", danger: true });
-    if (!ok) return;
+  const result = $("apiKeyNewResult");
+  if (created){
+    result.innerHTML = '已为「' + esc(created.name || name) + '」创建 API Key：<br><code>' + esc(created.key || "") + '</code>'
+      + '<button class="btn sm ghost" type="button" id="btnApiKeyNewCopy">复制</button>';
+    result.classList.remove("hidden");
+    $("btnApiKeyNewCopy").addEventListener("click", () => copyText(created.key || ""));
+    resetApiKeyNewPanel(true);
   }
-  apiKeyRevealed = true;
-  if (await apiKeyAction({ action: "set", key }, "自定义 API Key 已保存并启用")){
-    $("apiKeyCustom").value = "";
-    renderApiKey();
+});
+$("apiKeyList").addEventListener("click", async e => {
+  const copyBtn = e.target.closest("[data-apikey-copy]");
+  if (copyBtn){
+    const item = apiKeyById(copyBtn.dataset.apikeyCopy);
+    if (item) await copyText(item.key || "");
+    return;
+  }
+  const toggleBtn = e.target.closest("[data-apikey-toggle]");
+  if (toggleBtn){
+    const item = apiKeyById(toggleBtn.dataset.apikeyToggle);
+    if (!item) return;
+    toggleBtn.disabled = true;
+    await apiKeyAction({ action: "update", id: item.id, enabled: !item.enabled }, item.enabled ? ("API Key「" + item.name + "」已停用") : ("API Key「" + item.name + "」已启用"));
+    return;
+  }
+  const delBtn = e.target.closest("[data-apikey-del]");
+  if (delBtn){
+    const item = apiKeyById(delBtn.dataset.apikeyDel);
+    if (!item) return;
+    const ok = await showConfirmDialog({
+      title: "删除 API Key",
+      message: "确定删除 API Key「" + item.name + "」吗？删除后该 Key 立即失效且无法恢复。",
+      okText: "删除", danger: true
+    });
+    if (!ok) return;
+    if (String(item.id) === apiKeyFreshId) apiKeyFreshId = "";
+    await apiKeyAction({ action: "delete", id: item.id }, "API Key 已删除");
   }
 });
 
@@ -13782,6 +14627,7 @@ function enhShowTab(name){
   $("enh-panel-proxy").classList.toggle("hidden", name !== "proxy");
   $("enh-panel-poster").classList.toggle("hidden", name !== "poster");
   $("enh-panel-m3u8").classList.toggle("hidden", name !== "m3u8");
+  $("enh-panel-cloudpush").classList.toggle("hidden", name !== "cloudpush");
   $("enh-panel-subs").classList.toggle("hidden", name !== "subs");
   $("enh-panel-crawler").classList.toggle("hidden", name !== "crawler");
   if (name === "match"){
@@ -13790,6 +14636,7 @@ function enhShowTab(name){
   }
   if (name === "poster") initPoster();
   if (name === "m3u8") loadDownloaderSettings();
+  if (name === "cloudpush") loadCloudPushSettings();
   if (name === "subs") loadSubscriptionsPanel();
   if (name === "crawler") loadCrawlers(false);
 }
@@ -13851,7 +14698,7 @@ async function apiPut(path, body){
 async function loadEnhance(){
   loadSettings();
   enhShowTab(enhTab);
-  await Promise.all([loadNativeSettings(), loadStrmTasks(), loadStrmKeys(), loadProxySettings(), loadStorageAccounts().catch(() => {})]);
+  await Promise.all([loadNativeSettings(), loadStrmTasks(), loadStrmKeys(), loadProxySettings(), loadStorageAccounts().catch(() => {}), loadCloudPushSettings()]);
   strmShowSub(strmSubTab);
 }
 

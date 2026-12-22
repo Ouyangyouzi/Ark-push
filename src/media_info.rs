@@ -57,6 +57,23 @@ pub fn duration_text(secs: Option<f64>) -> Option<String> {
     }
 }
 
+/// Format seconds as a compact clock label: mm:ss under one hour, hh:mm:ss above.
+pub fn duration_clock(secs: Option<f64>) -> Option<String> {
+    let s = secs?;
+    if !s.is_finite() || s <= 0.0 {
+        return None;
+    }
+    let total = s.round().max(1.0) as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let sec = total % 60;
+    if h > 0 {
+        Some(format!("{:02}:{:02}:{:02}", h, m, sec))
+    } else {
+        Some(format!("{:02}:{:02}", m, sec))
+    }
+}
+
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::limited(8))
@@ -1265,6 +1282,11 @@ mod tests {
         assert_eq!(duration_text(Some(5400.0)).as_deref(), Some("1.5小时"));
         assert_eq!(duration_text(Some(45.0)).as_deref(), Some("45秒"));
         assert_eq!(duration_text(Some(0.0)), None);
+        assert_eq!(duration_clock(Some(60.0)).as_deref(), Some("01:00"));
+        assert_eq!(duration_clock(Some(6951.0)).as_deref(), Some("01:55:51"));
+        assert_eq!(duration_clock(Some(29.0 * 60.0 + 51.0)).as_deref(), Some("29:51"));
+        assert_eq!(duration_clock(Some(45.0)).as_deref(), Some("00:45"));
+        assert_eq!(duration_clock(Some(0.0)), None);
     }
 
     #[tokio::test]
