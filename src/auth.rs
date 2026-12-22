@@ -41,6 +41,8 @@ const EXACT_ALLOW: &[&str] = &[
 
 const PREFIX_ALLOW: &[&str] = &[
     "/api/auth/",
+    "/api/public/share/",
+    "/share/",
     "/api/ark/",
     "/api/strm/play/",
     "/emby-proxy/",
