@@ -1253,7 +1253,8 @@ async fn auth_middleware(State(st): State<Arc<AppState>>, req: Request, next: Ne
         let mut authed = st.auth.check(token.as_deref());
         if !authed {
             let api_key = api_key_from_headers(req.headers(), q.get("api_key").map(String::as_str));
-            authed = st.auth.check_api_key(api_key.as_deref());
+            authed = st.auth.check_api_key(api_key.as_deref())
+                || st.auth.check_cli_key(api_key.as_deref());
         }
         if !authed {
             return ApiError::new(StatusCode::UNAUTHORIZED, "未登录或会话已过期").into_response();
@@ -1273,8 +1274,6 @@ pub fn build_router(st: Arc<AppState>) -> Router {
             header::HeaderName::from_static("x-api-key"),
             header::HeaderName::from_static("x-ark-key"),
             header::HeaderName::from_static("x-plugin-token"),
-            header::HeaderName::from_static("mcp-protocol-version"),
-            header::HeaderName::from_static("mcp-session-id"),
         ]);
 
     let router = Router::new()
@@ -1284,12 +1283,15 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/health", get(health))
         .route("/api/health", get(health))
         .route(
-            "/mcp",
-            get(crate::mcp::mcp_get)
-                .post(crate::mcp::mcp_post)
-                .delete(crate::mcp::mcp_delete),
+            "/api/cli",
+            get(crate::cli::cli_info).post(crate::cli::cli_handler),
         )
-        .route("/api/mcp/info", get(crate::mcp::mcp_info))
+        .route("/api/cli/info", get(crate::cli::cli_info))
+        .route(
+            "/api/cli/key",
+            get(crate::cli::cli_key_get).post(crate::cli::cli_key_post),
+        )
+        .route("/cli/ark-cli.sh", get(crate::cli::cli_script))
         .route("/userscript", get(userscript_page))
         .route("/userscript/latest.user.js", get(userscript_latest))
         .route("/plugins/sdk.js", get(plugin_sdk))
@@ -2692,7 +2694,7 @@ async fn get_settings(State(st): State<Arc<AppState>>) -> Response {
         "avatar_dir": avatar_dir(&st),
         "avatar_dir_default": st.cfg.avatar_dir_resolved(),
         "theme_color": st.state.get_str("theme_color", "blue"),
-        "mcp_enabled": st.state.get_bool("mcp_enabled", Some(true)).unwrap_or(true),
+        "cli_enabled": st.state.get_bool("cli_enabled", Some(true)).unwrap_or(true),
         "cleanup_accounts": st.state.get_setting("cleanup_accounts", json!([])),
         "ark_actor_roots": st.state.get_setting("ark_actor_roots", json!([])),
         "storage_driver": effective_storage_driver(&st),
@@ -2783,7 +2785,7 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         }
         patch.insert("theme_color".into(), Value::String(raw));
     }
-    for key in ["emby_proxy_enabled", "fnos_proxy_enabled", "mcp_enabled"] {
+    for key in ["emby_proxy_enabled", "fnos_proxy_enabled", "cli_enabled"] {
         if let Some(v) = body.get(key) {
             patch.insert(key.into(), Value::Bool(bool_from(Some(v), false)));
         }
@@ -11388,7 +11390,9 @@ fn ark_guard(st: &AppState, headers: &HeaderMap, body: &Value) -> bool {
         return true;
     }
     let api_key = api_key_from_headers(headers, body.get("api_key").and_then(Value::as_str));
-    if st.auth.check_api_key(api_key.as_deref()) {
+    if st.auth.check_api_key(api_key.as_deref())
+        || st.auth.check_cli_key(api_key.as_deref())
+    {
         return true;
     }
     let key = headers

@@ -49,6 +49,7 @@ const PREFIX_ALLOW: &[&str] = &[
     "/fnos-proxy/",
     "/avatar/",
     "/plugins/sdk.js",
+    "/cli/",
 ];
 
 pub fn allowed_without_auth(path: &str) -> bool {
@@ -522,6 +523,78 @@ impl AuthStore {
             "last_used_at": first.map(|k| k.last_used_at).unwrap_or(0),
             "keys": keys,
         })
+    }
+
+    fn new_cli_key_value() -> String {
+        let mut buf = [0u8; 32];
+        rand::rngs::OsRng.fill_bytes(&mut buf);
+        format!(
+            "arkcli_{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
+        )
+    }
+
+    pub fn ensure_cli_key(&self) -> String {
+        let existing = self.state.get_str("cli_key", "");
+        let existing = existing.trim();
+        if !existing.is_empty() {
+            return existing.to_string();
+        }
+        let key = Self::new_cli_key_value();
+        let now = chrono::Utc::now().timestamp();
+        self.state.set_setting("cli_key", serde_json::json!(key));
+        self.state
+            .set_setting("cli_key_created_at", serde_json::json!(now));
+        key
+    }
+
+    pub fn cli_key_info(&self) -> serde_json::Value {
+        let key = self.ensure_cli_key();
+        let created_at = self.state.get_setting("cli_key_created_at", serde_json::json!(0));
+        serde_json::json!({
+            "ok": true,
+            "key": key,
+            "masked": mask_api_key_value(&key),
+            "created_at": created_at,
+            "enabled": self.state.get_bool("cli_enabled", Some(true)).unwrap_or(true),
+            "source": "cli",
+        })
+    }
+
+    pub fn reset_cli_key(&self) -> serde_json::Value {
+        let key = Self::new_cli_key_value();
+        let now = chrono::Utc::now().timestamp();
+        self.state.set_setting("cli_key", serde_json::json!(key));
+        self.state
+            .set_setting("cli_key_created_at", serde_json::json!(now));
+        self.cli_key_info()
+    }
+
+    pub fn set_cli_key(&self, raw: &str) -> Result<serde_json::Value, String> {
+        let key = raw.trim();
+        if key.len() < 8 || key.len() > 128 {
+            return Err("CLI Key 长度需为 8-128 个字符".into());
+        }
+        if key.chars().any(|c| c.is_whitespace() || !c.is_ascii_graphic()) {
+            return Err("CLI Key 只能包含可见 ASCII 字符，不能包含空格".into());
+        }
+        let now = chrono::Utc::now().timestamp();
+        self.state.set_setting("cli_key", serde_json::json!(key));
+        self.state
+            .set_setting("cli_key_created_at", serde_json::json!(now));
+        Ok(self.cli_key_info())
+    }
+
+    pub fn check_cli_key(&self, key: Option<&str>) -> bool {
+        let Some(k) = key.map(str::trim).filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        let stored = self.state.get_str("cli_key", "");
+        let stored = stored.trim();
+        if stored.is_empty() || stored.len() != k.len() {
+            return false;
+        }
+        bool::from(stored.as_bytes().ct_eq(k.as_bytes()))
     }
 
     pub fn locked_remaining(&self, ip: &str) -> i64 {
