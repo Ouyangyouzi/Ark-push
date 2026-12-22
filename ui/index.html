@@ -12,6 +12,8 @@
       ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
       : m;
     document.documentElement.dataset.theme = eff;
+    var color = localStorage.getItem("lps.colorTheme") || localStorage.getItem("lps.defaultColorTheme") || "blue";
+    document.documentElement.dataset.colorTheme = color;
   }catch(e){}
 })();
 </script>
@@ -632,9 +634,25 @@
   .actor-tile .heat{position:absolute;bottom:8px;right:8px;padding:3px 11px;border-radius:999px;
     font-size:11.5px;font-weight:700;background:rgba(10,13,22,.72);color:#ffd479;
     border:1px solid rgba(255,212,121,.4);backdrop-filter:blur(6px)}
-  .actor-tile .cnt{position:absolute;top:8px;right:8px;padding:2px 10px;border-radius:999px;
-    font-size:11px;background:rgba(10,13,22,.72);color:var(--text);border:1px solid rgba(255,255,255,.18);backdrop-filter:blur(6px)}
-  .actor-tile h4{margin:11px 0 4px;font-size:14.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .actor-tile h4{margin:11px 0 6px;font-size:14.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .actor-highlights{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 7px;align-items:center}
+  .actor-emby-badge{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:999px;
+    font-size:11.5px;font-weight:750;letter-spacing:.01em;color:#fff;background:var(--accent-grad);
+    box-shadow:0 4px 12px rgba(84,104,255,.28);white-space:nowrap;line-height:1.35}
+  .actor-emby-badge .dot{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.92);
+    box-shadow:0 0 0 2px rgba(255,255,255,.24);flex:0 0 6px}
+  .actor-emby-badge b{font-weight:800;font-variant-numeric:tabular-nums;font-size:12px}
+  .actor-stat-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;
+    font-size:11.5px;font-weight:650;white-space:nowrap;line-height:1.35;border:1px solid transparent}
+  .actor-stat-chip b{font-weight:800;font-variant-numeric:tabular-nums;font-size:12px}
+  .actor-stat-chip.dl{background:var(--accent-soft);color:var(--accent);border-color:var(--chip-on-line)}
+  .actor-stat-chip.dl b{color:var(--accent)}
+  .actor-stat-chip.push{background:rgba(245,158,11,.16);color:#ffc266;border-color:rgba(245,158,11,.4)}
+  .actor-stat-chip.push b{color:#ffd08a}
+  html[data-theme="light"] .actor-stat-chip.dl{color:#3350c8;background:rgba(84,104,255,.12);border-color:rgba(84,104,255,.4)}
+  html[data-theme="light"] .actor-stat-chip.dl b{color:#2c45b8}
+  html[data-theme="light"] .actor-stat-chip.push{color:#a85f00;background:rgba(245,158,11,.14);border-color:rgba(217,119,6,.36)}
+  html[data-theme="light"] .actor-stat-chip.push b{color:#8f4f00}
   .actor-tile .facts{font-size:12px;color:var(--muted);line-height:1.55;min-height:36px;
     display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   .actor-tile .meta{font-size:11.5px;color:var(--muted-2);margin-top:7px;margin-bottom:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -2626,6 +2644,187 @@
     .wrap{max-width:none}
     .topbar{height:54px}
   }
+  /* ---- 主题颜色预设 ---- */
+  .theme-preset-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:14px}
+  .theme-preset{position:relative;display:flex;flex-direction:column;gap:8px;padding:12px;border:1.5px solid var(--line);
+    border-radius:14px;background:var(--glass);cursor:pointer;text-align:left;color:var(--text);
+    transition:border-color .16s var(--ease),box-shadow .16s var(--ease),transform .16s var(--ease)}
+  .theme-preset:hover{border-color:var(--btn-hov-line);transform:translateY(-2px);box-shadow:var(--shadow-md)}
+  .theme-preset.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-ring)}
+  .theme-preset-preview{height:64px;border-radius:11px;overflow:hidden;display:flex;border:1px solid var(--line-soft);background:#f4f8fe}
+  .theme-preset-side{width:38%;padding:10px 8px;display:flex;flex-direction:column;gap:6px}
+  .theme-preset-side i{display:block;height:6px;border-radius:999px;background:rgba(255,255,255,.82)}
+  .theme-preset-side i:nth-child(1){width:68%}
+  .theme-preset-side i:nth-child(2){width:92%}
+  .theme-preset-side i:nth-child(3){width:58%}
+  .theme-preset-body{flex:1;padding:8px;display:flex;flex-direction:column;gap:6px;background:#f5f8fd}
+  .theme-preset-body i{display:block;height:8px;border-radius:5px;background:#fff;border:1px solid rgba(23,32,64,.07)}
+  .theme-preset-body i:first-child{width:72%;height:9px}
+  .theme-preset-body i:nth-child(2){width:52%}
+  .theme-preset-body i:nth-child(3){width:86%;height:16px;border-radius:6px}
+  .theme-preset-name{display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:750}
+  .theme-preset-desc{font-size:11.5px;color:var(--muted);line-height:1.45}
+  .theme-preset-default{margin-left:auto;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;
+    background:var(--accent-soft);color:var(--chip-on-text);border:1px solid var(--chip-on-line)}
+  #themeDefaultBadge{background:var(--accent-soft);border:1px solid var(--chip-on-line);color:var(--chip-on-text);font-weight:700}
+
+  /* 主题颜色:清新青 */
+  html[data-color-theme="teal"]{--accent:#12a3b2;--accent-2:#28c4bd;--accent-grad:linear-gradient(135deg,#12a3b2,#28c4bd);
+    --accent-soft:rgba(18,163,178,.14);--chip-on-bg:rgba(18,163,178,.15);--chip-on-line:rgba(18,163,178,.5);
+    --chip-on-text:#9cebed;--focus-ring:rgba(18,163,178,.26)}
+  html[data-color-theme="teal"][data-theme="light"]{--accent:#0d8b99;--accent-2:#1eb1ab;--accent-grad:linear-gradient(135deg,#0d8b99,#1eb1ab);
+    --accent-soft:rgba(13,139,153,.12);--chip-on-bg:#e5f8f9;--chip-on-line:#a6dfe3;--chip-on-text:#0a7682;--focus-ring:rgba(13,139,153,.18)}
+  html[data-color-theme="teal"] .sidebar{background:radial-gradient(120% 55% at 0% 0%,rgba(255,255,255,.18),transparent 55%),radial-gradient(100% 45% at 100% 100%,rgba(4,66,78,.3),transparent 60%),linear-gradient(180deg,#1ba9b8 0%,#0e8796 46%,#076a78 100%)}
+  html[data-color-theme="teal"] .side-nav .tnav.on{color:#0b7e8b}
+  html[data-color-theme="teal"] .side-nav .tnav.on svg{stroke:#0b7e8b}
+  html[data-color-theme="teal"] body{background:radial-gradient(900px 520px at 100% -5%,rgba(30,176,176,.17),transparent 65%),radial-gradient(760px 460px at 0% 105%,rgba(20,150,150,.12),transparent 62%),var(--bg)}
+  html[data-color-theme="teal"] .btn.primary{box-shadow:0 5px 16px rgba(13,139,153,.28),inset 0 1px 0 rgba(255,255,255,.32)}
+  html[data-color-theme="teal"] .cache-kpi-rate{border-color:rgba(13,139,153,.3);background:linear-gradient(135deg,rgba(13,139,153,.13),rgba(13,139,153,.03))}
+  html[data-color-theme="teal"] .cache-kpi-bar{background:rgba(13,139,153,.16)}
+
+  /* 主题颜色:紫罗兰 */
+  html[data-color-theme="violet"]{--accent:#815dff;--accent-2:#a88bff;--accent-grad:linear-gradient(135deg,#7250ea,#a88bff);
+    --accent-soft:rgba(129,93,255,.15);--chip-on-bg:rgba(129,93,255,.16);--chip-on-line:rgba(129,93,255,.5);
+    --chip-on-text:#d9ceff;--focus-ring:rgba(129,93,255,.26)}
+  html[data-color-theme="violet"][data-theme="light"]{--accent:#6a48e0;--accent-2:#9173f5;--accent-grad:linear-gradient(135deg,#6442d8,#9173f5);
+    --accent-soft:rgba(106,72,224,.12);--chip-on-bg:#efeaff;--chip-on-line:#c9b8ff;--chip-on-text:#5736c4;--focus-ring:rgba(106,72,224,.18)}
+  html[data-color-theme="violet"] .sidebar{background:radial-gradient(120% 55% at 0% 0%,rgba(255,255,255,.18),transparent 55%),radial-gradient(100% 45% at 100% 100%,rgba(42,20,105,.32),transparent 60%),linear-gradient(180deg,#8261ef 0%,#6546d3 46%,#4a2fa4 100%)}
+  html[data-color-theme="violet"] .side-nav .tnav.on{color:#6242d8}
+  html[data-color-theme="violet"] .side-nav .tnav.on svg{stroke:#6242d8}
+  html[data-color-theme="violet"] body{background:radial-gradient(900px 520px at 100% -5%,rgba(139,104,255,.17),transparent 65%),radial-gradient(760px 460px at 0% 105%,rgba(120,90,230,.12),transparent 62%),var(--bg)}
+  html[data-color-theme="violet"] .btn.primary{box-shadow:0 5px 16px rgba(106,72,224,.28),inset 0 1px 0 rgba(255,255,255,.32)}
+  html[data-color-theme="violet"] .cache-kpi-rate{border-color:rgba(106,72,224,.3);background:linear-gradient(135deg,rgba(106,72,224,.13),rgba(106,72,224,.03))}
+  html[data-color-theme="violet"] .cache-kpi-bar{background:rgba(106,72,224,.16)}
+
+  /* 主题颜色:活力橙 */
+  html[data-color-theme="orange"]{--accent:#f0832e;--accent-2:#ffab5e;--accent-grad:linear-gradient(135deg,#e8711c,#ffab5e);
+    --accent-soft:rgba(240,131,46,.15);--chip-on-bg:rgba(240,131,46,.16);--chip-on-line:rgba(240,131,46,.52);
+    --chip-on-text:#ffe0c2;--focus-ring:rgba(240,131,46,.26)}
+  html[data-color-theme="orange"][data-theme="light"]{--accent:#d56919;--accent-2:#ef9442;--accent-grad:linear-gradient(135deg,#cf6215,#ef9442);
+    --accent-soft:rgba(213,105,25,.12);--chip-on-bg:#fff0e1;--chip-on-line:#f5c79c;--chip-on-text:#a94d0b;--focus-ring:rgba(213,105,25,.18)}
+  html[data-color-theme="orange"] .sidebar{background:radial-gradient(120% 55% at 0% 0%,rgba(255,255,255,.2),transparent 55%),radial-gradient(100% 45% at 100% 100%,rgba(120,55,8,.3),transparent 60%),linear-gradient(180deg,#f08536 0%,#d2631d 46%,#a5470f 100%)}
+  html[data-color-theme="orange"] .side-nav .tnav.on{color:#c75e13}
+  html[data-color-theme="orange"] .side-nav .tnav.on svg{stroke:#c75e13}
+  html[data-color-theme="orange"] body{background:radial-gradient(900px 520px at 100% -5%,rgba(255,154,80,.17),transparent 65%),radial-gradient(760px 460px at 0% 105%,rgba(240,130,50,.12),transparent 62%),var(--bg)}
+  html[data-color-theme="orange"] .btn.primary{box-shadow:0 5px 16px rgba(213,105,25,.28),inset 0 1px 0 rgba(255,255,255,.32)}
+  html[data-color-theme="orange"] .cache-kpi-rate{border-color:rgba(213,105,25,.3);background:linear-gradient(135deg,rgba(213,105,25,.13),rgba(213,105,25,.03))}
+  html[data-color-theme="orange"] .cache-kpi-bar{background:rgba(213,105,25,.16)}
+
+  /* 主题颜色:玫瑰红 */
+  html[data-color-theme="rose"]{--accent:#ea4d80;--accent-2:#ff86ac;--accent-grad:linear-gradient(135deg,#dc3a70,#ff86ac);
+    --accent-soft:rgba(234,77,128,.15);--chip-on-bg:rgba(234,77,128,.16);--chip-on-line:rgba(234,77,128,.52);
+    --chip-on-text:#ffd0df;--focus-ring:rgba(234,77,128,.26)}
+  html[data-color-theme="rose"][data-theme="light"]{--accent:#cf3569;--accent-2:#e96b94;--accent-grad:linear-gradient(135deg,#c92d62,#e96b94);
+    --accent-soft:rgba(207,53,105,.12);--chip-on-bg:#ffe8ef;--chip-on-line:#f5b8cc;--chip-on-text:#a51f4d;--focus-ring:rgba(207,53,105,.18)}
+  html[data-color-theme="rose"] .sidebar{background:radial-gradient(120% 55% at 0% 0%,rgba(255,255,255,.19),transparent 55%),radial-gradient(100% 45% at 100% 100%,rgba(110,12,48,.3),transparent 60%),linear-gradient(180deg,#e85a8a 0%,#c83265 46%,#961b49 100%)}
+  html[data-color-theme="rose"] .side-nav .tnav.on{color:#c22d60}
+  html[data-color-theme="rose"] .side-nav .tnav.on svg{stroke:#c22d60}
+  html[data-color-theme="rose"] body{background:radial-gradient(900px 520px at 100% -5%,rgba(255,120,165,.17),transparent 65%),radial-gradient(760px 460px at 0% 105%,rgba(230,90,135,.12),transparent 62%),var(--bg)}
+  html[data-color-theme="rose"] .btn.primary{box-shadow:0 5px 16px rgba(207,53,105,.28),inset 0 1px 0 rgba(255,255,255,.32)}
+  html[data-color-theme="rose"] .cache-kpi-rate{border-color:rgba(207,53,105,.3);background:linear-gradient(135deg,rgba(207,53,105,.13),rgba(207,53,105,.03))}
+  html[data-color-theme="rose"] .cache-kpi-bar{background:rgba(207,53,105,.16)}
+
+  /* 主题颜色:森系绿 */
+  html[data-color-theme="green"]{--accent:#1ba97a;--accent-2:#42cf9f;--accent-grad:linear-gradient(135deg,#159a6e,#42cf9f);
+    --accent-soft:rgba(27,169,122,.15);--chip-on-bg:rgba(27,169,122,.16);--chip-on-line:rgba(27,169,122,.5);
+    --chip-on-text:#bdf2dc;--focus-ring:rgba(27,169,122,.26)}
+  html[data-color-theme="green"][data-theme="light"]{--accent:#118a62;--accent-2:#2fb587;--accent-grad:linear-gradient(135deg,#0e805a,#2fb587);
+    --accent-soft:rgba(17,138,98,.12);--chip-on-bg:#e4f8ef;--chip-on-line:#a2e0c4;--chip-on-text:#0b6e4e;--focus-ring:rgba(17,138,98,.18)}
+  html[data-color-theme="green"] .sidebar{background:radial-gradient(120% 55% at 0% 0%,rgba(255,255,255,.18),transparent 55%),radial-gradient(100% 45% at 100% 100%,rgba(5,64,44,.3),transparent 60%),linear-gradient(180deg,#1ea67c 0%,#10835f 46%,#0a6246 100%)}
+  html[data-color-theme="green"] .side-nav .tnav.on{color:#0f7f5d}
+  html[data-color-theme="green"] .side-nav .tnav.on svg{stroke:#0f7f5d}
+  html[data-color-theme="green"] body{background:radial-gradient(900px 520px at 100% -5%,rgba(55,195,145,.16),transparent 65%),radial-gradient(760px 460px at 0% 105%,rgba(30,165,118,.11),transparent 62%),var(--bg)}
+  html[data-color-theme="green"] .btn.primary{box-shadow:0 5px 16px rgba(17,138,98,.28),inset 0 1px 0 rgba(255,255,255,.32)}
+  html[data-color-theme="green"] .cache-kpi-rate{border-color:rgba(17,138,98,.3);background:linear-gradient(135deg,rgba(17,138,98,.13),rgba(17,138,98,.03))}
+  html[data-color-theme="green"] .cache-kpi-bar{background:rgba(17,138,98,.16)}
+
+  /* ========== 分享弹窗 / 分享记录 ========== */
+  .share-ov{z-index:120}
+  .share-dialog{width:min(620px,94vw);max-height:92vh;display:flex;flex-direction:column;
+    background:var(--glass);border:1px solid var(--line);border-radius:18px;
+    box-shadow:var(--shadow-lg);overflow:hidden}
+  .share-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line-soft)}
+  .share-dialog-title{display:flex;align-items:center;gap:11px;min-width:0}
+  .share-dialog-ic{width:36px;height:36px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+    background:var(--accent-soft);color:var(--accent);border:1px solid var(--chip-on-line);flex:0 0 36px}
+  .share-dialog-ic svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .share-dialog-title b{display:block;font-size:15.5px;font-weight:800}
+  .share-dialog-title .sub{display:block;font-size:11.5px;margin-top:1px}
+  .share-dialog-body{padding:16px 20px;overflow:auto}
+  .share-target-box{display:flex;align-items:center;gap:11px;padding:11px 13px;border:1px solid var(--line-soft);
+    border-radius:12px;background:var(--glass-2);margin-bottom:14px}
+  .share-target-ic{width:38px;height:38px;flex:0 0 38px;border-radius:10px;display:flex;align-items:center;justify-content:center;
+    background:var(--glass);border:1px solid var(--line);color:var(--accent);overflow:hidden}
+  .share-target-ic svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .share-target-copy{min-width:0;flex:1}
+  .share-target-copy b{display:block;font-size:13.5px;font-weight:750;word-break:break-all}
+  .share-target-copy span{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;word-break:break-all}
+  .share-target-box .badge{background:var(--accent-soft);border:1px solid var(--chip-on-line);color:var(--chip-on-text);font-weight:700}
+  .share-form-grid{display:flex;flex-direction:column;gap:14px}
+  .share-form-grid .field{margin:0}
+  .share-form-grid .field>label{display:flex;align-items:center;gap:4px;font-size:12.5px;font-weight:700;color:var(--text);margin-bottom:7px}
+  .share-option-line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .share-check{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--text);cursor:pointer;white-space:nowrap}
+  .share-check input{width:16px;height:16px;accent-color:var(--accent);cursor:pointer;margin:0}
+  .share-expire-inputs,.share-limit-inputs{display:flex;align-items:center;gap:6px}
+  .share-expire-inputs input,.share-limit-inputs input{width:92px;height:34px;padding:0 10px;font-size:13px;border-radius:9px}
+  .share-expire-inputs select{height:34px;padding:0 9px;border-radius:9px;font-size:12.5px}
+  .share-expire-inputs.disabled,.share-limit-inputs.disabled{opacity:.45;pointer-events:none}
+  .share-quick-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+  .share-quick{border:1px solid var(--line);background:var(--glass-2);color:var(--muted);border-radius:999px;
+    padding:4px 11px;font-size:11.5px;font-weight:650;cursor:pointer;transition:all .15s}
+  .share-quick:hover{color:var(--text);border-color:var(--btn-hov-line)}
+  .share-quick.on{background:var(--accent-soft);border-color:var(--chip-on-line);color:var(--chip-on-text)}
+  .share-quick-row.disabled{opacity:.45;pointer-events:none}
+  .share-code-line{display:flex;align-items:center;gap:8px}
+  .share-code-line input{flex:1;min-width:0;height:36px;padding:0 11px;font-size:13px;border-radius:9px;letter-spacing:.02em}
+  .share-code-line .btn{height:36px}
+  .share-error{min-height:20px;margin-top:10px;font-size:12.5px;font-weight:650;color:var(--err)}
+  .share-dialog-foot{align-items:center;gap:8px}
+  .share-success-head{display:flex;align-items:center;gap:11px;margin-bottom:14px}
+  .share-success-ic{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+    background:var(--ok);color:#fff;font-size:19px;font-weight:800;box-shadow:0 5px 14px rgba(20,154,98,.28);flex:0 0 38px}
+  .share-success-head b{display:block;font-size:15px;font-weight:800}
+  .share-success-head .sub{display:block;font-size:11.5px;margin-top:1px}
+  .share-result-box{display:flex;flex-direction:column;gap:11px;padding:13px;border:1px solid var(--line-soft);border-radius:13px;background:var(--glass-2)}
+  .share-result-row{display:flex;flex-direction:column;gap:5px}
+  .share-result-row>span{font-size:11.5px;font-weight:700;color:var(--muted)}
+  .share-link-row{display:flex;align-items:center;gap:7px}
+  .share-link-row input{flex:1;min-width:0;height:34px;padding:0 10px;font-size:12.5px;border-radius:9px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .share-link-row .btn{height:34px;flex:0 0 auto}
+  .share-result-meta{font-size:12px;color:var(--muted);line-height:1.6;display:flex;flex-wrap:wrap;gap:4px 12px}
+  .share-result-meta b{color:var(--text)}
+  /* 分享记录卡片 */
+  .share-rec-card{border:1px solid var(--line);border-radius:14px;background:var(--glass);padding:14px 16px;margin-bottom:10px;
+    box-shadow:0 2px 10px rgba(23,52,100,.04);display:flex;flex-direction:column;gap:10px}
+  .share-rec-top{display:flex;align-items:flex-start;gap:12px}
+  .share-rec-ic{width:40px;height:40px;flex:0 0 40px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+    background:var(--glass-2);border:1px solid var(--line);color:var(--accent)}
+  .share-rec-ic.dir{color:#e8920c}
+  .share-rec-ic svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .share-rec-main{min-width:0;flex:1}
+  .share-rec-name{font-size:14px;font-weight:750;word-break:break-all;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .share-rec-meta{font-size:11.5px;color:var(--muted);margin-top:3px;word-break:break-all}
+  .share-rec-status{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;border:1px solid transparent}
+  .share-rec-status.active{background:var(--ok-soft,rgba(61,220,151,.12));color:var(--ok);border-color:rgba(61,220,151,.35)}
+  .share-rec-status.expired,.share-rec-status.exhausted{background:rgba(255,122,122,.1);color:var(--err);border-color:rgba(255,122,122,.35)}
+  .share-rec-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+  .share-rec-box{border:1px solid var(--line-soft);background:var(--glass-2);border-radius:10px;padding:7px 10px;min-width:0}
+  .share-rec-box small{display:block;font-size:10.5px;font-weight:700;color:var(--muted-2);letter-spacing:.02em}
+  .share-rec-box b{display:block;font-size:12px;font-weight:650;margin-top:2px;word-break:break-all}
+  .share-rec-link{display:flex;align-items:center;gap:6px;padding:7px 9px;border:1px solid var(--line-soft);border-radius:10px;background:var(--glass-2)}
+  .share-rec-link code{flex:1;min-width:0;font-size:11.5px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .share-rec-link .btn{height:28px;padding:0 9px;font-size:11.5px;flex:0 0 auto}
+  .share-rec-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+  .share-rec-actions .btn{height:30px;padding:0 10px;font-size:12px}
+  .share-empty-tip{font-size:12px;color:var(--muted-2)}
+  @media(max-width:600px){
+    .share-dialog-head{padding:14px 15px}
+    .share-dialog-body{padding:14px 15px}
+    .share-dialog-foot{padding:12px 15px;flex-wrap:wrap}
+    .share-rec-grid{grid-template-columns:1fr 1fr}
+    .share-rec-actions{justify-content:flex-start}
+  }
 </style>
 </head>
 <body>
@@ -2886,6 +3085,13 @@
           <div class="records-subnav" id="recordSubsNav" role="tablist" aria-label="订阅下载记录">
             <button class="records-tab" type="button" data-record-tab="subrecords" role="tab" aria-selected="false">订阅下载记录 <span class="cnt" id="recordSubCnt"></span></button>
           </div>
+          <div class="records-nav-title" style="margin-top:12px">
+            <span class="card-ic"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg></span>
+            <div>分享记录<small>已生成的对外分享链接</small></div>
+          </div>
+          <div class="records-subnav" id="recordSharesNav" role="tablist" aria-label="分享记录">
+            <button class="records-tab" type="button" data-record-tab="shares" role="tab" aria-selected="false">分享记录 <span class="cnt" id="recordShareCnt"></span></button>
+          </div>
         </aside>
         <div class="records-content">
           <div class="records-panel" id="record-panel-push">
@@ -3039,6 +3245,23 @@
             <div class="tiles" id="subRecordTiles"></div>
             <div id="subRecordsList"><div class="empty">加载中…</div></div>
             <div class="sub upload-records-note" id="subRecordsNote"></div>
+          </div>
+          <div class="records-panel hidden" id="record-panel-shares">
+            <div class="toolbar">
+              <span class="sub grow">管理已生成的分享链接；删除分享记录后链接会立即失效，源文件/文件夹不会被删除。打开本页可随时刷新分享状态。</span>
+              <div class="records-toolbar-right">
+                <button class="btn sm ghost" id="btnSharesRefresh" type="button">刷新</button>
+              </div>
+            </div>
+            <div class="tiles" id="shareRecordTiles"></div>
+            <div class="upload-records-filters" id="shareRecordFilters">
+              <button class="chip on" type="button" data-share-filter="all">全部</button>
+              <button class="chip" type="button" data-share-filter="active">有效</button>
+              <button class="chip" type="button" data-share-filter="expired">已过期</button>
+              <button class="chip" type="button" data-share-filter="exhausted">次数用尽</button>
+            </div>
+            <div id="shareRecordsList"><div class="empty">加载中…</div></div>
+            <div class="sub upload-records-note" id="shareRecordsNote"></div>
           </div>
         </div>
       </div>
@@ -3238,10 +3461,39 @@
         <aside class="settings-nav">
           <button class="snav on" data-g="extra"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg><span>其他</span></button>
           <button class="snav" data-g="auth"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg><span>账号与安全</span></button>
+          <button class="snav" data-g="theme"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2.2-.8 2.2-1.8 0-.6-.2-1-.5-1.4-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8.7-9-8.7Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/><circle cx="17" cy="10.5" r="1"/></svg><span>外观主题</span></button>
           <button class="snav" data-g="backup"><svg viewBox="0 0 24 24"><path d="M12 3v10m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>备份与恢复</span></button>
           <button class="snav" data-g="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10.5V16m0-8.5v.2"/></svg><span>说明</span></button>
         </aside>
         <div class="settings-main">
+
+      <div class="sgroup hidden" data-g="theme">
+        <div class="settings-card">
+          <div class="svc-head">
+            <div style="flex:1;min-width:0">
+              <h3>主题颜色</h3>
+              <div class="desc">选择一套界面主题颜色，立即应用到当前浏览器；也可以设为服务端默认主题颜色，新设备或未单独选择颜色的浏览器会自动使用该默认颜色。</div>
+            </div>
+            <span class="badge" id="themeDefaultBadge" style="white-space:nowrap">默认：经典蓝</span>
+          </div>
+          <div class="theme-preset-grid" id="themePresetGrid"></div>
+          <div class="row" style="margin-top:16px;gap:10px;flex-wrap:wrap">
+            <button class="btn primary" id="btnThemeSetDefault" type="button">设为默认主题颜色</button>
+            <button class="btn" id="btnThemeUseDefault" type="button">使用默认颜色</button>
+            <span class="sub" id="themeHint"></span>
+          </div>
+        </div>
+        <div class="settings-card">
+          <h3>明暗模式</h3>
+          <div class="desc">亮色 / 暗色 / 跟随系统之间切换；明暗模式与主题颜色独立生效，可自由搭配。</div>
+          <div class="row" style="margin-top:12px;gap:10px;flex-wrap:wrap">
+            <button class="btn" type="button" id="btnThemeModeLight">亮色模式</button>
+            <button class="btn" type="button" id="btnThemeModeDark">暗色模式</button>
+            <button class="btn" type="button" id="btnThemeModeAuto">跟随系统</button>
+            <span class="sub" id="themeModeHint"></span>
+          </div>
+        </div>
+      </div>
 
       <div class="sgroup" data-g="extra">
         <div class="settings-card" id="engineSettingsCard">
@@ -4603,6 +4855,90 @@
   </div>
 </div>
 
+<!-- 创建分享悬浮窗 -->
+<div class="modal-ov share-ov" id="shareOv">
+  <div class="share-dialog">
+    <div class="share-dialog-head">
+      <div class="share-dialog-title">
+        <span class="share-dialog-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg></span>
+        <div><b>创建分享</b><span class="sub" id="shareDialogSub">设置有效期、提取码与下载次数</span></div>
+      </div>
+      <button class="modal-x" id="shareClose" type="button" title="关闭" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body share-dialog-body">
+      <div id="shareFormView">
+        <div class="share-target-box">
+          <span class="share-target-ic" id="shareTargetIco"></span>
+          <div class="share-target-copy"><b id="shareTargetName">—</b><span id="shareTargetPath">—</span></div>
+          <span class="badge" id="shareTargetType">文件</span>
+        </div>
+        <div class="share-form-grid">
+          <div class="field share-expire-field">
+            <label>分享有效期 <span class="help-tip" tabindex="0" data-tip="到期后链接会自动失效；开启长期生效后链接不会过期。">?</span></label>
+            <div class="share-option-line">
+              <label class="share-check"><input type="checkbox" id="shareForever"><span>长期生效</span></label>
+              <div class="share-expire-inputs" id="shareExpireInputs">
+                <input type="number" id="shareExpireValue" min="1" max="8760" step="1" value="2" aria-label="有效期数值">
+                <select id="shareExpireUnit" aria-label="有效期单位">
+                  <option value="minutes">分钟</option>
+                  <option value="hours" selected>小时</option>
+                  <option value="days">天</option>
+                </select>
+              </div>
+            </div>
+            <div class="share-quick-row" id="shareExpireQuick">
+              <button type="button" class="share-quick" data-expire="60:minutes">1 小时</button>
+              <button type="button" class="share-quick on" data-expire="2:hours">2 小时</button>
+              <button type="button" class="share-quick" data-expire="6:hours">6 小时</button>
+              <button type="button" class="share-quick" data-expire="1:days">1 天</button>
+              <button type="button" class="share-quick" data-expire="7:days">7 天</button>
+              <button type="button" class="share-quick" data-expire="30:days">30 天</button>
+            </div>
+            <div class="hint">不开启长期生效时，到期后链接自动失效。</div>
+          </div>
+          <div class="field">
+            <label>提取码（可选） <span class="help-tip" tabindex="0" data-tip="设置后，对方必须输入正确的提取码才可以查看和下载；留空表示无需提取码。">?</span></label>
+            <div class="share-code-line">
+              <input type="text" id="shareAccessCode" maxlength="32" autocomplete="off" spellcheck="false" placeholder="留空则无需提取码">
+              <button type="button" class="btn sm" id="btnShareRandomCode">随机生成</button>
+            </div>
+            <div class="hint">需要验证码才能下载，建议填写 4 位以上字符。</div>
+          </div>
+          <div class="field">
+            <label>可下载次数 <span class="help-tip" tabindex="0" data-tip="限制通过该链接成功下载的次数；填 1 表示只能下载一次，下载后链接立即失效。">?</span></label>
+            <div class="share-option-line">
+              <label class="share-check"><input type="checkbox" id="shareUnlimited" checked><span>不限次数</span></label>
+              <div class="share-limit-inputs">
+                <input type="number" id="shareMaxDownloads" min="1" max="1000000" step="1" value="1" disabled aria-label="可下载次数">
+                <span class="sub">次</span>
+              </div>
+            </div>
+            <div class="hint">设置 1 时，只能让别人下载一次，之后链接自动失效。</div>
+          </div>
+        </div>
+        <div class="share-error" id="shareErr"></div>
+      </div>
+      <div id="shareResultView" class="hidden">
+        <div class="share-success-head">
+          <span class="share-success-ic">✓</span>
+          <div><b>分享已创建</b><span class="sub">已保存到「记录 → 分享记录」</span></div>
+        </div>
+        <div class="share-result-box">
+          <div class="share-result-row"><span>分享链接</span><div class="share-link-row"><input id="shareResultLink" type="text" readonly><button class="btn sm primary" type="button" id="btnShareCopyLink">复制链接</button></div></div>
+          <div class="share-result-row" id="shareResultCodeRow"><span>提取码</span><div class="share-link-row"><input id="shareResultCode" type="text" readonly><button class="btn sm" type="button" id="btnShareCopyCode">复制提取码</button></div></div>
+          <div class="share-result-meta" id="shareResultMeta"></div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot share-dialog-foot">
+      <button class="btn" id="shareCancel" type="button">取消</button>
+      <button class="btn primary" id="shareSave" type="button">创建分享</button>
+      <button class="btn primary hidden" id="btnShareDone" type="button">完成</button>
+      <button class="btn hidden" id="btnShareViewRecords" type="button">查看分享记录</button>
+    </div>
+  </div>
+</div>
+
 <!-- 网盘目录选择悬浮窗 -->
 <div class="dpick-ov" id="dpickOv">
   <div class="dpick">
@@ -5029,6 +5365,108 @@ $("btnTheme").addEventListener("click", () => {
   themeMode = THEME_ORDER[(THEME_ORDER.indexOf(themeMode) + 1) % THEME_ORDER.length];
   try { localStorage.setItem(THEME_LS, themeMode); } catch(e){}
   applyTheme(themeMode);
+  if (typeof renderThemeSettings === "function") renderThemeSettings();
+});
+// ---------------- 主题颜色预设 ----------------
+const COLOR_THEME_LS = "lps.colorTheme";
+const COLOR_THEME_DEFAULT_LS = "lps.defaultColorTheme";
+const COLOR_THEME_PRESETS = [
+  { id:"blue", name:"经典蓝", desc:"明亮沉稳 · 默认主题", side:"linear-gradient(180deg,#2180f3,#1765d8 46%,#0e4db4)", accent:"#2f6fed", accent2:"#5b8def" },
+  { id:"teal", name:"清新青", desc:"清爽通透的蓝绿色", side:"linear-gradient(180deg,#1ba9b8,#0e8796 46%,#076a78)", accent:"#12a3b2", accent2:"#28c4bd" },
+  { id:"violet", name:"紫罗兰", desc:"柔和优雅的紫色系", side:"linear-gradient(180deg,#8261ef,#6546d3 46%,#4a2fa4)", accent:"#815dff", accent2:"#a88bff" },
+  { id:"orange", name:"活力橙", desc:"温暖醒目的橙色系", side:"linear-gradient(180deg,#f08536,#d2631d 46%,#a5470f)", accent:"#f0832e", accent2:"#ffab5e" },
+  { id:"rose", name:"玫瑰红", desc:"精致柔美的玫红色", side:"linear-gradient(180deg,#e85a8a,#c83265 46%,#961b49)", accent:"#ea4d80", accent2:"#ff86ac" },
+  { id:"green", name:"森系绿", desc:"自然舒适的森林绿", side:"linear-gradient(180deg,#1ea67c,#10835f 46%,#0a6246)", accent:"#1ba97a", accent2:"#42cf9f" }
+];
+let colorThemeDefault = "blue";
+function colorThemeValid(id){ return COLOR_THEME_PRESETS.some(p => p.id === id); }
+function themePresetById(id){ return COLOR_THEME_PRESETS.find(p => p.id === id) || COLOR_THEME_PRESETS[0]; }
+function currentColorTheme(){ return document.documentElement.dataset.colorTheme || "blue"; }
+function hasLocalColorTheme(){
+  try { return !!localStorage.getItem(COLOR_THEME_LS); } catch(e){ return false; }
+}
+function applyColorTheme(id, persist){
+  if (!colorThemeValid(id)) id = "blue";
+  document.documentElement.dataset.colorTheme = id;
+  if (persist !== false){
+    try { localStorage.setItem(COLOR_THEME_LS, id); } catch(e){}
+  }
+  renderThemeSettings();
+}
+function renderThemeSettings(){
+  const grid = $("themePresetGrid");
+  if (!grid) return;
+  const cur = currentColorTheme();
+  grid.innerHTML = COLOR_THEME_PRESETS.map(p => {
+    const on = p.id === cur;
+    return '<button type="button" class="theme-preset' + (on ? ' on' : '') + '" data-theme-color="' + p.id + '">'
+      + '<span class="theme-preset-preview">'
+        + '<span class="theme-preset-side" style="background:' + p.side + '"><i></i><i></i><i></i></span>'
+        + '<span class="theme-preset-body"><i style="border-color:' + p.accent + '40"></i><i style="background:' + p.accent + '2e;border-color:' + p.accent + '40"></i><i></i></span>'
+      + '</span>'
+      + '<span class="theme-preset-name">' + esc(p.name) + (p.id === colorThemeDefault ? '<span class="theme-preset-default">默认</span>' : '') + '</span>'
+      + '<span class="theme-preset-desc">' + esc(p.desc) + '</span>'
+      + '</button>';
+  }).join("");
+  const badge = $("themeDefaultBadge");
+  if (badge) badge.textContent = "默认：" + themePresetById(colorThemeDefault).name;
+  const hint = $("themeHint");
+  if (hint) hint.textContent = "当前主题颜色：" + themePresetById(cur).name + (hasLocalColorTheme() ? "（当前浏览器已单独选择）" : "（跟随默认）");
+  const modeHint = $("themeModeHint");
+  if (modeHint) modeHint.textContent = "当前模式：" + (THEME_TITLE[themeMode] || "");
+}
+async function loadThemeSettings(){
+  try{
+    const d = await api("/api/settings");
+    const def = colorThemeValid(d && d.theme_color) ? d.theme_color : "blue";
+    colorThemeDefault = def;
+    try { localStorage.setItem(COLOR_THEME_DEFAULT_LS, def); } catch(e){}
+    let local = "";
+    try { local = localStorage.getItem(COLOR_THEME_LS) || ""; } catch(e){}
+    if (!local || !colorThemeValid(local)){
+      if (local && !colorThemeValid(local)){ try { localStorage.removeItem(COLOR_THEME_LS); } catch(e){} }
+      applyColorTheme(def, false);
+    } else {
+      applyColorTheme(local, false);
+    }
+  }catch(e){
+    renderThemeSettings();
+  }
+}
+function setThemeModeExplicit(mode){
+  if (!THEME_ORDER.includes(mode)) return;
+  themeMode = mode;
+  try { localStorage.setItem(THEME_LS, mode); } catch(e){}
+  applyTheme(mode);
+  renderThemeSettings();
+}
+document.addEventListener("click", async e => {
+  const preset = e.target.closest && e.target.closest("#themePresetGrid [data-theme-color]");
+  if (preset){
+    applyColorTheme(preset.dataset.themeColor, true);
+    toast("已切换主题颜色：" + themePresetById(preset.dataset.themeColor).name);
+    return;
+  }
+  if (e.target.closest && e.target.closest("#btnThemeSetDefault")){
+    const id = currentColorTheme();
+    try{
+      await api("/api/settings", { theme_color: id });
+      colorThemeDefault = id;
+      try { localStorage.setItem(COLOR_THEME_DEFAULT_LS, id); } catch(e){}
+      renderThemeSettings();
+      toast("已设为默认主题颜色：" + themePresetById(id).name);
+    }catch(err){ toast("设置默认主题颜色失败：" + err.message, true); }
+    return;
+  }
+  if (e.target.closest && e.target.closest("#btnThemeUseDefault")){
+    try { localStorage.removeItem(COLOR_THEME_LS); } catch(e){}
+    applyColorTheme(colorThemeDefault, false);
+    toast("已使用默认主题颜色：" + themePresetById(colorThemeDefault).name);
+    return;
+  }
+  if (e.target.closest && e.target.closest("#btnThemeModeLight")){ setThemeModeExplicit("light"); return; }
+  if (e.target.closest && e.target.closest("#btnThemeModeDark")){ setThemeModeExplicit("dark"); return; }
+  if (e.target.closest && e.target.closest("#btnThemeModeAuto")){ setThemeModeExplicit("auto"); return; }
 });
 
 function toast(msg, isErr){
@@ -6636,6 +7074,7 @@ const NAV_TITLES = {
 };
 const SETTINGS_TITLES = {
   extra: "其他设置 · 多平台引擎保活 / 115 直连令牌 / 播放策略",
+  theme: "外观主题 · 主题颜色与明暗模式",
   auth: "登录账号 · 密码、会话与 API Key",
   backup: "配置备份与恢复",
   about: "说明与工作原理"
@@ -6650,6 +7089,7 @@ function showSettingsGroup(g){
   $("pageTitle").textContent = "设置";
   $("pageSub").textContent = SETTINGS_TITLES[g] || "";
   if (g === "about") loadStorage();
+  if (g === "theme"){ renderThemeSettings(); loadThemeSettings(); }
   if (g === "extra"){ loadEngineSettings(); loadNativeSettings(); }
   if (g === "auth") loadApiKey();
 }
@@ -6794,7 +7234,6 @@ function actorPosterHTML(a, opts){
   let overlays = "";
   if (opts.rank) overlays += '<div class="rank-no' + (opts.rank <= 3 ? " top" + opts.rank : "") + '">#' + opts.rank + '</div>';
   if (opts.heat !== undefined) overlays += '<div class="heat">🔥 ' + opts.heat + '</div>';
-  if (opts.count !== undefined && !opts.rank) overlays += '<div class="cnt">' + opts.count + ' 部</div>';
   return '<div class="picwrap">' + inner + overlays + '</div>';
 }
 /* 缺头像的演员:异步逐个补(限并发 2);总览与排行榜共用
@@ -7023,14 +7462,14 @@ function renderActors(hydrateList){
   grid.innerHTML = list.map(a =>
     '<button class="actor-tile" data-actor="' + esc(a.name) + '">'
     + '<div class="more">⋯</div>'
-    + actorPosterHTML(a, { count: a.count || 0 })
+    + actorPosterHTML(a)
     + '<h4>' + esc(a.name) + '</h4>'
-    + '<div class="facts" data-facts="' + esc(a.name) + '">' + esc(a.facts || "") + '</div>'
-    + '<div class="actor-stats">'
-    + '<span title="已下载完成">下载 <b>' + (a.downloads || 0) + '</b></span>'
-    + '<span title="推送次数">推送 <b>' + (a.pushes || 0) + '</b></span>'
-    + '<span title="' + esc(activeMatchLabel()) + ' 作品数">' + esc(activeMatchLabel()) + ' <b data-emby="' + esc(a.name) + '">…</b> 部</span>'
+    + '<div class="actor-highlights">'
+    + '<span class="actor-emby-badge" title="在 ' + esc(activeMatchLabel()) + ' 中匹配到的作品数"><span class="dot"></span>' + esc(activeMatchLabel()) + ' <b data-emby="' + esc(a.name) + '">…</b> 部</span>'
+    + '<span class="actor-stat-chip dl" title="已下载完成">下载 <b>' + (a.downloads || 0) + '</b></span>'
+    + '<span class="actor-stat-chip push" title="推送次数">推送 <b>' + (a.pushes || 0) + '</b></span>'
     + '</div>'
+    + '<div class="facts" data-facts="' + esc(a.name) + '">' + esc(a.facts || "") + '</div>'
     + '<div class="meta">'
     + (a.scanned ? '<span class="badge">已扫描</span>' : '')
     + (a.path ? '<span title="' + esc(a.path) + '"><svg viewBox="0 0 24 24" style="width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>目录</span>' : '') + '</div>'
@@ -7871,6 +8310,7 @@ function renderPropsPanel(){
     + '<div class="browse-props-actions">'
       + '<button class="btn sm" type="button" data-props-act="open">' + (it.is_dir ? "打开" : (isPlayable(it.name) ? "播放" : "打开")) + '</button>'
       + '<button class="btn sm" type="button" data-props-act="rename">重命名</button>'
+      + '<button class="btn sm" type="button" data-props-act="share">分享</button>'
       + (!it.is_dir ? '<button class="btn sm" type="button" data-props-act="download">下载</button>' : '')
       + '<button class="btn sm danger" type="button" data-props-act="delete">删除</button>'
     + '</div></div>';
@@ -8465,6 +8905,212 @@ $("btnSelCopy").addEventListener("click", () => openNetdiskPicker("copy"));
 $("btnSelDownload").addEventListener("click", () => downloadItems(selItems()));
 $("btnSelDelete").addEventListener("click", () => deleteItems([...browse.sel]));
 $("btnSelPoster").addEventListener("click", posterForSelection);
+/* ---------- v0.1.144 分享链接 ---------- */
+let shareDialogItem = null;
+function shareAccountName(){
+  const sel = $("accountSel");
+  const opt = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+  return opt ? String(opt.textContent || "").trim() : "";
+}
+function shareItemFullPath(item){
+  const cur = currentPath();
+  const rel = (item && item._filterRel) ? item._filterRel : (item && item.name) || "";
+  return [cur, rel].filter(Boolean).join("/");
+}
+function shareCodeRandom(){
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let out = "";
+  try {
+    const buf = new Uint8Array(4);
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < 4; i++) out += chars[buf[i] % chars.length];
+  } catch(e) {
+    for (let i = 0; i < 4; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+function syncShareOptionUI(){
+  const forever = $("shareForever").checked;
+  const expInputs = $("shareExpireInputs");
+  const quick = $("shareExpireQuick");
+  if (expInputs) expInputs.classList.toggle("disabled", forever);
+  if (quick) quick.classList.toggle("disabled", forever);
+  const unlimited = $("shareUnlimited").checked;
+  const maxInput = $("shareMaxDownloads");
+  if (maxInput) maxInput.disabled = unlimited;
+  if (maxInput && maxInput.parentElement) maxInput.parentElement.classList.toggle("disabled", unlimited);
+  if (!forever && quick){
+    const val = String($("shareExpireValue").value);
+    const unit = $("shareExpireUnit").value;
+    quick.querySelectorAll("[data-expire]").forEach(b => {
+      const parts = String(b.dataset.expire || "").split(":");
+      b.classList.toggle("on", parts[0] === val && parts[1] === unit);
+    });
+  } else if (quick){
+    quick.querySelectorAll("[data-expire]").forEach(b => b.classList.remove("on"));
+  }
+}
+function resetShareDialog(item){
+  shareDialogItem = item;
+  $("shareFormView").classList.remove("hidden");
+  $("shareResultView").classList.add("hidden");
+  $("shareErr").textContent = "";
+  $("shareForever").checked = false;
+  $("shareUnlimited").checked = true;
+  $("shareExpireValue").value = "2";
+  $("shareExpireUnit").value = "hours";
+  $("shareMaxDownloads").value = "1";
+  $("shareAccessCode").value = "";
+  $("shareSave").classList.remove("hidden");
+  $("shareCancel").classList.remove("hidden");
+  $("btnShareDone").classList.add("hidden");
+  $("btnShareViewRecords").classList.add("hidden");
+  const name = item && item.name || "";
+  $("shareTargetName").textContent = name || "—";
+  $("shareTargetPath").textContent = (shareAccountName() ? shareAccountName() + " · " : "") + (shareItemFullPath(item) || "根目录");
+  $("shareTargetType").textContent = item && item.is_dir ? "文件夹" : "文件";
+  const ico = item && item.is_dir
+    ? '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9z"/><path d="M14 3v5h5"/></svg>';
+  $("shareTargetIco").innerHTML = ico;
+  $("shareDialogSub").textContent = "设置有效期、提取码与下载次数";
+  syncShareOptionUI();
+}
+function openShareDialog(item){
+  if (!item) return;
+  resetShareDialog(item);
+  $("shareOv").classList.add("show");
+  setTimeout(() => { const el = $("shareExpireValue"); if (el && !$("shareForever").checked) el.focus(); }, 40);
+}
+function closeShareDialog(){
+  $("shareOv").classList.remove("show");
+  shareDialogItem = null;
+}
+function shareResultMetaText(share){
+  const bits = [];
+  bits.push(share.is_dir ? "文件夹分享" : ("文件 · " + fmtSize(share.size || 0)));
+  if (share.account_name) bits.push("存储账号：" + share.account_name);
+  bits.push(share.forever ? "有效期：长期生效" : ("有效期至：" + (share.expires_at_text || "—")));
+  bits.push(share.max_downloads > 0 ? ("可下载次数：" + share.max_downloads + " 次") : "可下载次数：不限");
+  if (share.need_code) bits.push("提取码已开启");
+  return bits.map(x => '<span>' + esc(x) + '</span>').join("");
+}
+function showShareResult(share){
+  const link = location.origin + (share.url_path || ("/share/" + share.token));
+  $("shareFormView").classList.add("hidden");
+  $("shareResultView").classList.remove("hidden");
+  $("shareResultLink").value = link;
+  $("shareResultCode").value = share.access_code || "";
+  $("shareResultCodeRow").classList.toggle("hidden", !share.access_code);
+  $("shareResultMeta").innerHTML = shareResultMetaText(share);
+  $("shareSave").classList.add("hidden");
+  $("shareCancel").classList.add("hidden");
+  $("btnShareDone").classList.remove("hidden");
+  $("btnShareViewRecords").classList.remove("hidden");
+  $("shareDialogSub").textContent = "复制链接发送给对方即可";
+}
+async function shareCopyValue(text, label){
+  try{
+    await navigator.clipboard.writeText(text);
+    toast(label + "已复制");
+  }catch(e){
+    try{
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      toast(label + "已复制");
+    }catch(err){ toast("复制失败，请手动选择复制", true); }
+  }
+}
+async function saveShareDialog(){
+  if (!shareDialogItem) return;
+  const err = $("shareErr");
+  err.textContent = "";
+  const forever = $("shareForever").checked;
+  let seconds = 0;
+  if (!forever){
+    const val = Number($("shareExpireValue").value);
+    const unit = $("shareExpireUnit").value;
+    const mult = unit === "minutes" ? 60 : unit === "days" ? 86400 : 3600;
+    if (!Number.isFinite(val) || val <= 0){
+      err.textContent = "请输入有效的分享有效期";
+      return;
+    }
+    seconds = Math.round(val * mult);
+    if (seconds < 60){
+      err.textContent = "分享有效期不能少于 1 分钟";
+      return;
+    }
+  }
+  const unlimited = $("shareUnlimited").checked;
+  let maxDownloads = 0;
+  if (!unlimited){
+    maxDownloads = parseInt($("shareMaxDownloads").value, 10);
+    if (!Number.isFinite(maxDownloads) || maxDownloads < 1){
+      err.textContent = "可下载次数必须是大于等于 1 的整数（或勾选不限次数）";
+      return;
+    }
+  }
+  const item = shareDialogItem;
+  const payload = {
+    account_id: Number(browse.accountId) || 0,
+    account_name: shareAccountName(),
+    item_id: String(item.id),
+    path: shareItemFullPath(item),
+    name: item.name,
+    is_dir: !!item.is_dir,
+    size: Number(item.size) || 0,
+    forever,
+    expires_in_seconds: seconds,
+    access_code: $("shareAccessCode").value.trim(),
+    max_downloads: maxDownloads
+  };
+  const btn = $("shareSave");
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "正在创建…";
+  try{
+    const d = await api("/api/shares", payload);
+    if (!d || !d.share) throw new Error("服务端未返回分享信息");
+    showShareResult(d.share);
+    toast("分享已创建");
+    loadShareRecords(true);
+  }catch(e){
+    err.textContent = "创建分享失败：" + (e.message || e);
+  }finally{
+    btn.disabled = false; btn.textContent = old;
+  }
+}
+$("shareClose").addEventListener("click", closeShareDialog);
+$("shareCancel").addEventListener("click", closeShareDialog);
+$("btnShareDone").addEventListener("click", closeShareDialog);
+$("shareOv").addEventListener("click", e => { if (e.target === $("shareOv")) closeShareDialog(); });
+$("shareSave").addEventListener("click", saveShareDialog);
+$("btnShareViewRecords").addEventListener("click", () => {
+  closeShareDialog();
+  switchView("pending");
+  recordShowTab("shares");
+});
+$("btnShareCopyLink").addEventListener("click", () => shareCopyValue($("shareResultLink").value, "分享链接"));
+$("btnShareCopyCode").addEventListener("click", () => shareCopyValue($("shareResultCode").value, "提取码"));
+$("btnShareRandomCode").addEventListener("click", () => { $("shareAccessCode").value = shareCodeRandom(); });
+$("shareForever").addEventListener("change", syncShareOptionUI);
+$("shareUnlimited").addEventListener("change", syncShareOptionUI);
+$("shareExpireValue").addEventListener("input", syncShareOptionUI);
+$("shareExpireUnit").addEventListener("change", syncShareOptionUI);
+$("shareExpireQuick").addEventListener("click", e => {
+  const btn = e.target.closest("[data-expire]");
+  if (!btn) return;
+  const parts = String(btn.dataset.expire || "").split(":");
+  $("shareExpireValue").value = parts[0] || "2";
+  $("shareExpireUnit").value = parts[1] || "hours";
+  $("shareForever").checked = false;
+  syncShareOptionUI();
+});
+
 /* ---------- 右键菜单:文件 / 文件夹 / 空白处 ---------- */
 function closeCtx(){ $("ctxMenu").classList.remove("show"); }
 function openCtx(x, y, item, blank){
@@ -8489,7 +9135,8 @@ function openCtx(x, y, item, blank){
     pin: '<svg viewBox="0 0 24 24"><path d="M9 3h6l-1 7 4 3v2H6v-2l4-3z"/><path d="M12 15v6"/></svg>',
     shortcut: '<svg viewBox="0 0 24 24"><path d="M13 5h6v6M19 5l-8 8M11 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5"/></svg>',
     orgCode: '<svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M9 12h6m-3-3v6"/></svg>',
-    orgTitle: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 11h10M4 16h7"/><circle cx="17" cy="16" r="3"/><path d="m19.2 18.2 1.8 1.8"/></svg>'
+    orgTitle: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 11h10M4 16h7"/><circle cx="17" cy="16" r="3"/><path d="m19.2 18.2 1.8 1.8"/></svg>',
+    share: '<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>'
   };
   const push = (act, ic, label, small, danger) =>
     rows.push('<button data-act="' + act + '"' + (danger ? ' class="danger"' : "") + '>'
@@ -8506,6 +9153,7 @@ function openCtx(x, y, item, blank){
       if (!item.is_dir) push("download", "dl", "下载", "保存到本地");
       push("move", "down", "移动到…", "");
       push("copy", "up", "复制到…", "");
+      push("share", "share", "分享", item.is_dir ? "生成文件夹分享链接" : "生成文件分享链接");
       if (!item.is_dir && fileKind(item.name, false) === "video") {
         push("organize_code", "orgCode", "番号文件夹整理", "按番号匹配演员文件夹并移动");
         push("organize_title", "orgTitle", "名称匹配", "按标题前 2~5 个字匹配文件夹");
@@ -8566,6 +9214,7 @@ function openCtx(x, y, item, blank){
     if (act === "poster"){ posterForSelection(); return; }
     if (act === "move"){ openNetdiskPicker("move"); return; }
     if (act === "copy"){ openNetdiskPicker("copy"); return; }
+    if (act === "share"){ openShareDialog(item); return; }
     if (act === "del"){
       deleteItems(multi ? [...browse.sel] : [item.id], multi ? "" : item.name);
     }
@@ -9612,6 +10261,9 @@ $("btnPropsCollapse").addEventListener("click", () => toggleBrowseProps(false));
 $("browsePropsBody").addEventListener("click", e => {
   const btn = e.target.closest("[data-props-act]");
   if (!btn) return;
+  const srcItems = filterActive() ? (browse.filterResults || []) : browse.items;
+  const selOne = srcItems.find(i => browse.sel.has(String(i.id)));
+  if (btn.dataset.propsAct === "share"){ if (selOne) openShareDialog(selOne); return; }
   const source = filterActive() ? (browse.filterResults || []) : browse.items;
   const selected = source.filter(i => browse.sel.has(String(i.id)));
   const it = selected[0];
@@ -9659,6 +10311,10 @@ $("accountSel").addEventListener("change", e => {
 
 // ---------------- 记录页:二级「云盘记录」+ 三级 推送 / 上传 / 下载 ----------------
 let recordTab = "push";
+let shareRecords = [];
+let shareRecordsLast = null;
+let shareRecordsLoading = false;
+let shareRecordFilter = "all";
 let uploadRecords = [];
 let uploadRecordFilter = "all";
 let uploadRecordsTimer = null;
@@ -10059,7 +10715,8 @@ const RECORD_TAB_SUBS = {
   upload: "云盘记录 · 云盘上传记录",
   download: "云盘记录 · 云盘下载记录",
   m3u8: "M3U8 记录 · 后端下载任务",
-  subrecords: "订阅记录 · 订阅下载记录"
+  subrecords: "订阅记录 · 订阅下载记录",
+  shares: "分享记录 · 分享链接管理"
 };
 function recordShowTab(tab){
   if (!RECORD_TAB_SUBS[tab]) tab = "push";
@@ -10069,7 +10726,7 @@ function recordShowTab(tab){
     b.classList.toggle("on", on);
     b.setAttribute("aria-selected", on ? "true" : "false");
   });
-  ["push", "upload", "download", "m3u8", "subrecords"].forEach(k => {
+  ["push", "upload", "download", "m3u8", "subrecords", "shares"].forEach(k => {
     const panel = $("record-panel-" + k);
     if (panel) panel.classList.toggle("hidden", tab !== k);
   });
@@ -10087,11 +10744,166 @@ function recordShowTab(tab){
   } else if (tab === "m3u8"){
     loadM3u8Records(false);
     startM3u8RecordsPolling();
-  } else {
+  } else if (tab === "subrecords"){
     loadSubRecords(false);
     startSubRecordsPolling();
+  } else {
+    loadShareRecords(false);
   }
 }
+/* ---------- v0.1.144 分享记录 ---------- */
+function shareIsDirIcon(it){
+  return it && it.is_dir
+    ? '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9z"/><path d="M14 3v5h5"/></svg>';
+}
+function shareRemainingText(it){
+  if (it.forever) return "长期生效";
+  if (it.status === "expired") return "已过期";
+  const secs = Number(it.remaining_seconds || 0);
+  if (secs <= 0) return "即将过期";
+  const d = Math.floor(secs / 86400);
+  const h = Math.floor((secs % 86400) / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  if (d > 0) return "剩余 " + d + " 天 " + h + " 小时";
+  if (h > 0) return "剩余 " + h + " 小时 " + m + " 分钟";
+  return "剩余 " + Math.max(1, m) + " 分钟";
+}
+function shareExpiryText(it){
+  if (it.forever) return "长期生效（永不过期）";
+  if (it.status === "expired") return "已于 " + (it.expires_at_text || "—") + " 过期";
+  return (it.expires_at_text || "—") + "（" + shareRemainingText(it) + "）";
+}
+function shareLimitText(it){
+  if (!it.max_downloads || it.max_downloads <= 0) return "不限次数（已下载 " + (it.download_count || 0) + " 次）";
+  if (it.status === "exhausted") return "已用尽 " + it.download_count + " / " + it.max_downloads + " 次";
+  return "已下载 " + (it.download_count || 0) + " / " + it.max_downloads + " 次";
+}
+async function loadShareRecords(silent){
+  if (shareRecordsLoading) return;
+  shareRecordsLoading = true;
+  try{
+    const d = await api("/api/shares");
+    shareRecords = d.items || [];
+    shareRecordsLast = d;
+    renderShareRecords();
+  }catch(err){
+    if (!silent){
+      const wrap = $("shareRecordsList");
+      if (wrap) wrap.innerHTML = '<div class="empty">加载失败：' + esc(err.message || err) + '</div>';
+      toast("分享记录加载失败：" + (err.message || err), true);
+    }
+  }finally{
+    shareRecordsLoading = false;
+  }
+}
+function renderShareRecords(){
+  const wrap = $("shareRecordsList");
+  if (wrap && !document.getElementById("record-panel-shares").classList.contains("hidden")){
+    // keep current content until data arrives on first load
+  }
+  const c = (shareRecordsLast && shareRecordsLast.counts) || {};
+  const total = c.total ?? shareRecords.length;
+  const active = c.active ?? shareRecords.filter(x => x.status === "active").length;
+  const expired = c.expired ?? shareRecords.filter(x => x.status === "expired").length;
+  const exhausted = c.exhausted ?? shareRecords.filter(x => x.status === "exhausted").length;
+  const cntEl = $("recordShareCnt");
+  if (cntEl) cntEl.textContent = total > 0 ? String(total) : "";
+  const tiles = $("shareRecordTiles");
+  if (tiles){
+    tiles.innerHTML =
+      '<div class="tile"><b style="color:#4fc48a">' + active + '</b><span>有效分享</span></div>'
+      + '<div class="tile"><b style="color:#e8920c">' + expired + '</b><span>已过期</span></div>'
+      + '<div class="tile"><b style="color:#e08b8b">' + exhausted + '</b><span>次数用尽</span></div>'
+      + '<div class="tile"><b>' + total + '</b><span>分享总数</span></div>';
+  }
+  const f = shareRecordFilter;
+  document.querySelectorAll("#shareRecordFilters [data-share-filter]").forEach(b => {
+    b.classList.toggle("on", b.dataset.shareFilter === f);
+  });
+  const rows = shareRecords.filter(it => f === "all" ? true : it.status === f);
+  const note = $("shareRecordsNote");
+  if (note){
+    note.textContent = "删除分享记录后链接立即失效，源文件/文件夹不会被删除。对方打开链接后需输入提取码（如有）才能查看与下载。";
+  }
+  if (!wrap) return;
+  if (!shareRecords.length){
+    wrap.innerHTML = '<div class="empty">暂无分享记录；在「存储」中右键文件或文件夹，点击「分享」即可创建分享链接。</div>';
+    return;
+  }
+  if (!rows.length){
+    wrap.innerHTML = '<div class="empty">当前筛选下没有分享记录</div>';
+    return;
+  }
+  wrap.innerHTML = rows.map(it => {
+    const st = it.status === "active" ? "active" : (it.status === "exhausted" ? "exhausted" : "expired");
+    const stText = it.status_text || (st === "active" ? "有效" : st === "exhausted" ? "下载次数已用完" : "已过期");
+    const link = location.origin + (it.url_path || ("/share/" + it.token));
+    const acc = it.account_name || (Number(it.account_id) === -2 ? "本地存储" : ("账号 #" + (it.account_id || "?")));
+    const path = it.path || "/";
+    const typeTxt = (it.is_dir ? "文件夹" : "文件") + (it.is_dir ? "" : " · " + fmtSize(it.size || 0));
+    const codeTxt = it.need_code ? (it.access_code || "已设置") : "未设置";
+    return '<div class="share-rec-card" data-share-card="' + esc(it.id) + '">'
+      + '<div class="share-rec-top">'
+      + '<div class="share-rec-ic' + (it.is_dir ? " dir" : "") + '">' + shareIsDirIcon(it) + '</div>'
+      + '<div class="share-rec-main">'
+      + '<div class="share-rec-name"><span>' + esc(it.name || "(未命名)") + '</span><span class="share-rec-status ' + st + '">' + esc(stText) + '</span></div>'
+      + '<div class="share-rec-meta">' + esc(typeTxt + " · " + acc + " · " + path) + '</div>'
+      + '</div>'
+      + '</div>'
+      + '<div class="share-rec-grid">'
+      + '<div class="share-rec-box"><small>有效期</small><b>' + esc(shareExpiryText(it)) + '</b></div>'
+      + '<div class="share-rec-box"><small>下载次数</small><b>' + esc(shareLimitText(it)) + '</b></div>'
+      + '<div class="share-rec-box"><small>提取码</small><b>' + esc(codeTxt) + '</b></div>'
+      + '<div class="share-rec-box"><small>创建时间</small><b>' + esc(it.created_at_text || "—") + '</b></div>'
+      + '</div>'
+      + '<div class="share-rec-link"><code title="' + esc(link) + '">' + esc(link) + '</code>'
+      + '<button class="btn sm" type="button" data-share-act="copy-link" data-share-id="' + esc(it.id) + '">复制链接</button>'
+      + (it.need_code ? '<button class="btn sm" type="button" data-share-act="copy-code" data-share-id="' + esc(it.id) + '">复制提取码</button>' : '')
+      + '<button class="btn sm ghost" type="button" data-share-act="open" data-share-id="' + esc(it.id) + '">打开</button></div>'
+      + '<div class="share-rec-actions">'
+      + '<button class="btn sm ghost" type="button" data-share-act="delete" data-share-id="' + esc(it.id) + '" style="color:var(--err)">删除分享（链接失效）</button>'
+      + '</div>'
+      + '</div>';
+  }).join("");
+}
+async function deleteShareRecord(it){
+  if (!it) return;
+  const ok = await showConfirmDialog({
+    title: "删除分享记录",
+    message: "删除后分享链接将立即失效：" + (it.name || "") + "\n仅删除分享记录，不会删除源文件或文件夹。",
+    okText: "删除分享",
+    danger: true
+  });
+  if (!ok) return;
+  try{
+    await api("/api/shares/delete", { id: it.id });
+    toast("分享记录已删除，链接已失效");
+    await loadShareRecords(true);
+  }catch(err){
+    toast("删除分享失败：" + (err.message || err), true);
+  }
+}
+$("shareRecordsList").addEventListener("click", e => {
+  const btn = e.target.closest("[data-share-act]");
+  if (!btn) return;
+  const it = shareRecords.find(x => String(x.id) === String(btn.dataset.shareId));
+  if (!it) return;
+  const act = btn.dataset.shareAct;
+  const link = location.origin + (it.url_path || ("/share/" + it.token));
+  if (act === "copy-link"){ shareCopyValue(link, "分享链接"); return; }
+  if (act === "copy-code"){ shareCopyValue(it.access_code || "", "提取码"); return; }
+  if (act === "open"){ window.open(link, "_blank", "noopener"); return; }
+  if (act === "delete"){ deleteShareRecord(it); return; }
+});
+$("shareRecordFilters").addEventListener("click", e => {
+  const btn = e.target.closest("[data-share-filter]");
+  if (!btn) return;
+  shareRecordFilter = btn.dataset.shareFilter || "all";
+  renderShareRecords();
+});
+$("btnSharesRefresh").addEventListener("click", () => loadShareRecords(false));
+
 function stopUploadRecordsPolling(){
   if (uploadRecordsTimer){ clearInterval(uploadRecordsTimer); uploadRecordsTimer = null; }
 }
@@ -17667,6 +18479,8 @@ async function start115Login(){
   }).catch(() => {});
   loadSettings();
   loadNativeSettings();
+  loadThemeSettings();
+  loadShareRecords(true);
   // ---- Ark 播放「所在目录」深链：#ark=<accountId>:<path> ----
   async function handleArkHash(){
     const h = String(location.hash || "");

@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ark-push 分享</title>
+<style>
+  :root{
+    --bg:#eef4fb; --card:#ffffff; --text:#17233a; --muted:#5b6c84; --muted-2:#8493a9;
+    --line:#dce6f3; --line-soft:#eaf1fa; --accent:#2f6fed; --accent-2:#5b8def;
+    --accent-soft:#eaf2ff; --ok:#149a62; --ok-soft:#eaf8f1; --warn:#c98208; --warn-soft:#fff6e3;
+    --err:#d64545; --err-soft:#fdeeee; --glass:#f6f9fe;
+    --shadow:0 18px 50px rgba(23,52,100,.12),0 4px 14px rgba(23,52,100,.06);
+    --r:18px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{
+    font-family:"MiSans","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+    color:var(--text);font-size:14px;line-height:1.62;
+    background:
+      radial-gradient(900px 520px at 100% -5%, rgba(92,145,255,.18), transparent 65%),
+      radial-gradient(760px 460px at 0% 105%, rgba(111,157,255,.12), transparent 62%),
+      var(--bg);
+    -webkit-font-smoothing:subpixel-antialiased;
+  }
+  a{color:var(--accent);text-decoration:none}
+  .top{
+    display:flex;align-items:center;gap:10px;max-width:860px;margin:0 auto;
+    padding:22px 20px 0;
+  }
+  .brand-mark{
+    width:38px;height:38px;border-radius:12px;display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(135deg,#2f6fed,#5b8def);
+    box-shadow:0 6px 18px rgba(47,111,237,.28),inset 0 1px 0 rgba(255,255,255,.35);
+  }
+  .brand-mark svg{width:21px;height:21px;stroke:#fff;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .brand-txt{line-height:1.25}
+  .brand-txt b{display:block;font-size:16px;font-weight:800;letter-spacing:.2px}
+  .brand-txt span{display:block;font-size:11.5px;color:var(--muted)}
+  .top .spacer{flex:1}
+  .top-chip{
+    display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;
+    background:#fff;border:1px solid var(--line);color:var(--muted);font-size:12px;font-weight:650;
+    box-shadow:0 2px 10px rgba(23,52,100,.05)
+  }
+  .top-chip i{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
+  main{max-width:860px;margin:0 auto;padding:18px 20px 46px}
+  .share-card{
+    background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+    box-shadow:var(--shadow);overflow:hidden;
+  }
+  .share-head{
+    display:flex;align-items:flex-start;gap:14px;padding:22px 24px 18px;
+    background:linear-gradient(135deg,#f4f8ff 0%,#ffffff 62%);
+    border-bottom:1px solid var(--line-soft);
+  }
+  .share-ic{
+    width:52px;height:52px;flex:0 0 52px;border-radius:15px;display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(135deg,#eaf2ff,#dfeaff);color:var(--accent);border:1px solid #cbdcff;
+  }
+  .share-ic svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .share-head-copy{min-width:0;flex:1}
+  .share-title{
+    margin:0;font-size:20px;font-weight:800;line-height:1.35;letter-spacing:.1px;
+    word-break:break-all;
+  }
+  .share-sub{margin-top:5px;font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+  .badge{
+    display:inline-flex;align-items:center;gap:5px;padding:2px 10px;border-radius:999px;
+    font-size:11.5px;font-weight:700;white-space:nowrap;border:1px solid transparent;
+  }
+  .badge.blue{background:var(--accent-soft);border-color:#c5d8ff;color:#1f5fd6}
+  .badge.green{background:var(--ok-soft);border-color:#b4e5ce;color:var(--ok)}
+  .badge.warn{background:var(--warn-soft);border-color:#f2d59b;color:var(--warn)}
+  .badge.red{background:var(--err-soft);border-color:#f0c0c0;color:var(--err)}
+  .share-meta{
+    display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;
+    padding:16px 24px 4px;
+  }
+  .meta-box{
+    border:1px solid var(--line-soft);background:var(--glass);border-radius:12px;padding:10px 12px;min-width:0;
+  }
+  .meta-box small{display:block;font-size:11px;font-weight:700;color:var(--muted-2);letter-spacing:.02em}
+  .meta-box b{display:block;margin-top:3px;font-size:13.5px;font-weight:750;word-break:break-all}
+  .meta-box b.ok{color:var(--ok)} .meta-box b.warn{color:var(--warn)} .meta-box b.err{color:var(--err)}
+  .share-body{padding:16px 24px 24px}
+  .lock-box{
+    display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;
+    padding:30px 16px 18px;
+  }
+  .lock-ic{
+    width:54px;height:54px;border-radius:16px;display:flex;align-items:center;justify-content:center;
+    background:var(--accent-soft);color:var(--accent);border:1px solid #cbdcff;
+  }
+  .lock-ic svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .lock-box h2{margin:2px 0 0;font-size:17px;font-weight:800}
+  .lock-box p{margin:0;color:var(--muted);font-size:13px;max-width:420px}
+  .code-form{display:flex;gap:8px;width:100%;max-width:380px;margin-top:8px}
+  .code-form input{
+    flex:1;min-width:0;height:42px;padding:0 14px;border:1px solid var(--line);border-radius:11px;
+    background:#fff;color:var(--text);font-size:15px;font-weight:650;letter-spacing:.04em;outline:none;
+    transition:border-color .16s,box-shadow .16s;
+  }
+  .code-form input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(47,111,237,.16)}
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:7px;height:42px;padding:0 18px;
+    border:1px solid var(--line);border-radius:11px;background:#fff;color:var(--text);
+    font-size:13.5px;font-weight:650;cursor:pointer;white-space:nowrap;
+    transition:background .16s,border-color .16s,transform .16s,box-shadow .16s;
+  }
+  .btn:hover{background:#f3f7fe;border-color:#bfd3ee}
+  .btn:active{transform:scale(.985)}
+  .btn.primary{
+    background:linear-gradient(135deg,#2f6fed,#5b8def);border-color:transparent;color:#fff;
+    box-shadow:0 5px 16px rgba(47,111,237,.28),inset 0 1px 0 rgba(255,255,255,.3)
+  }
+  .btn.primary:hover{filter:brightness(1.04);background:linear-gradient(135deg,#2f6fed,#5b8def)}
+  .btn.lg{height:48px;padding:0 26px;font-size:15px;border-radius:13px}
+  .err-line{min-height:20px;font-size:12.5px;font-weight:600;color:var(--err)}
+  .ok-line{min-height:20px;font-size:12.5px;font-weight:600;color:var(--ok)}
+  .state-box{
+    display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:34px 16px;
+  }
+  .state-ic{
+    width:58px;height:58px;border-radius:17px;display:flex;align-items:center;justify-content:center;
+    background:var(--err-soft);color:var(--err);border:1px solid #f0c0c0;
+  }
+  .state-ic.warn{background:var(--warn-soft);color:var(--warn);border-color:#f2d59b}
+  .state-ic svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .state-box h2{margin:4px 0 0;font-size:18px;font-weight:800}
+  .state-box p{margin:0;color:var(--muted);font-size:13px;max-width:440px}
+  .file-panel{
+    display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+    border:1px solid var(--line-soft);background:var(--glass);border-radius:14px;padding:14px 16px;
+  }
+  .file-main{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
+  .file-ico{
+    width:44px;height:44px;flex:0 0 44px;border-radius:12px;display:flex;align-items:center;justify-content:center;
+    background:#fff;border:1px solid var(--line);font-size:22px;
+  }
+  .file-ico svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .file-ico.dir{color:#f0a019}
+  .file-ico.doc{color:var(--accent)}
+  .file-name{font-size:14.5px;font-weight:700;word-break:break-all;min-width:0}
+  .file-meta{font-size:12px;color:var(--muted);margin-top:2px;word-break:break-all}
+  .folder-bar{
+    display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;
+  }
+  .crumbs{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0;flex:1;font-size:12.5px;color:var(--muted)}
+  .crumb{
+    border:0;background:transparent;color:var(--accent);font:inherit;font-weight:650;cursor:pointer;
+    padding:4px 7px;border-radius:8px;
+  }
+  .crumb:hover{background:var(--accent-soft)}
+  .crumb.cur{color:var(--text);font-weight:750;cursor:default}
+  .crumb.cur:hover{background:transparent}
+  .crumb-sep{color:var(--muted-2);opacity:.7}
+  .item-list{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+  .item-row{
+    display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border:1px solid var(--line-soft);
+    border-radius:12px;background:#fff;text-align:left;color:var(--text);font:inherit;
+    transition:background .15s,border-color .15s;
+  }
+  .item-row:hover{background:#f5f9ff;border-color:#c5d8ff}
+  .item-row.dir{cursor:pointer}
+  .item-row .file-ico{width:38px;height:38px;flex-basis:38px;border-radius:10px}
+  .item-row .file-ico svg{width:22px;height:22px}
+  .item-main{min-width:0;flex:1}
+  .item-name{font-size:13.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .item-sub{font-size:11.5px;color:var(--muted-2);margin-top:1px}
+  .item-act{flex:0 0 auto;display:flex;align-items:center;gap:6px;color:var(--muted-2);font-size:12px}
+  .item-row .btn{height:34px;padding:0 13px;font-size:12.5px;border-radius:9px}
+  .empty{
+    text-align:center;color:var(--muted);padding:30px 16px;border:1.5px dashed var(--line);
+    border-radius:14px;background:var(--glass);font-size:13px;
+  }
+  .foot-note{
+    margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+    font-size:12px;color:var(--muted-2);
+  }
+  .foot-note .refresh{
+    border:1px solid var(--line);background:#fff;border-radius:9px;height:30px;padding:0 10px;
+    font:inherit;font-size:12px;color:var(--muted);cursor:pointer;font-weight:650;
+  }
+  .foot-note .refresh:hover{color:var(--text);border-color:#bfd3ee}
+  .spinner{
+    width:26px;height:26px;border-radius:50%;border:3px solid #dbe7f7;border-top-color:var(--accent);
+    animation:spin .8s linear infinite;margin:36px auto;
+  }
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @media(max-width:600px){
+    .top{padding:16px 14px 0}
+    main{padding:14px 12px 36px}
+    .share-head{padding:18px 16px 14px}
+    .share-meta{padding:14px 16px 2px;grid-template-columns:repeat(2,minmax(0,1fr))}
+    .share-body{padding:14px 16px 18px}
+    .share-title{font-size:17.5px}
+    .code-form{flex-direction:column}
+    .code-form .btn{width:100%}
+    .file-panel{align-items:flex-start}
+    .file-panel .btn{width:100%}
+    .item-row .item-act .btn{padding:0 10px}
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand-mark" aria-hidden="true">
+    <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z" fill="#fff" stroke="none"/></svg>
+  </div>
+  <div class="brand-txt"><b>Ark-push</b><span>安全文件分享</span></div>
+  <div class="spacer"></div>
+  <span class="top-chip"><i></i>分享链接</span>
+</header>
+<main>
+  <div class="share-card" id="shareCard">
+    <div id="shareContent"><div class="spinner" aria-label="加载中"></div></div>
+  </div>
+  <div class="foot-note">
+    <span id="footTip">链接由 Ark-push 分享生成，请勿泄露给无关人员。</span>
+    <button class="refresh" type="button" id="btnRefresh">刷新状态</button>
+  </div>
+</main>
+<script>
+(function(){
+  const token = decodeURIComponent((location.pathname.split("/").filter(Boolean).pop() || ""));
+  const codeKey = "ark.share.code." + token;
+  const state = {
+    code: "",
+    path: "",
+    data: null,
+    error: "",
+    loading: true,
+    busy: false
+  };
+  try { state.code = sessionStorage.getItem(codeKey) || ""; } catch(e){}
+  function esc(s){
+    return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  }
+  function fmtSize(n){
+    n = Number(n || 0);
+    if (!n) return "—";
+    const u = ["B","KB","MB","GB","TB"]; let i = 0, v = n;
+    while (v >= 1024 && i < u.length - 1){ v /= 1024; i++; }
+    return v.toFixed(v >= 10 || i === 0 ? 0 : 1) + " " + u[i];
+  }
+  function fmtDuration(sec){
+    sec = Math.max(0, Math.floor(Number(sec) || 0));
+    if (sec < 60) return sec + " 秒";
+    const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+    const parts = [];
+    if (d) parts.push(d + " 天");
+    if (h) parts.push(h + " 小时");
+    if (!d && m) parts.push(m + " 分钟");
+    return parts.join(" ") || (sec + " 秒");
+  }
+  function expiryInfo(share){
+    if (!share) return { text:"—", cls:"" };
+    if (share.status === "expired") return { text:"已过期", cls:"err" };
+    if (share.status === "exhausted") return { text:"下载次数已用完", cls:"err" };
+    if (share.forever) return { text:"长期生效", cls:"ok" };
+    return { text:new Date(Number(share.expires_at) * 1000).toLocaleString() + "（剩余 " + fmtDuration(share.remaining_seconds) + "）", cls:"ok" };
+  }
+  function downloadCountInfo(share){
+    if (!share) return "—";
+    if (!Number(share.max_downloads || 0)) return "已下载 " + (share.download_count || 0) + " 次 · 不限次数";
+    return "已下载 " + (share.download_count || 0) + " / " + share.max_downloads + " 次";
+  }
+  function downloadUrl(item){
+    const params = new URLSearchParams();
+    if (state.code) params.set("code", state.code);
+    if (state.data && state.data.share && state.data.share.is_dir){
+      params.set("path", state.path || "");
+      if (item && item.id != null) params.set("id", String(item.id));
+    }
+    const qs = params.toString();
+    return "/api/public/share/" + encodeURIComponent(token) + "/download" + (qs ? "?" + qs : "");
+  }
+  async function fetchInfo(){
+    const params = new URLSearchParams();
+    if (state.code) params.set("code", state.code);
+    if (state.path) params.set("path", state.path);
+    const resp = await fetch("/api/public/share/" + encodeURIComponent(token) + (params.toString() ? "?" + params.toString() : ""), { cache:"no-store" });
+    let data = {};
+    try { data = await resp.json(); } catch(e){}
+    return { status: resp.status, data: data || {} };
+  }
+  async function load(){
+    state.loading = true;
+    render();
+    try {
+      const r = await fetchInfo();
+      state.data = r.data;
+      state.status = r.status;
+      state.error = "";
+      if (r.data && r.data.ok && r.data.share){
+        if (r.data.share.is_dir === false) state.path = "";
+      }
+    } catch(e) {
+      state.data = { ok:false, error:"网络请求失败，请稍后重试：" + (e.message || e) };
+    }
+    state.loading = false;
+    render();
+  }
+  function renderHeader(share, extraBadges){
+    const isDir = !!(share && share.is_dir);
+    const ic = isDir
+      ? '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
+      : '<svg viewBox="0 0 24 24"><path d="M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9z"/><path d="M14 3v5h5"/></svg>';
+    const status = share && share.status;
+    let badge = '<span class="badge green">有效分享</span>';
+    if (status === "expired") badge = '<span class="badge red">已过期</span>';
+    else if (status === "exhausted") badge = '<span class="badge red">下载次数已用完</span>';
+    else if (status === "missing") badge = '<span class="badge red">已失效</span>';
+    else if (share && share.need_code) badge = '<span class="badge blue">提取码保护</span>';
+    const exp = expiryInfo(share);
+    return '<div class="share-head">'
+      + '<div class="share-ic" aria-hidden="true">' + ic + '</div>'
+      + '<div class="share-head-copy">'
+        + '<h1 class="share-title">' + esc(share && share.name || "文件分享") + '</h1>'
+        + '<div class="share-sub">' + badge
+          + (share && share.account_name ? '<span>' + esc(share.account_name) + '</span>' : '')
+          + (share ? '<span>' + (isDir ? '文件夹' : ('文件 · ' + fmtSize(share.size))) + '</span>' : '')
+          + (extraBadges || '')
+        + '</div>'
+      + '</div></div>';
+  }
+  function renderMeta(share){
+    if (!share) return "";
+    const exp = expiryInfo(share);
+    return '<div class="share-meta">'
+      + '<div class="meta-box"><small>有效期</small><b class="' + exp.cls + '">' + esc(exp.text) + '</b></div>'
+      + '<div class="meta-box"><small>下载次数</small><b>' + esc(downloadCountInfo(share)) + '</b></div>'
+      + '<div class="meta-box"><small>提取码</small><b class="' + (share.need_code ? 'warn' : 'ok') + '">' + (share.need_code ? '需要验证' : '无需提取码') + '</b></div>'
+      + '</div>';
+  }
+  function renderCodeForm(share, error){
+    return '<div class="lock-box">'
+      + '<div class="lock-ic"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8 10V7.5a4 4 0 0 1 8 0V10"/><path d="M12 14v2.5"/></svg></div>'
+      + '<h2>请输入提取码</h2>'
+      + '<p>该分享已开启提取码保护，输入正确的提取码后才能查看和下载。</p>'
+      + '<form class="code-form" id="codeForm" autocomplete="off">'
+        + '<input id="codeInput" type="text" inputmode="text" maxlength="32" placeholder="输入提取码" value="' + esc(state.code || "") + '" aria-label="提取码">'
+        + '<button class="btn primary" type="submit" id="codeSubmit">验证并查看</button>'
+      + '</form>'
+      + '<div class="err-line" id="codeErr">' + esc(error || "") + '</div>'
+      + '</div>';
+  }
+  function renderFileBody(share){
+    const exp = expiryInfo(share);
+    return '<div class="file-panel">'
+      + '<div class="file-main">'
+        + '<div class="file-ico doc" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9z"/><path d="M14 3v5h5"/></svg></div>'
+        + '<div><div class="file-name">' + esc(share.name) + '</div>'
+        + '<div class="file-meta">' + (share.account_name ? esc(share.account_name) + ' · ' : '') + fmtSize(share.size) + ' · ' + esc(exp.text) + '</div></div>'
+      + '</div>'
+      + '<a class="btn primary lg" id="downloadBtn" href="' + esc(downloadUrl(null)) + '">下载文件</a>'
+      + '</div>'
+      + '<div class="ok-line" id="downloadHint" style="margin-top:10px"></div>';
+  }
+  function renderFolderBody(data){
+    const items = Array.isArray(data.items) ? data.items : [];
+    const crumbs = Array.isArray(data.crumbs) ? data.crumbs : [];
+    const crumbsHtml = crumbs.map((c, i) => {
+      const cur = i === crumbs.length - 1;
+      return (i ? '<span class="crumb-sep">/</span>' : '')
+        + '<button type="button" class="crumb' + (cur ? ' cur' : '') + '" data-crumb="' + esc(c.path || "") + '"' + (cur ? ' disabled' : '') + '>' + esc(c.name) + '</button>';
+    }).join("");
+    const rows = items.map(it => {
+      const isDir = !!it.is_dir;
+      const ic = isDir
+        ? '<div class="file-ico dir"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>'
+        : '<div class="file-ico doc"><svg viewBox="0 0 24 24"><path d="M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9z"/><path d="M14 3v5h5"/></svg></div>';
+      if (isDir){
+        return '<button type="button" class="item-row dir" data-dir="' + esc(it.rel_path || it.name) + '">'
+          + ic + '<div class="item-main"><div class="item-name">' + esc(it.name) + '</div><div class="item-sub">文件夹</div></div>'
+          + '<span class="item-act">打开 ›</span></button>';
+      }
+      return '<div class="item-row">'
+        + ic + '<div class="item-main"><div class="item-name" title="' + esc(it.name) + '">' + esc(it.name) + '</div>'
+        + '<div class="item-sub">' + fmtSize(it.size) + (it.modified ? ' · ' + esc(it.modified) : '') + '</div></div>'
+        + '<span class="item-act"><a class="btn" href="' + esc(downloadUrl(it)) + '">下载</a></span></div>';
+    }).join("");
+    return '<div class="folder-bar"><div class="crumbs">' + crumbsHtml + '</div>'
+      + '<span class="badge blue">' + items.length + ' 项</span></div>'
+      + (rows ? '<div class="item-list">' + rows + '</div>' : '<div class="empty">这个文件夹是空的</div>')
+      + '<div class="ok-line" id="downloadHint" style="margin-top:10px"></div>';
+  }
+  function renderStateBox(title, text, cls){
+    return '<div class="state-box">'
+      + '<div class="state-ic ' + (cls || '') + '"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V13m0 3.5v.2"/></svg></div>'
+      + '<h2>' + esc(title) + '</h2><p>' + esc(text || '') + '</p></div>';
+  }
+  function bindEvents(){
+    const form = document.getElementById("codeForm");
+    if (form){
+      form.addEventListener("submit", async ev => {
+        ev.preventDefault();
+        const input = document.getElementById("codeInput");
+        const err = document.getElementById("codeErr");
+        const code = String(input && input.value || "").trim();
+        if (!code){ if (err) err.textContent = "请输入提取码"; return; }
+        state.code = code;
+        state.path = "";
+        try { sessionStorage.setItem(codeKey, code); } catch(e){}
+        state.loading = true; render();
+        try {
+          const r = await fetchInfo();
+          state.data = r.data;
+          state.status = r.status;
+          if (r.data && r.data.ok){
+            state.error = "";
+            if (r.data.share && r.data.share.status && r.data.share.status !== "active") state.error = r.data.share.status_text || "";
+          } else {
+            state.error = (r.data && r.data.error) || "提取码错误";
+            if (r.status === 401 && r.data && r.data.locked) {
+              try { sessionStorage.removeItem(codeKey); } catch(e){}
+              state.code = "";
+            }
+          }
+        } catch(e) {
+          state.error = "网络请求失败，请稍后重试";
+        }
+        state.loading = false;
+        render();
+      });
+    }
+    const card = document.getElementById("shareContent");
+    if (card){
+      card.querySelectorAll("[data-crumb]").forEach(btn => btn.addEventListener("click", () => {
+        if (btn.disabled) return;
+        state.path = btn.dataset.crumb || "";
+        load();
+      }));
+      card.querySelectorAll("[data-dir]").forEach(btn => btn.addEventListener("click", () => {
+        state.path = btn.dataset.dir || "";
+        load();
+      }));
+      const dl = document.getElementById("downloadBtn");
+      if (dl) dl.addEventListener("click", () => {
+        const hint = document.getElementById("downloadHint");
+        if (hint) hint.textContent = "下载已开始，请留意浏览器下载列表；若设置了下载次数限制，本次下载会计入次数。";
+      });
+    }
+    const refresh = document.getElementById("btnRefresh");
+    if (refresh) refresh.addEventListener("click", () => load());
+  }
+  function render(){
+    const box = document.getElementById("shareContent");
+    if (!box) return;
+    if (state.loading){
+      box.innerHTML = '<div class="spinner" aria-label="加载中"></div>';
+      bindEvents();
+      return;
+    }
+    const d = state.data || {};
+    if (d.status === "missing"){
+      box.innerHTML = renderHeader({ name:"分享不存在", status:"missing" })
+        + renderStateBox("分享不存在或已被删除", "该分享链接已失效，请联系分享者重新生成。");
+      bindEvents(); return;
+    }
+    const share = d.share || {};
+    if (d.status === "expired" || d.status === "exhausted" || share.status === "expired" || share.status === "exhausted"){
+      const title = (share.status === "exhausted" || d.status === "exhausted") ? "分享下载次数已用完" : "分享已过期";
+      const text = (share.status === "exhausted" || d.status === "exhausted")
+        ? "该分享设置了下载次数限制，链接已自动失效。"
+        : "该分享已超过有效期，链接已自动失效。";
+      box.innerHTML = renderHeader(share) + renderMeta(share) + renderStateBox(title, text, "warn");
+      bindEvents(); return;
+    }
+    if (d.locked || (share.need_code && !d.ok)){
+      box.innerHTML = renderHeader(share) + renderMeta(share)
+        + renderCodeForm(share, d.ok ? state.error : (d.error || state.error));
+      bindEvents();
+      if (document.getElementById("codeInput")) document.getElementById("codeInput").focus();
+      return;
+    }
+    if (!d.ok){
+      box.innerHTML = renderHeader(share) + renderStateBox("无法打开分享", d.error || "请稍后重试");
+      bindEvents(); return;
+    }
+    const body = share.is_dir ? renderFolderBody(d) : renderFileBody(share);
+    box.innerHTML = renderHeader(share) + renderMeta(share)
+      + '<div class="share-body">' + body + '</div>';
+    bindEvents();
+  }
+  render();
+  load();
+})();
+</script>
+</body>
+</html>
