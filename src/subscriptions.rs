@@ -415,7 +415,7 @@ pub struct Subscription {
     /// Optional folder picked from automatic match candidates (auto mode).
     #[serde(default)]
     pub preferred_target: Value,
-    /// 选中的一级文件夹（仅全新订阅有效；优先于自动匹配，低于手动选择文件夹）。
+    /// 选中的一级文件夹（仅完整订阅有效；优先于自动匹配，低于手动选择文件夹）。
     #[serde(default)]
     pub style_name: String,
     /// 开启后在（一级文件夹下或无一级文件夹时直接）按作者名创建子文件夹。
@@ -1226,9 +1226,9 @@ impl SubscriptionStore {
             .trim()
             .to_ascii_lowercase();
         let mode = match mode_raw.as_str() {
-            "full" | "all" | "new" | "全新" => "full",
+            "full" | "all" | "new" | "完整" | "全新" => "full",
             "resume" | "continue" | "now" | "续接" => "resume",
-            _ => return Err("订阅模式无效（full=全新订阅，resume=续接订阅）".into()),
+            _ => return Err("订阅模式无效（full=完整订阅，resume=续接订阅）".into()),
         };
         if !crawler.allows_mode(mode) {
             return Err(format!(
@@ -1410,9 +1410,9 @@ impl SubscriptionStore {
             st.crawlers.resolve_for_subscription(&existing.crawler_id, &existing.author_url)?;
         let mode = match v.get("mode").and_then(Value::as_str) {
             Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
-                "full" | "all" | "new" | "全新" => "full".to_string(),
+                "full" | "all" | "new" | "完整" | "全新" => "full".to_string(),
                 "resume" | "continue" | "now" | "续接" => "resume".to_string(),
-                _ => return Err("订阅模式无效（full=全新订阅，resume=续接订阅）".into()),
+                _ => return Err("订阅模式无效（full=完整订阅，resume=续接订阅）".into()),
             },
             None => existing.mode.clone(),
         };
@@ -1527,7 +1527,7 @@ impl SubscriptionStore {
         };
         let mut backfill: Vec<SubPost> = Vec::new();
         if mode == "full" && existing.mode != "full" {
-            // Switching an existing subscription to 全新订阅: queue all posts that are
+            // Switching an existing subscription to 完整订阅: queue all posts that are
             // neither finished nor already queued, oldest first, before the current queue.
             let resolved = crawler.resolve_url(&existing.author_url)?;
             let (_, raw_posts) = st.crawlers.fetch_all_posts(&crawler, &resolved).await?;
@@ -2126,7 +2126,7 @@ async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
 
 /// 把检查更新抓到的新作品按「旧 → 新」追加到队列末尾。
 /// 抓取结果按页面顺序通常是新 → 旧；统一反转后再追加，
-/// 确保无论全新订阅还是续接订阅，都严格从历史最早的作品开始逐个下载。
+/// 确保无论完整订阅还是续接订阅，都严格从历史最早的作品开始逐个下载。
 fn append_new_posts_chronological(s: &mut Subscription, new_posts: Vec<SubPost>) {
     let mut queued: Vec<SubPost> = Vec::new();
     for mut p in new_posts {
