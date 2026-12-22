@@ -1,4 +1,5 @@
 use crate::config::now_secs;
+use crate::crawlers::{crawler_public_info, flatten_match_keywords, CrawlerEntry, CrawlerPost};
 use crate::downloader::DEFAULT_MAX_RETRIES;
 use crate::record_retention::RecordRetention;
 use crate::server::AppState;
@@ -300,6 +301,9 @@ pub struct Subscription {
     pub id: String,
     pub author_url: String,
     pub author_id: String,
+    /// 绑定的爬虫 id；旧数据为空时运行时按作者链接自动识别。
+    #[serde(default)]
+    pub crawler_id: String,
     pub author_name: String,
     pub title: String,
     /// "full" = download all historical posts oldest->newest then follow updates;
@@ -436,6 +440,7 @@ impl Subscription {
         json!({
             "id": self.id,
             "author_id": self.author_id,
+            "crawler_id": self.crawler_id,
             "author_name": self.author_name,
             "author_url": self.author_url,
             "mode": self.mode,
@@ -488,7 +493,6 @@ pub struct SubscriptionStore {
     max_retries: RwLock<usize>,
     style_history: RwLock<Vec<String>>,
     items: RwLock<Vec<Subscription>>,
-    http: reqwest::Client,
 }
 
 impl SubscriptionStore {
@@ -574,10 +578,6 @@ impl SubscriptionStore {
                 }
             }
         }
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(25))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
         let store = Self {
             path,
             settings_path,
@@ -587,7 +587,6 @@ impl SubscriptionStore {
             max_retries: RwLock::new(max_retries),
             style_history: RwLock::new(style_history),
             items: RwLock::new(items),
-            http,
         };
         if history_cleaned {
             let items_guard = store.items.read();
@@ -1057,148 +1056,28 @@ impl SubscriptionStore {
         Ok(out)
     }
 
-    async fn fetch_page(&self, author_url: &str, page: u32) -> Result<Option<String>, String> {
-        let url = if page <= 1 {
-            author_url.to_string()
-        } else {
-            format!("{}/page/{}/", author_url.trim_end_matches('/'), page)
-        };
-        let resp = self
-            .http
-            .get(&url)
-            .header(reqwest::header::USER_AGENT, USER_AGENT)
-            .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header(reqwest::header::ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9")
-            .send()
-            .await
-            .map_err(|e| format!("请求作者主页失败: {e}"))?;
-        let status = resp.status();
-        if status == reqwest::StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        if !status.is_success() {
-            return Err(format!("作者主页返回 HTTP {}", status.as_u16()));
-        }
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| format!("读取作者主页失败: {e}"))?;
-        Ok(Some(text))
-    }
-
-    async fn fetch_article_html(&self, url: &str) -> Result<String, String> {
-        let resp = self
-            .http
-            .get(url)
-            .header(reqwest::header::USER_AGENT, USER_AGENT)
-            .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header(reqwest::header::ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9")
-            .send()
-            .await
-            .map_err(|e| format!("请求文章页面失败: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("文章页面返回 HTTP {}", resp.status().as_u16()));
-        }
-        resp.text()
-            .await
-            .map_err(|e| format!("读取文章页面失败: {e}"))
-    }
-
-    async fn fetch_all_posts(
+    pub async fn preview_author(
         &self,
-        author_id: &str,
-        author_url: &str,
-        base: &str,
-    ) -> Result<(String, Vec<SubPost>), String> {
-        let first_html = self
-            .fetch_page(author_url, 1)
-            .await?
-            .ok_or_else(|| "作者主页不存在（HTTP 404）".to_string())?;
-        let author_name = parse_author_name(&first_html);
-        let mut all: Vec<SubPost> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        for page in 1..=60u32 {
-            let html = if page == 1 {
-                first_html.clone()
-            } else {
-                match self.fetch_page(author_url, page).await? {
-                    Some(h) => h,
-                    None => break,
-                }
-            };
-            let posts = parse_author_posts(&html, base);
-            if posts.is_empty() {
-                break;
-            }
-            for p in posts {
-                if seen.insert(p.id.clone()) {
-                    all.push(p);
-                }
-            }
-            if !html.contains(&format!("/page/{}/", page + 1)) {
-                break;
-            }
-        }
-        if all.is_empty() {
-            return Err(format!(
-                "作者主页（{}）没有找到文章，请确认链接是海角网作者主页",
-                author_id
-            ));
-        }
-        Ok((author_name, all))
-    }
-
-    async fn fetch_new_posts(
-        &self,
-        author_url: &str,
-        base: &str,
-        seen: &HashSet<String>,
-    ) -> Result<Vec<SubPost>, String> {
-        let mut out: Vec<SubPost> = Vec::new();
-        for page in 1..=30u32 {
-            let Some(html) = self.fetch_page(author_url, page).await? else {
-                break;
-            };
-            let posts = parse_author_posts(&html, base);
-            if posts.is_empty() {
-                break;
-            }
-            let mut all_seen = true;
-            for p in posts {
-                if seen.contains(&p.id) {
-                    continue;
-                }
-                all_seen = false;
-                out.push(p);
-            }
-            if all_seen {
-                break;
-            }
-            if !html.contains(&format!("/page/{}/", page + 1)) {
-                break;
-            }
-        }
-        Ok(out)
-    }
-
-    async fn fetch_article_video(&self, url: &str) -> Result<Option<(String, String)>, String> {
-        let html = self.fetch_article_html(url).await?;
-        Ok(parse_article_video(&html))
-    }
-
-    pub async fn preview_author(&self, raw_url: &str) -> Result<Value, String> {
-        let (author_id, author_url, base) = parse_author_url(raw_url)?;
-        let (author_name, posts) = self
-            .fetch_all_posts(&author_id, &author_url, &base)
-            .await?;
-        let existing = self.find_by_author(&author_url);
+        st: &AppState,
+        raw_url: &str,
+        crawler_id: &str,
+    ) -> Result<Value, String> {
+        let (crawler, resolved) = st.crawlers.resolve_for_request(raw_url, crawler_id)?;
+        let (author_name, posts) = st.crawlers.fetch_all_posts(&crawler, &resolved).await?;
+        let latest_title = posts.first().map(|p| p.title.as_str()).unwrap_or("");
+        let groups = crawler.folder_match_groups(&author_name, latest_title);
+        let keywords = flatten_match_keywords(&groups);
+        let existing = self.find_by_author(&resolved.author_url);
         Ok(json!({
-            "author_id": author_id,
-            "author_url": author_url,
+            "crawler": crawler_public_info(&crawler),
+            "author_id": resolved.author_id,
+            "author_url": resolved.author_url,
             "author_name": author_name,
             "posts_count": posts.len(),
             "latest": posts.iter().take(5).map(|p| json!({"id": p.id, "url": p.url, "title": p.title})).collect::<Vec<_>>(),
-            "first": posts.last().map(|p| json!({"id": p.id, "title": p.title})),
+            "first": posts.last().map(|p| json!({"id": p.id, "url": p.url, "title": p.title})),
+            "match_groups": groups,
+            "match_keywords": keywords,
             "existing": existing.map(|s| s.to_public_json()),
         }))
     }
@@ -1211,7 +1090,20 @@ impl SubscriptionStore {
         if !self.is_default_configured() {
             return Err("请先设置默认订阅下载文件夹，设置后才能添加或使用订阅下载".into());
         }
-        let (author_id, author_url, base) = parse_author_url(raw_url)?;
+        let crawler_id_req = v
+            .get("crawler_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let (crawler, resolved) = st.crawlers.resolve_for_request(raw_url, crawler_id_req)?;
+        if !crawler.manifest.enabled {
+            return Err(format!(
+                "爬虫「{}」已停用，请先在「增强功能 → 爬虫」中启用",
+                crawler.manifest.name
+            ));
+        }
+        let author_id = resolved.author_id.clone();
+        let author_url = resolved.author_url.clone();
         if self.find_by_author(&author_url).is_some() {
             return Err("该作者已存在订阅，请先删除现有订阅后再重新添加".into());
         }
@@ -1226,6 +1118,14 @@ impl SubscriptionStore {
             "resume" | "continue" | "now" | "续接" => "resume",
             _ => return Err("订阅模式无效（full=全新订阅，resume=续接订阅）".into()),
         };
+        if !crawler.allows_mode(mode) {
+            return Err(format!(
+                "当前爬虫「{}」不支持「{}」订阅模式；可选模式：{}",
+                crawler.manifest.name,
+                mode,
+                crawler.modes_text()
+            ));
+        }
         let folder_mode = match v
             .get("folder_mode")
             .and_then(Value::as_str)
@@ -1266,9 +1166,8 @@ impl SubscriptionStore {
         };
         let create_author_folder = bool_value(v.get("create_author_folder"));
 
-        let (author_name, posts) = self
-            .fetch_all_posts(&author_id, &author_url, &base)
-            .await?;
+        let (author_name, raw_posts) = st.crawlers.fetch_all_posts(&crawler, &resolved).await?;
+        let posts: Vec<SubPost> = raw_posts.into_iter().map(sub_post_from_crawler).collect();
         if folder_name.is_empty() {
             folder_name = author_name.clone();
         }
@@ -1341,6 +1240,7 @@ impl SubscriptionStore {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             author_url: author_url.clone(),
             author_id,
+            crawler_id: crawler.manifest.id.clone(),
             author_name: author_name.clone(),
             title: author_name,
             mode: mode.to_string(),
@@ -1394,6 +1294,8 @@ impl SubscriptionStore {
         if !self.is_default_configured() {
             return Err("请先设置默认订阅下载文件夹，设置后才能修改或使用订阅下载".into());
         }
+        let (crawler, _resolved) =
+            st.crawlers.resolve_for_subscription(&existing.crawler_id, &existing.author_url)?;
         let mode = match v.get("mode").and_then(Value::as_str) {
             Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
                 "full" | "all" | "new" | "全新" => "full".to_string(),
@@ -1402,6 +1304,14 @@ impl SubscriptionStore {
             },
             None => existing.mode.clone(),
         };
+        if !crawler.allows_mode(&mode) {
+            return Err(format!(
+                "当前爬虫「{}」不支持「{}」订阅模式；可选模式：{}",
+                crawler.manifest.name,
+                mode,
+                crawler.modes_text()
+            ));
+        }
         let folder_mode = match v
             .get("folder_mode")
             .and_then(Value::as_str)
@@ -1507,10 +1417,9 @@ impl SubscriptionStore {
         if mode == "full" && existing.mode != "full" {
             // Switching an existing subscription to 全新订阅: queue all posts that are
             // neither finished nor already queued, oldest first, before the current queue.
-            let (_, _, base) = parse_author_url(&existing.author_url)?;
-            let (_, posts) = self
-                .fetch_all_posts(&existing.author_id, &existing.author_url, &base)
-                .await?;
+            let resolved = crawler.resolve_url(&existing.author_url)?;
+            let (_, raw_posts) = st.crawlers.fetch_all_posts(&crawler, &resolved).await?;
+            let posts: Vec<SubPost> = raw_posts.into_iter().map(sub_post_from_crawler).collect();
             let mut known: HashSet<String> = existing.history.iter().map(|p| p.id.clone()).collect();
             if let Some(cur) = &existing.current {
                 known.insert(cur.id.clone());
@@ -1528,7 +1437,9 @@ impl SubscriptionStore {
             }
             backfill = missing;
         }
+        let crawler_id_value = crawler.manifest.id.clone();
         let updated = self.mutate(id, |s| {
+            s.crawler_id = crawler_id_value;
             s.mode = mode;
             if !backfill.is_empty() {
                 for p in &backfill {
@@ -1792,10 +1703,25 @@ pub(crate) fn subscription_match_groups(author_name: &str, title: &str) -> Vec<V
     groups
 }
 
+fn sub_post_from_crawler(p: CrawlerPost) -> SubPost {
+    SubPost {
+        id: p.id,
+        url: p.url,
+        title: p.title,
+        date: p.date,
+        status: "pending".into(),
+        task_id: String::new(),
+        error: String::new(),
+        finished_at: 0,
+        task_snapshot: Value::Null,
+    }
+}
+
 async fn resolve_subscription_target(
     st: &Arc<AppState>,
     sub: &Subscription,
     title: &str,
+    crawler: &CrawlerEntry,
 ) -> Result<Value, String> {
     if sub.folder_mode == "manual" {
         if !sub.target.is_object() {
@@ -1821,7 +1747,7 @@ async fn resolve_subscription_target(
         return crate::server::resolve_download_target(st, &sub.preferred_target).await;
     }
     let mut errors: Vec<String> = Vec::new();
-    let groups = subscription_match_groups(&sub.author_name, title);
+    let groups = crawler.folder_match_groups(&sub.author_name, title);
     for prefixes in groups {
         let (items, group_errors) =
             crate::server::match_folders_core(st, &prefixes, 0, 8, false, "", None).await;
@@ -1972,6 +1898,13 @@ fn post_is_active(st: &Arc<AppState>, sub_id: &str, post_id: &str) -> bool {
 }
 
 async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
+    let crawler = match st.crawlers.resolve_for_subscription(&sub.crawler_id, &sub.author_url) {
+        Ok((crawler, _)) => crawler,
+        Err(e) => {
+            finish_early(st, &sub.id, "error", &e);
+            return;
+        }
+    };
     let _ = st.subscriptions.mutate(&sub.id, |s| {
         if let Some(front) = s.pending.first_mut() {
             if front.id == post.id {
@@ -1983,7 +1916,7 @@ async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
         s.current = Some(cur);
         s.last_error.clear();
     });
-    let article = match st.subscriptions.fetch_article_video(&post.url).await {
+    let article = match st.crawlers.fetch_article_video(&crawler, &post.url).await {
         Ok(Some(info)) => info,
         Ok(None) => {
             if !post_is_active(st, &sub.id, &post.id) {
@@ -2008,7 +1941,7 @@ async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
     } else {
         post.title.clone()
     };
-    let target = match resolve_subscription_target(st, sub, &title).await {
+    let target = match resolve_subscription_target(st, sub, &title, &crawler).await {
         Ok(t) => {
             if !post_is_active(st, &sub.id, &post.id) {
                 return;
@@ -2122,17 +2055,20 @@ async fn worker_tick(st: &Arc<AppState>) {
         let now = now_secs();
         let due = sub.last_checked_at == 0 || now - sub.last_checked_at >= CHECK_INTERVAL_SECS;
         if due {
-            let base = match parse_author_url(&sub.author_url) {
-                Ok((_, _, base)) => base,
-                Err(_) => continue,
-            };
             let seen: HashSet<String> = sub.seen_ids.iter().cloned().collect();
-            match st
-                .subscriptions
-                .fetch_new_posts(&sub.author_url, &base, &seen)
-                .await
+            let check_result = match st
+                .crawlers
+                .resolve_for_subscription(&sub.crawler_id, &sub.author_url)
             {
-                Ok(new_posts) => {
+                Ok((crawler, resolved)) => {
+                    st.crawlers.fetch_new_posts(&crawler, &resolved, &seen).await
+                }
+                Err(e) => Err(e),
+            };
+            match check_result {
+                Ok(raw_new_posts) => {
+                    let new_posts: Vec<SubPost> =
+                        raw_new_posts.into_iter().map(sub_post_from_crawler).collect();
                     let _ = st.subscriptions.mutate(&sub.id, |s| {
                         s.last_checked_at = now;
                         if new_posts.is_empty() {
@@ -2242,6 +2178,7 @@ mod tests {
             id: "s1".into(),
             author_url: "https://www.hjw01.com/author/1/new/".into(),
             author_id: "1".into(),
+            crawler_id: "hjw01".into(),
             author_name: "测试作者".into(),
             title: "测试作者".into(),
             mode: "full".into(),
@@ -2286,6 +2223,7 @@ mod tests {
             id: id.into(),
             author_url: "https://www.hjw01.com/author/1/new/".into(),
             author_id: "1".into(),
+            crawler_id: "hjw01".into(),
             author_name: "测试作者".into(),
             title: "测试作者".into(),
             mode: "full".into(),
