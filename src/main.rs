@@ -23,6 +23,7 @@ mod record_retention;
 mod search;
 mod search_fts;
 mod server;
+mod shares;
 mod state;
 mod strm_tasks;
 mod subscriptions;
@@ -161,6 +162,7 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
     let match_cache = Arc::new(match_cache::MatchCacheStore::new(&cfg.state_dir));
     let m3u8_pool_cache = Arc::new(match_cache::M3u8PoolCache::default());
     let cache_watch = Arc::new(cache_watch::CacheWatchLog::new(&cfg.state_dir));
+    let shares = Arc::new(shares::ShareStore::new(&cfg.state_dir));
     Ok(Arc::new(server::AppState {
         cfg,
         state,
@@ -179,6 +181,7 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         match_cache,
         m3u8_pool_cache,
         cache_watch,
+        shares,
         pending,
         upload_records,
         jobs,
