@@ -2830,32 +2830,34 @@
     .share-rec-grid{grid-template-columns:1fr 1fr}
     .share-rec-actions{justify-content:flex-start}
   }
-  /* ========== v0.1.145 MCP 服务 ========== */
-  .mcp-grid{grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);align-items:start}
-  .mcp-field{display:flex;flex-direction:column;gap:6px;margin-bottom:13px}
-  .mcp-label{font-size:12.5px;font-weight:650;color:var(--muted)}
-  .mcp-copy-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-  .mcp-copy-row input{flex:1;min-width:160px;height:36px;padding:0 11px;font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;border-radius:9px}
-  .mcp-copy-row .btn{height:36px;padding:0 12px;flex:0 0 auto}
-  .mcp-config-text{width:100%;min-height:214px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.55;border-radius:10px;padding:10px 12px;background:var(--glass-2);color:var(--text);border:1px solid var(--line);outline:none}
-  .mcp-config-text:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-ring)}
-  .mcp-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .mcp-test-result{font-size:12px;font-weight:650;color:var(--muted)}
-  .mcp-test-result.ok{color:var(--ok)}
-  .mcp-test-result.err{color:var(--err)}
-  .mcp-cli-hint{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:9px 11px;border:1px dashed var(--line);border-radius:10px;background:var(--glass-2);font-size:11.5px;color:var(--muted)}
-  .mcp-cli-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;font-weight:650;color:var(--muted)}
-  .mcp-cli-hint code{display:block;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text);word-break:break-all;font-size:11.5px;line-height:1.55}
-  .mcp-tool-list{display:flex;flex-direction:column;gap:7px;max-height:540px;overflow:auto;padding-right:2px}
-  .mcp-tool{padding:9px 11px;border:1px solid var(--line-soft);border-radius:10px;background:var(--glass-2)}
-  .mcp-tool-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-  .mcp-tool-name{font-size:12.5px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--accent)}
-  .mcp-tool-title{font-size:11.5px;font-weight:650;color:var(--text)}
-  .mcp-tool-ro{margin-left:auto;font-size:10.5px;font-weight:650;color:var(--muted-2);border:1px solid var(--line);border-radius:999px;padding:1px 7px}
-  .mcp-tool-desc{margin-top:3px;font-size:11.5px;line-height:1.55;color:var(--muted)}
-  @media(max-width:1040px){.mcp-grid{grid-template-columns:1fr}}
-  .mcp-panel-note{font-size:11.5px;color:var(--muted);line-height:1.65}
-</style>
+  /* ========== v0.1.146 CLI 远程控制 ========== */
+  .cli-grid{grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);align-items:start}
+  .cli-field{display:flex;flex-direction:column;gap:6px;margin-bottom:13px}
+  .cli-label{font-size:12.5px;font-weight:650;color:var(--muted)}
+  .cli-copy-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .cli-copy-row input{flex:1;min-width:160px;height:36px;padding:0 11px;font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;border-radius:9px}
+  .cli-copy-row .btn{height:36px;padding:0 12px;flex:0 0 auto}
+  .cli-code-text{width:100%;min-height:212px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.55;border-radius:10px;padding:10px 12px;background:var(--glass-2);color:var(--text);border:1px solid var(--line);outline:none;white-space:pre}
+  .cli-code-text:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-ring)}
+  .cli-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .cli-test-result{font-size:12px;font-weight:650;color:var(--muted)}
+  .cli-test-result.ok{color:var(--ok)}
+  .cli-test-result.err{color:var(--err)}
+  .cli-console{border:1px solid var(--line);border-radius:12px;background:var(--glass-2);overflow:hidden}
+  .cli-console-out{margin:0;min-height:210px;max-height:360px;overflow:auto;padding:12px 13px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.55;color:var(--text);white-space:pre-wrap;word-break:break-word}
+  .cli-console-out.err{color:var(--err)}
+  .cli-console-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-top:1px solid var(--line-soft);background:var(--glass)}
+  .cli-prompt{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;font-weight:700;color:var(--accent);flex:0 0 auto}
+  .cli-console-row input{flex:1;min-width:0;height:34px;padding:0 10px;font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;border-radius:8px}
+  .cli-console-row .btn{height:34px;padding:0 13px;flex:0 0 auto}
+  .cli-cmd-list{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow:auto;margin-top:11px;padding-right:2px}
+  .cli-cmd{display:flex;align-items:flex-start;gap:8px;padding:7px 9px;border:1px solid var(--line-soft);border-radius:9px;background:var(--glass-2);cursor:pointer;text-align:left}
+  .cli-cmd:hover{border-color:var(--chip-on-line);background:var(--btn-hov-bg)}
+  .cli-cmd-usage{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;font-weight:650;color:var(--accent);word-break:break-all}
+  .cli-cmd-desc{margin-top:2px;font-size:11.5px;line-height:1.5;color:var(--muted)}
+  .cli-panel-note{font-size:11.5px;color:var(--muted);line-height:1.65}
+  @media(max-width:1040px){.cli-grid{grid-template-columns:1fr}}
+</style></style>
 </style>
 </head>
 <body>
@@ -3719,7 +3721,7 @@
         <button class="chip" data-enh="cloudpush">云推送</button>
         <button class="chip" data-enh="subs">订阅下载</button>
         <button class="chip" data-enh="crawler">爬虫</button>
-        <button class="chip" data-enh="mcp">MCP 服务</button>
+        <button class="chip" data-enh="cli">CLI</button>
       </div>
 
       <div class="enh-panel" id="enh-panel-strm">
@@ -4364,79 +4366,85 @@
         </div>
       </div>
 
-      <div class="enh-panel hidden" id="enh-panel-mcp">
+      <div class="enh-panel hidden" id="enh-panel-cli">
         <div class="enh-dash">
           <div class="settings-card enh-hero">
             <div class="enh-hero-main">
-              <span class="enh-hero-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.1 0l2.4-2.4a5 5 0 0 0-7.1-7.1L11 4.9"/><path d="M14 11a5 5 0 0 0-7.1 0L4.5 13.4a5 5 0 0 0 7.1 7.1L13 19.1"/></svg></span>
+              <span class="enh-hero-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m5 0h5"/></svg></span>
               <div class="enh-hero-copy">
-                <h3>MCP 服务 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="MCP（Model Context Protocol）是 AI 客户端连接外部工具的标准协议。启用后，Claude Code / Cursor / Claude Desktop 等客户端可通过访问地址 + API Key 远程连接 Ark-push，调用搜索、浏览存储池、分享、离线下载等工具。">?</span></h3>
-                <div class="enh-hero-desc">让 Claude、Cursor 等支持 MCP 的 AI 客户端，通过访问地址 + API Key 远程连接 Ark-push，搜索媒体、浏览存储池、管理分享和提交离线下载。</div>
+                <h3>CLI 远程控制 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="CLI 使用 API Key 鉴权，可通过命令行脚本、curl 或 HTTP 调用。除常用快捷命令外，api 命令可直接调用任意 Ark-push 内部接口，拥有完整管理权限。">?</span></h3>
+                <div class="enh-hero-desc">用命令行 / HTTP 远程管理 Ark-push：搜索媒体、浏览和操作存储池、离线下载、M3U8、订阅、STRM、分享、设置等完整权限，不再受固定工具清单限制。</div>
               </div>
               <div class="enh-hero-actions">
-                <span class="sub-badge" id="mcpEnabledBadge">已启用</span>
-                <label class="switch" id="mcpSwitch" title="启用/关闭 MCP 服务"></label>
+                <span class="sub-badge" id="cliEnabledBadge">已启用</span>
+                <label class="switch" id="cliSwitch" title="启用/关闭 CLI 服务"></label>
               </div>
             </div>
           </div>
 
-          <div class="enh-grid-2 mcp-grid">
+          <div class="enh-grid-2 cli-grid">
             <div class="settings-card enh-card">
               <div class="enh-card-head">
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2M16 7l2 2M13 10l2 2"/></svg></span>
                 <div class="enh-card-copy">
-                  <div class="enh-card-title">连接信息 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="MCP 端点使用 Streamable HTTP（JSON-RPC 2.0），支持 initialize / tools/list / tools/call。鉴权使用 Ark-push 的 API Key：可放在请求头 X-API-Key、Authorization: Bearer，或查询参数 api_key。">?</span></div>
-                  <div class="enh-card-sub">Streamable HTTP · 请求头鉴权 · 支持 Claude Code / Cursor / Claude Desktop</div>
+                  <div class="enh-card-title">连接信息 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="CLI 端点接受纯文本命令或 JSON {command}。鉴权使用 Ark-push 的 API Key：请求头 X-API-Key、Authorization: Bearer，或查询参数 api_key。">?</span></div>
+                  <div class="enh-card-sub">HTTP API + 可下载命令行脚本 · 完整 API 权限</div>
                 </div>
               </div>
-              <div class="mcp-field">
-                <label class="mcp-label" for="mcpEndpoint">访问地址（MCP Endpoint）</label>
-                <div class="mcp-copy-row">
-                  <input id="mcpEndpoint" type="text" readonly>
-                  <button class="btn sm primary" type="button" id="btnMcpCopyEndpoint">复制</button>
+              <div class="cli-field">
+                <label class="cli-label" for="cliEndpoint">访问地址（CLI Endpoint）</label>
+                <div class="cli-copy-row">
+                  <input id="cliEndpoint" type="text" readonly>
+                  <button class="btn sm primary" type="button" id="btnCliCopyEndpoint">复制</button>
                 </div>
-                <div class="hint" id="mcpEndpointHint">访问地址自动跟随当前浏览器访问地址（协议、域名、端口）生成，不是固定地址。</div>
+                <div class="hint" id="cliEndpointHint">访问地址自动跟随当前浏览器访问地址（协议、域名、端口）生成，不是固定地址。</div>
               </div>
-              <div class="mcp-field">
-                <label class="mcp-label" for="mcpApiKey">API Key</label>
-                <div class="mcp-copy-row">
-                  <input id="mcpApiKey" type="text" readonly placeholder="尚未生成 API Key">
-                  <button class="btn sm" type="button" id="btnMcpCopyKey">复制</button>
-                  <button class="btn sm ghost" type="button" id="btnMcpNewKey">生成新 Key</button>
+              <div class="cli-field">
+                <label class="cli-label" for="cliApiKey">CLI 专用 Key</label>
+                <div class="cli-copy-row">
+                  <input id="cliApiKey" type="text" autocomplete="off" spellcheck="false" placeholder="输入或生成 CLI 专用 Key">
+                  <button class="btn sm" type="button" id="btnCliCopyKey">复制</button>
+                  <button class="btn sm" type="button" id="btnCliSaveKey">保存</button>
+                  <button class="btn sm ghost" type="button" id="btnCliResetKey">随机生成</button>
                 </div>
-                <div class="hint" id="mcpKeyHint">正在读取 API Key…</div>
+                <div class="hint" id="cliKeyHint">正在读取 CLI 专用 Key…</div>
               </div>
-              <div class="mcp-field">
-                <label class="mcp-label" for="mcpConfigText">客户端配置（复制后粘贴到 MCP 客户端）</label>
-                <textarea id="mcpConfigText" class="mcp-config-text" readonly spellcheck="false" rows="11"></textarea>
-                <div class="mcp-actions">
-                  <button class="btn sm" type="button" id="btnMcpCopyConfig">复制配置</button>
-                  <button class="btn sm" type="button" id="btnMcpTest">测试连接</button>
-                  <span class="mcp-test-result" id="mcpTestResult"></span>
+              <div class="cli-field">
+                <label class="cli-label" for="cliQuickStart">快速开始（复制到终端执行）</label>
+                <textarea id="cliQuickStart" class="cli-code-text" readonly spellcheck="false" rows="11"></textarea>
+                <div class="cli-actions">
+                  <button class="btn sm" type="button" id="btnCliCopyQuick">复制安装与使用</button>
+                  <button class="btn sm" type="button" id="btnCliCopyCurl">复制 curl 示例</button>
+                  <button class="btn sm" type="button" id="btnCliTest">测试连接</button>
+                  <span class="cli-test-result" id="cliTestResult"></span>
                 </div>
-              </div>
-              <div class="mcp-cli-hint">
-                <div class="mcp-cli-head"><span>Claude Code 命令行</span><button class="btn sm ghost" type="button" id="btnMcpCopyCli">复制命令</button></div>
-                <code id="mcpCliCmd">—</code>
               </div>
             </div>
 
-            <div class="settings-card enh-card mcp-tools-card">
+            <div class="settings-card enh-card cli-console-card">
               <div class="enh-card-head">
-                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.2-.6-.6-2.2z"/></svg></span>
+                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="m7 9 2.5 2.5L7 14m5.5 0H17"/></svg></span>
                 <div class="enh-card-copy">
-                  <div class="enh-card-title">可用工具 <span class="sub-badge" id="mcpToolCount">0 个</span></div>
-                  <div class="enh-card-sub">AI 客户端连接后可调用的 Ark-push 工具（只读工具不会修改任何数据）</div>
+                  <div class="enh-card-title">命令终端 <span class="sub-badge" id="cliCmdCount">0 条命令</span></div>
+                  <div class="enh-card-sub">直接运行命令；点击下方命令可填入输入框</div>
                 </div>
               </div>
-              <div class="mcp-tool-list" id="mcpToolList"><div class="empty">加载中…</div></div>
-              <div class="mcp-panel-note" style="margin-top:10px">鉴权说明：API Key 与「设置 → 账号与安全」中的 API Key 通用；停用或删除该 Key 后，使用它连接的 MCP 客户端会立即失去访问权限。</div>
+              <div class="cli-console">
+                <pre class="cli-console-out" id="cliConsoleOut">输入 help 查看全部命令，例如 status / browse -2 / api GET /api/settings</pre>
+                <div class="cli-console-row">
+                  <span class="cli-prompt">$</span>
+                  <input id="cliConsoleInput" type="text" autocomplete="off" spellcheck="false" placeholder="输入命令，例如 status / browse -2 / search 关键词 / api GET /api/settings">
+                  <button class="btn sm primary" type="button" id="btnCliRun">运行</button>
+                </div>
+              </div>
+              <div class="cli-cmd-list" id="cliCmdList"><div class="empty">加载中…</div></div>
+              <div class="cli-panel-note" style="margin-top:10px">提示：api 命令可调用任意 /api/ 接口（如 api POST /api/settings '{"theme_color":"teal"}'），拥有完整权限；CLI 使用独立的专用 Key，不影响「设置 → 账号与安全」里的 API Key。</div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- 订阅下载设置二级弹窗：统一管理默认订阅下载文件夹与订阅下载设置 -->
+      <!-- 订阅下载设置二级弹窗：统一管理默认订阅下载文件夹与订阅下载设置 -->      <!-- 订阅下载设置二级弹窗：统一管理默认订阅下载文件夹与订阅下载设置 -->
       <div class="modal-ov" id="subSettingsOv">
         <div class="modal-card sub-settings-modal-card">
           <div class="modal-head">
@@ -16418,153 +16426,226 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && $("crawlerModalOv")?.classList.contains("show")) closeCrawlerModal();
 });
 
-/* ---------- v0.1.145 MCP 服务 ---------- */
-let mcpInfo = null;
-let mcpKeys = [];
-let mcpKeyId = "";
-const MCP_KEY_LS = "lps.mcpKeyId";
-const MCP_DEFAULT_KEY_NAME = "MCP 远程连接";
-function mcpEndpointUrl(){
+/* ---------- v0.1.146 CLI 远程控制 ---------- */
+let cliInfo = null;
+let cliKeyInfo = null;
+let cliHistory = [];
+let cliHistIdx = -1;
+let cliConsoleLog = "输入 help 查看全部命令，例如 status / browse -2 / api GET /api/settings";
+function cliEndpointUrl(){
   const base = (location.origin && location.origin !== "null")
     ? location.origin
     : (location.protocol + "//" + location.host);
-  return base.replace(/\/$/, "") + "/mcp";
+  return base.replace(/\/$/, "") + "/api/cli";
 }
-function mcpApplyEndpoint(){
-  const endpoint = mcpEndpointUrl();
-  const key = ($("mcpApiKey") && $("mcpApiKey").value || "").trim();
-  $("mcpEndpoint").value = endpoint;
-  $("mcpConfigText").value = JSON.stringify({
-    mcpServers: {
-      "ark-push": {
-        type: "http",
-        url: endpoint,
-        headers: { "X-API-Key": key || "<API_KEY>" }
-      }
-    }
-  }, null, 2);
-  $("mcpCliCmd").textContent = mcpCliCommand(endpoint, key);
+function cliBaseUrl(){ return cliEndpointUrl().replace(/\/api\/cli$/, ""); }
+function cliCurlExample(endpoint, key){
+  return 'curl -sS -X POST "' + endpoint + '" \\\n  -H "X-API-Key: ' + (key || "<API_KEY>") + '" \\\n  -H "Content-Type: text/plain; charset=utf-8" \\\n  --data-binary "status"';
+}
+function cliQuickStartText(endpoint, key){
+  const base = cliBaseUrl();
+  const k = key || "<API_KEY>";
+  return [
+    '# 1) 下载 CLI 脚本（需要 bash + curl）',
+    'curl -fsSL "' + base + '/cli/ark-cli.sh" -o ark-cli.sh && chmod +x ark-cli.sh',
+    '# 2) 保存访问地址和 API Key',
+    './ark-cli.sh configure "' + base + '" "' + k + '"',
+    '# 3) 常用命令（完整命令见 help）',
+    './ark-cli.sh help',
+    './ark-cli.sh status',
+    './ark-cli.sh browse -2 云下载',
+    './ark-cli.sh search 关键词 --limit 10',
+    './ark-cli.sh api GET /api/settings',
+    '',
+    '# 或直接用 curl 调用：',
+    cliCurlExample(endpoint, k)
+  ].join("\n");
+}
+function cliApplyEndpoint(){
+  const endpoint = cliEndpointUrl();
+  const key = ($("cliApiKey") && $("cliApiKey").value || "").trim();
+  $("cliEndpoint").value = endpoint;
+  $("cliQuickStart").value = cliQuickStartText(endpoint, key);
   return endpoint;
 }
-function mcpSelectedKey(){
-  return mcpKeys.find(k => k.id === mcpKeyId) || mcpKeys.find(k => k.enabled) || mcpKeys[0] || null;
-}
-function mcpCliCommand(endpoint, key){
-  return 'claude mcp add --transport http ark-push "' + endpoint + '" --header "X-API-Key: ' + (key || "<API_KEY>") + '"';
-}
-function renderMcpPanel(){
-  const enabled = !!(mcpInfo && mcpInfo.enabled);
-  const badge = $("mcpEnabledBadge");
+function renderCliPanel(){
+  const enabled = !!(cliInfo && cliInfo.enabled);
+  const badge = $("cliEnabledBadge");
   if (badge){
     badge.textContent = enabled ? "已启用" : "已停用";
     badge.className = "sub-badge " + (enabled ? "on" : "warn");
   }
-  const sw = $("mcpSwitch");
+  const sw = $("cliSwitch");
   if (sw) sw.classList.toggle("on", enabled);
-  const sel = mcpSelectedKey();
-  const key = sel ? sel.key : "";
-  $("mcpApiKey").value = key;
-  mcpApplyEndpoint();
-  const hint = $("mcpKeyHint");
+  const key = (cliKeyInfo && cliKeyInfo.key) || "";
+  $("cliApiKey").value = key;
+  cliApplyEndpoint();
+  const hint = $("cliKeyHint");
   if (hint){
-    if (!sel) hint.textContent = "尚未生成 API Key，点击「生成新 Key」创建 MCP 专用密钥。";
-    else if (!sel.enabled) hint.textContent = "当前 API Key 已停用，MCP 无法鉴权；请点击「生成新 Key」或到「设置 → 账号与安全」启用。";
-    else if (!enabled) hint.textContent = "MCP 服务当前已停用，开启右上角开关后客户端才能连接。";
-    else hint.textContent = "API Key 用于 MCP 客户端鉴权（请求头 X-API-Key，或 Authorization: Bearer），也可在「设置 → 账号与安全」统一管理。";
+    if (!key) hint.textContent = "尚未生成 CLI 专用 Key，点击「随机生成」创建，或输入自定义 Key 后点击「保存」。";
+    else if (!enabled) hint.textContent = "CLI 服务当前已停用，开启右上角开关后命令才能执行。";
+    else hint.textContent = "CLI 专用 Key 与「设置 → 账号与安全」中的 API Key 相互独立，仅用于 CLI；可自定义修改后点击「保存」，或点击「随机生成」重置。";
   }
-  const toolCount = $("mcpToolCount");
-  if (toolCount) toolCount.textContent = (mcpInfo && mcpInfo.tools ? mcpInfo.tools.length : 0) + " 个";
-  const list = $("mcpToolList");
-  if (list && mcpInfo){
-    const tools = mcpInfo.tools || [];
-    list.innerHTML = tools.length ? tools.map(t => {
-      const ro = t.annotations && t.annotations.readOnlyHint ? '<span class="mcp-tool-ro">只读</span>' : '';
-      return '<div class="mcp-tool"><div class="mcp-tool-head"><span class="mcp-tool-name">' + esc(t.name) + '</span><span class="mcp-tool-title">' + esc(t.title || "") + '</span>' + ro + '</div><div class="mcp-tool-desc">' + esc(t.description || "") + '</div></div>';
-    }).join("") : '<div class="empty">暂无可用的 MCP 工具</div>';
+  const cmds = (cliInfo && Array.isArray(cliInfo.commands)) ? cliInfo.commands : [];
+  const cnt = $("cliCmdCount");
+  if (cnt) cnt.textContent = cmds.length + " 条命令";
+  const list = $("cliCmdList");
+  if (list && cliInfo){
+    list.innerHTML = cmds.length ? cmds.map(c => {
+      const usage = c.usage || c.name || "";
+      return '<button class="cli-cmd" type="button" data-cli-usage="' + esc(usage) + '"><div><div class="cli-cmd-usage">' + esc(usage) + '</div><div class="cli-cmd-desc">' + esc(c.description || "") + '</div></div></button>';
+    }).join("") : '<div class="empty">暂无可用命令</div>';
   }
-  const res = $("mcpTestResult");
-  if (res){ res.textContent = ""; res.className = "mcp-test-result"; }
+  const res = $("cliTestResult");
+  if (res){ res.textContent = ""; res.className = "cli-test-result"; }
 }
-async function loadMcpPanel(){
+function renderCliConsole(err){
+  const out = $("cliConsoleOut");
+  if (!out) return;
+  out.textContent = cliConsoleLog;
+  out.className = "cli-console-out" + (err ? " err" : "");
+  out.scrollTop = out.scrollHeight;
+}
+async function loadCliPanel(){
   try{
     const [info, keyData] = await Promise.all([
-      api("/api/mcp/info"),
-      api("/api/auth/apikey").catch(() => ({ keys: [] }))
+      api("/api/cli/info"),
+      api("/api/cli/key").catch(() => ({ key: "" }))
     ]);
-    mcpInfo = info;
-    mcpKeys = Array.isArray(keyData.keys) ? keyData.keys : [];
-    let stored = "";
-    try { stored = localStorage.getItem(MCP_KEY_LS) || ""; } catch(e){}
-    const storedKey = mcpKeys.find(k => k.id === stored && k.enabled);
-    const enabledKey = mcpKeys.find(k => k.enabled);
-    const chosen = storedKey || enabledKey || mcpKeys.find(k => k.id === stored) || mcpKeys[0] || null;
-    mcpKeyId = chosen ? chosen.id : "";
-    renderMcpPanel();
+    cliInfo = info;
+    cliKeyInfo = keyData || { key: "" };
+    renderCliPanel();
   }catch(err){
-    const list = $("mcpToolList");
-    if (list) list.innerHTML = '<div class="empty">MCP 服务信息读取失败：' + esc(err.message || err) + '</div>';
-    toast("MCP 服务信息读取失败：" + (err.message || err), true);
+    const list = $("cliCmdList");
+    if (list) list.innerHTML = '<div class="empty">CLI 服务信息读取失败：' + esc(err.message || err) + '</div>';
+    toast("CLI 服务信息读取失败：" + (err.message || err), true);
   }
 }
-async function mcpCopyText(text){
+async function cliCopyText(text){
   if (!text || text.indexOf("<API_KEY>") >= 0){ toast("请先生成 API Key", true); return; }
   await copyText(text);
 }
-$("mcpSwitch").addEventListener("click", async () => {
-  const next = !(mcpInfo && mcpInfo.enabled);
+async function cliCall(endpoint, key, command){
+  const r = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": key },
+    body: JSON.stringify({ command })
+  });
+  const txt = await r.text();
+  let data = null;
+  try { data = JSON.parse(txt); } catch(e){}
+  if (!r.ok || (data && data.ok === false)){
+    const msg = (data && (data.error || data.output)) || txt.trim() || ("HTTP " + r.status);
+    throw new Error(msg);
+  }
+  return data || { ok: true, output: txt };
+}
+$("cliSwitch").addEventListener("click", async () => {
+  const next = !(cliInfo && cliInfo.enabled);
   try{
-    const r = await api("/api/settings", { mcp_enabled: next });
-    if (mcpInfo) mcpInfo.enabled = r.mcp_enabled !== undefined ? !!r.mcp_enabled : next;
-    renderMcpPanel();
-    toast(next ? "MCP 服务已启用" : "MCP 服务已关闭");
-  }catch(err){ toast("切换 MCP 服务失败：" + (err.message || err), true); }
+    const r = await api("/api/settings", { cli_enabled: next });
+    if (cliInfo) cliInfo.enabled = r.cli_enabled !== undefined ? !!r.cli_enabled : next;
+    renderCliPanel();
+    toast(next ? "CLI 服务已启用" : "CLI 服务已关闭");
+  }catch(err){ toast("切换 CLI 服务失败：" + (err.message || err), true); }
 });
-$("btnMcpCopyEndpoint").addEventListener("click", () => { const ep = mcpApplyEndpoint(); mcpCopyText(ep); });
-$("btnMcpCopyKey").addEventListener("click", () => mcpCopyText($("mcpApiKey").value));
-$("btnMcpCopyConfig").addEventListener("click", () => { mcpApplyEndpoint(); mcpCopyText($("mcpConfigText").value); });
-$("btnMcpCopyCli").addEventListener("click", () => { mcpApplyEndpoint(); mcpCopyText($("mcpCliCmd").textContent); });
-$("btnMcpTest").addEventListener("click", async () => {
-  const res = $("mcpTestResult");
-  const key = $("mcpApiKey").value.trim();
-  const endpoint = mcpApplyEndpoint();
-  res.className = "mcp-test-result";
-  if (!key){ res.className = "mcp-test-result err"; res.textContent = "请先生成 API Key"; return; }
+$("btnCliCopyEndpoint").addEventListener("click", () => { const ep = cliApplyEndpoint(); cliCopyText(ep); });
+$("btnCliCopyKey").addEventListener("click", () => cliCopyText($("cliApiKey").value));
+$("btnCliCopyQuick").addEventListener("click", () => { cliApplyEndpoint(); cliCopyText($("cliQuickStart").value); });
+$("btnCliCopyCurl").addEventListener("click", () => {
+  const ep = cliApplyEndpoint();
+  const key = $("cliApiKey").value.trim();
+  const curl = cliCurlExample(ep, key);
+  if (!key){ toast("请先生成 API Key", true); return; }
+  copyText(curl);
+});
+$("btnCliTest").addEventListener("click", async () => {
+  const res = $("cliTestResult");
+  const key = $("cliApiKey").value.trim();
+  const endpoint = cliApplyEndpoint();
+  res.className = "cli-test-result";
+  if (!key){ res.className = "cli-test-result err"; res.textContent = "请先生成 API Key"; return; }
   res.textContent = "正在测试…";
   try{
-    const call = async body => {
-      const r = await fetch(endpoint, { method:"POST", headers:{ "Content-Type":"application/json", "Accept":"application/json, text/event-stream", "X-API-Key": key }, body: JSON.stringify(body) });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok || data.error) throw new Error((data.error && data.error.message) || data.error || ("HTTP " + r.status));
-      return data.result || {};
-    };
-    const init = await call({ jsonrpc:"2.0", id:1, method:"initialize", params:{ protocolVersion:"2025-06-18", capabilities:{}, clientInfo:{ name:"ark-push-ui", version:"1.0" } } });
-    const tools = await call({ jsonrpc:"2.0", id:2, method:"tools/list", params:{} });
-    res.className = "mcp-test-result ok";
-    res.textContent = "连接成功 · 协议 " + (init.protocolVersion || "?") + " · " + ((tools.tools || []).length) + " 个工具";
+    const data = await cliCall(endpoint, key, "help");
+    const n = data.result && Array.isArray(data.result.commands) ? data.result.commands.length : null;
+    res.className = "cli-test-result ok";
+    res.textContent = "连接成功 · " + (n !== null ? n + " 条命令可用" : "CLI 正常响应");
   }catch(err){
-    res.className = "mcp-test-result err";
+    res.className = "cli-test-result err";
     res.textContent = "连接失败：" + (err.message || err);
   }
 });
-function mcpRefreshEndpointIfOpen(){
-  if (mcpInfo && $("enh-panel-mcp") && !$("enh-panel-mcp").classList.contains("hidden")) mcpApplyEndpoint();
-}
-window.addEventListener("hashchange", mcpRefreshEndpointIfOpen);
-window.addEventListener("popstate", mcpRefreshEndpointIfOpen);
-window.addEventListener("focus", mcpRefreshEndpointIfOpen);
-$("btnMcpNewKey").addEventListener("click", async () => {
+$("btnCliSaveKey").addEventListener("click", async () => {
+  const key = $("cliApiKey").value.trim();
+  if (!key){ toast("CLI 专用 Key 不能为空", true); return; }
   try{
-    const d = await api("/api/auth/apikey", { action:"create", name: MCP_DEFAULT_KEY_NAME });
-    mcpKeys = Array.isArray(d.keys) ? d.keys : [];
-    const fresh = mcpKeys.slice().reverse().find(k => String(k.name || "").indexOf(MCP_DEFAULT_KEY_NAME) === 0) || mcpKeys[mcpKeys.length - 1];
-    if (fresh){
-      mcpKeyId = fresh.id;
-      try { localStorage.setItem(MCP_KEY_LS, mcpKeyId); } catch(e){}
-    }
-    renderMcpPanel();
-    toast("已生成新的 MCP API Key");
-  }catch(err){ toast("生成 API Key 失败：" + (err.message || err), true); }
+    const d = await api("/api/cli/key", { action:"set", key });
+    cliKeyInfo = d || { key };
+    renderCliPanel();
+    toast("CLI 专用 Key 已保存");
+  }catch(err){ toast("保存 CLI 专用 Key 失败：" + (err.message || err), true); }
 });
+$("btnCliResetKey").addEventListener("click", async () => {
+  try{
+    const d = await api("/api/cli/key", { action:"reset" });
+    cliKeyInfo = d || { key: "" };
+    renderCliPanel();
+    toast("已随机生成新的 CLI 专用 Key");
+  }catch(err){ toast("生成 CLI 专用 Key 失败：" + (err.message || err), true); }
+});
+async function cliRunConsole(input){
+  const cmd = String(input || "").trim();
+  if (!cmd) return;
+  const inp = $("cliConsoleInput");
+  if (inp) inp.value = "";
+  cliHistory.push(cmd);
+  if (cliHistory.length > 80) cliHistory.shift();
+  cliHistIdx = -1;
+  cliConsoleLog += "\n$ " + cmd + "\n";
+  renderCliConsole(false);
+  const key = $("cliApiKey").value.trim();
+  if (!key){ cliConsoleLog += "错误：请先生成 API Key\n"; renderCliConsole(true); return; }
+  try{
+    const endpoint = cliApplyEndpoint();
+    const data = await cliCall(endpoint, key, cmd);
+    cliConsoleLog += ((data && data.output) ? data.output : JSON.stringify(data, null, 2)) + "\n";
+    renderCliConsole(false);
+  }catch(err){
+    cliConsoleLog += "错误：" + (err.message || err) + "\n";
+    renderCliConsole(true);
+  }
+}
+$("btnCliRun").addEventListener("click", () => cliRunConsole($("cliConsoleInput").value));
+$("cliConsoleInput").addEventListener("keydown", e => {
+  if (e.key === "Enter"){ e.preventDefault(); cliRunConsole(e.target.value); return; }
+  if (e.key === "ArrowUp" && cliHistory.length){
+    e.preventDefault();
+    if (cliHistIdx < 0) cliHistIdx = cliHistory.length;
+    cliHistIdx = Math.max(0, cliHistIdx - 1);
+    e.target.value = cliHistory[cliHistIdx] || "";
+    return;
+  }
+  if (e.key === "ArrowDown" && cliHistory.length && cliHistIdx >= 0){
+    e.preventDefault();
+    cliHistIdx = Math.min(cliHistory.length - 1, cliHistIdx + 1);
+    e.target.value = cliHistory[cliHistIdx] || "";
+  }
+});
+$("cliCmdList").addEventListener("click", e => {
+  const btn = e.target.closest("[data-cli-usage]");
+  if (!btn) return;
+  const inp = $("cliConsoleInput");
+  if (!inp) return;
+  inp.value = btn.dataset.cliUsage || "";
+  inp.focus();
+});
+function cliRefreshEndpointIfOpen(){
+  if (cliInfo && $("enh-panel-cli") && !$("enh-panel-cli").classList.contains("hidden")) cliApplyEndpoint();
+}
+window.addEventListener("hashchange", cliRefreshEndpointIfOpen);
+window.addEventListener("popstate", cliRefreshEndpointIfOpen);
+window.addEventListener("focus", cliRefreshEndpointIfOpen);
 
 function enhShowTab(name){
   enhTab = name;
@@ -16577,7 +16658,7 @@ function enhShowTab(name){
   $("enh-panel-cloudpush").classList.toggle("hidden", name !== "cloudpush");
   $("enh-panel-subs").classList.toggle("hidden", name !== "subs");
   $("enh-panel-crawler").classList.toggle("hidden", name !== "crawler");
-  $("enh-panel-mcp").classList.toggle("hidden", name !== "mcp");
+  $("enh-panel-cli").classList.toggle("hidden", name !== "cli");
   if (name === "match"){
     if (!settings.match) loadSettings();
     else renderSvcCard();
@@ -16587,7 +16668,7 @@ function enhShowTab(name){
   if (name === "cloudpush") loadCloudPushSettings();
   if (name === "subs") loadSubscriptionsPanel();
   if (name === "crawler") loadCrawlers(false);
-  if (name === "mcp") loadMcpPanel();
+  if (name === "cli") loadCliPanel();
 }
 function strmShowSub(name){
   strmSubTab = name;
