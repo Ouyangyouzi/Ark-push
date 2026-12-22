@@ -2289,6 +2289,45 @@
   .name:hover .pin-mark{color:var(--accent)}
   .li.sel .name:hover .star-mark{color:#fde047}
   .browse-props-name .star-mark{color:#f5b301;margin-right:2px}
+  /* ========== v0.1.140：视频右键番号文件夹整理 / 名称匹配弹窗 ========== */
+  .fo-card{width:min(640px,94vw)}
+  .fo-body{display:flex;flex-direction:column;gap:14px}
+  .fo-rules{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--glass-2)}
+  .fo-rule{display:grid;grid-template-columns:170px minmax(0,1fr);align-items:center;gap:12px;font-size:12.5px;color:var(--muted)}
+  .fo-rule>span{font-weight:600;color:var(--text)}
+  .fo-rule select{width:100%;height:36px;padding:0 10px;border-radius:9px;font-size:12.5px;background:var(--glass)}
+  @media(max-width:520px){.fo-rule{grid-template-columns:1fr;gap:6px}}
+  .fo-items{display:flex;flex-direction:column;gap:10px}
+  .fo-item{border:1px solid var(--line);border-radius:12px;background:var(--glass-2);padding:12px 14px;display:flex;flex-direction:column;gap:9px}
+  .fo-item.matched{border-color:rgba(53,199,122,.35)}
+  .fo-item-head{display:flex;align-items:flex-start;gap:10px;min-width:0}
+  .fo-item-ico{width:32px;height:32px;flex:0 0 32px;display:inline-flex;align-items:center;justify-content:center}
+  .fo-item-ico svg{width:30px;height:30px;display:block}
+  .fo-item-main{min-width:0;flex:1}
+  .fo-item-name{font-size:13px;font-weight:700;line-height:1.45;word-break:break-all}
+  .fo-item-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:5px}
+  .fo-tag{display:inline-flex;align-items:center;padding:1px 7px;border-radius:6px;border:1px solid var(--line);background:var(--glass);font-size:11px;color:var(--muted);line-height:1.6}
+  .fo-tag.on{color:var(--accent);border-color:var(--chip-on-line);background:var(--accent-soft);font-weight:650}
+  .fo-tag.warn{color:#d8b45a;border-color:rgba(216,180,90,.4);background:rgba(216,180,90,.08)}
+  .fo-title-lbl{font-size:11.5px;color:var(--muted);line-height:1.5;word-break:break-all}
+  .fo-prefixes{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:5px;width:100%}
+  .fo-prefix-lbl{font-size:11px;color:var(--muted-2);margin-right:2px}
+  .fo-prefix{height:24px;padding:0 9px;border:1px solid var(--chip-on-line);border-radius:999px;background:var(--accent-soft);color:var(--chip-on-text);font:inherit;font-size:11px;font-weight:650;cursor:pointer}
+  .fo-prefix:hover{filter:brightness(1.08)}
+  .fo-prefix.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .fo-prefix:disabled{opacity:.5;cursor:default}
+  .fo-status{display:flex;align-items:flex-start;gap:8px;padding:9px 11px;border-radius:9px;font-size:12px;line-height:1.55;border:1px solid var(--line-soft);background:var(--glass)}
+  .fo-status.ok{border-color:rgba(53,199,122,.32);background:rgba(53,199,122,.08)}
+  .fo-status.warn{border-color:rgba(216,180,90,.32);background:rgba(216,180,90,.08);color:var(--text)}
+  .fo-status.bad{border-color:rgba(255,122,122,.35);background:rgba(255,122,122,.08);color:var(--err)}
+  .fo-ok-ic,.fo-warn-ic{width:18px;height:18px;flex:0 0 18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;line-height:1}
+  .fo-ok-ic{background:rgba(53,199,122,.18);color:#35c77a}
+  .fo-warn-ic{background:rgba(216,180,90,.2);color:#d8b45a}
+  .fo-status-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .fo-status-copy small{font-size:11px;color:var(--muted);line-height:1.4}
+  .fo-status-copy b{font-size:12px;font-weight:650;color:var(--text);word-break:break-all}
+  .fo-summary{font-size:12px;color:var(--muted);line-height:1.55;padding:2px 2px 0}
+  .fo-summary.busy{color:var(--accent)}
 </style>
 </head>
 <body>
@@ -4183,6 +4222,32 @@
     <div class="modal-foot">
       <button class="btn" id="confirmCancel" type="button">取消</button>
       <button class="btn primary confirm-danger" id="confirmOk" type="button">确认删除</button>
+    </div>
+  </div>
+</div>
+
+<!-- v0.1.140 存储页：番号文件夹整理 / 名称匹配 -->
+<div class="modal-ov" id="folderOrgOv" role="dialog" aria-modal="true" aria-labelledby="folderOrgTitle">
+  <div class="modal-card fo-card">
+    <div class="modal-head">
+      <b id="folderOrgTitle">番号文件夹整理</b>
+      <button class="modal-x" id="folderOrgClose" type="button" title="关闭" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body fo-body">
+      <div class="fo-rules">
+        <label class="fo-rule"><span id="foMatchedLabel">匹配到演员文件夹</span>
+          <select id="foMatchedAction"><option value="move">移动到匹配的演员文件夹</option></select>
+        </label>
+        <label class="fo-rule"><span id="foUnmatchedLabel">没匹配到演员文件夹</span>
+          <select id="foUnmatchedAction"><option value="stay">保持原地不动</option></select>
+        </label>
+      </div>
+      <div class="fo-items" id="folderOrgItems"></div>
+      <div class="fo-summary" id="folderOrgSummary"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="folderOrgCancel" type="button">取消</button>
+      <button class="btn primary" id="folderOrgMove" type="button">移动</button>
     </div>
   </div>
 </div>
@@ -8071,7 +8136,9 @@ function openCtx(x, y, item, blank){
     trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13a1.5 1.5 0 0 0 1.5 1.3h7A1.5 1.5 0 0 0 17 20L18 7M9 7V4h6v3"/></svg>',
     star: '<svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>',
     pin: '<svg viewBox="0 0 24 24"><path d="M9 3h6l-1 7 4 3v2H6v-2l4-3z"/><path d="M12 15v6"/></svg>',
-    shortcut: '<svg viewBox="0 0 24 24"><path d="M13 5h6v6M19 5l-8 8M11 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5"/></svg>'
+    shortcut: '<svg viewBox="0 0 24 24"><path d="M13 5h6v6M19 5l-8 8M11 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5"/></svg>',
+    orgCode: '<svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M9 12h6m-3-3v6"/></svg>',
+    orgTitle: '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 11h10M4 16h7"/><circle cx="17" cy="16" r="3"/><path d="m19.2 18.2 1.8 1.8"/></svg>'
   };
   const push = (act, ic, label, small, danger) =>
     rows.push('<button data-act="' + act + '"' + (danger ? ' class="danger"' : "") + '>'
@@ -8088,6 +8155,10 @@ function openCtx(x, y, item, blank){
       if (!item.is_dir) push("download", "dl", "下载", "保存到本地");
       push("move", "down", "移动到…", "");
       push("copy", "up", "复制到…", "");
+      if (!item.is_dir && fileKind(item.name, false) === "video") {
+        push("organize_code", "orgCode", "番号文件夹整理", "按番号匹配演员文件夹并移动");
+        push("organize_title", "orgTitle", "名称匹配", "按标题前 2~5 个字匹配文件夹");
+      }
       if (item.is_dir) {
         const pinned = isPinned(item);
         push("pin", "pin", pinned ? "取消置顶" : "置顶文件夹", pinned ? "恢复普通排序" : "排在文件夹最前面");
@@ -8135,6 +8206,8 @@ function openCtx(x, y, item, blank){
     if (act === "pin"){ togglePin(item); return; }
     if (act === "star"){ toggleStar(item); return; }
     if (act === "shortcut"){ toggleShortcut(item); return; }
+    if (act === "organize_code"){ openFolderOrganize("code", [item]); return; }
+    if (act === "organize_title"){ openFolderOrganize("title", [item]); return; }
     if (act === "openfile"){ openFile(item); return; }
     if (act === "play"){ playItem(item); return; }
     if (act === "download"){ downloadItems(multi ? selItems() : [item]); return; }
@@ -8333,6 +8406,255 @@ async function openPath(accountId, path){
     loadDir(parentId, stack.map(s => s.name).join("/"), stack);
   } catch(e){ toast("打开目录失败:" + e.message, true); }
 }
+
+/* ---------- v0.1.140 存储页：视频右键番号文件夹整理 / 名称匹配 ---------- */
+let folderOrgState = null;
+function folderOrgAccountName(){
+  const sel = $("accountSel");
+  const opt = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+  return opt ? String(opt.textContent || "").trim() : "";
+}
+function folderOrgLabels(mode){
+  if (mode === "code") return {
+    title: "番号文件夹整理",
+    matchedLabel: "匹配到演员文件夹",
+    matchedAction: "移动到匹配的演员文件夹",
+    unmatchedLabel: "没匹配到演员文件夹",
+    unmatchedAction: "保持原地不动",
+    hitUnit: "演员文件夹"
+  };
+  return {
+    title: "名称匹配",
+    matchedLabel: "匹配到文件夹",
+    matchedAction: "移动到匹配的文件夹",
+    unmatchedLabel: "没匹配到文件夹",
+    unmatchedAction: "保持在本地",
+    hitUnit: "文件夹"
+  };
+}
+function folderOrgSourceDir(itemPath){
+  const parts = String(itemPath || "").replace(/\\/g, "/").split("/").filter(Boolean);
+  if (parts.length < 2) return "";
+  return parts.slice(0, -1).join("/");
+}
+function folderOrgTargetLabel(target){
+  if (!target) return "";
+  const accName = target.account_name || (Number(target.account_id) === -2 ? "本地硬盘" : ("账号 #" + target.account_id));
+  const p = String(target.path || "").replace(/^\/+|\/+$/g, "");
+  return accName + " · " + (p || "根目录");
+}
+function folderOrgSameTarget(it, target){
+  if (!target) return false;
+  if (String(target.account_id) !== String(it.accountId)) return false;
+  const src = folderOrgSourceDir(it.path).replace(/^\/+|\/+$/g, "");
+  const dst = String(target.path || "").replace(/^\/+|\/+$/g, "");
+  return src === dst;
+}
+function folderOrgItemMovable(it){
+  if (!it || it.moved) return false;
+  const r = it.result;
+  if (!r || !r.matched || !r.target) return false;
+  if (String(r.target.account_id) !== String(it.accountId)) return false;
+  return !folderOrgSameTarget(it, r.target);
+}
+function renderFolderOrganize(){
+  const st = folderOrgState;
+  const ov = $("folderOrgOv");
+  if (!ov) return;
+  if (!st){ ov.classList.remove("show"); return; }
+  const labels = folderOrgLabels(st.mode);
+  $("folderOrgTitle").textContent = labels.title + " · 已选 " + st.items.length + " 项";
+  const matchedLbl = $("foMatchedLabel"), unmatchedLbl = $("foUnmatchedLabel");
+  if (matchedLbl) matchedLbl.textContent = labels.matchedLabel;
+  if (unmatchedLbl) unmatchedLbl.textContent = labels.unmatchedLabel;
+  const selMatched = $("foMatchedAction"), selUnmatched = $("foUnmatchedAction");
+  if (selMatched) selMatched.innerHTML = '<option value="move">' + esc(labels.matchedAction) + '</option>';
+  if (selUnmatched) selUnmatched.innerHTML = '<option value="stay">' + esc(labels.unmatchedAction) + '</option>';
+  const box = $("folderOrgItems");
+  if (box){
+    box.innerHTML = st.items.map((it, idx) => {
+      const r = it.result;
+      const loading = !!it.loading;
+      let meta = "";
+      if (st.mode === "code"){
+        if (loading) meta = '<span class="fo-tag">识别番号中…</span>';
+        else if (r && r.code) meta = '<span class="fo-tag on">番号 ' + esc(r.code) + '</span>'
+          + (r.actor ? '<span class="fo-tag">演员 ' + esc(r.actor) + '</span>' : '');
+        else meta = '<span class="fo-tag warn">未识别番号</span>';
+      } else {
+        const title = (r && r.title) ? r.title : String(it.name || "").replace(/\.[^.]+$/, "");
+        meta = '<span class="fo-title-lbl" title="' + esc(title) + '">标题：' + esc(title) + '</span>';
+        const prefixes = (r && Array.isArray(r.prefixes)) ? r.prefixes : [];
+        if (prefixes.length){
+          const active = (r && r.matched_prefix) || it.prefixChoice || "";
+          meta += '<div class="fo-prefixes"><span class="fo-prefix-lbl">标题前缀</span>'
+            + prefixes.map(p => '<button type="button" class="fo-prefix' + (p === active ? ' on' : '') + '" data-fo-prefix="' + idx + '" data-prefix="' + esc(p) + '"' + ((st.moving || loading) ? ' disabled' : '') + '>' + esc(p) + '</button>').join("")
+            + '</div>';
+        }
+      }
+      let status = "";
+      if (it.moved){
+        status = '<div class="fo-status ok"><span class="fo-ok-ic">✓</span><span class="fo-status-copy"><small>已移动</small><b>' + esc(it.movedTo || "") + '</b></span></div>';
+      } else if (loading){
+        status = '<div class="fo-status">正在匹配' + esc(labels.hitUnit.replace("演员", "")) + '…</div>';
+      } else if (it.error){
+        status = '<div class="fo-status bad">匹配失败：' + esc(it.error) + '</div>';
+      } else if (r && r.matched && r.target){
+        const same = folderOrgSameTarget(it, r.target);
+        const cross = String(r.target.account_id) !== String(it.accountId);
+        status = '<div class="fo-status ok"><span class="fo-ok-ic">✓</span><span class="fo-status-copy">'
+          + '<small>' + esc(labels.matchedLabel) + (same ? ' · 已在目标文件夹' : (cross ? ' · 目标账号不同，暂不支持跨账号移动' : '')) + '</small>'
+          + '<b>' + esc(folderOrgTargetLabel(r.target)) + '</b></span></div>';
+      } else {
+        const reason = (r && r.reason) || (st.mode === "code" ? "没认出番号，保持原地" : "没匹配到文件夹，保持在本地");
+        status = '<div class="fo-status warn"><span class="fo-warn-ic">!</span><span>' + esc(reason) + '</span></div>';
+      }
+      return '<div class="fo-item' + (r && r.matched && r.target ? ' matched' : '') + '">'
+        + '<div class="fo-item-head"><span class="fo-item-ico" aria-hidden="true">' + ICO_HTML[fileKind(it.name, false)] + '</span>'
+        + '<div class="fo-item-main"><div class="fo-item-name" title="' + esc(it.path) + '">' + esc(it.name) + '</div>'
+        + '<div class="fo-item-meta">' + meta + '</div></div></div>'
+        + status + '</div>';
+    }).join("");
+  }
+  const matchedCount = st.items.filter(it => it.result && it.result.matched).length;
+  const pending = st.items.filter(folderOrgItemMovable).length;
+  const summary = $("folderOrgSummary");
+  if (summary){
+    summary.className = "fo-summary" + (st.moving ? " busy" : "");
+    summary.textContent = "共 " + st.items.length + " 项 · 命中" + labels.hitUnit + " " + matchedCount + " 项 · 待移动 " + pending + " 项"
+      + (st.moving ? " · 正在移动…" : "")
+      + (st.error ? " · " + st.error : "");
+  }
+  const moveBtn = $("folderOrgMove");
+  if (moveBtn){
+    moveBtn.disabled = !!st.moving || pending <= 0;
+    moveBtn.textContent = st.moving ? "移动中…" : "移动";
+  }
+}
+async function loadFolderOrgItem(idx, prefix){
+  const st = folderOrgState;
+  if (!st) return;
+  const it = st.items[idx];
+  if (!it) return;
+  it.loading = true;
+  it.error = "";
+  if (prefix !== undefined) it.prefixChoice = String(prefix || "");
+  renderFolderOrganize();
+  try {
+    const d = await api("/api/litepan/folder-match", {
+      mode: st.mode,
+      name: it.name,
+      path: it.path,
+      account_id: Number(it.accountId) || 0,
+      account_name: it.accountName || "",
+      prefix: it.prefixChoice || ""
+    });
+    if (folderOrgState !== st || st.items[idx] !== it) return;
+    it.result = d || {};
+  } catch(err){
+    if (folderOrgState !== st || st.items[idx] !== it) return;
+    it.result = null;
+    it.error = String((err && err.message) || err);
+  } finally {
+    if (folderOrgState === st && st.items[idx] === it){
+      it.loading = false;
+      renderFolderOrganize();
+    }
+  }
+}
+async function openFolderOrganize(mode, items){
+  const videos = (items || []).filter(it => it && !it.is_dir);
+  if (!videos.length){ toast("请选择视频文件", true); return; }
+  const accId = currentAccountValue();
+  const accName = folderOrgAccountName();
+  const st = {
+    mode: mode === "code" ? "code" : "title",
+    moving: false,
+    error: "",
+    items: videos.map(it => ({
+      id: String(it.id),
+      name: String(it.name || ""),
+      path: browseItemFullPath(it),
+      accountId: accId,
+      accountName: accName,
+      parentId: String(browse.parentId || ""),
+      result: null,
+      loading: true,
+      error: "",
+      prefixChoice: "",
+      moved: false,
+      movedTo: ""
+    }))
+  };
+  folderOrgState = st;
+  renderFolderOrganize();
+  $("folderOrgOv").classList.add("show");
+  await Promise.all(st.items.map((_, idx) => loadFolderOrgItem(idx)));
+}
+function closeFolderOrganize(){
+  if (folderOrgState && folderOrgState.moving) return;
+  folderOrgState = null;
+  $("folderOrgOv")?.classList.remove("show");
+}
+async function executeFolderOrganizeMove(){
+  const st = folderOrgState;
+  if (!st || st.moving) return;
+  const pending = st.items.filter(folderOrgItemMovable);
+  if (!pending.length){ toast("没有需要移动的项目"); return; }
+  st.moving = true;
+  st.error = "";
+  renderFolderOrganize();
+  let moved = 0;
+  const failures = [];
+  for (const it of pending){
+    const target = it.result && it.result.target;
+    if (!target) continue;
+    try {
+      if (String(target.account_id) !== String(it.accountId)) throw new Error("暂不支持跨存储账号移动");
+      const resolved = await resolveFolderPath(Number(target.account_id), target.path || "");
+      if (!resolved) throw new Error("目标文件夹不存在：" + (target.path || "根目录"));
+      const targetParentId = resolved.parentId != null ? String(resolved.parentId) : "";
+      await api("/api/litepan/move", Object.assign({}, creds(), {
+        account_id: Number(it.accountId),
+        file_ids: [String(it.id)],
+        target_parent_id: targetParentId,
+        parent_id: String(it.parentId || "")
+      }));
+      moved += 1;
+      it.moved = true;
+      it.movedTo = folderOrgTargetLabel(target);
+    } catch(err){
+      failures.push(it.name + "：" + ((err && err.message) || err));
+    }
+  }
+  st.moving = false;
+  if (folderOrgState !== st) return;
+  if (failures.length){
+    st.error = "失败 " + failures.length + " 项：" + failures[0];
+    renderFolderOrganize();
+    toast("移动完成 " + moved + " 项，失败 " + failures.length + " 项", true);
+    if (moved > 0) loadDir(browse.parentId, currentPath(), browse.stack);
+    return;
+  }
+  folderOrgState = null;
+  $("folderOrgOv").classList.remove("show");
+  toast("已移动 " + moved + " 项到目标文件夹");
+  browse.sel.clear(); updateSelBar();
+  loadDir(browse.parentId, currentPath(), browse.stack);
+}
+$("folderOrgClose")?.addEventListener("click", closeFolderOrganize);
+$("folderOrgCancel")?.addEventListener("click", closeFolderOrganize);
+$("folderOrgOv")?.addEventListener("mousedown", e => { if (e.target === $("folderOrgOv")) closeFolderOrganize(); });
+$("folderOrgMove")?.addEventListener("click", executeFolderOrganizeMove);
+$("folderOrgItems")?.addEventListener("click", e => {
+  const b = e.target.closest("[data-fo-prefix]");
+  if (!b || !folderOrgState || folderOrgState.moving) return;
+  const idx = Number(b.dataset.foPrefix);
+  if (folderOrgState.items[idx]) loadFolderOrgItem(idx, b.dataset.prefix || "");
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $("folderOrgOv")?.classList.contains("show")) closeFolderOrganize();
+});
 
 /* ---------- v0.1.139 存储页：快捷入口 / 置顶 / 星标 / 当前目录持久化 ---------- */
 function readJsonLS(key, fallback){

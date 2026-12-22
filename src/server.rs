@@ -1285,6 +1285,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/litepan/search", post(lp_search))
         .route("/api/litepan/offline", post(lp_offline))
         .route("/api/litepan/organize", post(lp_organize))
+        .route("/api/litepan/folder-match", post(lp_folder_match))
         .route("/api/litepan/dirs", post(lp_dirs))
         .route("/api/match", post(match_dir))
         .route("/api/litepan/strm-status", post(lp_strm_status))
@@ -12948,6 +12949,453 @@ pub(crate) async fn match_folders_core(
     });
     let items: Vec<Value> = out.into_iter().take(limit).map(|(_, v)| v).collect();
     (items, errors)
+}
+
+// ---------------------------------------------------------------- v0.1.140 视频整理匹配
+fn organize_folder_match_key(text: &str) -> String {
+    text.trim()
+        .to_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect()
+}
+
+fn organize_generic_dir(name: &str) -> bool {
+    let low = name.trim().to_lowercase();
+    if low.is_empty() {
+        return true;
+    }
+    if matches!(
+        low.as_str(),
+        "zpool"
+            | "movies"
+            | "movie"
+            | "cloud"
+            | "download"
+            | "downloads"
+            | "云下载"
+            | "下载"
+            | "记录文件"
+            | "其他"
+            | "未分类"
+            | "新建文件夹"
+            | "strm"
+            | "115"
+            | "123"
+            | "百度网盘"
+            | "夸克"
+            | "夸克网盘"
+    ) {
+        return true;
+    }
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(r"(?i)^(?:mov(?:-\d+)?|\d+|[a-z]{2,8}[-_]\d{2,8}(?:[-_][a-z0-9]+)?)$")
+            .unwrap()
+    });
+    re.is_match(name.trim())
+}
+
+/// 从视频文件名中识别番号：支持常见 ABC-123 以及 FC2-123 / FC2-PPV-123。
+fn detect_organize_code(name: &str) -> Option<String> {
+    let stem = crate::util::stem(name).trim();
+    if stem.is_empty() {
+        return None;
+    }
+    let up = stem.to_uppercase();
+    static FC2: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let fc2 = FC2.get_or_init(|| {
+        regex::Regex::new(r"(?i)(?:^|[^A-Z0-9])FC2(?:[-_\s]*PPV)?[-_\s]*(\d{3,8})(?:$|[^0-9])")
+            .unwrap()
+    });
+    if let Some(c) = fc2.captures(&up) {
+        if let Some(m) = c.get(1) {
+            let digits = m.as_str();
+            let whole = c.get(0).map(|m| m.as_str()).unwrap_or("");
+            return Some(if whole.contains("PPV") {
+                format!("FC2-PPV-{digits}")
+            } else {
+                format!("FC2-{digits}")
+            });
+        }
+    }
+    crate::indexer::detect_code(stem)
+}
+
+/// 从当前目录路径向上找到最近的演员文件夹：跳过番号目录与「云下载 / mov-xx」等容器目录。
+fn organize_derive_actor_target(dir_path: &str, code_key: &str) -> Option<(String, String)> {
+    let parts = normalize_path_segments(dir_path);
+    if parts.len() < 2 {
+        return None;
+    }
+    let mut end = parts.len();
+    while end > 0 {
+        let seg = &parts[end - 1];
+        let seg_key = organize_folder_match_key(seg);
+        let code_seg = !code_key.is_empty() && seg_key.contains(code_key);
+        if code_seg || organize_generic_dir(seg) {
+            end -= 1;
+            continue;
+        }
+        break;
+    }
+    if end < 2 {
+        return None;
+    }
+    let target_parts = &parts[..end];
+    let name = target_parts.last().cloned().unwrap_or_default();
+    if name.is_empty() {
+        return None;
+    }
+    if organize_folder_match_key(&name) == code_key {
+        return None;
+    }
+    Some((target_parts.join("/"), name))
+}
+
+fn organize_source_dir(path: &str, name: &str) -> String {
+    let parts = normalize_path_segments(path);
+    if parts.is_empty() {
+        return String::new();
+    }
+    let last = parts.last().map(String::as_str).unwrap_or("");
+    let nm = name.trim();
+    if !nm.is_empty()
+        && (last.eq_ignore_ascii_case(nm)
+            || last.eq_ignore_ascii_case(crate::util::stem(nm)))
+    {
+        return parts[..parts.len() - 1].join("/");
+    }
+    parts.join("/")
+}
+
+fn organize_title_trim_char(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '"' | '\'' | '“' | '”' | '‘' | '’' | '【' | '】' | '[' | ']' | '(' | ')' | '（' | '）'
+                | '《' | '》' | '<' | '>' | '·' | '.' | ',' | '，' | '。' | ':' | '：' | '!' | '！'
+                | '?' | '？' | '-' | '_' | '|' | '/' | '\\'
+        )
+}
+
+/// 与 ARK 视频下载器 / M3U8 自动匹配一致：取标题前 2~5 个字作为候选前缀。
+fn build_organize_title_prefixes(title: &str) -> Vec<String> {
+    let chars0: Vec<char> = title.trim().chars().collect();
+    let mut start = 0usize;
+    while start < chars0.len() && organize_title_trim_char(chars0[start]) {
+        start += 1;
+    }
+    let raw_trim: String = chars0[start..].iter().collect();
+    let raw = raw_trim
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out: Vec<String> = Vec::new();
+    for n in [2usize, 3, 4, 5] {
+        if chars.len() < n {
+            continue;
+        }
+        let p: String = chars[..n].iter().collect::<String>().trim().to_string();
+        if p.chars().count() >= 2 && !p.is_empty() && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    if out.is_empty() {
+        out.push(raw);
+    }
+    out
+}
+
+fn organize_push_target(
+    out: &mut Vec<Value>,
+    seen: &mut HashSet<String>,
+    aid: i64,
+    aname: &str,
+    path: &str,
+    name: &str,
+    parent_id: &str,
+    prefix: &str,
+    score: i64,
+    source: &str,
+    actor: &str,
+) {
+    let p = normalize_path_segments(path).join("/");
+    if p.is_empty() {
+        return;
+    }
+    let key = format!("{}:{}", aid, p.to_lowercase());
+    if !seen.insert(key) {
+        return;
+    }
+    let target_name = if !name.trim().is_empty() {
+        name.trim().to_string()
+    } else {
+        p.rsplit('/').next().unwrap_or("").to_string()
+    };
+    out.push(json!({
+        "account_id": aid,
+        "account_name": aname,
+        "parent_id": parent_id,
+        "path": p,
+        "name": target_name,
+        "matched_prefix": prefix,
+        "score": score,
+        "source": source,
+        "actor": actor,
+    }));
+}
+
+async fn folder_match_account_label(st: &AppState, account_id: i64, hint: &str) -> String {
+    let h = hint.trim();
+    if !h.is_empty() {
+        return h.to_string();
+    }
+    if account_id == LOCAL_ACCOUNT_ID {
+        return local_actor_label(st);
+    }
+    if account_id > 0 {
+        if let Ok(client) = st.pool.client_for(&Value::Null).await {
+            if let Ok(accounts) = client.accounts().await {
+                for a in accounts {
+                    if a.get("id").and_then(Value::as_i64) == Some(account_id) {
+                        let n = a.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                        if !n.is_empty() {
+                            return n.to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if account_id == 0 {
+        "全部账号".to_string()
+    } else {
+        format!("账号 #{}", account_id)
+    }
+}
+
+/// 右键「番号文件夹整理」/「名称匹配」共用的匹配入口。
+async fn lp_folder_match(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let mode_raw = json_str(&v, "mode").to_lowercase();
+    let mode = if mode_raw == "code" { "code" } else { "title" };
+    let name = json_str(&v, "name").trim().to_string();
+    if name.is_empty() {
+        return Err(bad("缺少文件名"));
+    }
+    let path = json_str(&v, "path").replace('\\', "/");
+    let account_id = json_i64(&v, "account_id", 0);
+    let account_hint = json_str(&v, "account_name");
+    let source_dir = organize_source_dir(&path, &name);
+
+    if mode == "code" {
+        let Some(code) = detect_organize_code(&name) else {
+            return Ok(ok(json!({
+                "ok": true, "mode": "code", "code": "", "actor": "",
+                "matched": false, "target": Value::Null, "candidates": [],
+                "source_dir": source_dir, "reason": "没认出番号，保持原地",
+            })));
+        };
+        let code_key = organize_folder_match_key(&code);
+        let mut candidates: Vec<Value> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut actor_names: Vec<String> = Vec::new();
+        let same_label = folder_match_account_label(&st, account_id, &account_hint).await;
+
+        if !source_dir.is_empty() {
+            if let Some((tp, actor)) = organize_derive_actor_target(&source_dir, &code_key) {
+                organize_push_target(
+                    &mut candidates, &mut seen, account_id, &same_label, &tp, &actor, &tp,
+                    "", 200, "path", &actor,
+                );
+                if !actor_names.iter().any(|x| x.eq_ignore_ascii_case(&actor)) {
+                    actor_names.push(actor);
+                }
+            }
+        }
+
+        st.fileindex.ensure_known();
+        for it in st.fileindex.search(&code, 200, 0) {
+            let item_name = json_str(&it, "name");
+            let item_path = json_str(&it, "path");
+            if item_name.is_empty() || item_path.is_empty() {
+                continue;
+            }
+            if !normalize_key(&[&item_name, &item_path]).contains(&code_key) {
+                continue;
+            }
+            let raw_aid = json_i64(&it, "account_id", 0);
+            let item_aid = if raw_aid == 0 { account_id } else { raw_aid };
+            if account_id != 0 && item_aid != account_id {
+                continue;
+            }
+            let is_dir = json_bool(&it, "is_dir", false);
+            let dir_path = if is_dir {
+                item_path.clone()
+            } else {
+                item_path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default()
+            };
+            if dir_path.is_empty() {
+                continue;
+            }
+            if let Some((tp, actor)) = organize_derive_actor_target(&dir_path, &code_key) {
+                let label = if item_aid == account_id {
+                    same_label.clone()
+                } else {
+                    folder_match_account_label(&st, item_aid, "").await
+                };
+                organize_push_target(
+                    &mut candidates, &mut seen, item_aid, &label, &tp, &actor, &tp,
+                    "", 160, "index", &actor,
+                );
+                if !actor_names.iter().any(|x| x.eq_ignore_ascii_case(&actor)) {
+                    actor_names.push(actor);
+                }
+            }
+            let a = actor_from_path(&dir_path);
+            if a.is_empty() || organize_generic_dir(&a) || detect_organize_code(&a).is_some() {
+                continue;
+            }
+            if a.chars().count() < 2 {
+                continue;
+            }
+            if !actor_names.iter().any(|x| x.eq_ignore_ascii_case(&a)) && actor_names.len() < 8 {
+                actor_names.push(a);
+            }
+        }
+
+        for actor in actor_names.iter().take(8) {
+            let (items, _errors) =
+                match_folders_core(&st, std::slice::from_ref(actor), account_id, 20, false, "", None)
+                    .await;
+            for it in items {
+                let aid = json_i64(&it, "account_id", 0);
+                if account_id != 0 && aid != account_id {
+                    continue;
+                }
+                let p = json_str(&it, "path").to_string();
+                let nm = json_str(&it, "name").to_string();
+                let base = p.rsplit('/').next().unwrap_or("");
+                if !actor_name_hit(&nm, actor) && !actor_name_hit(base, actor) {
+                    continue;
+                }
+                let label = json_str(&it, "account_name");
+                let parent_id = json_str(&it, "parent_id");
+                let sc = json_i64(&it, "score", 0);
+                let exact_bonus = if norm_actor_name(&nm).eq_ignore_ascii_case(&norm_actor_name(actor)) {
+                    30
+                } else {
+                    0
+                };
+                organize_push_target(
+                    &mut candidates, &mut seen, aid, &label, &p, &nm, &parent_id, actor,
+                    100 + sc / 10 + exact_bonus, "actor", actor,
+                );
+            }
+        }
+
+        candidates.sort_by(|a, b| {
+            let sa = a.get("score").and_then(Value::as_i64).unwrap_or(0);
+            let sb = b.get("score").and_then(Value::as_i64).unwrap_or(0);
+            sb.cmp(&sa).then_with(|| {
+                let pa = a.get("path").and_then(Value::as_str).unwrap_or("");
+                let pb = b.get("path").and_then(Value::as_str).unwrap_or("");
+                pa.len().cmp(&pb.len()).then_with(|| pa.cmp(pb))
+            })
+        });
+        let target = candidates.first().cloned().unwrap_or(Value::Null);
+        let matched = !target.is_null();
+        let actor = if matched {
+            target.get("actor").and_then(Value::as_str).unwrap_or("").to_string()
+        } else {
+            actor_names.first().cloned().unwrap_or_default()
+        };
+        if candidates.len() > 8 {
+            candidates.truncate(8);
+        }
+        return Ok(ok(json!({
+            "ok": true, "mode": "code", "code": code, "actor": actor,
+            "matched": matched, "target": target, "candidates": candidates,
+            "source_dir": source_dir,
+            "reason": if matched { "" } else { "没匹配到演员文件夹，保持原地不动" },
+        })));
+    }
+
+    let title_raw = {
+        let title_field = json_str(&v, "title");
+        let t = title_field.trim();
+        if t.is_empty() { crate::util::stem(&name).to_string() } else { t.to_string() }
+    };
+    let prefixes = build_organize_title_prefixes(&title_raw);
+    let explicit_prefix = json_str(&v, "prefix").trim().to_string();
+    let try_list: Vec<String> = if !explicit_prefix.is_empty() {
+        vec![explicit_prefix.clone()]
+    } else {
+        prefixes.iter().rev().cloned().collect()
+    };
+    let mut candidates: Vec<Value> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut matched_prefix = String::new();
+    let mut errors: Vec<String> = Vec::new();
+    for pref in &try_list {
+        let (items, errs) =
+            match_folders_core(&st, std::slice::from_ref(pref), account_id, 40, false, "", None)
+                .await;
+        for e in errs {
+            if !errors.contains(&e) && errors.len() < 3 {
+                errors.push(e);
+            }
+        }
+        let mut usable: Vec<Value> = items
+            .into_iter()
+            .filter(|it| account_id == 0 || json_i64(it, "account_id", 0) == account_id)
+            .collect();
+        if usable.is_empty() {
+            continue;
+        }
+        matched_prefix = if explicit_prefix.is_empty() {
+            pref.clone()
+        } else {
+            explicit_prefix.clone()
+        };
+        for it in usable.drain(..) {
+            let aid = json_i64(&it, "account_id", 0);
+            let label = json_str(&it, "account_name");
+            let p = json_str(&it, "path");
+            let nm = json_str(&it, "name");
+            let parent_id = json_str(&it, "parent_id");
+            let sc = json_i64(&it, "score", 0);
+            let mp = json_str(&it, "matched_prefix").to_string();
+            organize_push_target(
+                &mut candidates, &mut seen, aid, &label, &p, &nm, &parent_id, &mp,
+                100 + sc, "title", "",
+            );
+        }
+        break;
+    }
+    let target = candidates.first().cloned().unwrap_or(Value::Null);
+    let matched = !target.is_null();
+    if candidates.len() > 8 {
+        candidates.truncate(8);
+    }
+    Ok(ok(json!({
+        "ok": true, "mode": "title", "title": title_raw,
+        "code": "", "prefixes": prefixes, "matched_prefix": matched_prefix,
+        "matched": matched, "target": target, "candidates": candidates,
+        "source_dir": source_dir, "errors": errors,
+        "reason": if matched {
+            ""
+        } else if prefixes.is_empty() {
+            "无法从标题提取前缀，保持在本地"
+        } else {
+            "没匹配到文件夹，保持在本地"
+        },
+    })))
 }
 
 pub(crate) fn sanitize_folder_name(raw: &str) -> String {
