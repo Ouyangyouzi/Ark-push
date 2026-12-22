@@ -6517,6 +6517,16 @@ async fn lp_move(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     if ids.is_empty() {
         return Err(bad("缺少 file_ids"));
     }
+    let target_parent = v
+        .get("target_parent_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
+        let moved = local_move_paths(&st, &ids, target_parent).map_err(bad)?;
+        st.dir_cache.clear();
+        wake_netcache(&st);
+        return Ok(ok(json!({"ok": true, "moved": moved, "native_local": true})));
+    }
     let cache_aid = if native_active_payload(&st, &v) { 0 } else { json_i64(&v, "account_id", 0).max(0) };
     let moved_paths: HashSet<String> = st
         .fileindex
@@ -6552,6 +6562,16 @@ async fn lp_copy(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let ids = string_array(&v, "file_ids");
     if ids.is_empty() {
         return Err(bad("缺少 file_ids"));
+    }
+    if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
+        let target_parent = v
+            .get("target_parent_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let copied = local_copy_paths(&st, &ids, target_parent).map_err(bad)?;
+        st.dir_cache.clear();
+        wake_netcache(&st);
+        return Ok(ok(json!({"ok": true, "copied": copied, "native_local": true})));
     }
     let cache_aid = if native_active_payload(&st, &v) { 0 } else { json_i64(&v, "account_id", 0).max(0) };
     let target_pid = v.get("target_parent_id").and_then(Value::as_str).unwrap_or("0").to_string();
@@ -10969,6 +10989,115 @@ fn local_create_folder(st: &AppState, parent_rel: &str, name: &str) -> Result<Va
     let root = local_root_path(st)?;
     let rel = target.strip_prefix(&root).unwrap_or(&target).to_string_lossy().replace('\\', "/");
     Ok(json!({"id": rel, "name": name, "is_dir": true}))
+}
+
+fn local_resolve_parent_dir(st: &AppState, rel: &str) -> Result<PathBuf, String> {
+    let root = local_root_path(st)?;
+    let rel = rel.trim().trim_matches('/');
+    if rel.is_empty() || rel == "0" {
+        return Ok(root);
+    }
+    let dir = local_relative_path(st, rel)?;
+    if !dir.is_dir() {
+        return Err("目标不是本地文件夹".into());
+    }
+    Ok(dir)
+}
+
+fn local_plan_transfer(
+    st: &AppState,
+    ids: &[String],
+    target_parent: &str,
+) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let root = local_root_path(st)?;
+    let target_dir = local_resolve_parent_dir(st, target_parent)?;
+    let mut plan: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(ids.len());
+    let mut destinations: HashSet<PathBuf> = HashSet::new();
+    for rel in ids {
+        let rel = rel.trim();
+        if rel.is_empty() {
+            continue;
+        }
+        let src = local_relative_path(st, rel)?;
+        if src == root {
+            return Err("不能移动或复制本地存储根目录".into());
+        }
+        if target_dir == src || (src.is_dir() && target_dir.starts_with(&src)) {
+            return Err("不能把文件夹移动到它自己或它的子目录里".into());
+        }
+        let name = src
+            .file_name()
+            .ok_or_else(|| "无法读取项目名称".to_string())?
+            .to_os_string();
+        let dest = target_dir.join(&name);
+        if dest == src || dest.exists() || destinations.contains(&dest) {
+            return Err(format!(
+                "目标目录已存在同名项目：{}",
+                name.to_string_lossy()
+            ));
+        }
+        destinations.insert(dest.clone());
+        plan.push((src, dest));
+    }
+    if plan.is_empty() {
+        return Err("缺少要操作的项目".into());
+    }
+    Ok(plan)
+}
+
+fn local_move_paths(st: &AppState, ids: &[String], target_parent: &str) -> Result<usize, String> {
+    let plan = local_plan_transfer(st, ids, target_parent)?;
+    let mut moved = 0usize;
+    for (src, dest) in plan {
+        let label = src
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        std::fs::rename(&src, &dest).map_err(|e| format!("移动「{label}」失败：{e}"))?;
+        moved += 1;
+    }
+    Ok(moved)
+}
+
+fn local_copy_recursive(src: &FsPath, dest: &PathBuf, root: &PathBuf) -> Result<(), String> {
+    let real = std::fs::canonicalize(src)
+        .map_err(|e| format!("源项目不可访问：{e}"))?;
+    if !real.starts_with(root) {
+        return Err("源项目不在本地存储根目录内".into());
+    }
+    let meta = std::fs::metadata(&real).map_err(|e| format!("读取源项目失败：{e}"))?;
+    if meta.is_dir() {
+        std::fs::create_dir_all(dest).map_err(|e| format!("创建目标目录失败：{e}"))?;
+        for entry in std::fs::read_dir(&real).map_err(|e| format!("读取目录失败：{e}"))?.flatten() {
+            let child = entry.path();
+            let child_dest = dest.join(entry.file_name());
+            local_copy_recursive(&child, &child_dest, root)?;
+        }
+    } else {
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败：{e}"))?;
+        }
+        std::fs::copy(&real, dest).map_err(|e| format!("复制文件失败：{e}"))?;
+    }
+    Ok(())
+}
+
+fn local_copy_paths(st: &AppState, ids: &[String], target_parent: &str) -> Result<usize, String> {
+    let plan = local_plan_transfer(st, ids, target_parent)?;
+    let root = local_root_path(st)?;
+    let mut copied = 0usize;
+    for (src, dest) in plan {
+        if let Err(e) = local_copy_recursive(&src, &dest, &root) {
+            if dest.is_dir() {
+                let _ = std::fs::remove_dir_all(&dest);
+            } else {
+                let _ = std::fs::remove_file(&dest);
+            }
+            return Err(e);
+        }
+        copied += 1;
+    }
+    Ok(copied)
 }
 
 fn local_file_media_type(name: &str) -> &'static str {

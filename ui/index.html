@@ -4293,11 +4293,7 @@ $("btnCleanupScopeSave").addEventListener("click", async () => {
 /* ---------- 网盘目录选择悬浮窗 ---------- */
 const dpick = { target: null, accountId: 0, parentId: "", path: "", stack: [], items: [], filter: "", creating: false, creatingCommitting: false };
 async function loadPickerAccounts(kind){
-  if (kind !== "dl_save" && kind !== "dl_scope" && kind !== "sub_target" && kind !== "sub_default"){
-    const d = await api("/api/litepan/accounts", creds());
-    return d.accounts || [];
-  }
-  // M3U8 下载保存目录：驱动器与「存储账号」页面保持一致（115网盘 / 本地硬盘 等）
+  // 选择器与「存储账号 / 浏览」保持同一账号清单（LitePan 网盘 + 115 直连 + 本地硬盘）
   const [lp, sa, localStatus] = await Promise.all([
     api("/api/litepan/accounts", creds()).catch(() => ({ accounts: [] })),
     api("/api/storage/accounts").catch(() => ({ data: [] })),
@@ -4490,6 +4486,10 @@ async function openNetdiskPicker(kind){
   $("dpickCur").textContent = "当前:根目录";
   try {
     const accounts = await loadPickerAccounts(kind);
+    if ((kind === "move" || kind === "copy") && browse.accountId && !accounts.some(a => String(a.id) === String(browse.accountId))) {
+      const opt = document.querySelector('#accountSel option[value="' + String(browse.accountId) + '"]');
+      accounts.unshift({ id: browse.accountId, name: (opt && opt.textContent) || ("账号 " + browse.accountId), driver: "" });
+    }
     dpick.accounts = accounts;   // 记住设备清单,选中后回显设备名
     if (!accounts.length) throw new Error("存储账号里没有可用网盘账号");
     $("dpickAcc").innerHTML = accounts.map(a =>
@@ -5341,20 +5341,21 @@ function dpickAccName(){
 $("dpickOk").addEventListener("click", async () => {
   // 移动 / 复制:根目录也允许作为目标
   if (dpick.target === "move" || dpick.target === "copy"){
-    const ids = [...browse.sel];
+    const ids = checkedBrowseIds();
     if (!ids.length){ toast("先勾选要" + (dpick.target === "move" ? "移动" : "复制") + "的项", true); return; }
     if (String(dpick.parentId || "") === String(browse.parentId || "") && (dpick.path || "") === currentPath()){
       toast("目标目录和当前目录相同", true); return;
     }
     const verb = dpick.target === "move" ? "移动" : "复制";
     try {
-      await api("/api/litepan/" + dpick.target, Object.assign({}, creds(), {
+      const d = await api("/api/litepan/" + dpick.target, Object.assign({}, creds(), {
         account_id: Number(browse.accountId) || 0,
         file_ids: ids,
         target_parent_id: dpick.parentId || "",
         parent_id: browse.parentId || ""
       }));
-      toast("已" + verb + " " + ids.length + " 项到「" + (dpick.path || "根目录") + "」");
+      const opCount = Number(d.moved != null ? d.moved : (d.copied != null ? d.copied : ids.length)) || ids.length;
+      toast("已" + verb + " " + opCount + " 项到「" + (dpick.path || "根目录") + "」");
       browse.sel.clear(); updateSelBar();
       $("dpickOv").classList.remove("show");
       loadDir(browse.parentId, currentPath(), browse.stack);
@@ -7099,7 +7100,8 @@ $("rows").addEventListener("contextmenu", e => {
   if (!row){ openCtx(e.clientX, e.clientY, null, true); return; }
   const it = (browse.sorted || []).find(i => String(i.id) === row.dataset.fid);
   if (!it) return;
-  if (!browse.sel.has(String(it.id))){
+  const currentSel = checkedBrowseIds();
+  if (!currentSel.includes(String(it.id))){
     browse.sel = new Set([String(it.id)]);
     renderRows(); updateSelBar();
   }
@@ -7370,7 +7372,8 @@ async function resolveFolderPath(accountId, path){
   return { parentId, stack };
 }
 
-// ---- 鼠标拖动文件/文件夹 → 收藏目录(移动) ----
+// ---- 鼠标拖动文件/文件夹 → 文件夹/收藏目录(批量移动) ----
+let dragIdsCache = [];
 function favDragIds(e){
   try {
     const raw = e.dataTransfer.getData("application/x-ark-ids") || e.dataTransfer.getData("text/plain");
@@ -7378,19 +7381,50 @@ function favDragIds(e){
     return Array.isArray(arr) ? arr.map(String).filter(Boolean) : [];
   } catch(err){ return []; }
 }
+function checkedBrowseIds(){
+  const out = [];
+  document.querySelectorAll("#rows input[data-sel]:checked").forEach(cb => {
+    const id = String(cb.dataset.sel || "");
+    if (id && !out.includes(id)) out.push(id);
+  });
+  if (out.length) return out;
+  return [...browse.sel].map(String).filter(Boolean);
+}
+function dragIdsForRow(rowId){
+  const checked = checkedBrowseIds();
+  const id = String(rowId || "");
+  if (checked.length){
+    browse.sel = new Set(checked);
+    return checked;
+  }
+  return id ? [id] : [];
+}
+function setDraggingRows(ids){
+  const set = new Set((ids || []).map(String));
+  document.querySelectorAll("#rows .li").forEach(row => {
+    row.classList.toggle("dragging", set.has(String(row.dataset.fid || "")));
+  });
+}
+function dragPayloadIds(e){
+  let ids = favDragIds(e);
+  if (!ids.length && dragIdsCache.length) ids = dragIdsCache.slice();
+  return ids;
+}
 $("rows").addEventListener("dragstart", e => {
   if (browse.editing){ e.preventDefault(); return; }
   const row = e.target.closest(".li");
   if (!row) return;
   const id = row.dataset.fid;
   if (!id) return;
-  const ids = (browse.sel.has(String(id)) && browse.sel.size) ? [...browse.sel] : [String(id)];
+  const ids = dragIdsForRow(id);
+  dragIdsCache = ids.slice();
   e.dataTransfer.setData("application/x-ark-ids", JSON.stringify(ids));
   e.dataTransfer.setData("text/plain", JSON.stringify(ids));
   e.dataTransfer.effectAllowed = "move";
-  row.classList.add("dragging");
+  setDraggingRows(ids);
 });
 $("rows").addEventListener("dragend", () => {
+  dragIdsCache = [];
   document.querySelectorAll("#rows .li.dragging").forEach(x => x.classList.remove("dragging"));
   document.querySelectorAll("#rows .li.drop-on").forEach(x => x.classList.remove("drop-on"));
   document.querySelectorAll("#favList .drop-on").forEach(x => x.classList.remove("drop-on"));
@@ -7404,7 +7438,7 @@ $("rows").addEventListener("dragover", e => {
   if (!row) return;
   const target = rowItemById(row.dataset.fid);
   if (!target || !target.is_dir) return;
-  const ids = favDragIds(e);
+  const ids = dragIdsCache.length ? dragIdsCache : favDragIds(e);
   if (ids.includes(String(target.id))) return;
   e.preventDefault();
   e.dataTransfer.dropEffect = "move";
@@ -7420,7 +7454,8 @@ $("rows").addEventListener("drop", async e => {
   if (!row) return;
   row.classList.remove("drop-on");
   const target = rowItemById(row.dataset.fid);
-  const ids = favDragIds(e);
+  const ids = dragPayloadIds(e);
+  dragIdsCache = [];
   if (!target || !target.is_dir || !ids.length) return;
   if (ids.includes(String(target.id))){ toast("不能把文件夹移动到它自己里面", true); return; }
   e.preventDefault();
@@ -7453,7 +7488,7 @@ function rowDragMove(e){
   if (!rowDrag.row) return;
   if (!rowDrag.active && Math.hypot(e.clientX - rowDrag.startX, e.clientY - rowDrag.startY) > 6){
     rowDrag.active = true;
-    rowDrag.row.classList.add("dragging");
+    setDraggingRows(rowDrag.ids);
     document.body.style.cursor = "grabbing";
   }
   if (!rowDrag.active) return;
@@ -7502,7 +7537,7 @@ $("rows").addEventListener("mousedown", e => {
   rowDrag.row = row; rowDrag.item = it;
   rowDrag.startX = e.clientX; rowDrag.startY = e.clientY;
   rowDrag.active = false; rowDrag.target = null;
-  rowDrag.ids = (browse.sel.has(String(it.id)) && browse.sel.size) ? [...browse.sel] : [String(it.id)];
+  rowDrag.ids = dragIdsForRow(it.id);
   document.addEventListener("mousemove", rowDragMove, true);
   document.addEventListener("mouseup", rowDragUp, true);
 });
@@ -7524,7 +7559,8 @@ $("favList").addEventListener("drop", async e => {
   e.preventDefault();
   item.classList.remove("drop-on");
   const f = favItems[Number(item.dataset.fav)];
-  const ids = favDragIds(e);
+  const ids = dragPayloadIds(e);
+  dragIdsCache = [];
   if (!f || !ids.length) return;
   const srcAcc = Number(browse.accountId) || 0;
   if (Number(f.account_id || 0) && Number(f.account_id) !== srcAcc){
