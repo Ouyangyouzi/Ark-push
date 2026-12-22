@@ -4461,6 +4461,15 @@ fn path_within_scope(rel: &str, scope_path: Option<&str>) -> bool {
     }
 }
 
+fn path_within_any_scope(rel: &str, scope_paths: &[String]) -> bool {
+    if scope_paths.is_empty() {
+        return true;
+    }
+    scope_paths
+        .iter()
+        .any(|scope| path_within_scope(rel, Some(scope.as_str())))
+}
+
 fn local_folder_candidates_from_strm_index(
     st: &AppState,
     root: &FsPath,
@@ -11382,6 +11391,70 @@ fn normalize_scope_volume(raw: &Value) -> Option<Value> {
     }))
 }
 
+const MAX_MATCH_SCOPE_VOLUMES: usize = 50;
+
+fn push_scope_volume(
+    out: &mut Vec<Value>,
+    seen: &mut HashSet<(i64, String)>,
+    vol: Value,
+) {
+    let aid = vol.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+    let path = vol.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+    if seen.insert((aid, path)) {
+        out.push(vol);
+    }
+}
+
+/// Normalize the configured fixed search directories. New payloads carry a
+/// `volumes` array (multiple directories across local + engine accounts);
+/// legacy payloads with a single `volume` object are still accepted.
+fn normalize_scope_volumes(raw: &Value) -> Result<Vec<Value>, String> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut seen: HashSet<(i64, String)> = HashSet::new();
+    if let Some(volumes_raw) = raw.get("volumes") {
+        if volumes_raw.is_null() {
+            return Ok(out);
+        }
+        let arr = volumes_raw
+            .as_array()
+            .ok_or_else(|| "固定搜索目录列表格式无效".to_string())?;
+        if arr.len() > MAX_MATCH_SCOPE_VOLUMES {
+            return Err(format!(
+                "固定搜索目录最多添加 {} 个",
+                MAX_MATCH_SCOPE_VOLUMES
+            ));
+        }
+        for item in arr {
+            match normalize_scope_volume(item) {
+                Some(vol) => push_scope_volume(&mut out, &mut seen, vol),
+                None => {
+                    return Err(if item.is_object() {
+                        "所选目录无效（仅支持本地硬盘或网盘引擎存储账号）".to_string()
+                    } else {
+                        "固定搜索目录格式无效".to_string()
+                    });
+                }
+            }
+        }
+        return Ok(out);
+    }
+    if let Some(volume_raw) = raw.get("volume") {
+        if !volume_raw.is_null() {
+            match normalize_scope_volume(volume_raw) {
+                Some(vol) => push_scope_volume(&mut out, &mut seen, vol),
+                None => {
+                    return Err(if volume_raw.is_object() {
+                        "所选卷无效（仅支持本地硬盘或网盘引擎存储账号）".to_string()
+                    } else {
+                        "固定搜索目录格式无效".to_string()
+                    });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn normalize_match_scope(raw: &Value) -> Result<Value, String> {
     let mode_raw = raw
         .get("mode")
@@ -11389,24 +11462,51 @@ fn normalize_match_scope(raw: &Value) -> Result<Value, String> {
         .unwrap_or("global")
         .trim()
         .to_ascii_lowercase();
-    let volume = raw.get("volume").and_then(normalize_scope_volume);
+    let volumes = normalize_scope_volumes(raw)?;
     let mode = if mode_raw == "volume" {
-        if volume.is_none() {
-            return Err(if raw.get("volume").map(|v| v.is_object()).unwrap_or(false) {
-                "所选卷无效（仅支持本地硬盘或网盘引擎存储账号）".to_string()
-            } else {
-                "请先选择卷（存储账号与目录）".to_string()
-            });
+        if volumes.is_empty() {
+            return Err("请先添加至少一个固定搜索目录（存储账号与目录）".to_string());
         }
         "volume"
     } else {
         "global"
     };
+    let volume = volumes.first().cloned().unwrap_or(Value::Null);
     Ok(json!({
         "mode": mode,
         "volume": volume,
+        "volumes": volumes,
         "updated_at": raw.get("updated_at").and_then(Value::as_i64).unwrap_or_else(now_secs),
     }))
+}
+
+fn push_scope_entry(
+    out: &mut Vec<(i64, String)>,
+    seen: &mut HashSet<(i64, String)>,
+    raw: &Value,
+) {
+    if let Some(vol) = normalize_scope_volume(raw) {
+        let aid = vol.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+        let path = vol.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        if (aid == LOCAL_ACCOUNT_ID || aid > 0) && seen.insert((aid, path.clone())) {
+            out.push((aid, path));
+        }
+    }
+}
+
+fn scope_volume_entries(scope: &Value) -> Vec<(i64, String)> {
+    let mut out: Vec<(i64, String)> = Vec::new();
+    let mut seen: HashSet<(i64, String)> = HashSet::new();
+    if let Some(arr) = scope.get("volumes").and_then(Value::as_array) {
+        for item in arr {
+            push_scope_entry(&mut out, &mut seen, item);
+        }
+    } else if let Some(vol) = scope.get("volume") {
+        if !vol.is_null() {
+            push_scope_entry(&mut out, &mut seen, vol);
+        }
+    }
+    out
 }
 
 fn current_match_scope(st: &AppState) -> Value {
@@ -11416,7 +11516,97 @@ fn current_match_scope(st: &AppState) -> Value {
             return v;
         }
     }
-    json!({"mode": "global", "volume": Value::Null})
+    json!({"mode": "global", "volume": Value::Null, "volumes": []})
+}
+
+#[cfg(test)]
+mod match_scope_tests {
+    use super::*;
+
+    fn scope_volume(aid: i64, path: &str) -> Value {
+        json!({"account_id": aid, "account_name": format!("账号 {aid}"), "path": path})
+    }
+
+    #[test]
+    fn normalize_match_scope_supports_multiple_directories_and_legacy_volume() {
+        let normalized = normalize_match_scope(&json!({
+            "mode": "volume",
+            "volumes": [
+                scope_volume(-2, "/mswu/mov-91/"),
+                scope_volume(7, "电影/动作"),
+                scope_volume(-2, "mswu/mov-91"),
+            ]
+        }))
+        .unwrap();
+        assert_eq!(normalized["mode"], "volume");
+        let volumes = normalized["volumes"].as_array().unwrap();
+        assert_eq!(volumes.len(), 2);
+        assert_eq!(volumes[0]["account_id"], -2);
+        assert_eq!(volumes[0]["path"], "mswu/mov-91");
+        assert_eq!(volumes[0]["name"], "mov-91");
+        assert_eq!(volumes[1]["account_id"], 7);
+        assert_eq!(volumes[1]["path"], "电影/动作");
+        assert_eq!(normalized["volume"], volumes[0]);
+        assert_eq!(
+            scope_volume_entries(&normalized),
+            vec![
+                (-2, "mswu/mov-91".to_string()),
+                (7, "电影/动作".to_string())
+            ]
+        );
+
+        let legacy = normalize_match_scope(&json!({
+            "mode": "volume",
+            "volume": {"account_id": 5, "path": "a/b", "name": "b"}
+        }))
+        .unwrap();
+        assert_eq!(legacy["volumes"].as_array().unwrap().len(), 1);
+        assert_eq!(legacy["volume"]["account_id"], 5);
+        assert_eq!(legacy["volumes"][0]["path"], "a/b");
+        assert_eq!(legacy["volumes"][0]["name"], "b");
+    }
+
+    #[test]
+    fn normalize_match_scope_global_keeps_last_directories() {
+        let normalized = normalize_match_scope(&json!({
+            "mode": "global",
+            "volumes": [scope_volume(-2, "a"), scope_volume(3, "b/c")]
+        }))
+        .unwrap();
+        assert_eq!(normalized["mode"], "global");
+        assert_eq!(normalized["volumes"].as_array().unwrap().len(), 2);
+        assert_eq!(normalized["volume"]["path"], "a");
+        let empty =
+            normalize_match_scope(&json!({"mode": "global", "volume": null})).unwrap();
+        assert_eq!(empty["mode"], "global");
+        assert_eq!(empty["volumes"].as_array().unwrap().len(), 0);
+        assert!(empty["volume"].is_null());
+    }
+
+    #[test]
+    fn normalize_match_scope_rejects_empty_invalid_and_excess_directories() {
+        assert!(normalize_match_scope(&json!({"mode": "volume", "volumes": []})).is_err());
+        assert!(normalize_match_scope(&json!({"mode": "volume"})).is_err());
+        assert!(normalize_match_scope(&json!({
+            "mode": "volume",
+            "volumes": [{"account_id": 0, "path": "x"}]
+        }))
+        .is_err());
+        let many: Vec<Value> = (0..=MAX_MATCH_SCOPE_VOLUMES)
+            .map(|i| scope_volume(-2, &format!("dir-{i}")))
+            .collect();
+        assert!(normalize_match_scope(&json!({"mode": "volume", "volumes": many})).is_err());
+    }
+
+    #[test]
+    fn path_within_any_scope_matches_every_configured_directory() {
+        let scopes = vec!["mswu/mov-91".to_string(), "电影/动作".to_string()];
+        assert!(path_within_any_scope("mswu/mov-91/演员甲", &scopes));
+        assert!(path_within_any_scope("电影/动作/演员乙", &scopes));
+        assert!(!path_within_any_scope("mswu/mov-910/演员甲", &scopes));
+        assert!(!path_within_any_scope("电影/动作2/演员乙", &scopes));
+        assert!(path_within_any_scope("任意/目录", &[]));
+    }
 }
 
 fn current_download_target(st: &AppState) -> Value {
@@ -11600,7 +11790,10 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
     let limit = json_i64(&v, "limit", 40).clamp(1, 100) as usize;
     let ignore_scope = json_bool(&v, "ignore_scope", false);
     let scope_mode = v.get("scope_mode").and_then(Value::as_str).unwrap_or("").to_string();
-    let volume = v.get("volume").cloned();
+    let volume = v
+        .get("volumes")
+        .cloned()
+        .or_else(|| v.get("volume").cloned());
     let (items, errors) = match_folders_core(
         &st,
         &prefixes,
@@ -11633,118 +11826,161 @@ pub(crate) async fn match_folders_core(
     let mut seen: HashSet<String> = HashSet::new();
     let mut errors: Vec<String> = Vec::new();
 
-    // Saved match scope: volume mode pins matching to one storage volume / directory;
+    // Saved match scope: volume mode pins matching to the configured list of
+    // storage volumes / directories (multiple directories and mixed accounts allowed);
     // global mode searches every account + local disk. Manual searches pass ignore_scope
-    // (or scope_mode:"global") to search outside the fixed volume temporarily.
+    // (or scope_mode:"global") to search outside the fixed directories temporarily.
     let stored_scope = current_match_scope(st);
     let ignore_scope = ignore_scope_flag
         || scope_mode_str.trim().eq_ignore_ascii_case("global")
         || scope_mode_str.trim().eq_ignore_ascii_case("all");
     let requested_scope = if ignore_scope {
-        json!({"mode": "global", "volume": Value::Null})
+        json!({"mode": "global", "volume": Value::Null, "volumes": []})
     } else if scope_mode_str.trim().eq_ignore_ascii_case("volume") {
-        match volume_override.and_then(normalize_scope_volume) {
-            Some(vol) => json!({"mode": "volume", "volume": vol}),
-            None => stored_scope.clone(),
+        let override_volumes: Vec<Value> = match volume_override {
+            Some(v) if v.is_array() => normalize_scope_volumes(&json!({"volumes": v.clone()}))
+                .unwrap_or_default(),
+            Some(v) if v.is_object() => normalize_scope_volume(v).into_iter().collect(),
+            _ => Vec::new(),
+        };
+        if override_volumes.is_empty() {
+            stored_scope.clone()
+        } else {
+            json!({
+                "mode": "volume",
+                "volume": override_volumes.first().cloned().unwrap_or(Value::Null),
+                "volumes": override_volumes,
+            })
         }
     } else {
         stored_scope.clone()
     };
-    let scope_vol: Option<(i64, String)> =
+    let scope_vols: Vec<(i64, String)> =
         if requested_scope.get("mode").and_then(Value::as_str) == Some("volume") {
-            requested_scope.get("volume").and_then(|vol| {
-                let aid = vol.get("account_id").and_then(Value::as_i64)?;
-                let path = vol
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim_matches('/')
-                    .to_string();
-                if aid == LOCAL_ACCOUNT_ID || aid > 0 {
-                    Some((aid, path))
-                } else {
-                    None
-                }
-            })
+            scope_volume_entries(&requested_scope)
         } else {
-            None
+            Vec::new()
         };
-    let want_account = match &scope_vol {
-        Some((aid, _)) => *aid,
-        None => want_account,
+    let scoped = !scope_vols.is_empty();
+    let local_scope_paths: Vec<String> = scope_vols
+        .iter()
+        .filter(|(aid, _)| *aid == LOCAL_ACCOUNT_ID)
+        .map(|(_, path)| path.clone())
+        .collect();
+    let mut engine_scope_map: HashMap<i64, Vec<String>> = HashMap::new();
+    for (aid, path) in &scope_vols {
+        if *aid > 0 {
+            engine_scope_map.entry(*aid).or_default().push(path.clone());
+        }
+    }
+    let scan_local = if scoped {
+        !local_scope_paths.is_empty()
+    } else {
+        want_account == 0 || want_account == LOCAL_ACCOUNT_ID
+    };
+    let scan_cloud = if scoped {
+        !engine_scope_map.is_empty()
+    } else {
+        want_account != LOCAL_ACCOUNT_ID
     };
 
-    if want_account == 0 || want_account == LOCAL_ACCOUNT_ID {
+    if scan_local {
         if let Ok(root) = local_root_path(st) {
             let local_name = local_account_config(st)
                 .and_then(|c| c.get("name").and_then(Value::as_str).map(str::to_string))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "本地硬盘".to_string());
-            let local_scope_path: Option<String> = match &scope_vol {
-                Some((aid, p)) if *aid == LOCAL_ACCOUNT_ID => Some(p.clone()),
-                _ => None,
+            let scope_paths: Vec<Option<String>> = if scoped {
+                local_scope_paths.iter().cloned().map(Some).collect()
+            } else {
+                vec![None]
             };
-            let mut scan_root = root.clone();
-            let mut rel_prefix = String::new();
-            let mut scope_ok = true;
-            if let Some(sp) = &local_scope_path {
-                let joined = if sp.is_empty() {
-                    Some(root.clone())
+            let dir_count = scope_paths.len().max(1);
+            let candidate_cap = if scoped { (160 * dir_count).min(400) } else { 160 };
+            let mut visited_budget = if scoped {
+                if dir_count == 1 {
+                    8000
                 } else {
-                    safe_join(&root, sp)
-                };
-                match joined
-                    .and_then(|p| std::fs::canonicalize(&p).ok())
-                    .filter(|p| p.starts_with(&root) && p.is_dir())
-                {
-                    Some(p) => {
-                        scan_root = p;
-                        rel_prefix = sp.clone();
-                    }
-                    None => {
-                        scope_ok = false;
-                        errors.push(
-                            "固定匹配卷的本地目录不可访问，请在 M3U8 推送设置中重新选择卷"
-                                .to_string(),
-                        );
+                    (dir_count * 6000).min(40000)
+                }
+            } else {
+                4000
+            };
+            let mut local_candidates: Vec<(String, String)> = Vec::new();
+            let mut local_seen: HashSet<String> = HashSet::new();
+            for (dir_idx, scope_opt) in scope_paths.iter().enumerate() {
+                if local_candidates.len() >= candidate_cap {
+                    break;
+                }
+                let mut scan_root = root.clone();
+                let mut rel_prefix = String::new();
+                if let Some(sp) = scope_opt.as_deref() {
+                    let joined = if sp.is_empty() {
+                        Some(root.clone())
+                    } else {
+                        safe_join(&root, sp)
+                    };
+                    match joined
+                        .and_then(|p| std::fs::canonicalize(&p).ok())
+                        .filter(|p| p.starts_with(&root) && p.is_dir())
+                    {
+                        Some(p) => {
+                            scan_root = p;
+                            rel_prefix = sp.to_string();
+                        }
+                        None => {
+                            errors.push(format!(
+                                "固定匹配目录的本地目录不可访问：{}，请在 M3U8 推送设置中重新选择目录",
+                                if sp.is_empty() { "根目录" } else { sp }
+                            ));
+                            continue;
+                        }
                     }
                 }
-            }
-            if scope_ok {
+                let remaining_cap = candidate_cap.saturating_sub(local_candidates.len());
                 let mut rels: Vec<(String, String)> = local_folder_candidates_from_strm_index(
                     st,
                     &root,
                     &prefixes,
-                    160,
-                    local_scope_path.as_deref(),
+                    remaining_cap.min(160).max(1),
+                    scope_opt.as_deref(),
                 );
-                let mut local_seen: HashSet<String> = rels.iter().map(|(r, _)| r.clone()).collect();
-                if local_scope_path.is_some() && !rel_prefix.is_empty() {
-                    let root_name = rel_prefix.rsplit('/').next().unwrap_or("").to_string();
-                    let already = rels.iter().any(|(r, _)| r == &rel_prefix);
-                    if !root_name.is_empty()
-                        && !already
-                        && prefixes.iter().any(|p| match_keyword(p, &root_name))
-                        && local_seen.insert(rel_prefix.clone())
-                    {
-                        rels.push((rel_prefix.clone(), root_name));
+                for (rel, name) in rels.drain(..) {
+                    if local_candidates.len() >= candidate_cap {
+                        break;
+                    }
+                    if local_seen.insert(rel.clone()) {
+                        local_candidates.push((rel, name));
                     }
                 }
-                if rels.len() < 160 {
+                if let Some(sp) = scope_opt.as_deref() {
+                    if !sp.is_empty() && !rel_prefix.is_empty() {
+                        let root_name = rel_prefix.rsplit('/').next().unwrap_or("").to_string();
+                        if !root_name.is_empty()
+                            && prefixes.iter().any(|p| match_keyword(p, &root_name))
+                            && local_candidates.len() < candidate_cap
+                            && local_seen.insert(rel_prefix.clone())
+                        {
+                            local_candidates.push((rel_prefix.clone(), root_name));
+                        }
+                    }
+                }
+                if local_candidates.len() < candidate_cap {
                     let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
                         std::collections::VecDeque::new();
                     queue.push_back((scan_root, rel_prefix, 0));
-                    let mut visited = 0usize;
-                    let scoped = local_scope_path.is_some();
-                    let max_visited = if rels.is_empty() {
-                        if scoped { 8000 } else { 4000 }
-                    } else if scoped {
-                        3000
+                    let dirs_left = dir_count.saturating_sub(dir_idx).max(1);
+                    let share = visited_budget / dirs_left;
+                    let max_visited = if scoped {
+                        share.min(if local_candidates.is_empty() { 8000 } else { 3000 }).max(500)
+                    } else if local_candidates.is_empty() {
+                        4000
                     } else {
                         1500
                     };
+                    let mut visited = 0usize;
                     while let Some((dir, rel, depth)) = queue.pop_front() {
-                        if visited >= max_visited || rels.len() >= 160 {
+                        if visited >= max_visited || local_candidates.len() >= candidate_cap {
                             break;
                         }
                         visited += 1;
@@ -11766,7 +12002,7 @@ pub(crate) async fn match_folders_core(
                             } else {
                                 format!("{rel}/{name}")
                             };
-                            if path_within_scope(&child_rel, local_scope_path.as_deref()) {
+                            if path_within_scope(&child_rel, scope_opt.as_deref()) {
                                 if depth < 7 {
                                     queue.push_back((entry.path(), child_rel.clone(), depth + 1));
                                 }
@@ -11777,34 +12013,35 @@ pub(crate) async fn match_folders_core(
                             if !local_seen.insert(child_rel.clone()) {
                                 continue;
                             }
-                            rels.push((child_rel, name));
-                            if rels.len() >= 160 {
+                            local_candidates.push((child_rel, name));
+                            if local_candidates.len() >= candidate_cap {
                                 break;
                             }
                         }
                     }
+                    visited_budget = visited_budget.saturating_sub(visited);
                 }
-                for (rel, name) in rels {
-                    if !seen.insert(format!("-2:{rel}")) {
-                        continue;
-                    }
-                    let (matched, score) =
-                        folder_candidate_score(&name, &rel, &prefixes, &primary_prefix);
-                    out.push((score, json!({
-                        "account_id": LOCAL_ACCOUNT_ID,
-                        "account_name": local_name,
-                        "parent_id": rel,
-                        "path": rel,
-                        "name": name,
-                        "matched_prefix": matched,
-                        "score": score,
-                    })));
+            }
+            for (rel, name) in local_candidates {
+                if !seen.insert(format!("-2:{rel}")) {
+                    continue;
                 }
+                let (matched, score) =
+                    folder_candidate_score(&name, &rel, &prefixes, &primary_prefix);
+                out.push((score, json!({
+                    "account_id": LOCAL_ACCOUNT_ID,
+                    "account_name": local_name,
+                    "parent_id": rel,
+                    "path": rel,
+                    "name": name,
+                    "matched_prefix": matched,
+                    "score": score,
+                })));
             }
         }
     }
 
-    if want_account != LOCAL_ACCOUNT_ID {
+    if scan_cloud {
         if let Ok(client) = st.pool.client_for(&Value::Null).await {
             let accounts = client.accounts().await.unwrap_or_default();
             let mut account_map: HashMap<i64, String> = HashMap::new();
@@ -11817,32 +12054,41 @@ pub(crate) async fn match_folders_core(
                     );
                 }
             }
-            let scoped_engine = scope_vol.as_ref().map(|(a, _)| *a > 0).unwrap_or(false);
-            if want_account > 0 && !account_map.is_empty() && !account_map.contains_key(&want_account) {
-                errors.push(if scoped_engine {
-                    "固定匹配卷的存储账号不存在或已移除，请在 M3U8 推送设置中重新选择卷".to_string()
-                } else {
-                    "所选存储账号不存在或已移除".to_string()
-                });
-            }
-            let mut aids: Vec<i64> = if want_account > 0 {
+            let mut aids: Vec<i64> = if scoped {
+                engine_scope_map.keys().copied().collect()
+            } else if want_account > 0 {
                 vec![want_account]
             } else {
                 account_map.keys().copied().collect()
             };
             aids.sort_unstable();
+            aids.dedup();
+            if !account_map.is_empty() {
+                for aid in &aids {
+                    if !account_map.contains_key(aid) {
+                        errors.push(if scoped {
+                            "固定匹配目录的存储账号不存在或已移除，请在 M3U8 推送设置中重新选择目录"
+                                .to_string()
+                        } else {
+                            "所选存储账号不存在或已移除".to_string()
+                        });
+                    }
+                }
+            }
             for aid in aids {
-                if want_account > 0 && aid != want_account {
+                if !account_map.is_empty() && !account_map.contains_key(&aid) {
                     continue;
                 }
                 let account_name = account_map
                     .get(&aid)
                     .cloned()
                     .unwrap_or_else(|| format!("账号 #{aid}"));
-                let engine_scope_path: Option<String> = scope_vol
-                    .as_ref()
-                    .filter(|(sa, _)| *sa == aid)
-                    .map(|(_, p)| p.clone());
+                let engine_scope_paths: Vec<String> = if scoped {
+                    engine_scope_map.get(&aid).cloned().unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let engine_scoped = !engine_scope_paths.is_empty();
                 let mut dirs: Vec<(String, String, String)> = Vec::new();
                 let mut dir_seen: HashSet<String> = HashSet::new();
                 for p in &prefixes {
@@ -11854,7 +12100,7 @@ pub(crate) async fn match_folders_core(
                         let name = json_str(&it, "name");
                         if path.is_empty()
                             || name.is_empty()
-                            || !path_within_scope(&path, engine_scope_path.as_deref())
+                            || !path_within_any_scope(&path, &engine_scope_paths)
                             || !dir_seen.insert(path.clone())
                         {
                             continue;
@@ -11869,7 +12115,7 @@ pub(crate) async fn match_folders_core(
                     }
                 }
                 if dirs.is_empty() {
-                    let net_limit = if engine_scope_path.is_some() { 200 } else { 80 };
+                    let net_limit = if engine_scoped { 200 } else { 80 };
                     let tasks: Vec<_> = prefixes
                         .iter()
                         .take(4)
@@ -11888,7 +12134,7 @@ pub(crate) async fn match_folders_core(
                             let name = json_str(&it, "name");
                             if path.is_empty()
                                 || name.is_empty()
-                                || !path_within_scope(&path, engine_scope_path.as_deref())
+                                || !path_within_any_scope(&path, &engine_scope_paths)
                                 || !dir_seen.insert(path.clone())
                             {
                                 continue;
@@ -12014,7 +12260,12 @@ pub(crate) async fn subscription_base_target(
 ) -> Result<(i64, String, String), String> {
     let scope = current_match_scope(st);
     if scope.get("mode").and_then(Value::as_str) == Some("volume") {
-        if let Some(vol) = scope.get("volume") {
+        let first_volume = scope
+            .get("volumes")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .or_else(|| scope.get("volume"));
+        if let Some(vol) = first_volume {
             let aid = vol.get("account_id").and_then(Value::as_i64).unwrap_or(0);
             if aid == LOCAL_ACCOUNT_ID || aid > 0 {
                 let path = vol
@@ -12792,34 +13043,70 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
     let mut saved_retention = false;
     if let Some(raw) = v.get("match_scope") {
         let scope = if raw.is_null() {
-            json!({"mode": "global", "volume": Value::Null, "updated_at": now_secs()})
+            json!({"mode": "global", "volume": Value::Null, "volumes": [], "updated_at": now_secs()})
         } else if raw.is_object() {
             let scope = normalize_match_scope(raw).map_err(bad)?;
             if scope.get("mode").and_then(Value::as_str) == Some("volume") {
-                let vol = scope.get("volume").cloned().unwrap_or(Value::Null);
-                let aid = vol.get("account_id").and_then(Value::as_i64).unwrap_or(0);
-                let path = vol.get("path").and_then(Value::as_str).unwrap_or("");
-                if aid == LOCAL_ACCOUNT_ID {
-                    let root = local_root_path(&st).map_err(bad)?;
-                    if !path.is_empty() {
-                        let joined = safe_join(&root, path)
-                            .ok_or_else(|| bad("非法的本地固定卷目录"))?;
-                        let real = std::fs::canonicalize(&joined)
-                            .map_err(|e| bad(format!("固定卷目录不可访问: {e}")))?;
-                        if !real.starts_with(&root) || !real.is_dir() {
-                            return Err(bad("固定卷目录不在本地存储根目录内"));
-                        }
-                    }
-                } else if aid > 0 {
-                    if let Ok(client) = st.pool.client_for(&Value::Null).await {
-                        if let Ok(accounts) = client.accounts().await {
-                            let exists = accounts.iter().any(|a| {
-                                a.get("id").and_then(Value::as_i64) == Some(aid)
-                            });
-                            if !accounts.is_empty() && !exists {
-                                return Err(bad("所选卷的存储账号不存在或已移除"));
+                let volumes = scope
+                    .get("volumes")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if volumes.is_empty() {
+                    return Err(bad("请先添加至少一个固定搜索目录（存储账号与目录）"));
+                }
+                let mut root_cache: Option<PathBuf> = None;
+                let mut account_ids_cache: Option<Vec<i64>> = None;
+                for vol in &volumes {
+                    let aid = vol.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+                    let path = vol.get("path").and_then(Value::as_str).unwrap_or("");
+                    if aid == LOCAL_ACCOUNT_ID {
+                        let root = match &root_cache {
+                            Some(r) => r.clone(),
+                            None => {
+                                let r = local_root_path(&st).map_err(bad)?;
+                                root_cache = Some(r.clone());
+                                r
+                            }
+                        };
+                        if !path.is_empty() {
+                            let joined = safe_join(&root, path)
+                                .ok_or_else(|| bad(format!("非法的本地固定目录: {path}")))?;
+                            let real = std::fs::canonicalize(&joined)
+                                .map_err(|e| bad(format!("固定目录不可访问（{path}）: {e}")))?;
+                            if !real.starts_with(&root) || !real.is_dir() {
+                                return Err(bad(format!(
+                                    "固定目录不在本地存储根目录内: {path}"
+                                )));
                             }
                         }
+                    } else if aid > 0 {
+                        let ids = match &account_ids_cache {
+                            Some(ids) => ids.clone(),
+                            None => {
+                                let mut ids: Vec<i64> = Vec::new();
+                                if let Ok(client) = st.pool.client_for(&Value::Null).await {
+                                    if let Ok(accounts) = client.accounts().await {
+                                        ids = accounts
+                                            .iter()
+                                            .filter_map(|a| {
+                                                a.get("id").and_then(Value::as_i64)
+                                            })
+                                            .collect();
+                                    }
+                                }
+                                account_ids_cache = Some(ids.clone());
+                                ids
+                            }
+                        };
+                        if !ids.is_empty() && !ids.contains(&aid) {
+                            return Err(bad(format!(
+                                "所选目录的存储账号不存在或已移除（账号 #{}）",
+                                aid
+                            )));
+                        }
+                    } else {
+                        return Err(bad("所选目录无效（仅支持本地硬盘或网盘引擎存储账号）"));
                     }
                 }
             }
