@@ -72,8 +72,8 @@
   html[data-theme="light"]{color-scheme:light}
   *{box-sizing:border-box}
   html,body{margin:0;background:var(--bg);color:var(--text);
-    font:14px/1.65 "Inter","SF Pro Text",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-    -webkit-font-smoothing:antialiased}
+    font:14.5px/1.66 "MiSans","HarmonyOS Sans SC","PingFang SC","Noto Sans SC","Source Han Sans SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,"Segoe UI",sans-serif;
+    font-weight:500;letter-spacing:.01em;-webkit-font-smoothing:subpixel-antialiased}
   ::selection{background:var(--accent-soft)}
   ::-webkit-scrollbar{width:10px;height:10px}
   ::-webkit-scrollbar-thumb{background:rgba(140,150,180,.28);border-radius:8px;border:2px solid transparent;background-clip:content-box}
@@ -320,7 +320,7 @@
   .lh{display:grid;grid-template-columns:1fr 110px 150px 208px;gap:10px;padding:10px 18px;font-size:12px;align-items:center;
     color:var(--muted-2);background:var(--glass-2);border-bottom:1px solid var(--line)}
   .li{display:grid;grid-template-columns:1fr 110px 150px 208px;gap:10px;padding:8px 18px;
-    border-bottom:1px solid var(--line-soft);font-size:13.5px;align-items:center;transition:background var(--dur-1)}
+    border-bottom:1px solid var(--line-soft);font-size:14.5px;font-weight:500;align-items:center;transition:background var(--dur-1)}
   .li:last-child{border-bottom:none}
   .li:hover{background:var(--btn-hov-bg)}
   .li.sel{background:#1d4ed8;box-shadow:inset 0 0 0 1px rgba(96,165,250,.55)}
@@ -328,7 +328,7 @@
   .li.sel .dim{color:rgba(255,255,255,.75)}
   .li.sel .name:hover span{color:#fff}
   .name{display:flex;align-items:center;gap:12px;min-width:0;cursor:pointer}
-  .name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--text)}
   .name:hover span{color:var(--accent)}
   /* 行内重命名:输入框 + 确认/取消 */
   .rename-input{flex:1;min-width:0;height:30px;padding:3px 10px;border-radius:7px;
@@ -778,6 +778,11 @@
   .dpick-head b{flex:0 0 auto;white-space:nowrap}
   .dpick-head .dpick-acc{flex:0 1 130px;min-width:96px;max-width:150px}
   .dpick-head .dpick-search{flex:1 1 160px;min-width:120px}
+  #dpickOv .dpick-head-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  #dpickOv .dpick-head-row #dpickAcc{order:1;flex:0 0 auto;min-width:108px;max-width:152px;height:34px;margin:0;padding:0 10px;border-radius:9px;font-size:12.5px}
+  #dpickOv .dpick-head-row #dpickTitle{order:2;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:14.5px;line-height:1.4}
+  #dpickOv .dpick-head-row #dpickSearch{order:3;flex:1 1 140px;min-width:112px;height:34px;margin:0;padding:6px 11px;border-radius:9px}
+  #dpickOv .dpick-head-row #dpickRoot{order:4;flex:0 0 auto;height:34px;padding:0 11px}
   .dpick{width:min(540px,92vw);max-height:74vh;display:flex;flex-direction:column;background:var(--top-bg);
     backdrop-filter:blur(24px) saturate(1.5);
     border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-lg);overflow:hidden;
@@ -1633,7 +1638,7 @@
   .enh-hero-copy{flex:1;min-width:0}
   .enh-hero-copy h3{margin:0;font-size:17px;font-weight:750;line-height:1.35;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .enh-hero-desc{margin-top:4px;color:var(--muted);font-size:12.5px;line-height:1.6;max-width:760px}
-  .enh-hero-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;flex:0 0 auto}
+  .enh-hero-actions{position:relative;z-index:2;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end;flex:0 0 auto}
   .enh-grid-2{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,.88fr);gap:14px;align-items:stretch}
   .cp-config-grid{grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);align-items:stretch}
   .cp-cache-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
@@ -2100,12 +2105,13 @@
   .browse-subbar .crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:0}
   .browse-split{gap:12px}
   .list .lh,.list .li{grid-template-columns:52px minmax(0,1fr) 96px 112px 140px;gap:8px;padding-left:14px;padding-right:14px}
-  .browse-files .list .lh{font-size:11.5px}
+  .browse-files .list .lh{font-size:12.5px;font-weight:600;color:var(--muted)}
   .browse-files .list .li{min-height:56px;padding-top:7px;padding-bottom:7px}
   .browse-files .list .lh>div,.browse-files .list .li>div{min-width:0}
-  .lh-type{color:var(--muted-2)}
-  .row-type{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
-  .row-size,.row-modified{white-space:nowrap;font-size:11.5px;color:var(--muted-2)}
+  .lh-type{color:var(--muted)}
+  .row-type{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:var(--muted);font-weight:500}
+  .row-size,.row-modified{white-space:nowrap;font-size:13px;color:var(--muted);font-weight:500}
+  .row-modified{font-variant-numeric:tabular-nums}
   .li.sel .row-type,.li.sel .row-size,.li.sel .row-modified{color:rgba(255,255,255,.78)}
   .lh-name-cell .dir-search{flex:0 1 190px;margin-left:6px}
   .lh-name-cell .sort-h{font-size:12px}
@@ -2127,7 +2133,7 @@
   #browseFileList.grid-view #rows>.li.sel{background:#1d4ed8;border-color:rgba(96,165,250,.65)}
   #browseFileList.grid-view .row-check-cell{position:absolute;left:8px;top:8px;z-index:2}
   #browseFileList.grid-view .name{flex-direction:column;align-items:center;gap:6px;width:100%;margin-top:6px}
-  #browseFileList.grid-view .name>span{max-width:100%;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;line-height:1.35;text-align:center;word-break:break-word}
+  #browseFileList.grid-view .name>span{max-width:100%;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;font-weight:600;line-height:1.4;text-align:center;word-break:break-word}
   #browseFileList.grid-view .ico.k-dir svg,#browseFileList.grid-view .ico.k-dir-empty svg{width:46px;height:46px}
   #browseFileList.grid-view .ico.k-video{width:46px;height:48px;flex:0 0 48px}
   #browseFileList.grid-view .ico.k-video svg{width:38px;height:38px}
@@ -2438,11 +2444,12 @@
     --r-sm:10px; --r-md:14px; --r-lg:16px;
   }
   html,body{
-    font-family:"MiSans","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
-    font-size:14px; line-height:1.62; font-weight:400;
+    font-family:"MiSans","HarmonyOS Sans SC","PingFang SC","Noto Sans SC","Source Han Sans SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+    font-size:14.5px; line-height:1.66; font-weight:500;
     -webkit-font-smoothing:subpixel-antialiased; text-rendering:optimizeLegibility;
-    letter-spacing:.005em;
+    letter-spacing:.01em;
   }
+  input,textarea,select{font-family:inherit;font-weight:500}
   html{background:var(--bg)}
   body{
     background:
@@ -2540,7 +2547,6 @@
     align-self:flex-start;color:rgba(255,255,255,.95);background:rgba(255,255,255,.12);
     border:1px solid rgba(255,255,255,.2);padding:5px 11px;font-size:12px;border-radius:999px;
   }
-  .side-foot .drawer-foot{margin:0;padding:0 2px;color:rgba(255,255,255,.62);font-size:11.5px;line-height:1.5}
   .side-ov{background:rgba(8,25,60,.45);backdrop-filter:blur(3px)}
 
   /* ---- 主内容区 ---- */
@@ -2638,7 +2644,6 @@
   }
   .crawler-guide-pre{background:var(--glass-2);color:var(--muted);border-color:var(--line)}
   .sub-rec-records,.m3u8-rec-group-body{background:var(--glass-2)}
-  .side-foot .drawer-foot{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @media (max-width:720px){
     .main{padding:72px 12px 76px}
     .wrap{max-width:none}
@@ -2825,6 +2830,32 @@
     .share-rec-grid{grid-template-columns:1fr 1fr}
     .share-rec-actions{justify-content:flex-start}
   }
+  /* ========== v0.1.145 MCP 服务 ========== */
+  .mcp-grid{grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);align-items:start}
+  .mcp-field{display:flex;flex-direction:column;gap:6px;margin-bottom:13px}
+  .mcp-label{font-size:12.5px;font-weight:650;color:var(--muted)}
+  .mcp-copy-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .mcp-copy-row input{flex:1;min-width:160px;height:36px;padding:0 11px;font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;border-radius:9px}
+  .mcp-copy-row .btn{height:36px;padding:0 12px;flex:0 0 auto}
+  .mcp-config-text{width:100%;min-height:214px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.55;border-radius:10px;padding:10px 12px;background:var(--glass-2);color:var(--text);border:1px solid var(--line);outline:none}
+  .mcp-config-text:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-ring)}
+  .mcp-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .mcp-test-result{font-size:12px;font-weight:650;color:var(--muted)}
+  .mcp-test-result.ok{color:var(--ok)}
+  .mcp-test-result.err{color:var(--err)}
+  .mcp-cli-hint{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:9px 11px;border:1px dashed var(--line);border-radius:10px;background:var(--glass-2);font-size:11.5px;color:var(--muted)}
+  .mcp-cli-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;font-weight:650;color:var(--muted)}
+  .mcp-cli-hint code{display:block;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text);word-break:break-all;font-size:11.5px;line-height:1.55}
+  .mcp-tool-list{display:flex;flex-direction:column;gap:7px;max-height:540px;overflow:auto;padding-right:2px}
+  .mcp-tool{padding:9px 11px;border:1px solid var(--line-soft);border-radius:10px;background:var(--glass-2)}
+  .mcp-tool-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .mcp-tool-name{font-size:12.5px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--accent)}
+  .mcp-tool-title{font-size:11.5px;font-weight:650;color:var(--text)}
+  .mcp-tool-ro{margin-left:auto;font-size:10.5px;font-weight:650;color:var(--muted-2);border:1px solid var(--line);border-radius:999px;padding:1px 7px}
+  .mcp-tool-desc{margin-top:3px;font-size:11.5px;line-height:1.55;color:var(--muted)}
+  @media(max-width:1040px){.mcp-grid{grid-template-columns:1fr}}
+  .mcp-panel-note{font-size:11.5px;color:var(--muted);line-height:1.65}
+</style>
 </style>
 </head>
 <body>
@@ -2922,7 +2953,7 @@
   <nav class="side-nav" id="mainTabs">
     <button class="tnav" data-view="dashboard"><svg viewBox="0 0 24 24"><path d="M4 19a8 8 0 1 1 16 0"/><path d="m12 15 4-4"/><path d="M12 19h.01"/></svg><span>仪表盘</span></button>
     <button class="tnav on" data-view="actors"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="16.5" cy="9" r="2.5"/><path d="M16.5 14c2.2.3 3.7 1.8 4.2 4.4"/></svg><span>演员</span></button>
-    <button class="tnav" data-view="browse"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>存储</span></button>
+    <button class="tnav" data-view="browse"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>存储池</span></button>
     <button class="tnav" type="button" data-view="pending"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>记录</span></button>
     <button class="tnav" data-view="enhance"><svg viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/><path d="m5 3 .7 1.8L7.5 5l-1.8.7L5 7.5l-.7-1.8L2.5 5l1.8-.7z"/></svg><span>增强功能</span></button>
     <button class="tnav" data-view="accounts"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c.4-3.5 2.3-5.5 5.5-5.5s5.1 2 5.5 5.5"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 14.5c2.2.5 3.5 2.3 3.8 5"/></svg><span>存储账号</span></button>
@@ -2943,7 +2974,6 @@
       </a>
     </div>
     <span class="ver-badge" id="verBadge" title="版本">版本：加载中</span>
-    <div class="drawer-foot" id="verFoot">插件 API 1.0 · 沙箱运行</div>
   </div>
 </aside>
 <div class="side-ov" id="sideOv"></div>
@@ -3689,6 +3719,7 @@
         <button class="chip" data-enh="cloudpush">云推送</button>
         <button class="chip" data-enh="subs">订阅下载</button>
         <button class="chip" data-enh="crawler">爬虫</button>
+        <button class="chip" data-enh="mcp">MCP 服务</button>
       </div>
 
       <div class="enh-panel" id="enh-panel-strm">
@@ -4058,6 +4089,18 @@
             </div>
           </div>
 
+          <div class="settings-card enh-card cache-metrics-card" id="m3u8CacheMetricsCard">
+            <div class="enh-card-head">
+              <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19V5m0 14h16"/><path d="M8 16v-4m4 4V8m4 8v-6"/></svg></span>
+              <div class="enh-card-copy">
+                <div class="enh-card-title">缓存运行统计 · M3U8 自动匹配 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="命中率 = 缓存命中次数 ÷（命中次数 + 未命中次数）。命中表示后端直接复用缓存记录，不再扫描存储池或网盘；未命中表示需要回源检索并写入缓存。当前使用单一固定缓存周期，按剩余有效期划分：长期缓存（稳定）剩余有效期超过 50%，短期缓存（临期）剩余有效期不超过 50%，待复检为已到期等待后台校验的记录。">?</span></div>
+                <div class="enh-card-sub" id="m3u8CacheStatsSince">读取统计中…</div>
+              </div>
+              <button class="btn sm ghost cache-metrics-reset" type="button" id="btnm3u8CacheReset">重置统计</button>
+            </div>
+            <div class="cache-kpi-grid" id="m3u8CacheMetrics"></div>
+          </div>
+
           <div class="enh-grid-2">
             <div class="settings-card enh-card">
               <div class="enh-card-head">
@@ -4138,14 +4181,6 @@
               <label class="dl-field-block" style="display:flex;align-items:center;gap:8px;margin:0"><input type="checkbox" id="m3u8CacheEmbyVerify" checked><span>到期未命中时用 Emby 校验保留</span></label>
               <label class="dl-field-block" style="margin:0"><div class="dl-field-label"><span>缓存有效期（小时）</span></div><input id="m3u8CacheTtl" type="number" min="1" max="8760" value="24"></label>
             </div>
-            <div class="cache-metrics">
-              <div class="cache-metrics-head">
-                <div class="cache-metrics-title">缓存运行统计 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="命中率 = 缓存命中次数 ÷（命中次数 + 未命中次数）。命中表示后端直接复用缓存记录，不再扫描存储池或网盘；未命中表示需要回源检索并写入缓存。当前使用单一固定缓存周期，按剩余有效期划分：长期缓存（稳定）剩余有效期超过 50%，短期缓存（临期）剩余有效期不超过 50%，待复检为已到期等待后台校验的记录。">?</span></div>
-                <span class="cache-metrics-since" id="m3u8CacheStatsSince"></span>
-                <button class="btn sm ghost cache-metrics-reset" type="button" id="btnm3u8CacheReset">重置统计</button>
-              </div>
-              <div class="cache-kpi-grid" id="m3u8CacheMetrics"></div>
-            </div>
             <div class="hint" id="m3u8CacheStatus" style="margin-top:10px">读取缓存状态中…</div>
             <div style="display:flex;gap:8px;margin-top:10px">
               <button class="btn sm primary" type="button" id="btnm3u8CacheSave">保存缓存设置</button>
@@ -4176,6 +4211,19 @@
               </div>
               <div class="enh-hero-actions"><span class="sub-badge" id="cloudPushScopeBadge">全局搜索</span></div>
             </div>
+          </div>
+
+          <div class="settings-card enh-card cache-metrics-card" id="cpCacheMetricsCard">
+            <div class="enh-card-head">
+              <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19V5m0 14h16"/><path d="M8 16v-4m4 4V8m4 8v-6"/></svg></span>
+              <div class="enh-card-copy">
+                <div class="enh-card-title">缓存运行统计 · 云推送演员匹配 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="与 M3U8 自动匹配缓存完全独立统计。命中率 = 缓存命中次数 ÷（命中次数 + 未命中次数）。命中表示演员目录/番号匹配直接复用缓存记录，不再扫描存储池；未命中表示需要回源检索并写入缓存。单一固定缓存周期下，长期缓存（稳定）剩余有效期超过 50%，短期缓存（临期）剩余有效期不超过 50%，待复检为已到期等待后台校验的记录。">?</span></div>
+                <div class="enh-card-sub" id="cpCacheStatsSince">读取统计中…</div>
+              </div>
+              <button class="btn sm ghost cache-metrics-reset" type="button" id="btncpCacheReset">重置统计</button>
+            </div>
+            <div class="cache-kpi-grid" id="cpCacheMetrics"></div>
+            <div class="hint" id="cpCacheStatus" style="margin-top:10px">读取缓存状态中…</div>
           </div>
 
           <div class="enh-grid-2 cp-config-grid">
@@ -4222,18 +4270,6 @@
               <button class="btn sm" type="button" id="btncpCacheClear">清空缓存</button>
             </div>
           </div>
-          </div>
-          <div class="settings-card enh-card cache-metrics-card" id="cpCacheMetricsCard">
-            <div class="enh-card-head">
-              <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19V5m0 14h16"/><path d="M8 16v-4m4 4V8m4 8v-6"/></svg></span>
-              <div class="enh-card-copy">
-                <div class="enh-card-title">缓存运行统计 · 云推送演员匹配 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="与 M3U8 自动匹配缓存完全独立统计。命中率 = 缓存命中次数 ÷（命中次数 + 未命中次数）。命中表示演员目录/番号匹配直接复用缓存记录，不再扫描存储池；未命中表示需要回源检索并写入缓存。单一固定缓存周期下，长期缓存（稳定）剩余有效期超过 50%，短期缓存（临期）剩余有效期不超过 50%，待复检为已到期等待后台校验的记录。">?</span></div>
-                <div class="enh-card-sub" id="cpCacheStatsSince">读取统计中…</div>
-              </div>
-              <button class="btn sm ghost cache-metrics-reset" type="button" id="btncpCacheReset">重置统计</button>
-            </div>
-            <div class="cache-kpi-grid" id="cpCacheMetrics"></div>
-            <div class="hint" id="cpCacheStatus" style="margin-top:10px">读取缓存状态中…</div>
           </div>
         </div>
       </div>
@@ -4324,6 +4360,78 @@
               <pre id="crawlerGuideText" class="crawler-guide-pre">加载中…</pre>
             </details>
           </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="enh-panel hidden" id="enh-panel-mcp">
+        <div class="enh-dash">
+          <div class="settings-card enh-hero">
+            <div class="enh-hero-main">
+              <span class="enh-hero-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.1 0l2.4-2.4a5 5 0 0 0-7.1-7.1L11 4.9"/><path d="M14 11a5 5 0 0 0-7.1 0L4.5 13.4a5 5 0 0 0 7.1 7.1L13 19.1"/></svg></span>
+              <div class="enh-hero-copy">
+                <h3>MCP 服务 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="MCP（Model Context Protocol）是 AI 客户端连接外部工具的标准协议。启用后，Claude Code / Cursor / Claude Desktop 等客户端可通过访问地址 + API Key 远程连接 Ark-push，调用搜索、浏览存储池、分享、离线下载等工具。">?</span></h3>
+                <div class="enh-hero-desc">让 Claude、Cursor 等支持 MCP 的 AI 客户端，通过访问地址 + API Key 远程连接 Ark-push，搜索媒体、浏览存储池、管理分享和提交离线下载。</div>
+              </div>
+              <div class="enh-hero-actions">
+                <span class="sub-badge" id="mcpEnabledBadge">已启用</span>
+                <label class="switch" id="mcpSwitch" title="启用/关闭 MCP 服务"></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="enh-grid-2 mcp-grid">
+            <div class="settings-card enh-card">
+              <div class="enh-card-head">
+                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2M16 7l2 2M13 10l2 2"/></svg></span>
+                <div class="enh-card-copy">
+                  <div class="enh-card-title">连接信息 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="MCP 端点使用 Streamable HTTP（JSON-RPC 2.0），支持 initialize / tools/list / tools/call。鉴权使用 Ark-push 的 API Key：可放在请求头 X-API-Key、Authorization: Bearer，或查询参数 api_key。">?</span></div>
+                  <div class="enh-card-sub">Streamable HTTP · 请求头鉴权 · 支持 Claude Code / Cursor / Claude Desktop</div>
+                </div>
+              </div>
+              <div class="mcp-field">
+                <label class="mcp-label" for="mcpEndpoint">访问地址（MCP Endpoint）</label>
+                <div class="mcp-copy-row">
+                  <input id="mcpEndpoint" type="text" readonly>
+                  <button class="btn sm primary" type="button" id="btnMcpCopyEndpoint">复制</button>
+                </div>
+                <div class="hint" id="mcpEndpointHint">访问地址自动跟随当前浏览器访问地址（协议、域名、端口）生成，不是固定地址。</div>
+              </div>
+              <div class="mcp-field">
+                <label class="mcp-label" for="mcpApiKey">API Key</label>
+                <div class="mcp-copy-row">
+                  <input id="mcpApiKey" type="text" readonly placeholder="尚未生成 API Key">
+                  <button class="btn sm" type="button" id="btnMcpCopyKey">复制</button>
+                  <button class="btn sm ghost" type="button" id="btnMcpNewKey">生成新 Key</button>
+                </div>
+                <div class="hint" id="mcpKeyHint">正在读取 API Key…</div>
+              </div>
+              <div class="mcp-field">
+                <label class="mcp-label" for="mcpConfigText">客户端配置（复制后粘贴到 MCP 客户端）</label>
+                <textarea id="mcpConfigText" class="mcp-config-text" readonly spellcheck="false" rows="11"></textarea>
+                <div class="mcp-actions">
+                  <button class="btn sm" type="button" id="btnMcpCopyConfig">复制配置</button>
+                  <button class="btn sm" type="button" id="btnMcpTest">测试连接</button>
+                  <span class="mcp-test-result" id="mcpTestResult"></span>
+                </div>
+              </div>
+              <div class="mcp-cli-hint">
+                <div class="mcp-cli-head"><span>Claude Code 命令行</span><button class="btn sm ghost" type="button" id="btnMcpCopyCli">复制命令</button></div>
+                <code id="mcpCliCmd">—</code>
+              </div>
+            </div>
+
+            <div class="settings-card enh-card mcp-tools-card">
+              <div class="enh-card-head">
+                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.2-.6-.6-2.2z"/></svg></span>
+                <div class="enh-card-copy">
+                  <div class="enh-card-title">可用工具 <span class="sub-badge" id="mcpToolCount">0 个</span></div>
+                  <div class="enh-card-sub">AI 客户端连接后可调用的 Ark-push 工具（只读工具不会修改任何数据）</div>
+                </div>
+              </div>
+              <div class="mcp-tool-list" id="mcpToolList"><div class="empty">加载中…</div></div>
+              <div class="mcp-panel-note" style="margin-top:10px">鉴权说明：API Key 与「设置 → 账号与安全」中的 API Key 通用；停用或删除该 Key 后，使用它连接的 MCP 客户端会立即失去访问权限。</div>
+            </div>
           </div>
         </div>
       </div>
@@ -4943,9 +5051,9 @@
 <div class="dpick-ov" id="dpickOv">
   <div class="dpick">
     <div class="dpick-head">
-      <div style="display:flex;align-items:center;gap:10px">
+      <div class="dpick-head-row">
+        <select id="dpickAcc" class="dpick-acc" title="选择存储池(115网盘/本地存储/…),切换后目录列表随之切换"></select>
         <b id="dpickTitle">选择网盘目录</b>
-        <select id="dpickAcc" class="dpick-acc" title="选择存储设备(115网盘/本地存储/…),切换后目录列表随之切换"></select>
         <input class="dpick-search" id="dpickSearch" type="text" placeholder="筛选当前目录文件夹…">
         <button class="btn sm ghost" id="dpickRoot">根目录</button>
       </div>
@@ -5896,7 +6004,7 @@ async function openNetdiskPicker(kind){
     dl_save: "选择下载保存文件夹",
     dl_scope: "添加固定匹配搜索目录",
     cloudpush_scope: "添加云推送固定匹配搜索目录",
-    sub_target: "选择订阅保存文件夹（可新建文件夹）",
+    sub_target: "选择订阅保存文件夹",
     sub_default: "选择默认订阅下载文件夹",
     move: "移动到…(选择目标目录)", copy: "复制到…(选择目标目录)" };
   $("dpickTitle").textContent = titles[kind] || "选择网盘目录";
@@ -7063,7 +7171,7 @@ const NAV_TITLES = {
   dashboard: ["仪表盘", "运行概况 · 存储 / 索引 / 任务 / 反代"],
   actors: ["演员", "作品与资料自动补全"],
   actrank: ["演员排行榜", "下载 · 匹配热度排名"],
-  browse: ["存储管理", "网盘浏览"],
+  browse: ["存储池", "网盘浏览"],
   pending: ["记录", "云盘记录 · 推送 / 上传 / 下载 · M3U8记录"],
   poster: ["海报生成", "strm 抽帧 · 2:3 海报"],
   plugins: ["插件中心", "安装 · 启用 · 配置插件"],
@@ -16310,6 +16418,154 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && $("crawlerModalOv")?.classList.contains("show")) closeCrawlerModal();
 });
 
+/* ---------- v0.1.145 MCP 服务 ---------- */
+let mcpInfo = null;
+let mcpKeys = [];
+let mcpKeyId = "";
+const MCP_KEY_LS = "lps.mcpKeyId";
+const MCP_DEFAULT_KEY_NAME = "MCP 远程连接";
+function mcpEndpointUrl(){
+  const base = (location.origin && location.origin !== "null")
+    ? location.origin
+    : (location.protocol + "//" + location.host);
+  return base.replace(/\/$/, "") + "/mcp";
+}
+function mcpApplyEndpoint(){
+  const endpoint = mcpEndpointUrl();
+  const key = ($("mcpApiKey") && $("mcpApiKey").value || "").trim();
+  $("mcpEndpoint").value = endpoint;
+  $("mcpConfigText").value = JSON.stringify({
+    mcpServers: {
+      "ark-push": {
+        type: "http",
+        url: endpoint,
+        headers: { "X-API-Key": key || "<API_KEY>" }
+      }
+    }
+  }, null, 2);
+  $("mcpCliCmd").textContent = mcpCliCommand(endpoint, key);
+  return endpoint;
+}
+function mcpSelectedKey(){
+  return mcpKeys.find(k => k.id === mcpKeyId) || mcpKeys.find(k => k.enabled) || mcpKeys[0] || null;
+}
+function mcpCliCommand(endpoint, key){
+  return 'claude mcp add --transport http ark-push "' + endpoint + '" --header "X-API-Key: ' + (key || "<API_KEY>") + '"';
+}
+function renderMcpPanel(){
+  const enabled = !!(mcpInfo && mcpInfo.enabled);
+  const badge = $("mcpEnabledBadge");
+  if (badge){
+    badge.textContent = enabled ? "已启用" : "已停用";
+    badge.className = "sub-badge " + (enabled ? "on" : "warn");
+  }
+  const sw = $("mcpSwitch");
+  if (sw) sw.classList.toggle("on", enabled);
+  const sel = mcpSelectedKey();
+  const key = sel ? sel.key : "";
+  $("mcpApiKey").value = key;
+  mcpApplyEndpoint();
+  const hint = $("mcpKeyHint");
+  if (hint){
+    if (!sel) hint.textContent = "尚未生成 API Key，点击「生成新 Key」创建 MCP 专用密钥。";
+    else if (!sel.enabled) hint.textContent = "当前 API Key 已停用，MCP 无法鉴权；请点击「生成新 Key」或到「设置 → 账号与安全」启用。";
+    else if (!enabled) hint.textContent = "MCP 服务当前已停用，开启右上角开关后客户端才能连接。";
+    else hint.textContent = "API Key 用于 MCP 客户端鉴权（请求头 X-API-Key，或 Authorization: Bearer），也可在「设置 → 账号与安全」统一管理。";
+  }
+  const toolCount = $("mcpToolCount");
+  if (toolCount) toolCount.textContent = (mcpInfo && mcpInfo.tools ? mcpInfo.tools.length : 0) + " 个";
+  const list = $("mcpToolList");
+  if (list && mcpInfo){
+    const tools = mcpInfo.tools || [];
+    list.innerHTML = tools.length ? tools.map(t => {
+      const ro = t.annotations && t.annotations.readOnlyHint ? '<span class="mcp-tool-ro">只读</span>' : '';
+      return '<div class="mcp-tool"><div class="mcp-tool-head"><span class="mcp-tool-name">' + esc(t.name) + '</span><span class="mcp-tool-title">' + esc(t.title || "") + '</span>' + ro + '</div><div class="mcp-tool-desc">' + esc(t.description || "") + '</div></div>';
+    }).join("") : '<div class="empty">暂无可用的 MCP 工具</div>';
+  }
+  const res = $("mcpTestResult");
+  if (res){ res.textContent = ""; res.className = "mcp-test-result"; }
+}
+async function loadMcpPanel(){
+  try{
+    const [info, keyData] = await Promise.all([
+      api("/api/mcp/info"),
+      api("/api/auth/apikey").catch(() => ({ keys: [] }))
+    ]);
+    mcpInfo = info;
+    mcpKeys = Array.isArray(keyData.keys) ? keyData.keys : [];
+    let stored = "";
+    try { stored = localStorage.getItem(MCP_KEY_LS) || ""; } catch(e){}
+    const storedKey = mcpKeys.find(k => k.id === stored && k.enabled);
+    const enabledKey = mcpKeys.find(k => k.enabled);
+    const chosen = storedKey || enabledKey || mcpKeys.find(k => k.id === stored) || mcpKeys[0] || null;
+    mcpKeyId = chosen ? chosen.id : "";
+    renderMcpPanel();
+  }catch(err){
+    const list = $("mcpToolList");
+    if (list) list.innerHTML = '<div class="empty">MCP 服务信息读取失败：' + esc(err.message || err) + '</div>';
+    toast("MCP 服务信息读取失败：" + (err.message || err), true);
+  }
+}
+async function mcpCopyText(text){
+  if (!text || text.indexOf("<API_KEY>") >= 0){ toast("请先生成 API Key", true); return; }
+  await copyText(text);
+}
+$("mcpSwitch").addEventListener("click", async () => {
+  const next = !(mcpInfo && mcpInfo.enabled);
+  try{
+    const r = await api("/api/settings", { mcp_enabled: next });
+    if (mcpInfo) mcpInfo.enabled = r.mcp_enabled !== undefined ? !!r.mcp_enabled : next;
+    renderMcpPanel();
+    toast(next ? "MCP 服务已启用" : "MCP 服务已关闭");
+  }catch(err){ toast("切换 MCP 服务失败：" + (err.message || err), true); }
+});
+$("btnMcpCopyEndpoint").addEventListener("click", () => { const ep = mcpApplyEndpoint(); mcpCopyText(ep); });
+$("btnMcpCopyKey").addEventListener("click", () => mcpCopyText($("mcpApiKey").value));
+$("btnMcpCopyConfig").addEventListener("click", () => { mcpApplyEndpoint(); mcpCopyText($("mcpConfigText").value); });
+$("btnMcpCopyCli").addEventListener("click", () => { mcpApplyEndpoint(); mcpCopyText($("mcpCliCmd").textContent); });
+$("btnMcpTest").addEventListener("click", async () => {
+  const res = $("mcpTestResult");
+  const key = $("mcpApiKey").value.trim();
+  const endpoint = mcpApplyEndpoint();
+  res.className = "mcp-test-result";
+  if (!key){ res.className = "mcp-test-result err"; res.textContent = "请先生成 API Key"; return; }
+  res.textContent = "正在测试…";
+  try{
+    const call = async body => {
+      const r = await fetch(endpoint, { method:"POST", headers:{ "Content-Type":"application/json", "Accept":"application/json, text/event-stream", "X-API-Key": key }, body: JSON.stringify(body) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || data.error) throw new Error((data.error && data.error.message) || data.error || ("HTTP " + r.status));
+      return data.result || {};
+    };
+    const init = await call({ jsonrpc:"2.0", id:1, method:"initialize", params:{ protocolVersion:"2025-06-18", capabilities:{}, clientInfo:{ name:"ark-push-ui", version:"1.0" } } });
+    const tools = await call({ jsonrpc:"2.0", id:2, method:"tools/list", params:{} });
+    res.className = "mcp-test-result ok";
+    res.textContent = "连接成功 · 协议 " + (init.protocolVersion || "?") + " · " + ((tools.tools || []).length) + " 个工具";
+  }catch(err){
+    res.className = "mcp-test-result err";
+    res.textContent = "连接失败：" + (err.message || err);
+  }
+});
+function mcpRefreshEndpointIfOpen(){
+  if (mcpInfo && $("enh-panel-mcp") && !$("enh-panel-mcp").classList.contains("hidden")) mcpApplyEndpoint();
+}
+window.addEventListener("hashchange", mcpRefreshEndpointIfOpen);
+window.addEventListener("popstate", mcpRefreshEndpointIfOpen);
+window.addEventListener("focus", mcpRefreshEndpointIfOpen);
+$("btnMcpNewKey").addEventListener("click", async () => {
+  try{
+    const d = await api("/api/auth/apikey", { action:"create", name: MCP_DEFAULT_KEY_NAME });
+    mcpKeys = Array.isArray(d.keys) ? d.keys : [];
+    const fresh = mcpKeys.slice().reverse().find(k => String(k.name || "").indexOf(MCP_DEFAULT_KEY_NAME) === 0) || mcpKeys[mcpKeys.length - 1];
+    if (fresh){
+      mcpKeyId = fresh.id;
+      try { localStorage.setItem(MCP_KEY_LS, mcpKeyId); } catch(e){}
+    }
+    renderMcpPanel();
+    toast("已生成新的 MCP API Key");
+  }catch(err){ toast("生成 API Key 失败：" + (err.message || err), true); }
+});
+
 function enhShowTab(name){
   enhTab = name;
   document.querySelectorAll("#enhTabs [data-enh]").forEach(b => b.classList.toggle("on", b.dataset.enh === name));
@@ -16321,6 +16577,7 @@ function enhShowTab(name){
   $("enh-panel-cloudpush").classList.toggle("hidden", name !== "cloudpush");
   $("enh-panel-subs").classList.toggle("hidden", name !== "subs");
   $("enh-panel-crawler").classList.toggle("hidden", name !== "crawler");
+  $("enh-panel-mcp").classList.toggle("hidden", name !== "mcp");
   if (name === "match"){
     if (!settings.match) loadSettings();
     else renderSvcCard();
@@ -16330,6 +16587,7 @@ function enhShowTab(name){
   if (name === "cloudpush") loadCloudPushSettings();
   if (name === "subs") loadSubscriptionsPanel();
   if (name === "crawler") loadCrawlers(false);
+  if (name === "mcp") loadMcpPanel();
 }
 function strmShowSub(name){
   strmSubTab = name;
@@ -18474,8 +18732,6 @@ async function start115Login(){
       vb.textContent = "版本：" + d.version;
       vb.title = info;
     }
-    const vf = $("verFoot");
-    if (vf && d.version) vf.textContent = "插件 API 1.0 · 沙箱运行";
   }).catch(() => {});
   loadSettings();
   loadNativeSettings();

@@ -1273,6 +1273,8 @@ pub fn build_router(st: Arc<AppState>) -> Router {
             header::HeaderName::from_static("x-api-key"),
             header::HeaderName::from_static("x-ark-key"),
             header::HeaderName::from_static("x-plugin-token"),
+            header::HeaderName::from_static("mcp-protocol-version"),
+            header::HeaderName::from_static("mcp-session-id"),
         ]);
 
     let router = Router::new()
@@ -1281,6 +1283,13 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/player", get(player_page))
         .route("/health", get(health))
         .route("/api/health", get(health))
+        .route(
+            "/mcp",
+            get(crate::mcp::mcp_get)
+                .post(crate::mcp::mcp_post)
+                .delete(crate::mcp::mcp_delete),
+        )
+        .route("/api/mcp/info", get(crate::mcp::mcp_info))
         .route("/userscript", get(userscript_page))
         .route("/userscript/latest.user.js", get(userscript_latest))
         .route("/plugins/sdk.js", get(plugin_sdk))
@@ -2683,6 +2692,7 @@ async fn get_settings(State(st): State<Arc<AppState>>) -> Response {
         "avatar_dir": avatar_dir(&st),
         "avatar_dir_default": st.cfg.avatar_dir_resolved(),
         "theme_color": st.state.get_str("theme_color", "blue"),
+        "mcp_enabled": st.state.get_bool("mcp_enabled", Some(true)).unwrap_or(true),
         "cleanup_accounts": st.state.get_setting("cleanup_accounts", json!([])),
         "ark_actor_roots": st.state.get_setting("ark_actor_roots", json!([])),
         "storage_driver": effective_storage_driver(&st),
@@ -2773,7 +2783,7 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         }
         patch.insert("theme_color".into(), Value::String(raw));
     }
-    for key in ["emby_proxy_enabled", "fnos_proxy_enabled"] {
+    for key in ["emby_proxy_enabled", "fnos_proxy_enabled", "mcp_enabled"] {
         if let Some(v) = body.get(key) {
             patch.insert(key.into(), Value::Bool(bool_from(Some(v), false)));
         }
