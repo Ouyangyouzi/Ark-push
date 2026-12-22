@@ -229,6 +229,26 @@ fn row_to_json(row: &Row<'_>) -> rusqlite::Result<Value> {
     }))
 }
 
+/// 重试成功后，用成功记录替换同一作品之前留下的失败/取消记录：
+/// 同 URL、标题、作者与目标目录的旧失败/取消行会被清理（只删记录行，不删除视频文件）。
+fn purge_failed_duplicates_locked(conn: &Connection) -> usize {
+    conn.execute(
+        "DELETE FROM download_tasks
+         WHERE status IN ('error','cancelled')
+           AND EXISTS (
+             SELECT 1 FROM download_tasks c
+             WHERE c.status = 'completed'
+               AND c.id <> download_tasks.id
+               AND c.url = download_tasks.url
+               AND c.title = download_tasks.title
+               AND COALESCE(c.author_name, '') = COALESCE(download_tasks.author_name, '')
+               AND COALESCE(c.target_json, '') = COALESCE(download_tasks.target_json, '')
+           )",
+        [],
+    )
+    .unwrap_or(0)
+}
+
 /// 自动清理超出保留条数的已完成/失败/取消记录，只删除记录行，不删除已下载的视频文件。
 fn prune_records_locked(conn: &Connection, retention: &RecordRetention) -> usize {
     if retention.is_off() {
@@ -553,6 +573,13 @@ impl DownloadStore {
             .unwrap_or_else(|_| reqwest::Client::new());
         let limit = initial_limit.clamp(1, 8);
         let max_retries = initial_max_retries.min(MAX_RETRIES_CAP);
+        let purged_duplicates = purge_failed_duplicates_locked(&conn);
+        if purged_duplicates > 0 {
+            tracing::info!(
+                "downloader removed {} old failed record(s) replaced by completed retry",
+                purged_duplicates
+            );
+        }
         tracing::info!(
             "downloader store ready: {} (download dir {}, concurrency {}, max retries {})",
             db_path.display(),
@@ -960,6 +987,7 @@ impl DownloadStore {
             "UPDATE download_tasks SET status='completed', progress=100, size=?1, speed=0, error='', updated_at=?2, finished_at=?2 WHERE id=?3 AND status IN ('downloading','uploading')",
             params![size.max(0), now, id],
         );
+        purge_failed_duplicates_locked(&conn);
         self.prune_conn(&conn);
     }
 
@@ -1025,6 +1053,7 @@ impl DownloadStore {
             "UPDATE download_tasks SET status='completed', progress=100, size=?1, speed=0, error='', output_path='', remote_path=?2, updated_at=?3, finished_at=?3 WHERE id=?4 AND status IN ('downloading','uploading')",
             params![size.max(0), remote_path, now, id],
         );
+        purge_failed_duplicates_locked(&conn);
         self.prune_conn(&conn);
     }
 
@@ -1684,5 +1713,43 @@ mod record_retention_tests {
         let r = RecordRetention { mode: "off".into(), limit: 2 };
         assert_eq!(prune_records_locked(&conn, &r), 0);
         assert_eq!(ids(&conn).len(), 5);
+    }
+}
+
+#[cfg(test)]
+mod retry_replacement_tests {
+    use super::*;
+
+    #[test]
+    fn purge_failed_duplicates_replaces_failed_record_with_completed() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE download_tasks (
+                id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                url TEXT NOT NULL,
+                title TEXT NOT NULL,
+                author_name TEXT NOT NULL DEFAULT '',
+                target_json TEXT NOT NULL DEFAULT ''
+            );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO download_tasks(id,status,url,title,author_name,target_json) VALUES
+             ('failed','error','http://x/a.m3u8','作品一','作者甲','{\"path\":\"作者甲\"}'),
+             ('ok','completed','http://x/a.m3u8','作品一','作者甲','{\"path\":\"作者甲\"}'),
+             ('other','error','http://x/b.m3u8','作品二','作者甲','{\"path\":\"作者甲\"}')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(purge_failed_duplicates_locked(&conn), 1);
+        let ids: Vec<String> = conn
+            .prepare("SELECT id FROM download_tasks ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(ids, vec!["ok".to_string(), "other".to_string()]);
     }
 }

@@ -11985,7 +11985,7 @@ pub(crate) async fn create_subscription_folder_target(
 
 
 /// 在默认订阅下载文件夹下创建一级文件夹（可选）与作者文件夹，返回可提交下载任务的目录目标。
-/// 一级文件夹 / 作者文件夹优先于自动匹配文件夹；只有全新订阅且勾选对应选项时调用。
+/// 一级文件夹 / 作者文件夹优先于自动匹配文件夹；全新订阅与续接订阅勾选对应选项时均会调用。
 pub(crate) async fn ensure_subscription_style_folder(
     st: &AppState,
     style_name: &str,
@@ -12437,11 +12437,16 @@ async fn subscriptions_preview(State(st): State<Arc<AppState>>, body: Bytes) -> 
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
-    let mut prefixes = crate::subscriptions::build_title_prefixes(title);
-    if !author_name.is_empty() && !prefixes.iter().any(|p| p == author_name) {
-        prefixes.push(author_name.to_string());
+    let mut candidates: Vec<Value> = Vec::new();
+    let mut match_errors: Vec<String> = Vec::new();
+    for prefixes in crate::subscriptions::subscription_match_groups(author_name, title) {
+        let (items, errs) = match_folders_core(&st, &prefixes, 0, 12, false, "", None).await;
+        match_errors.extend(errs);
+        if !items.is_empty() {
+            candidates = items;
+            break;
+        }
     }
-    let (candidates, match_errors) = match_folders_core(&st, &prefixes, 0, 12, false, "", None).await;
     if let Some(o) = preview.as_object_mut() {
         o.insert("match_candidates".into(), json!(candidates));
         o.insert("match_errors".into(), json!(match_errors));

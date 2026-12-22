@@ -1867,6 +1867,29 @@
     .sub-settings-modal-body .sub-panel-field:nth-child(3){grid-column:auto}
   }
 
+  /* ========== v0.1.129：问号悬浮说明 / 续接订阅一级文件夹 / 作者优先匹配 ========== */
+  .q-tip{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex:0 0 15px;
+    margin-left:4px;border:1px solid var(--line);border-radius:50%;background:transparent;color:var(--muted-2);
+    font-size:10px;font-weight:800;line-height:1;cursor:help;vertical-align:1px;outline:none;user-select:none;
+    transition:color .15s,border-color .15s,background .15s}
+  .q-tip:hover,.q-tip:focus,.q-tip.active{color:var(--accent);border-color:var(--chip-on-line);background:var(--chip-on-bg)}
+  .q-tip.warn{color:#d8b45a;border-color:rgba(216,180,90,.45)}
+  #qTipFloat{position:fixed;z-index:400;max-width:min(330px,88vw);padding:9px 11px;
+    border:1px solid var(--line);border-radius:9px;background:var(--glass);box-shadow:var(--shadow-md);
+    backdrop-filter:blur(18px);color:var(--text);font-size:12px;font-weight:450;line-height:1.55;
+    text-align:left;white-space:normal;pointer-events:none;opacity:0;transform:translateY(3px);
+    transition:opacity .13s ease,transform .13s ease}
+  #qTipFloat.show{opacity:1;transform:translateY(0)}
+  .enh-hero-copy h3 .q-tip,.enh-card-title .q-tip,.sub-default-copy h3 .q-tip,.sub-list-head h3 .q-tip,
+  .modal-head b .q-tip{margin-left:2px}
+  .enh-card-title{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+  .sub-match-head>label{display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap}
+  .sub-style-head>label{display:inline-flex;align-items:center;gap:3px}
+  .sub-compact-hints{display:flex;flex-direction:row;align-items:center;gap:12px;flex-wrap:wrap}
+  .sub-mini-tip{display:inline-flex;align-items:center;gap:2px;font-size:11.5px;line-height:1.4;color:var(--muted-2)}
+  .sub-mini-tip .q-tip{margin-left:1px}
+  #subPreviewHint:empty,#subMatchStatus:empty,#subTargetBox:empty,[data-ffmpeg-progress]:empty{display:none}
+  .sub-style-author input:disabled{opacity:.45;cursor:not-allowed}
 </style>
 </head>
 <body>
@@ -2941,8 +2964,7 @@
             <div class="enh-hero-main">
               <span class="enh-hero-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 20h14"/></svg></span>
               <div class="enh-hero-copy">
-                <h3>M3U8 推送下载</h3>
-                <div class="enh-hero-desc">油猴脚本登录后可把网页 M3U8 推送到容器，由 FFmpeg 下载并封装为 MP4。这里设置保存位置、并发数与自动文件夹匹配范围；手动推送与任务记录见「记录 → M3U8记录」。</div>
+                <h3>M3U8 推送下载 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="油猴脚本登录后可把网页 M3U8 推送到容器，由 FFmpeg 下载并封装为 MP4。这里设置保存位置、并发数与自动文件夹匹配范围；手动推送与任务记录见「记录 → M3U8记录」。">?</span></h3>
               </div>
             </div>
           </div>
@@ -2952,22 +2974,20 @@
               <div class="enh-card-head">
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
                 <div class="enh-card-copy">
-                  <div class="enh-card-title">保存与并发</div>
-                  <div class="enh-card-sub">设置默认保存位置、同时执行的任务数量与失败重试次数</div>
+                  <div class="enh-card-title">保存与并发 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="设置默认保存位置、同时执行的任务数量与失败重试次数。">?</span></div>
                 </div>
               </div>
               <div class="dl-field-block">
-                <div class="dl-field-label"><span>下载保存文件夹</span><span class="dl-pill">选择后自动保存</span></div>
+                <div class="dl-field-label"><span>下载保存文件夹</span><span class="q-tip" id="dlSaveDirHint" tabindex="0" role="button" aria-label="说明" data-tip="驱动器与「存储账号」一致（如 115网盘、本地硬盘），进入文件夹后点「保存到当前目录」即生效。">?</span><span class="dl-pill">选择后自动保存</span></div>
                 <div class="input-btn dl-path-row">
                   <input id="dlSaveDir" type="text" readonly placeholder="点击右侧按钮选择存储账号与文件夹">
                   <button class="btn sm primary" type="button" id="dlSaveDirBrowse">选择文件夹…</button>
                 </div>
-                <div class="hint" id="dlSaveDirHint">驱动器与「存储账号」一致（如 115网盘、本地硬盘），进入文件夹后点「保存到当前目录」即生效。</div>
               </div>
               <div class="dl-divider"></div>
               <div class="dl-duo">
                 <div class="dl-field-block">
-                  <div class="dl-field-label"><span>同时下载任务数</span><em>1–8</em></div>
+                  <div class="dl-field-label"><span>同时下载任务数</span><em>1–8</em><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="保存后立即生效，无需重启容器；超出并发数的任务排队等待，当前下载不中断。">?</span></div>
                   <div class="dl-conc-row">
                     <div class="dl-number-wrap">
                       <input id="dlConcurrency" type="number" min="1" max="8" step="1" value="2">
@@ -2975,10 +2995,9 @@
                     </div>
                     <button class="btn sm" type="button" id="btnDlSaveConcurrency">保存并发数</button>
                   </div>
-                  <div class="hint">保存后立即生效，无需重启容器；超出并发数的任务排队等待，当前下载不中断。</div>
                 </div>
                 <div class="dl-field-block">
-                  <div class="dl-field-label"><span>任务失败重试次数</span><em>0–10</em></div>
+                  <div class="dl-field-label"><span>任务失败重试次数</span><em>0–10</em><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="下载失败、上传失败或容器异常重启中断时自动重新开始；默认 2 次，设为 0 关闭。">?</span></div>
                   <div class="dl-conc-row">
                     <div class="dl-number-wrap">
                       <input id="dlMaxRetries" type="number" min="0" max="10" step="1" value="2">
@@ -2986,7 +3005,6 @@
                     </div>
                     <button class="btn sm" type="button" id="btnDlSaveRetries">保存重试次数</button>
                   </div>
-                  <div class="hint">下载失败、上传失败或容器异常重启中断时自动重新开始；默认 2 次，设为 0 关闭。</div>
                 </div>
               </div>
             </div>
@@ -2996,12 +3014,11 @@
               <div class="enh-card-head">
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v2"/><circle cx="16" cy="16" r="3.2"/><path d="m18.4 18.4 2.1 2.1"/></svg></span>
                 <div class="enh-card-copy">
-                  <div class="enh-card-title">自动文件夹匹配</div>
-                  <div class="enh-card-sub">推送或刷新匹配时，按作品标题前缀查找后端文件夹</div>
+                  <div class="enh-card-title">自动文件夹匹配 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="推送或刷新匹配时，优先按作者名查找后端文件夹；作者名匹配不到时，再按作品标题前面 2~5 个字的前缀匹配。搜索范围会沿用到油猴推送与后台刷新匹配；匹配不到时回退到默认订阅下载文件夹。">?</span></div>
                 </div>
               </div>
               <div class="dl-field-block">
-                <div class="dl-field-label"><span>搜索范围</span></div>
+                <div class="dl-field-label"><span>搜索范围</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="卷搜索固定在所选存储卷/目录下查找；全局搜索跨所有存储账号与本地硬盘查找。手动选择文件夹不受此范围限制。">?</span></div>
                 <div class="dl-scope-bar">
                   <div class="dl-scope-seg">
                     <button class="btn sm" type="button" id="dlScopeVolBtn" title="只在选定的存储卷/目录内匹配文件夹">卷搜索</button>
@@ -3010,9 +3027,7 @@
                   <button class="btn sm" type="button" id="dlScopePickBtn">选择卷…</button>
                 </div>
                 <div class="dl-scope-state"><span class="dl-scope-dot" aria-hidden="true"></span><div id="dlScopeCurrent">正在读取匹配范围…</div></div>
-                <div class="hint">卷搜索固定在所选存储卷/目录下查找；全局搜索跨所有存储账号与本地硬盘查找。手动选择文件夹不受此范围限制。</div>
               </div>
-              <div class="dl-note">搜索范围会沿用到油猴推送与后台刷新匹配；匹配不到时回退到默认订阅下载文件夹。</div>
             </div>
           </div>
 
@@ -3021,7 +3036,7 @@
           <div class="settings-card dl-runtime-card">
             <span class="dl-runtime-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m5 0h5"/></svg></span>
             <div class="dl-runtime-copy">
-              <b>FFmpeg 运行时</b>
+              <b>FFmpeg 运行时 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-ffmpeg-tip="静态二进制约 78MB，下载到 /state/ffmpeg/ffmpeg，升级不丢；海报生成与 M3U8 下载共用。">?</span></b>
               <div class="sub" data-ffmpeg-status>检测中…</div>
               <div class="hint" data-ffmpeg-progress style="margin-top:2px"></div>
             </div>
@@ -3037,8 +3052,7 @@
               <div class="enh-hero-main">
                 <span class="enh-hero-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg></span>
                 <div class="enh-hero-copy">
-                  <h3>订阅下载</h3>
-                  <div class="enh-hero-desc">订阅海角网作者主页，后台按作品顺序逐个自动下载。添加后默认未启用，点击「启用」开始自动追更；「停止」会立即取消当前下载并保留队列。</div>
+                  <h3>订阅下载 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="订阅海角网作者主页，后台按作品顺序逐个自动下载。添加后默认未启用，点击「启用」开始自动追更；「停止」会立即取消当前下载并保留队列。">?</span></h3>
                 </div>
                 <div class="enh-hero-actions">
                   <button class="btn sm ghost" type="button" id="btnSubRefresh">刷新</button>
@@ -3052,13 +3066,11 @@
               <div class="sub-default-head">
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></span>
                 <div class="sub-default-copy">
-                  <h3>订阅下载设置 <span id="subSettingsEntryBadge" class="sub-badge warn">读取中</span></h3>
-                  <div class="sub-default-desc">默认订阅下载文件夹、失败重试、无视频记录清理和记录自动清理统一在这里设置。</div>
+                  <h3>订阅下载设置 <span id="subSettingsEntryBadge" class="sub-badge warn">读取中</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="默认订阅下载文件夹、失败重试、无视频记录清理和记录自动清理统一在这里设置。">?</span></h3>
                 </div>
               </div>
               <div class="sub-default-path" id="subSettingsSummary">正在读取订阅下载设置…</div>
               <div class="sub-default-foot">
-                <span class="hint" id="subSettingsEntryHint">默认文件夹、重试与自动清理统一管理</span>
                 <button class="btn sm primary" type="button" id="btnSubSettingsOpen">打开订阅下载设置</button>
               </div>
             </div>
@@ -3068,8 +3080,7 @@
             <div class="sub-list-head">
               <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span>
               <div class="sub-list-head-copy">
-                <h3>订阅列表 <span class="sub-count-pill" id="subListCount">0 个订阅</span></h3>
-                <div class="hint sub-list-hint" id="subListHint"></div>
+                <h3>订阅列表 <span class="sub-count-pill" id="subListCount">0 个订阅</span><span class="q-tip" id="subListHint" tabindex="0" role="button" aria-label="说明" data-tip="每 5 秒自动刷新 · 添加后默认未启用，点击「启用」开始自动下载，「停止」立即取消当前下载">?</span></h3>
               </div>
             </div>
             <div id="subList" class="sub-list"><div class="empty">加载中…</div></div>
@@ -3081,7 +3092,7 @@
       <div class="modal-ov" id="subSettingsOv">
         <div class="modal-card sub-settings-modal-card">
           <div class="modal-head">
-            <b>订阅下载设置</b>
+            <b>订阅下载设置 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="默认订阅下载文件夹选择后立即保存；其余订阅下载设置点击「保存订阅设置」后生效。">?</span></b>
             <button class="modal-x" id="subSettingsClose" type="button" title="关闭">✕</button>
           </div>
           <div class="modal-body sub-settings-modal-body">
@@ -3089,13 +3100,11 @@
               <div class="sub-default-head">
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
                 <div class="sub-default-copy">
-                  <h3>默认订阅下载文件夹 <span id="subDefaultBadge" class="sub-badge warn">未设置</span></h3>
-                  <div class="sub-default-desc">自动匹配不到文件夹，或未手动指定位置时，作品会保存到这里。</div>
+                  <h3>默认订阅下载文件夹 <span id="subDefaultBadge" class="sub-badge warn">未设置</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="自动匹配不到文件夹，或未手动指定位置时，作品会保存到这里。未设置时，添加订阅会先引导选择。">?</span></h3>
                 </div>
               </div>
               <div class="sub-default-path" id="subDefaultPath">尚未设置默认订阅下载文件夹（点击「＋ 添加订阅」会先弹出选择）</div>
               <div class="sub-default-foot">
-                <span class="hint">未设置时，添加订阅会先引导选择</span>
                 <button class="btn sm primary" type="button" id="subDefaultPick">选择默认文件夹…</button>
               </div>
             </div>
@@ -3103,8 +3112,7 @@
               <div class="sub-list-head">
                 <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></span>
                 <div class="sub-list-head-copy">
-                  <h3>重试与记录清理</h3>
-                  <div class="hint" id="subPanelSettingsHint">设置订阅下载失败自动重试次数、无视频跳过记录自动删除时间，以及订阅记录自动清理（全局 / 按用户）。保存后立即生效。</div>
+                  <h3>重试与记录清理 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="设置订阅下载失败自动重试次数、无视频跳过记录自动删除时间，以及订阅记录自动清理（全局 / 按用户）。保存后立即生效。">?</span></h3>
                 </div>
               </div>
               <div class="sub-panel-settings-grid">
@@ -3142,7 +3150,6 @@
             </div>
           </div>
           <div class="modal-foot sub-settings-modal-foot">
-            <span class="hint">默认订阅下载文件夹选择后立即保存；其余订阅下载设置点击「保存订阅设置」后生效。</span>
             <button class="btn sm ghost" type="button" id="subSettingsCancel">关闭</button>
             <button class="btn sm primary" type="button" id="btnSubPanelSettingsSave">保存订阅设置</button>
           </div>
@@ -3158,12 +3165,12 @@
           </div>
           <div class="modal-body">
             <div class="sub-modal-url">
-              <label>作者主页链接</label>
+              <label>作者主页链接 <span class="q-tip" id="subUrlTip" tabindex="0" role="button" aria-label="说明" data-tip="粘贴海角网作者主页链接（形如 https://www.hjw01.com/author/数字/new/），点击「读取作者」自动预览并匹配文件夹。">?</span></label>
               <div class="sub-modal-url-row">
                 <input id="subUrl" type="text" autocomplete="off">
                 <button class="btn sm ghost" type="button" id="subPreviewBtn">读取作者</button>
               </div>
-              <div class="hint" id="subPreviewHint">粘贴海角网作者主页链接（形如 https://www.hjw01.com/author/数字/new/），点击「读取作者」自动预览并匹配文件夹。</div>
+              <div class="hint" id="subPreviewHint"></div>
             </div>
             <div class="sub-modal-cols">
               <div class="sub-col">
@@ -3171,38 +3178,33 @@
                   <div class="sub-preview-card" id="subPreviewCard"></div>
                 </div>
                 <div class="field">
-                  <label>订阅模式</label>
+                  <label>订阅模式 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="全新订阅：从第一篇开始按顺序逐个下载全部历史作品；之后每次更新自动下载。&#10;续接订阅：不下载已有历史，只从订阅之后新发布的作品开始自动下载。&#10;两种模式都可以选择一级文件夹和作者文件夹。">?</span></label>
                   <div class="sub-choice-grid" id="subModeChoices">
                     <button type="button" class="sub-choice" data-sub-mode="full">
                       <b>全新订阅</b>
-                      <span>从第一篇开始按顺序逐个下载全部历史作品；之后每次更新自动下载。</span>
                     </button>
                     <button type="button" class="sub-choice" data-sub-mode="resume">
                       <b>续接订阅</b>
-                      <span>不下载已有历史，只从订阅之后新发布的作品开始自动下载。</span>
                     </button>
                   </div>
                 </div>
                 <div class="sub-compact-hints">
-                  <div class="hint" id="subScopeHint">正在读取自动文件夹匹配搜索范围…</div>
-                  <div class="hint" id="subDefaultNote">正在读取默认订阅下载文件夹…</div>
+                  <span class="sub-mini-tip">匹配范围<span class="q-tip" id="subScopeHint" tabindex="0" role="button" aria-label="说明" data-tip="正在读取自动文件夹匹配搜索范围…">?</span></span>
+                  <span class="sub-mini-tip">默认文件夹<span class="q-tip" id="subDefaultNote" tabindex="0" role="button" aria-label="说明" data-tip="正在读取默认订阅下载文件夹…">?</span></span>
                 </div>
               </div>
               <div class="sub-col">
                 <div class="field sub-opt-box sub-match-box" id="subMatchBox">
                   <div class="sub-match-head">
-                    <label style="margin:0">自动匹配文件夹 <span class="hint" style="font-weight:400">（默认采用）</span></label>
+                    <label style="margin:0">自动匹配文件夹 <span class="hint" style="font-weight:400;margin:0">（默认采用）</span><span class="q-tip" id="subMatchHint" tabindex="0" role="button" aria-label="说明" data-tip="优先按作者名匹配文件夹；作者名匹配不到时，再按作品标题前面 2~5 个字的前缀匹配；匹配不到时使用默认订阅下载文件夹。点击前缀可切换检索关键词。">?</span></label>
                     <button class="btn sm ghost" type="button" id="subMatchRefresh">🔄 刷新匹配</button>
                   </div>
-                  <div class="hint">标题前缀候选（点击切换检索关键词）</div>
                   <div class="sub-prefix-chips" id="subPrefixChips"></div>
-                  <div class="sub-match-status" id="subMatchStatus">读取作者后自动匹配后端文件夹…</div>
+                  <div class="sub-match-status" id="subMatchStatus"></div>
                   <div class="sub-cand-list" id="subCandList"></div>
-                  <div class="hint" id="subMatchHint"></div>
-                  <div class="sub-target-box" id="subTargetBox">读取作者后显示保存位置。</div>
+                  <div class="sub-target-box" id="subTargetBox"></div>
                   <div class="sub-manual-row">
                     <button class="btn sm ghost" type="button" id="subManualToggle">📁 手动选择文件夹</button>
-                    <span class="hint" id="subManualHint">自动匹配不到时可手动指定保存文件夹</span>
                   </div>
                   <div class="sub-manual-panel" id="subManualOpts" style="display:none">
                     <div class="input-btn">
@@ -3210,23 +3212,24 @@
                       <button class="btn sm primary" type="button" id="subTargetPick">选择文件夹…</button>
                       <button class="btn sm ghost" type="button" id="subManualClear">改回自动匹配</button>
                     </div>
-                    <label style="display:inline-flex;align-items:center;gap:6px;font-weight:500"><input type="checkbox" id="subManualCreate"> 目录不存在时自动新建文件夹</label>
-                    <div class="hint">选择器中可点击「新建文件夹」手动创建目录；勾选自动新建后，目录不存在时也会自动创建。</div>
+                    <div style="display:flex;align-items:center;gap:2px">
+                      <label style="display:inline-flex;align-items:center;gap:6px;font-weight:500"><input type="checkbox" id="subManualCreate"> 目录不存在时自动新建文件夹</label>
+                      <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="选择器中可点击「新建文件夹」手动创建目录；勾选自动新建后，目录不存在时也会自动创建。">?</span>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
             <div class="sub-opt-box sub-style-box" id="subStyleBox">
               <div class="sub-style-head">
-                <label>一级文件夹设置 <span class="hint">（勾选后优先于自动匹配文件夹；仅全新订阅生效）</span></label>
+                <label>一级文件夹设置 <span class="q-tip" id="subStyleHint" tabindex="0" role="button" aria-label="说明" data-tip="可手动输入并添加一级文件夹；勾选后，新任务会优先创建并保存到该一级文件夹（可叠加作者文件夹），优先于自动匹配；手动选择文件夹时仍以手动选择为准。续接订阅与全新订阅均可使用。">?</span></label>
               </div>
               <div class="sub-style-add-row">
                 <input id="subStyleInput" type="text" autocomplete="off" maxlength="40" placeholder="输入一级文件夹名">
                 <button class="btn sm ghost" type="button" id="subStyleAdd">＋ 添加一级文件夹</button>
-                <label class="sub-style-author" title="未勾选一级文件夹时也可开启：直接按作者名新建文件夹并保存到作者文件夹"><input type="checkbox" id="subAuthorFolder" disabled> 添加作者文件夹</label>
+                <label class="sub-style-author" title="未勾选一级文件夹时也可开启：直接按作者名新建文件夹并保存到作者文件夹"><input type="checkbox" id="subAuthorFolder"> 添加作者文件夹</label>
               </div>
               <div class="sub-style-list" id="subStyleHistory"><span class="hint">正在读取一级文件夹历史…</span></div>
-              <div class="hint" id="subStyleHint"></div>
             </div>
             <div class="sub" id="subModalHint" style="margin-top:8px"></div>
           </div>
@@ -3801,6 +3804,71 @@
 <script>
 
 const $ = (id) => document.getElementById(id);
+/* 全局问号说明悬浮窗：fixed 定位，避免被卡片/弹窗 overflow 裁切 */
+(function initQTipFloat(){
+  const tip = document.createElement("div");
+  tip.id = "qTipFloat";
+  tip.setAttribute("role", "tooltip");
+  document.body.appendChild(tip);
+  let active = null;
+  function hide(){
+    if (active) active.classList.remove("active");
+    active = null;
+    tip.classList.remove("show");
+  }
+  function place(target){
+    if (!target || !target.isConnected || !target.dataset.tip){ hide(); return; }
+    if (active && active !== target) active.classList.remove("active");
+    active = target;
+    tip.textContent = target.dataset.tip;
+    tip.classList.add("show");
+    target.classList.add("active");
+    const r = target.getBoundingClientRect();
+    const tr = tip.getBoundingClientRect();
+    const pad = 8;
+    let top = r.top - tr.height - 8;
+    if (top < pad) top = r.bottom + 8;
+    const maxTop = window.innerHeight - pad - tr.height;
+    if (top > maxTop) top = Math.max(pad, maxTop);
+    let left = r.left + r.width / 2 - tr.width / 2;
+    if (left < pad) left = pad;
+    if (left + tr.width > window.innerWidth - pad) left = window.innerWidth - pad - tr.width;
+    tip.style.left = Math.round(Math.max(pad, left)) + "px";
+    tip.style.top = Math.round(top) + "px";
+  }
+  document.addEventListener("mouseover", e => {
+    const t = e.target.closest && e.target.closest(".q-tip");
+    if (t && t.dataset.tip) place(t);
+  });
+  document.addEventListener("mouseout", e => {
+    const t = e.target.closest && e.target.closest(".q-tip");
+    if (t && active === t) hide();
+  });
+  document.addEventListener("focusin", e => {
+    const t = e.target.closest && e.target.closest(".q-tip");
+    if (t && t.dataset.tip) place(t);
+  });
+  document.addEventListener("focusout", e => {
+    if (active && e.target === active) hide();
+  });
+  document.addEventListener("click", e => {
+    const t = e.target.closest && e.target.closest(".q-tip");
+    if (t && t.dataset.tip){
+      place(t);
+      e.preventDefault();
+      e.stopPropagation();
+    } else if (active){ hide(); }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") hide();
+    if ((e.key === "Enter" || e.key === " ") && e.target && e.target.classList && e.target.classList.contains("q-tip")){
+      e.preventDefault();
+      place(e.target);
+    }
+  });
+  window.addEventListener("scroll", hide, true);
+  window.addEventListener("resize", hide);
+})();
 const LS = "lps.settings.v1";
 const THEME_LS = "lps.theme";
 let settings = { url:"", user:"", pass:"", accountId:"", emby:{ url:"", key:"", user:"", pass:"" } };
@@ -9284,10 +9352,10 @@ function renderSubRecords(){
     const records = Array.isArray(g.records) ? g.records : [];
     const modeLabel = g.mode === "full" ? "全新订阅" : "续接订阅";
     const styleName = String(g.style_name || "").trim();
-    const authorActive = g.mode === "full" && !!g.create_author_folder;
+    const authorActive = !!g.create_author_folder;
     const folder = g.folder_mode === "manual"
       ? ("手动 · " + ((g.target && g.target.account_name) || "存储账号") + " / " + ((g.target && g.target.path) || "根目录"))
-      : (g.mode === "full" && (styleName || authorActive)
+      : ((styleName || authorActive)
           ? (styleName
               ? ("一级文件夹「" + styleName + (authorActive ? "/作者名" : "") + "」")
               : ("作者文件夹「" + (g.author_name || "作者名") + "」"))
@@ -10308,7 +10376,7 @@ async function loadFfmpegRuntime(){
     document.querySelectorAll("[data-ffmpeg-progress]").forEach(el => {
       el.textContent = d.installing
         ? ("安装中 " + (d.progress || 0) + "% · " + (d.message || ""))
-        : (d.error ? "上次失败:" + d.error : "静态二进制约 78MB,下载到 /state/ffmpeg/ffmpeg,升级不丢；海报生成与 M3U8 下载共用");
+        : (d.error ? "上次失败:" + d.error : "");
     });
     if (d.installing){ if (!ffmpegTimer) ffmpegTimer = setInterval(loadFfmpegRuntime, 2000); }
     else if (ffmpegTimer){ clearInterval(ffmpegTimer); ffmpegTimer = null; }
@@ -10349,11 +10417,11 @@ async function loadDownloaderSettings(){
     $("dlSaveDir").value = d.save_dir || "";
     $("dlConcurrency").value = d.concurrency || 2;
     $("dlMaxRetries").value = d.max_retries != null ? d.max_retries : 2;
-    $("dlSaveDirHint").textContent = "当前保存位置:" + (d.save_dir || d.default_dir || "")
+    $("dlSaveDirHint").dataset.tip = "当前保存位置：" + (d.save_dir || d.default_dir || "")
       + " · 驱动器与「存储账号」一致，点「选择文件夹…」选好后自动保存";
     $("dlSettingsStatus").textContent = "";
   } catch(e){
-    $("dlSaveDirHint").textContent = "读取下载设置失败:" + e.message;
+    $("dlSaveDirHint").dataset.tip = "读取下载设置失败:" + e.message;
   }
   loadFfmpegRuntime();
 }
@@ -11095,12 +11163,16 @@ function subBuildTitlePrefixes(title){
   if (!out.length) out.push(raw);
   return out;
 }
+const SUB_MATCH_TIP_BASE = "优先按作者名匹配文件夹；作者名匹配不到时，再按作品标题前面 2~5 个字的前缀匹配；匹配不到时使用默认订阅下载文件夹。点击前缀可切换检索关键词。";
 function subPrefixesForPreview(pv){
   const title = (pv && pv.latest && pv.latest.length && pv.latest[0].title)
     || (pv && pv.first && pv.first.title) || "";
-  const out = subBuildTitlePrefixes(title);
   const author = String((pv && pv.author_name) || "").trim();
-  if (author && !out.includes(author)) out.push(author);
+  const out = [];
+  if (author) out.push(author);
+  for (const p of subBuildTitlePrefixes(title)) {
+    if (!out.includes(p)) out.push(p);
+  }
   return out.slice(0, 8);
 }
 async function loadSubScopeHint(){
@@ -11110,23 +11182,22 @@ async function loadSubScopeHint(){
     const scope = dlScopeCache || { mode: "global", volume: null };
     const el = $("subScopeHint");
     if (el){
-      el.textContent = "自动文件夹匹配搜索范围：" + subScopeLabel(scope) + "；按作品标题前缀匹配，匹配不到时自动使用默认订阅下载文件夹。";
+      el.dataset.tip = "自动文件夹匹配搜索范围：" + subScopeLabel(scope) + "；优先按作者名匹配文件夹，作者名匹配不到时按作品标题前面 2~5 个字的前缀匹配，匹配不到时自动使用默认订阅下载文件夹。";
     }
   } catch(e){
     const el = $("subScopeHint");
-    if (el) el.textContent = "读取自动文件夹匹配搜索范围失败:" + e.message;
+    if (el) el.dataset.tip = "读取自动文件夹匹配搜索范围失败:" + e.message;
   }
 }
 function subRenderDefaultNote(){
   const el = $("subDefaultNote");
   if (!el) return;
   const configured = !!(subSettingsCache && subSettingsCache.configured);
+  el.classList.toggle("warn", !configured);
   if (configured){
-    el.style.color = "";
-    el.textContent = "默认订阅下载文件夹：" + subDefaultTargetLabel(subSettingsCache.default_target) + "（匹配不到时自动保存到这里）";
+    el.dataset.tip = "默认订阅下载文件夹：" + subDefaultTargetLabel(subSettingsCache.default_target) + "（匹配不到时自动保存到这里）";
   } else {
-    el.style.color = "var(--err)";
-    el.textContent = "尚未设置默认订阅下载文件夹：请先在订阅下载设置中设置后才能使用订阅下载。";
+    el.dataset.tip = "尚未设置默认订阅下载文件夹：请先在订阅下载设置中设置后才能使用订阅下载。";
   }
 }
 function openSubDefaultPicker(continueAdd){
@@ -11161,7 +11232,6 @@ function renderSubDefaultSetting(){
 function renderSubSettingsEntry(){
   const badge = $("subSettingsEntryBadge");
   const summary = $("subSettingsSummary");
-  const hint = $("subSettingsEntryHint");
   const cache = subSettingsCache || {};
   const configured = !!(cache.configured && cache.default_target);
   if (badge){
@@ -11180,7 +11250,6 @@ function renderSubSettingsEntry(){
   bits.push("无视频记录 " + (nv.auto_delete ? (nv.value + noVideoUnitLabel(nv.unit) + "后自动删除") : "保留"));
   bits.push("记录清理：" + (ret.mode === "off" ? "不自动清理" : (ret.mode === "per_user" ? "每作者保留 " + ret.limit + " 条" : "全局保留 " + ret.limit + " 条")));
   summary.textContent = bits.join(" · ");
-  if (hint) hint.textContent = configured ? "默认文件夹、重试与自动清理统一管理" : "请先打开设置选择默认订阅下载文件夹";
 }
 async function openSubSettingsModal(){
   const ov = $("subSettingsOv");
@@ -11289,12 +11358,13 @@ function renderSubscriptions(){
   }
   box.classList.toggle("sub-list-gated", !configured);
   if (hint){
+    hint.classList.toggle("warn", !configured);
     if (!configured){
-      hint.textContent = "请先设置默认订阅下载文件夹；设置完成后才能添加、启用和管理订阅下载。";
+      hint.dataset.tip = "请先设置默认订阅下载文件夹；设置完成后才能添加、启用和管理订阅下载。";
     } else if (list.length){
-      hint.textContent = "每 5 秒自动刷新 · 添加后默认未启用，点击「启用」开始自动下载，「停止」立即取消当前下载";
+      hint.dataset.tip = "每 5 秒自动刷新 · 添加后默认未启用，点击「启用」开始自动下载，「停止」立即取消当前下载。";
     } else {
-      hint.textContent = "添加作者主页订阅后默认不启用，点击「启用」开始自动下载。";
+      hint.dataset.tip = "添加作者主页订阅后默认不启用，点击「启用」开始自动下载。";
     }
   }
   if (!list.length){
@@ -11317,8 +11387,8 @@ function renderSubscriptions(){
     const manualFolder = s.folder_mode === "manual";
     const folderMode = manualFolder ? "手动指定" : "自动匹配";
     const styleName = String(s.style_name || "").trim();
-    const styleActive = mode === "full" && !!styleName;
-    const authorActive = mode === "full" && !!s.create_author_folder;
+    const styleActive = !!styleName;
+    const authorActive = !!s.create_author_folder;
     const folderValue = manualFolder
       ? (((s.target && s.target.account_name) || "存储账号") + " / " + ((s.target && s.target.path) || "根目录"))
       : (styleActive
@@ -11390,53 +11460,47 @@ function subRenderModalChoices(){
 function updateSubStyleControls(){
   const st = subModalState;
   if (!st) return;
-  const full = st.mode === "full";
   const box = $("subStyleBox");
-  if (box) box.classList.toggle("off", !full);
+  if (box) box.classList.remove("off");
   const author = $("subAuthorFolder");
   if (author){
-    author.disabled = !full;
-    author.checked = full && !!st.createAuthorFolder;
+    author.disabled = false;
+    author.checked = !!st.createAuthorFolder;
   }
   const addBtn = $("subStyleAdd");
-  if (addBtn) addBtn.disabled = !full;
+  if (addBtn) addBtn.disabled = false;
   const input = $("subStyleInput");
-  if (input) input.disabled = !full;
+  if (input) input.disabled = false;
   const hint = $("subStyleHint");
   if (!hint) return;
-  if (!full){
-    hint.textContent = "当前为续接订阅：一级文件夹设置仅全新订阅生效；切换到「全新订阅」后可勾选一级文件夹或作者文件夹。";
-    return;
-  }
   if (!st.styleName && !st.createAuthorFolder){
-    hint.textContent = "未勾选一级文件夹：自动匹配到文件夹时优先使用匹配文件夹；匹配不到时保存到默认订阅下载文件夹。";
+    hint.dataset.tip = "未勾选一级文件夹：自动匹配文件夹时优先按作者名匹配，作者名匹配不到时按作品标题前面 2~5 个字的前缀匹配；匹配不到时保存到默认订阅下载文件夹。";
     return;
   }
   if (!st.styleName && st.createAuthorFolder){
-    hint.textContent = "未勾选一级文件夹但已开启作者文件夹：新任务会直接创建「作者名」文件夹并保存到作者文件夹；手动选择文件夹时仍以手动选择为准。";
+    hint.dataset.tip = "未勾选一级文件夹但已开启作者文件夹：新任务会直接创建「作者名」文件夹并保存到作者文件夹，优先于自动匹配；手动选择文件夹时仍以手动选择为准。";
     return;
   }
   if (st.createAuthorFolder){
-    hint.textContent = "已勾选一级文件夹「" + st.styleName + "」并开启作者文件夹：新任务会自动创建「" + st.styleName + "/作者名」目录并优先保存到作者文件夹；手动选择文件夹时仍以手动选择为准。";
+    hint.dataset.tip = "已勾选一级文件夹「" + st.styleName + "」并开启作者文件夹：新任务会自动创建「" + st.styleName + "/作者名」目录并优先保存到作者文件夹，优先于自动匹配；手动选择文件夹时仍以手动选择为准。";
   } else {
-    hint.textContent = "已勾选一级文件夹「" + st.styleName + "」：新任务会自动创建「" + st.styleName + "」目录并优先保存到该一级文件夹；手动选择文件夹时仍以手动选择为准。";
+    hint.dataset.tip = "已勾选一级文件夹「" + st.styleName + "」：新任务会自动创建「" + st.styleName + "」目录并优先保存到该一级文件夹，优先于自动匹配；手动选择文件夹时仍以手动选择为准。";
   }
 }
 function renderSubStyleHistory(){
   const st = subModalState;
   const box = $("subStyleHistory");
   if (!st || !box) return;
-  const full = st.mode === "full";
   const names = Array.isArray(subStyleList) ? subStyleList.slice() : [];
   const list = names.slice();
   if (st.styleName && !list.includes(st.styleName)) list.unshift(st.styleName);
   if (!list.length){
-    box.innerHTML = '<span class="hint">暂无历史一级文件夹；在上方输入一级文件夹名后点击「添加一级文件夹」，会新建文件夹并保存到这里，下次可直接勾选。</span>';
+    box.innerHTML = '<span class="hint">暂无历史一级文件夹</span>';
   } else {
     box.innerHTML = list.map(name => {
       const checked = st.styleName === name;
       const inHistory = names.includes(name);
-      if (subStyleEditing === name && inHistory && full){
+      if (subStyleEditing === name && inHistory){
         return '<div class="sub-style-item editing" data-sub-style-item="' + esc(name) + '">'
           + '<span class="sub-style-name" style="max-width:90px;color:var(--muted);font-weight:600">' + esc(name) + '</span>'
           + '<input class="sub-style-edit" type="text" maxlength="40" value="' + esc(name) + '" data-sub-style-edit-input="' + esc(name) + '" aria-label="新的一级文件夹名">'
@@ -11444,9 +11508,9 @@ function renderSubStyleHistory(){
           + '</div>';
       }
       return '<div class="sub-style-item' + (checked ? ' on' : '') + '" data-sub-style-item="' + esc(name) + '">'
-        + '<label title="' + (full ? '勾选后使用该一级文件夹' : '仅全新订阅可使用一级文件夹') + '"><input type="checkbox" class="pcheck" data-sub-style-check="' + esc(name) + '"' + (checked ? ' checked' : '') + (full ? '' : ' disabled') + '><span class="sub-style-name">' + esc(name) + '</span></label>'
+        + '<label title="勾选后使用该一级文件夹"><input type="checkbox" class="pcheck" data-sub-style-check="' + esc(name) + '"' + (checked ? ' checked' : '') + '><span class="sub-style-name">' + esc(name) + '</span></label>'
         + (inHistory
-            ? '<span class="sub-style-item-actions"><button type="button" data-sub-style-rename="' + esc(name) + '"' + (full ? '' : ' disabled') + '>改名</button><button type="button" class="del" data-sub-style-del="' + esc(name) + '"' + (full ? '' : ' disabled') + '>删除</button></span>'
+            ? '<span class="sub-style-item-actions"><button type="button" data-sub-style-rename="' + esc(name) + '">改名</button><button type="button" class="del" data-sub-style-del="' + esc(name) + '">删除</button></span>'
             : '<span class="hint" style="font-size:10.5px">当前订阅</span>')
         + '</div>';
     }).join("");
@@ -11471,7 +11535,6 @@ async function loadSubStyles(){
 async function subAddStyle(){
   const st = subModalState;
   if (!st) return;
-  if (st.mode !== "full"){ toast("一级文件夹设置仅全新订阅生效，请先选择全新订阅", true); return; }
   const input = $("subStyleInput");
   const raw = String(input && input.value || "").trim();
   if (!raw){ toast("请输入一级文件夹名", true); if (input) input.focus(); return; }
@@ -11497,7 +11560,7 @@ async function subAddStyle(){
     toast("添加一级文件夹失败：" + e.message, true);
     if (input) input.focus();
   } finally {
-    if (btn && subModalState === st) btn.disabled = st.mode !== "full";
+    if (btn && subModalState === st) btn.disabled = false;
   }
 }
 async function subSaveStyleRename(oldName){
@@ -11551,7 +11614,7 @@ function renderSubPrefixes(){
   if (!st || !box) return;
   const prefixes = Array.isArray(st.prefixes) ? st.prefixes : [];
   if (!prefixes.length){
-    box.innerHTML = '<span class="hint">暂无标题前缀，将使用默认订阅下载文件夹</span>';
+    box.innerHTML = '<span class="hint">暂无匹配关键词，将使用默认订阅下载文件夹</span>';
     return;
   }
   box.innerHTML = prefixes.map((p, idx) =>
@@ -11566,7 +11629,7 @@ function renderSubCandidates(){
   const hintEl = $("subMatchHint");
   if (!items.length){
     box.innerHTML = "";
-    if (hintEl) hintEl.textContent = "";
+    if (hintEl) hintEl.dataset.tip = SUB_MATCH_TIP_BASE;
     return;
   }
   box.innerHTML = items.map((it, idx) => {
@@ -11580,7 +11643,7 @@ function renderSubCandidates(){
       + '<span class="sub-cand-body"><b>' + esc(label) + pref + '</b>'
       + '<small>' + esc(t.account_name + " · " + (t.path || "根目录")) + '</small></span></button>';
   }).join("");
-  if (hintEl) hintEl.textContent = "点击候选可固定保存到该文件夹；不选则按每篇作品标题自动匹配，匹配不到时使用默认文件夹";
+  if (hintEl) hintEl.dataset.tip = "点击候选可固定保存到该文件夹；不选则优先按作者名匹配，作者名匹配不到时按作品标题前缀匹配，匹配不到时使用默认订阅下载文件夹。";
 }
 function renderSubTargetBox(){
   const st = subModalState;
@@ -11599,7 +11662,7 @@ function renderSubTargetBox(){
   const first = (st.candidates || []).map(subNormalizeTarget).find(Boolean);
   if (first){
     box.className = "sub-target-box";
-    box.innerHTML = '自动匹配文件夹<b>' + esc(first.account_name + " / " + (first.path || "根目录")) + '</b><span class="hint">不固定候选：按每篇作品标题自动匹配，匹配不到时使用默认订阅下载文件夹。</span>';
+    box.innerHTML = '自动匹配文件夹<b>' + esc(first.account_name + " / " + (first.path || "根目录")) + '</b>';
   } else {
     box.className = "sub-target-box";
     const def = subSettingsCache.configured ? subDefaultTargetLabel(subSettingsCache.default_target) : "未设置";
@@ -11613,16 +11676,16 @@ async function subAutoMatch(){
   const statusEl = $("subMatchStatus");
   const btn = $("subMatchRefresh");
   if (btn) btn.disabled = true;
-  const list = (st.prefixes || []).slice().reverse();
+  const list = (st.prefixes || []).slice();
   if (!list.length){
     st.candidates = [];
-    if (statusEl){ statusEl.className = "sub-match-status warn"; statusEl.textContent = "没有可用的标题前缀；将自动使用默认订阅下载文件夹。"; }
+    if (statusEl){ statusEl.className = "sub-match-status warn"; statusEl.textContent = "没有可用的匹配关键词；将自动使用默认订阅下载文件夹。"; }
     renderSubCandidates();
     renderSubTargetBox();
     if (btn) btn.disabled = false;
     return;
   }
-  if (statusEl){ statusEl.className = "sub-match-status"; statusEl.textContent = "正在按标题前缀自动匹配后端文件夹…"; }
+  if (statusEl){ statusEl.className = "sub-match-status"; statusEl.textContent = "正在按作者名优先、其次标题前缀自动匹配后端文件夹…"; }
   const candBox = $("subCandList");
   if (candBox) candBox.innerHTML = '<div class="hint">正在匹配…</div>';
   try {
@@ -11647,7 +11710,7 @@ async function subAutoMatch(){
         statusEl.textContent = "已匹配「" + (foundPrefix || st.activePrefix) + "」" + found.length + " 个候选文件夹，请选择保存位置（不选则自动匹配，匹配不到时使用默认文件夹）：";
       } else {
         statusEl.className = "sub-match-status warn";
-        statusEl.textContent = "没找到匹配「" + ((st.prefixes && st.prefixes[st.prefixes.length - 1]) || "") + "」的文件夹，将自动使用默认订阅下载文件夹；可换前缀或手动选择文件夹。";
+        statusEl.textContent = "作者名和标题前缀均未匹配到文件夹，将自动使用默认订阅下载文件夹；可换前缀或手动选择文件夹。";
       }
     }
   } catch(e){
@@ -11707,12 +11770,12 @@ async function subMatchForEdit(sub){
     if (subModalState !== st) return;
     st.preview = d.preview || {};
     st.prefixes = subPrefixesForPreview(st.preview);
-    st.activePrefix = st.prefixes.length ? st.prefixes[st.prefixes.length - 1] : "";
+    st.activePrefix = st.prefixes.length ? st.prefixes[0] : "";
     renderSubPrefixes();
     await subAutoMatch();
   } catch(_) {
     if (subModalState !== st) return;
-    st.prefixes = [sub.author_name || sub.title || ""].filter(Boolean);
+    st.prefixes = subPrefixesForPreview({ author_name: sub.author_name, latest: [{ title: sub.title || "" }] });
     st.activePrefix = st.prefixes[0] || "";
     renderSubPrefixes();
     await subAutoMatch();
@@ -11755,16 +11818,17 @@ async function openSubModal(sub){
   $("subUrl").value = editing ? (sub.author_url || "") : "";
   $("subUrl").readOnly = editing;
   $("subPreviewBtn").style.display = editing ? "none" : "";
-  $("subPreviewHint").textContent = editing
+  $("subUrlTip").dataset.tip = editing
     ? "编辑订阅时修改该订阅的订阅模式、匹配文件夹与保存模式，作者主页链接保持不变。"
     : "粘贴海角网作者主页链接（形如 https://www.hjw01.com/author/数字/new/），点击「读取作者」可预览作者与作品数，并自动匹配文件夹。";
+  $("subPreviewHint").textContent = "";
   $("subPrefixChips").innerHTML = "";
-  $("subCandList").innerHTML = editing ? "" : '<div class="hint">读取作者后自动列出可选择的文件夹…</div>';
-  $("subMatchHint").textContent = "";
+  $("subCandList").innerHTML = "";
+  $("subMatchHint").dataset.tip = SUB_MATCH_TIP_BASE;
   $("subMatchStatus").className = "sub-match-status";
-  $("subMatchStatus").textContent = editing ? "正在读取作者并匹配文件夹…" : "读取作者后自动匹配后端文件夹…";
+  $("subMatchStatus").textContent = editing ? "正在读取作者并匹配文件夹…" : "";
   $("subTargetBox").className = "sub-target-box";
-  $("subTargetBox").textContent = editing ? "正在读取保存位置…" : "读取作者后显示保存位置。";
+  $("subTargetBox").textContent = editing ? "正在读取保存位置…" : "";
   $("subManualOpts").style.display = "none";
   if (editing){
     $("subPreviewCardBox").style.display = "";
@@ -11842,7 +11906,7 @@ async function subPreviewAuthor(){
       : ("读取成功：共 " + (Number(pv.posts_count) || 0) + " 篇作品。");
     if (subModalState === null || seq !== subPreviewSeq) return;
     subModalState.prefixes = subPrefixesForPreview(pv);
-    subModalState.activePrefix = subModalState.prefixes.length ? subModalState.prefixes[subModalState.prefixes.length - 1] : "";
+    subModalState.activePrefix = subModalState.prefixes.length ? subModalState.prefixes[0] : "";
     renderSubPrefixes();
     await subAutoMatch();
   } catch(e){
@@ -11885,17 +11949,16 @@ async function subSubmitModal(){
     parent_id: st.preferred.parent_id || "",
     path: st.preferred.path || ""
   } : null;
-  const fullMode = st.mode === "full";
-  const styleName = fullMode ? String(st.styleName || "").trim() : "";
+  const styleName = String(st.styleName || "").trim();
   const payload = {
-    mode: fullMode ? "full" : "resume",
+    mode: st.mode === "full" ? "full" : "resume",
     folder_mode: manualMode ? "manual" : "auto",
     auto_create_folder: false,
     folder_name: "",
     preferred_target: preferred,
     target: target,
     style_name: styleName,
-    create_author_folder: fullMode && !!st.createAuthorFolder
+    create_author_folder: !!st.createAuthorFolder
   };
   if (!editing) payload.url = url;
   const btn = $("subModalSubmit");
@@ -11976,7 +12039,7 @@ $("subStyleHistory")?.addEventListener("change", e => {
 $("subStyleHistory")?.addEventListener("click", e => {
   const renameEl = e.target.closest("[data-sub-style-rename]");
   if (renameEl){
-    if (!subModalState || subModalState.mode !== "full") return;
+    if (!subModalState) return;
     subStyleEditing = String(renameEl.dataset.subStyleRename || "");
     renderSubStyleHistory();
     const inp = document.querySelector("[data-sub-style-edit-input]");
@@ -11992,7 +12055,7 @@ $("subStyleHistory")?.addEventListener("click", e => {
   if (cancelEl){ subStyleEditing = ""; renderSubStyleHistory(); return; }
   const delEl = e.target.closest("[data-sub-style-del]");
   if (delEl){
-    if (!subModalState || subModalState.mode !== "full") return;
+    if (!subModalState) return;
     subDeleteStyle(String(delEl.dataset.subStyleDel || ""));
     return;
   }
@@ -12017,7 +12080,8 @@ $("subUrl").addEventListener("input", () => {
     renderSubCandidates();
     renderSubTargetBox();
     $("subMatchStatus").className = "sub-match-status";
-    $("subMatchStatus").textContent = "读取作者后自动匹配后端文件夹…";
+    $("subMatchStatus").textContent = "";
+    $("subMatchHint").dataset.tip = SUB_MATCH_TIP_BASE;
   }
 });
 $("subMatchRefresh").addEventListener("click", () => { if (subModalState) subAutoMatch(); });
