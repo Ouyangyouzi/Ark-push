@@ -948,10 +948,40 @@ impl NetCache {
             if level > depth.max(1) {
                 continue;
             }
-            out.push(json!({"path": p, "name": json_str(&it, "name")}));
+            out.push(json!({"path": p, "name": json_str(&it, "name"), "id": json_str(&it, "id")}));
             if out.len() >= limit.max(1) {
                 break;
             }
+        }
+        out
+    }
+
+    /// 返回指定文件夹下的若干文件路径/文件名，用于缓存长期校验时提取番号。
+    pub fn sample_file_under(
+        &self,
+        account_id: i64,
+        folder_path: &str,
+        limit: usize,
+    ) -> Vec<(String, String)> {
+        let folder = clean_path(folder_path);
+        let mut out = Vec::new();
+        if folder.is_empty() {
+            return out;
+        }
+        let pat = format!("{}/%", escape_like(&folder));
+        let conn = self.conn.lock();
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT path,name FROM items
+             WHERE account_id=? AND is_dir=0 AND path LIKE ? ESCAPE '\\'
+             ORDER BY length(path) ASC LIMIT ?",
+        ) else {
+            return out;
+        };
+        let limit = limit.clamp(1, 200) as i64;
+        if let Ok(rows) = stmt.query_map(params![account_id, pat, limit], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        }) {
+            out.extend(rows.flatten());
         }
         out
     }
