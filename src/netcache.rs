@@ -336,11 +336,24 @@ impl NetCache {
         parent_id: &str,
         items: &[Value],
     ) -> usize {
+        self.replace_dir_with_removed(account_id, parent_path, parent_id, items)
+            .0
+    }
+
+    /// Same as [`replace_dir`] but also returns paths that disappeared from the
+    /// listing so callers can invalidate match-cache records in real time.
+    pub fn replace_dir_with_removed(
+        &self,
+        account_id: i64,
+        parent_path: &str,
+        parent_id: &str,
+        items: &[Value],
+    ) -> (usize, Vec<String>) {
         let parent_path = clean_path(parent_path);
         let now = now_ts();
         let mut conn = self.conn.lock();
         let Ok(tx) = conn.transaction() else {
-            return 0;
+            return (0, Vec::new());
         };
         if !parent_path.is_empty() {
             let name = parent_path
@@ -370,7 +383,7 @@ impl NetCache {
                 "SELECT path FROM items WHERE account_id=? AND parent_path=?",
             ) {
                 Ok(s) => s,
-                Err(_) => return 0,
+                Err(_) => return (0, Vec::new()),
             };
             let rows = stmt
                 .query_map(params![account_id, parent_path], |r| r.get::<_, String>(0))
@@ -408,10 +421,12 @@ impl NetCache {
                 &json_str(it, "modified"),
             );
         }
+        let mut removed_paths = Vec::new();
         for old in old_paths {
             if keep.contains(&old) {
                 continue;
             }
+            removed_paths.push(old.clone());
             let _ = Self::delete_exact_and_subtree_tx(&tx, account_id, &old);
         }
         let _ = tx.execute(
@@ -422,7 +437,7 @@ impl NetCache {
             params![account_id, parent_path, parent_id, now],
         );
         let _ = tx.commit();
-        added
+        (added, removed_paths)
     }
 
     pub fn upsert_items(&self, account_id: i64, items: &[Value]) -> usize {
