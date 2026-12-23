@@ -1,5 +1,7 @@
 use crate::config::now_secs;
-use crate::crawlers::{crawler_public_info, flatten_match_keywords, CrawlerEntry, CrawlerPost};
+use crate::crawlers::{
+    crawler_public_info, flatten_match_keywords, CrawlerEntry, CrawlerPost, ResolvedUrl,
+};
 use crate::downloader::DEFAULT_MAX_RETRIES;
 use crate::record_retention::RecordRetention;
 use crate::server::AppState;
@@ -495,6 +497,15 @@ pub struct Subscription {
     pub id: String,
     pub author_url: String,
     pub author_id: String,
+    /// 订阅来源："author"（默认，作者主页订阅）或 "search"（关键词订阅）。
+    #[serde(default)]
+    pub source: String,
+    /// 关键词订阅的搜索关键词（作者订阅为空）。
+    #[serde(default)]
+    pub keyword: String,
+    /// 保存分辨率偏好（空 = 跟随订阅下载设置的全局保存分辨率；"1080" 等 = 指定分辨率）。
+    #[serde(default)]
+    pub resolution: String,
     /// 绑定的爬虫 id；旧数据为空时运行时按作者链接自动识别。
     #[serde(default)]
     pub crawler_id: String,
@@ -566,6 +577,21 @@ pub struct Subscription {
 }
 
 impl Subscription {
+    pub fn is_search(&self) -> bool {
+        self.source.eq_ignore_ascii_case("search")
+    }
+
+    /// 关键词订阅的显示名（无关键词时回退作者名/标题）。
+    pub fn display_name(&self) -> String {
+        if self.is_search() && !self.keyword.trim().is_empty() {
+            return self.keyword.trim().to_string();
+        }
+        if !self.author_name.trim().is_empty() {
+            return self.author_name.clone();
+        }
+        self.title.clone()
+    }
+
     pub fn to_public_json(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or_else(|_| json!({}));
         if let Some(o) = v.as_object_mut() {
@@ -642,6 +668,9 @@ impl Subscription {
         };
         json!({
             "id": self.id,
+            "source": if self.is_search() { "search" } else { "author" },
+            "keyword": self.keyword,
+            "resolution": self.resolution,
             "author_id": self.author_id,
             "crawler_id": self.crawler_id,
             "author_name": self.author_name,
@@ -826,8 +855,47 @@ struct SubscriptionSettingsFile {
     /// 订阅文件夹：可保存多个候选，其中一个为默认（default_target）。
     #[serde(default)]
     folder_targets: Value,
+    /// 全局保存分辨率偏好（空 = 自动取最高清晰度；"1080"/"720"/"480"/"2160" 等）。
+    #[serde(default)]
+    resolution: Value,
     #[serde(default)]
     updated_at: i64,
+}
+
+/// 归一化保存分辨率："auto"/"" → ""（自动最高），"4K" → "2160"，"1080p" → "1080"。
+pub fn normalize_subscription_resolution(raw: &str) -> Result<String, String> {
+    let s = raw.trim().to_ascii_lowercase();
+    if s.is_empty() {
+        return Ok(String::new());
+    }
+    if s == "auto" || s == "自动" {
+        return Ok("auto".into());
+    }
+    if s == "4k" || s == "uhd" || s == "2160" || s == "2160p" {
+        return Ok("2160".into());
+    }
+    let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+    let n: i32 = digits.parse().map_err(|_| {
+        "保存分辨率无效（可选：自动最高 / 4K / 1080p / 720p / 480p / 360p）".to_string()
+    })?;
+    if !(144..=4320).contains(&n) {
+        return Err("保存分辨率需在 144 ~ 4320 之间，或选择「自动（最高）」".into());
+    }
+    Ok(n.to_string())
+}
+
+pub fn subscription_resolution_label(code: &str) -> &'static str {
+    match code.trim() {
+        "" => "跟随全局设置",
+        "auto" | "0" => "自动（最高）",
+        "2160" => "4K",
+        "1080" => "1080p",
+        "720" => "720p",
+        "480" => "480p",
+        "360" => "360p",
+        "240" => "240p",
+        _ => "自定义",
+    }
 }
 
 pub struct SubscriptionStore {
@@ -845,6 +913,7 @@ pub struct SubscriptionStore {
     forced_checks: RwLock<HashSet<String>>,
     style_history: RwLock<Vec<String>>,
     folder_targets: RwLock<Vec<Value>>,
+    resolution: RwLock<String>,
     items: RwLock<Vec<Subscription>>,
 }
 
@@ -914,6 +983,12 @@ impl SubscriptionStore {
         if default_target.is_object() && !folder_targets.iter().any(|t| t == &default_target) {
             folder_targets.insert(0, default_target.clone());
         }
+        let mut resolution = String::new();
+        if let Some(raw) = settings.resolution.as_str() {
+            if let Ok(norm) = normalize_subscription_resolution(raw) {
+                resolution = norm;
+            }
+        }
         let mut items = std::fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Vec<Subscription>>(&b).ok())
@@ -977,6 +1052,7 @@ impl SubscriptionStore {
             forced_checks: RwLock::new(HashSet::new()),
             style_history: RwLock::new(style_history),
             folder_targets: RwLock::new(folder_targets),
+            resolution: RwLock::new(resolution),
             items: RwLock::new(items),
         };
         if history_cleaned {
@@ -1109,6 +1185,7 @@ impl SubscriptionStore {
             check_gap_secs: json!(*self.check_gap_secs.read()),
             style_history: json!(self.style_history.read().clone()),
             folder_targets: json!(self.folder_targets.read().clone()),
+            resolution: json!(*self.resolution.read()),
             updated_at: now_secs(),
         };
         let raw = match serde_json::to_vec(&file) {
@@ -1125,6 +1202,27 @@ impl SubscriptionStore {
 
     pub fn record_retention(&self) -> RecordRetention {
         self.record_retention.read().clone()
+    }
+
+    /// 全局保存分辨率偏好（"" = 自动最高）。
+    pub fn resolution(&self) -> String {
+        self.resolution.read().clone()
+    }
+
+    pub fn set_resolution(&self, raw: &str) -> Result<String, String> {
+        let norm = normalize_subscription_resolution(raw)?;
+        *self.resolution.write() = norm.clone();
+        self.persist_settings();
+        Ok(norm)
+    }
+
+    /// 订阅实际使用的保存分辨率：订阅自身设置优先，否则跟随全局设置。
+    pub fn effective_resolution(&self, sub: &Subscription) -> String {
+        let own = sub.resolution.trim();
+        if !own.is_empty() {
+            return normalize_subscription_resolution(own).unwrap_or_else(|_| own.to_string());
+        }
+        self.resolution()
     }
 
     pub fn set_record_retention(&self, retention: RecordRetention) -> usize {
@@ -1370,6 +1468,7 @@ impl SubscriptionStore {
             check_gap_secs: json!(*self.check_gap_secs.read()),
             style_history: json!(self.style_history.read().clone()),
             folder_targets: json!(self.folder_targets.read().clone()),
+            resolution: json!(*self.resolution.read()),
             updated_at: now_secs(),
         };
         json!({"items": self.list(), "settings": settings})
@@ -1453,7 +1552,21 @@ impl SubscriptionStore {
         self.items
             .read()
             .iter()
-            .find(|s| s.author_url == author_url)
+            .find(|s| !s.is_search() && s.author_url == author_url)
+            .cloned()
+    }
+
+    fn find_by_search(&self, crawler_id: &str, keyword: &str) -> Option<Subscription> {
+        let kw = keyword.trim().to_lowercase();
+        let cid = crawler_id.trim();
+        self.items
+            .read()
+            .iter()
+            .find(|s| {
+                s.is_search()
+                    && s.keyword.trim().to_lowercase() == kw
+                    && (cid.is_empty() || s.crawler_id.trim() == cid)
+            })
             .cloned()
     }
 
@@ -1704,6 +1817,8 @@ impl SubscriptionStore {
         let keywords = flatten_match_keywords(&groups);
         let existing = self.find_by_author(&resolved.author_url);
         Ok(json!({
+            "source": "author",
+            "keyword": "",
             "crawler": crawler_public_info(&crawler),
             "author_id": resolved.author_id,
             "author_url": resolved.author_url,
@@ -1717,10 +1832,64 @@ impl SubscriptionStore {
         }))
     }
 
+    /// 关键词订阅预览：按关键词搜索并返回预览（结构同 preview_author，source=search）。
+    pub async fn preview_search(
+        &self,
+        st: &AppState,
+        keyword: &str,
+        crawler_id: &str,
+        origin_hint: &str,
+    ) -> Result<Value, String> {
+        let hint = if origin_hint.trim().is_empty() {
+            None
+        } else {
+            Some(origin_hint.trim())
+        };
+        let (crawler, resolved) = st.crawlers.resolve_keyword(crawler_id, keyword, hint)?;
+        let (author_name, posts) = st.crawlers.fetch_all_posts(&crawler, &resolved).await?;
+        let latest_title = posts.first().map(|p| p.title.as_str()).unwrap_or("");
+        let groups = crawler.folder_match_groups(&author_name, latest_title);
+        let keywords = flatten_match_keywords(&groups);
+        let existing = self.find_by_search(&crawler.manifest.id, &author_name);
+        Ok(json!({
+            "source": "search",
+            "keyword": resolved.keyword,
+            "crawler": crawler_public_info(&crawler),
+            "author_id": resolved.author_id,
+            "author_url": resolved.author_url,
+            "search_url": resolved.author_url,
+            "author_name": author_name,
+            "posts_count": posts.len(),
+            "latest": posts.iter().take(5).map(|p| json!({"id": p.id, "url": p.url, "title": p.title})).collect::<Vec<_>>(),
+            "first": posts.last().map(|p| json!({"id": p.id, "url": p.url, "title": p.title})),
+            "match_groups": groups,
+            "match_keywords": keywords,
+            "existing": existing.map(|s| s.to_public_json()),
+        }))
+    }
+
     pub async fn create(&self, st: &AppState, v: &Value) -> Result<Subscription, String> {
         let raw_url = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
-        if raw_url.is_empty() {
-            return Err("请填写作者主页链接".into());
+        let keyword_raw = v
+            .get("keyword")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let source_raw = v
+            .get("source")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let is_search = source_raw == "search"
+            || source_raw == "keyword"
+            || (raw_url.is_empty() && !keyword_raw.is_empty());
+        if is_search {
+            if keyword_raw.is_empty() {
+                return Err("请填写搜索关键词".into());
+            }
+        } else if raw_url.is_empty() {
+            return Err("请填写作者主页链接，或切换到「关键词订阅」填写搜索关键词".into());
         }
         if !self.is_default_configured() {
             return Err("请先设置默认订阅下载文件夹，设置后才能添加或使用订阅下载".into());
@@ -1730,7 +1899,12 @@ impl SubscriptionStore {
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim();
-        let (crawler, resolved) = st.crawlers.resolve_for_request(raw_url, crawler_id_req)?;
+        let (crawler, resolved) = if is_search {
+            st.crawlers
+                .resolve_keyword(crawler_id_req, keyword_raw, None)?
+        } else {
+            st.crawlers.resolve_for_request(raw_url, crawler_id_req)?
+        };
         if !crawler.manifest.enabled {
             return Err(format!(
                 "爬虫「{}」已停用，请先在「增强功能 → 爬虫」中启用",
@@ -1739,9 +1913,25 @@ impl SubscriptionStore {
         }
         let author_id = resolved.author_id.clone();
         let author_url = resolved.author_url.clone();
-        if self.find_by_author(&author_url).is_some() {
+        let keyword_owned = if is_search {
+            resolved.keyword.clone()
+        } else {
+            String::new()
+        };
+        if is_search {
+            if self
+                .find_by_search(&crawler.manifest.id, &keyword_owned)
+                .is_some()
+            {
+                return Err("该关键词已存在订阅，请先删除现有订阅后再重新添加".into());
+            }
+        } else if self.find_by_author(&author_url).is_some() {
             return Err("该作者已存在订阅，请先删除现有订阅后再重新添加".into());
         }
+        let resolution_req = match v.get("resolution").and_then(Value::as_str) {
+            Some(raw) if !raw.trim().is_empty() => normalize_subscription_resolution(raw)?,
+            _ => String::new(),
+        };
         let mode_raw = v
             .get("mode")
             .and_then(Value::as_str)
@@ -1893,6 +2083,9 @@ impl SubscriptionStore {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             author_url: author_url.clone(),
             author_id,
+            source: if is_search { "search".into() } else { "author".into() },
+            keyword: keyword_owned.clone(),
+            resolution: resolution_req,
             crawler_id: crawler.manifest.id.clone(),
             author_name: author_name.clone(),
             title: author_name,
@@ -1926,7 +2119,15 @@ impl SubscriptionStore {
         };
         {
             let mut items = self.items.write();
-            if items.iter().any(|s| s.author_url == author_url) {
+            if is_search {
+                if items.iter().any(|s| {
+                    s.is_search()
+                        && s.crawler_id == crawler.manifest.id
+                        && s.keyword.trim().to_lowercase() == keyword_owned.trim().to_lowercase()
+                }) {
+                    return Err("该关键词已存在订阅".into());
+                }
+            } else if items.iter().any(|s| !s.is_search() && s.author_url == author_url) {
                 return Err("该作者已存在订阅".into());
             }
             items.push(sub.clone());
@@ -1950,8 +2151,13 @@ impl SubscriptionStore {
         if !self.is_default_configured() {
             return Err("请先设置默认订阅下载文件夹，设置后才能修改或使用订阅下载".into());
         }
-        let (crawler, _resolved) =
-            st.crawlers.resolve_for_subscription(&existing.crawler_id, &existing.author_url)?;
+        let (crawler, existing_resolved) = resolve_sub_target(
+            st,
+            &existing.crawler_id,
+            &existing.source,
+            &existing.keyword,
+            &existing.author_url,
+        )?;
         let mode = match v.get("mode").and_then(Value::as_str) {
             Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
                 "full" | "all" | "new" | "完整" | "全新" => "full".to_string(),
@@ -2103,10 +2309,16 @@ impl SubscriptionStore {
         } else {
             false
         };
+        let resolution_update = match v.get("resolution").and_then(Value::as_str) {
+            Some(raw) => Some(normalize_subscription_resolution(raw)?),
+            None => None,
+        };
         if should_backfill {
             // 完整订阅 / 续接补全历史（含检查已下载进度）：把缺失作品按旧→新补到队列前部。
-            let resolved = crawler.resolve_url(&existing.author_url)?;
-            let (_, raw_posts) = st.crawlers.fetch_all_posts(&crawler, &resolved).await?;
+            let (_, raw_posts) = st
+                .crawlers
+                .fetch_all_posts(&crawler, &existing_resolved)
+                .await?;
             let posts: Vec<SubPost> = raw_posts.into_iter().map(sub_post_from_crawler).collect();
             let mut known: HashSet<String> = existing.history.iter().map(|p| p.id.clone()).collect();
             if let Some(cur) = &existing.current {
@@ -2152,6 +2364,9 @@ impl SubscriptionStore {
             s.base_target = base_target;
             s.style_name = style_name;
             s.create_author_folder = create_author_folder;
+            if let Some(res) = resolution_update {
+                s.resolution = res;
+            }
             s.last_error.clear();
         });
         if let Some(ref sub) = updated {
@@ -2750,8 +2965,31 @@ fn post_is_active(st: &Arc<AppState>, sub_id: &str, post_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// 按订阅来源解析订阅目标：作者订阅解析作者链接，关键词订阅按关键词重新解析搜索目标。
+fn resolve_sub_target(
+    st: &AppState,
+    crawler_id: &str,
+    source: &str,
+    keyword: &str,
+    author_url: &str,
+) -> Result<(CrawlerEntry, ResolvedUrl), String> {
+    let is_search = source.eq_ignore_ascii_case("search") || !keyword.trim().is_empty();
+    if is_search {
+        st.crawlers
+            .resolve_keyword_for_subscription(crawler_id, keyword, author_url)
+    } else {
+        st.crawlers.resolve_for_subscription(crawler_id, author_url)
+    }
+}
+
 async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
-    let crawler = match st.crawlers.resolve_for_subscription(&sub.crawler_id, &sub.author_url) {
+    let crawler = match resolve_sub_target(
+        st,
+        &sub.crawler_id,
+        &sub.source,
+        &sub.keyword,
+        &sub.author_url,
+    ) {
         Ok((crawler, _)) => crawler,
         Err(e) => {
             finish_early(st, &sub.id, "error", &e);
@@ -2769,7 +3007,12 @@ async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
         s.current = Some(cur);
         s.last_error.clear();
     });
-    let article = match st.crawlers.fetch_article_video(&crawler, &post.url).await {
+    let prefer_resolution = st.subscriptions.effective_resolution(sub);
+    let article = match st
+        .crawlers
+        .fetch_article_video(&crawler, &post.url, &prefer_resolution)
+        .await
+    {
         Ok(Some(info)) => info,
         Ok(None) => {
             if !post_is_active(st, &sub.id, &post.id) {
@@ -2941,10 +3184,13 @@ async fn worker_tick(st: &Arc<AppState>) {
             );
             if allowed {
                 let seen: HashSet<String> = sub.seen_ids.iter().cloned().collect();
-                let check_result = match st
-                    .crawlers
-                    .resolve_for_subscription(&sub.crawler_id, &sub.author_url)
-                {
+                let check_result = match resolve_sub_target(
+                    st,
+                    &sub.crawler_id,
+                    &sub.source,
+                    &sub.keyword,
+                    &sub.author_url,
+                ) {
                     Ok((crawler, resolved)) => {
                         st.crawlers.fetch_new_posts(&crawler, &resolved, &seen).await
                     }
@@ -3049,6 +3295,9 @@ mod tests {
             id: "s1".into(),
             author_url: "https://www.hjw01.com/author/1/new/".into(),
             author_id: "1".into(),
+            source: "author".into(),
+            keyword: String::new(),
+            resolution: String::new(),
             crawler_id: "hjw01".into(),
             author_name: "测试作者".into(),
             title: "测试作者".into(),
@@ -3097,6 +3346,9 @@ mod tests {
             id: id.into(),
             author_url: "https://www.hjw01.com/author/1/new/".into(),
             author_id: "1".into(),
+            source: "author".into(),
+            keyword: String::new(),
+            resolution: String::new(),
             crawler_id: "hjw01".into(),
             author_name: "测试作者".into(),
             title: "测试作者".into(),
