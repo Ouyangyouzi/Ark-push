@@ -1795,6 +1795,34 @@
   .rec-settings-body[hidden]{display:none}
   .rec-settings-actions{gap:10px;justify-content:space-between}
   .rec-settings-actions .rec-settings-note{flex:1;min-width:180px}
+  /* v0.1.156：订阅下载记录设置移到右侧边栏，避免顶部大长条 */
+  #record-panel-subrecords:not(.hidden){display:grid;grid-template-columns:minmax(0,1fr) 274px;column-gap:14px;align-items:start}
+  #record-panel-subrecords > .toolbar{grid-column:1 / -1}
+  #record-panel-subrecords > #subRecordsSettingsBar{grid-column:2;grid-row:2 / span 4;align-self:start;position:sticky;top:12px;margin:0;z-index:2}
+  #record-panel-subrecords > #subRecordsSettingsBar .rec-settings-head{align-items:flex-start;padding:10px}
+  #record-panel-subrecords > #subRecordsSettingsBar .rec-settings-head-main small{-webkit-line-clamp:2}
+  #record-panel-subrecords > #subRecordsSettingsBar .rec-settings-body{padding:10px}
+  #record-panel-subrecords > #subRecordsSettingsBar .rec-cleanup-line{align-items:flex-start}
+  #record-panel-subrecords > #subRecordsSettingsBar .rec-cleanup-title{width:100%}
+  #record-panel-subrecords > #subRecordsSettingsBar select{max-width:100%;width:100%}
+  #record-panel-subrecords > #subRecordsSettingsBar .rec-cleanup-limit{width:100%}
+  #record-panel-subrecords > #subRecordsSettingsBar .rec-cleanup-presets{width:100%}
+  #record-panel-subrecords > #subRecordsSettingsBar .rec-settings-actions{flex-direction:column;align-items:stretch;gap:8px}
+  #record-panel-subrecords > #subRecordsSettingsBar .rec-settings-actions .rec-settings-note{min-width:0}
+  #record-panel-subrecords > #subRecordsSettingsBar .rec-settings-actions .btn{width:100%}
+  #record-panel-subrecords > #subRecordsSelectBar,
+  #record-panel-subrecords > #subRecordTiles,
+  #record-panel-subrecords > #subRecordsList,
+  #record-panel-subrecords > #subRecordsNote{grid-column:1}
+  @media(max-width:1024px){
+    #record-panel-subrecords:not(.hidden){display:flex;flex-direction:column}
+    #record-panel-subrecords > #subRecordsSettingsBar{position:static;order:0;width:100%}
+    #record-panel-subrecords > #subRecordsSettingsBar .rec-cleanup-title{width:auto}
+    #record-panel-subrecords > #subRecordsSettingsBar select{width:auto;max-width:100%}
+    #record-panel-subrecords > #subRecordsSettingsBar .rec-cleanup-limit{width:auto}
+    #record-panel-subrecords > #subRecordsSettingsBar .rec-settings-actions{flex-direction:row;align-items:center}
+    #record-panel-subrecords > #subRecordsSettingsBar .rec-settings-actions .btn{width:auto}
+  }
   .sub-rec-mini-table{border-collapse:separate;border-spacing:4px;margin:5px 0 0;font-size:11px;line-height:1.2}
   .sub-rec-mini-table th{font-size:10px;font-weight:600;color:var(--muted-2);text-align:center;padding:0 4px 1px;white-space:nowrap}
   .sub-rec-mini-table td{padding:3px 6px;border:1px solid var(--line-soft);border-radius:6px;background:var(--glass-2);
@@ -2030,6 +2058,13 @@
   .sub-default-foot .btn{flex:0 0 auto}
   .sub-list-card{padding:18px 20px}
   .sub-list-head{display:flex;align-items:flex-start;gap:11px;margin-bottom:13px}
+  .sub-list-head-tools{margin-left:auto;display:flex;align-items:center;gap:6px;flex:0 0 auto;padding-top:2px}
+  .sub-list-sort select{padding:5px 8px;font-size:12px;border-radius:9px;max-width:160px}
+  @media(max-width:640px){
+    .sub-list-head{flex-wrap:wrap}
+    .sub-list-head-tools{width:100%;margin-left:0;padding-top:0}
+    .sub-list-head-tools select{flex:1;max-width:none}
+  }
   .sub-list-head-copy{min-width:0;flex:1}
   .sub-list-head h3{margin:0;font-size:15px;font-weight:700;line-height:1.4;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
   .sub-count-pill{display:inline-flex;align-items:center;padding:1px 8px;border:1px solid var(--line);
@@ -4138,7 +4173,7 @@
             <div class="rec-cleanup-bar rec-settings-module" id="subRecordsSettingsBar" data-dirty="0">
               <button class="rec-settings-head" type="button" id="btnSubRecordSettingsToggle" aria-expanded="false" aria-controls="subRecordsSettingsBody" title="点击展开/收起记录设置">
                 <span class="rec-settings-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/></svg></span>
-                <span class="rec-settings-head-main"><b>记录设置</b><small id="subRecordsSettingsSummary">记录清理、无视频清理与默认排序</small></span>
+                <span class="rec-settings-head-main"><b>记录设置</b><small id="subRecordsSettingsSummary">记录清理与无视频清理</small></span>
                 <span class="rec-settings-chev" aria-hidden="true">▾</span>
               </button>
               <div class="rec-settings-body" id="subRecordsSettingsBody" hidden>
@@ -4168,17 +4203,6 @@
                     <button type="button" data-sub-novideo-preset="1:days">1天</button>
                     <button type="button" data-sub-novideo-preset="2:days">2天</button>
                   </div>
-                </div>
-                <div class="rec-cleanup-line">
-                  <span class="rec-cleanup-title">记录默认排序</span>
-                  <select id="subRecordSortDefault" aria-label="订阅记录默认排序规则">
-                    <option value="newest">最新作品在前</option>
-                    <option value="oldest">最早作品在前</option>
-                    <option value="finished_desc">最近完成在前</option>
-                    <option value="finished_asc">最早完成在前</option>
-                    <option value="status">按状态优先</option>
-                  </select>
-                  <span class="hint">打开「订阅下载记录」时默认使用的排序；页面上方排序下拉可临时切换，保存后生效。</span>
                 </div>
                 <div class="rec-cleanup-line rec-settings-actions">
                   <span class="hint rec-settings-note">订阅失败重试次数已统一在「增强功能 → 订阅下载 → 订阅下载设置」中配置，这里不再单独设置。</span>
@@ -5264,6 +5288,19 @@
               <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span>
               <div class="sub-list-head-copy">
                 <h3>订阅列表 <span class="sub-count-pill" id="subListCount">0 个订阅</span><span class="q-tip" id="subListHint" tabindex="0" role="button" aria-label="说明" data-tip="每 5 秒自动刷新 · 添加后默认未启用，点击「启用」开始自动下载，「停止」立即取消当前下载">?</span></h3>
+              </div>
+              <div class="sub-list-head-tools">
+                <label class="records-sort sub-list-sort">排序
+                  <select id="subListSort" aria-label="订阅列表排序规则">
+                    <option value="added_desc">最新添加在前</option>
+                    <option value="added_asc">最早添加在前</option>
+                    <option value="name_asc">名称 A→Z</option>
+                    <option value="name_desc">名称 Z→A</option>
+                    <option value="last_download_desc">最近下载在前</option>
+                    <option value="downloaded_desc">已下载最多在前</option>
+                    <option value="pending_desc">待处理最多在前</option>
+                  </select>
+                </label>
               </div>
             </div>
             <div id="subList" class="sub-list"><div class="empty">加载中…</div></div>
@@ -13395,11 +13432,6 @@ function syncSubRecordSortSelects(){
     }
     sel.value = normalizeSubRecordSort(subRecordSort);
   }
-  const def = $("subRecordSortDefault");
-  const bar = $("subRecordsSettingsBar");
-  if (def && bar && bar.dataset.dirty !== "1" && subRecordsLast){
-    def.value = normalizeSubRecordSort(subRecordsLast.record_sort);
-  }
 }
 let pendingSubRecordFocus = null;
 
@@ -13569,16 +13601,13 @@ function updateSubSettingsHint(){
     b.classList.toggle("on", auto && String(nvValue) === parts[0] && nvUnit === parts[1]);
   });
   const hint = $("subRecordsSettingsHint");
-  const sortEl = $("subRecordSortDefault");
-  const sortLabel = SUB_RECORD_SORT_LABELS[normalizeSubRecordSort(sortEl && sortEl.value)] || "最新作品在前";
   const retries = normalizeSubMaxRetries(subRecordsLast && subRecordsLast.max_retries != null ? subRecordsLast.max_retries : 2);
   const summary = "记录清理：" + retentionText({ mode, limit })
-    + " · 无视频：" + (auto ? (nvValue + noVideoUnitLabel(nvUnit) + "后自动删除") : "保留")
-    + " · 默认排序：" + sortLabel;
+    + " · 无视频：" + (auto ? (nvValue + noVideoUnitLabel(nvUnit) + "后自动删除") : "保留");
   const summaryEl = $("subRecordsSettingsSummary");
   if (summaryEl) summaryEl.textContent = summary;
   if (hint){
-    hint.textContent = summary + " · 订阅下载失败自动重试跟随「订阅下载设置」：" + retries + " 次";
+    hint.textContent = "订阅下载失败自动重试跟随「订阅下载设置」：" + retries + " 次";
   }
 }
 function syncSubSettingsControls(cfg){
@@ -13599,8 +13628,6 @@ function syncSubSettingsControls(cfg){
   const nvUnitEl = $("subNoVideoDeleteUnit");
   if (nvValueEl) nvValueEl.value = String(Math.min(525600, nv.value));
   if (nvUnitEl) nvUnitEl.value = nv.unit;
-  const sortDefaultEl = $("subRecordSortDefault");
-  if (sortDefaultEl) sortDefaultEl.value = normalizeSubRecordSort(c.record_sort);
   updateSubSettingsHint();
 }
 function markSubSettingsDirty(){
@@ -13624,19 +13651,15 @@ async function saveSubRecordSettings(){
     toast("无视频记录删除时间需在 1 ~ " + nvMax + " " + noVideoUnitLabel(nvUnit) + "之间", true);
     return;
   }
-  const recordSort = normalizeSubRecordSort($("subRecordSortDefault")?.value || "newest");
   const btn = $("btnSubRecordSettingsSave");
   if (btn) btn.disabled = true;
   try {
     await api("/api/subscriptions/settings", {
       record_retention: { mode, limit: Number.isFinite(limit) ? limit : 50 },
-      no_video_cleanup: { auto_delete: auto, value: Number.isFinite(nvValue) ? nvValue : 20, unit: nvUnit },
-      record_sort: recordSort
+      no_video_cleanup: { auto_delete: auto, value: Number.isFinite(nvValue) ? nvValue : 20, unit: nvUnit }
     });
     if (bar) bar.dataset.dirty = "0";
-    subRecordSort = recordSort;
-    subRecordSortTouched = false;
-    toast("记录设置已保存，默认排序：" + (SUB_RECORD_SORT_LABELS[recordSort] || recordSort));
+    toast("记录设置已保存");
     await loadSubRecords(false);
   } catch(err){
     toast("保存记录设置失败：" + err.message, true);
@@ -15599,14 +15622,21 @@ $("subRecordsList").addEventListener("change", e => {
 });
 $("subRecordsSettingsBar").addEventListener("change", e => {
   if (!e.target) return;
-  if (["subRecordRetentionMode", "subRecordRetentionLimit", "subNoVideoAutoDelete", "subNoVideoDeleteValue", "subNoVideoDeleteUnit", "subRecordSortDefault"].includes(e.target.id)){
+  if (["subRecordRetentionMode", "subRecordRetentionLimit", "subNoVideoAutoDelete", "subNoVideoDeleteValue", "subNoVideoDeleteUnit"].includes(e.target.id)){
     markSubSettingsDirty();
   }
 });
-$("subRecordSort").addEventListener("change", e => {
+$("subRecordSort").addEventListener("change", async e => {
   subRecordSort = normalizeSubRecordSort(e.target.value);
   subRecordSortTouched = true;
   renderSubRecords();
+  try {
+    await api("/api/subscriptions/settings", { record_sort: subRecordSort });
+    if (subRecordsLast) subRecordsLast.record_sort = subRecordSort;
+    subRecordSortTouched = false;
+  } catch(err){
+    toast("保存排序规则失败：" + err.message, true);
+  }
 });
 $("subRecordsSettingsBar").addEventListener("input", e => {
   if (!e.target) return;
@@ -17975,6 +18005,47 @@ function scheduleLabel(t){
   return "仅手动";
 }
 /* ---------------- 增强功能：M3U8 订阅下载 ---------------- */
+const SUB_LIST_SORT_LS = "lps.subListSort.v1";
+const SUB_LIST_SORTS = ["added_desc", "added_asc", "name_asc", "name_desc", "last_download_desc", "downloaded_desc", "pending_desc"];
+let subListSort = "added_desc";
+try {
+  const saved = localStorage.getItem(SUB_LIST_SORT_LS);
+  if (saved && SUB_LIST_SORTS.includes(saved)) subListSort = saved;
+} catch(e){}
+function normalizeSubListSort(v){
+  const s = String(v || "").trim();
+  return SUB_LIST_SORTS.includes(s) ? s : "added_desc";
+}
+function saveSubListSort(){
+  try { localStorage.setItem(SUB_LIST_SORT_LS, subListSort); } catch(e){}
+}
+function subListDisplayName(s){
+  if (!s) return "";
+  const isSearch = String(s.source || "").toLowerCase() === "search" || (!String(s.author_url || "").trim() && !!String(s.keyword || "").trim());
+  return String((isSearch ? (s.keyword || s.author_name || s.title) : (s.author_name || s.title)) || s.id || "").trim();
+}
+function sortSubList(list){
+  const arr = (Array.isArray(list) ? list : []).slice();
+  const num = v => Number(v) || 0;
+  const created = s => num(s && s.created_at);
+  const lastDl = s => num(s && s.last_downloaded_at);
+  const downloaded = s => num(s && s.downloaded_count);
+  const pending = s => num(s && s.pending_count);
+  const idCmp = (a, b) => String((a && a.id) || "").localeCompare(String((b && b.id) || ""));
+  const byCreatedDesc = (a, b) => (created(b) - created(a)) || idCmp(a, b);
+  const nameOf = s => subListDisplayName(s).toLowerCase();
+  const mode = normalizeSubListSort(subListSort);
+  arr.sort((a, b) => {
+    if (mode === "added_asc") return (created(a) - created(b)) || idCmp(a, b);
+    if (mode === "name_asc") return nameOf(a).localeCompare(nameOf(b), "zh-CN") || byCreatedDesc(a, b);
+    if (mode === "name_desc") return nameOf(b).localeCompare(nameOf(a), "zh-CN") || byCreatedDesc(a, b);
+    if (mode === "last_download_desc") return (lastDl(b) - lastDl(a)) || byCreatedDesc(a, b);
+    if (mode === "downloaded_desc") return (downloaded(b) - downloaded(a)) || (lastDl(b) - lastDl(a)) || byCreatedDesc(a, b);
+    if (mode === "pending_desc") return (pending(b) - pending(a)) || byCreatedDesc(a, b);
+    return byCreatedDesc(a, b);
+  });
+  return arr;
+}
 let subListCache = [];
 let subExpandedIds = new Set();
 let subSelectedIds = new Set();
@@ -18434,6 +18505,9 @@ function renderSubscriptions(){
   if (!box) return;
   const configured = !!(subSettingsCache && subSettingsCache.configured);
   const list = subListCache;
+  const ordered = sortSubList(list);
+  const sortSel = $("subListSort");
+  if (sortSel && sortSel.value !== normalizeSubListSort(subListSort)) sortSel.value = normalizeSubListSort(subListSort);
   const hint = $("subListHint");
   const countEl = $("subListCount");
   const enabledCount = list.filter(s => s.enabled).length;
@@ -18476,7 +18550,7 @@ function renderSubscriptions(){
     + '<span class="sub-batch-count" id="subSelCount">' + (selectedCount ? ("已选 " + selectedCount + " 个订阅") : "勾选订阅后可批量删除（无需展开详情）") + '</span>'
     + '<button class="btn sm ghost sub-del-selected" type="button" id="btnSubDeleteSelected"' + (selectedCount ? "" : " disabled") + ' title="删除选中的订阅（不删除已下载文件与记录）">删除所选' + (selectedCount ? ("（" + selectedCount + "）") : "") + '</button>'
     + '</div>';
-  box.innerHTML = batchBar + list.map(s => {
+  box.innerHTML = batchBar + ordered.map(s => {
     const mode = s.mode === "full" ? "full" : "resume";
     const enabled = !!s.enabled;
     const pending = Number(s.pending_count) || 0;
@@ -19423,6 +19497,11 @@ async function subSubmitModal(){
 }
 $("btnSubAdd").addEventListener("click", () => openSubModal(null));
 $("btnSubRefresh").addEventListener("click", () => loadSubscriptionsPanel());
+$("subListSort")?.addEventListener("change", e => {
+  subListSort = normalizeSubListSort(e.target && e.target.value);
+  saveSubListSort();
+  renderSubscriptions();
+});
 $("subPanelSettingsCard")?.addEventListener("change", e => {
   if (e.target && e.target.id && e.target.id.startsWith("subPanel")) markSubPanelDirty();
 });
