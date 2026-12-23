@@ -1480,6 +1480,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/emby/media", post(emby_media))
         .route("/api/emby/actor-stats", post(emby_actor_stats))
         .route("/api/emby/actor/works", post(emby_actor_works))
+        .route("/api/emby/favorites", post(emby_favorites))
         .route("/api/emby/img", get(emby_image))
         .route("/api/emby/play/{id}", get(emby_play_playlist))
         .route("/api/emby/hls/proxy", get(emby_hls_proxy))
@@ -11974,9 +11975,17 @@ fn emby_item_json(it: &Value) -> Value {
     if !series_name.is_empty() && !name.to_lowercase().starts_with(&series_name.to_lowercase()) {
         display_name = format!("{series_name} - {name}");
     }
+    let genres: Vec<String> = it
+        .get("Genres")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    let actors: Vec<String> = emby_item_actor_names(it);
     json!({
         "id": id,
         "name": display_name,
+        "genres": genres,
+        "actors": actors,
         "raw_name": name,
         "series_name": series_name,
         "overview": overview,
@@ -12092,6 +12101,98 @@ async fn emby_actor_works(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
         "ok": true, "name": matched_name, "actor": actor, "items": items, "total": total,
         "stats": {"plays": plays, "favorites": favorites, "works": works},
         "service": service, "label": emby_service_label(&service),
+    })))
+}
+
+fn emby_fields() -> &'static str {
+    "Overview,ProductionYear,PremiereDate,RunTimeTicks,MediaSources,MediaStreams,Path,ProviderIds,UserData,ImageTags,BackdropImageTags,CommunityRating,OfficialRating,Container,Width,Height,VideoCodec,AudioCodec,BitRate,IndexNumber,ParentIndexNumber,SeriesName,DateCreated,Genres,People,Actors"
+}
+
+fn emby_items_with_web_url(items: &[Value], auth: &EmbyAuth, service: &str) -> Vec<Value> {
+    items
+        .iter()
+        .map(|it| {
+            let mut j = emby_item_json(it);
+            let iid = j.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            if !iid.is_empty() {
+                j["web_url"] = json!(media_person_page_url(auth, &iid, service));
+            }
+            j
+        })
+        .collect()
+}
+
+/// 收藏页：读取当前媒体用户收藏的影片/剧集（Emby / Jellyfin）。
+async fn emby_favorites(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body).unwrap_or_else(|_| json!({}));
+    let (auth, service) = match emby_auth_stored(&st).await {
+        Ok(x) => x,
+        Err(e) => return Ok(ok(json!({"ok": false, "error": e, "items": [], "total": 0}))),
+    };
+    let uid = emby_user_id(&auth, "").await.unwrap_or_default();
+    let fields = emby_fields();
+    let client = emby_client();
+    let build_url = |with_filter: bool| -> String {
+        let base_path = if uid.is_empty() {
+            format!("{}{}/Items", auth.base, auth.prefix)
+        } else {
+            format!("{}{}/Users/{}/Items", auth.base, auth.prefix, urlencoding::encode(&uid))
+        };
+        let mut url = format!(
+            "{}?Recursive=true&IncludeItemTypes=Movie,Episode&Fields={}&SortBy=DateCreated&SortOrder=Descending&Limit=500&api_key={}",
+            base_path,
+            fields,
+            urlencoding::encode(&auth.token)
+        );
+        if with_filter {
+            url.push_str("&Filters=IsFavorite");
+        }
+        url
+    };
+    let mut raw_items: Vec<Value> = Vec::new();
+    let mut total = 0i64;
+    let mut last_err = String::new();
+    // 优先让服务端按收藏过滤；某些老版本/代理不支持 Filters 时回退到全量查询后本地过滤。
+    for with_filter in [true, false] {
+        let resp = client
+            .get(build_url(with_filter))
+            .header("X-MediaBrowser-Token", &auth.token)
+            .send()
+            .await;
+        match resp {
+            Ok(r) if r.status().is_success() => {
+                let val: Value = r.json().await.unwrap_or_else(|_| json!({}));
+                let items = val.get("Items").and_then(Value::as_array).cloned().unwrap_or_default();
+                let count = val.get("TotalRecordCount").and_then(Value::as_i64).unwrap_or(items.len() as i64);
+                if with_filter {
+                    if !items.is_empty() {
+                        raw_items = items;
+                        total = count;
+                        break;
+                    }
+                    // 服务端可能未实现 Filters，继续走全量回退
+                    last_err.clear();
+                    continue;
+                }
+                raw_items = items;
+                total = count;
+            }
+            Ok(r) => {
+                last_err = format!("获取收藏失败:HTTP {}", r.status().as_u16());
+            }
+            Err(e) => {
+                last_err = format!("获取收藏失败:{e}");
+            }
+        }
+    }
+    let mut items = emby_items_with_web_url(&raw_items, &auth, &service);
+    items.retain(|it| it.get("is_favorite").and_then(Value::as_bool).unwrap_or(false));
+    let total = if total > 0 { total.min(items.len() as i64) } else { items.len() as i64 };
+    let _ = &last_err;
+    Ok(ok(json!({
+        "ok": true, "items": items, "total": total,
+        "service": service, "label": emby_service_label(&service),
+        "note": last_err,
     })))
 }
 
@@ -17633,6 +17734,8 @@ fn subscription_settings_payload(st: &AppState) -> Value {
             "unit": check_gap_unit,
         },
         "concurrency": concurrency,
+        "resolution": st.subscriptions.resolution(),
+        "resolution_label": crate::subscriptions::subscription_resolution_label(&st.subscriptions.resolution()),
         "style_history": st.subscriptions.style_history(),
         "folder_targets": st.subscriptions.folder_targets(),
     })
@@ -17705,6 +17808,11 @@ async fn subscription_settings_post(
         let limit = n as usize;
         st.state.set_setting("downloader_concurrency", json!(limit));
         st.downloader.set_concurrency(limit);
+        changed = true;
+    }
+    if v.get("resolution").is_some() {
+        let raw = v.get("resolution").and_then(Value::as_str).unwrap_or("");
+        st.subscriptions.set_resolution(raw).map_err(bad)?;
         changed = true;
     }
     if !changed {
@@ -18090,10 +18198,17 @@ async fn subscriptions_list(State(st): State<Arc<AppState>>) -> Response {
             }
             let crawler_entry = st.crawlers.get(&sub.crawler_id).or_else(|| {
                 if sub.crawler_id.trim().is_empty() {
-                    st.crawlers
-                        .resolve_url(&sub.author_url)
-                        .ok()
-                        .map(|(e, _)| e)
+                    if sub.source.eq_ignore_ascii_case("search") && !sub.keyword.trim().is_empty() {
+                        st.crawlers
+                            .resolve_keyword("", &sub.keyword, None)
+                            .ok()
+                            .map(|(e, _)| e)
+                    } else {
+                        st.crawlers
+                            .resolve_url(&sub.author_url)
+                            .ok()
+                            .map(|(e, _)| e)
+                    }
                 } else {
                     None
                 }
@@ -18120,15 +18235,32 @@ async fn subscriptions_list(State(st): State<Arc<AppState>>) -> Response {
 async fn subscriptions_preview(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let raw = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
-    if raw.is_empty() {
-        return Err(bad("请填写作者主页链接"));
-    }
+    let keyword = v.get("keyword").and_then(Value::as_str).unwrap_or("").trim();
+    let source = v
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let is_search = source == "search" || source == "keyword" || (raw.is_empty() && !keyword.is_empty());
     let crawler_id = v.get("crawler_id").and_then(Value::as_str).unwrap_or("");
-    let mut preview = st
-        .subscriptions
-        .preview_author(&st, raw, crawler_id)
-        .await
-        .map_err(bad)?;
+    let mut preview = if is_search {
+        if keyword.is_empty() {
+            return Err(bad("请填写搜索关键词"));
+        }
+        st.subscriptions
+            .preview_search(&st, keyword, crawler_id, raw)
+            .await
+            .map_err(bad)?
+    } else {
+        if raw.is_empty() {
+            return Err(bad("请填写作者主页链接"));
+        }
+        st.subscriptions
+            .preview_author(&st, raw, crawler_id)
+            .await
+            .map_err(bad)?
+    };
     let groups: Vec<Vec<String>> = preview
         .get("match_groups")
         .and_then(Value::as_array)
@@ -18939,19 +19071,30 @@ async fn crawlers_toggle(
 async fn crawlers_test(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let raw = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
-    if raw.is_empty() {
-        return Err(bad("请填写要测试的作者主页链接"));
-    }
+    let keyword = v.get("keyword").and_then(Value::as_str).unwrap_or("").trim();
     let crawler_id = v.get("crawler_id").and_then(Value::as_str).unwrap_or("");
     let check_article = v
         .get("check_article")
         .map(|x| bool_from(Some(x), true))
         .unwrap_or(true);
-    let result = st
-        .crawlers
-        .test_crawler(crawler_id, raw, check_article)
-        .await
-        .map_err(bad)?;
+    let prefer_resolution = v
+        .get("resolution")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if raw.is_empty() && keyword.is_empty() {
+        return Err(bad("请填写要测试的作者主页链接或搜索关键词"));
+    }
+    let result = if !keyword.is_empty() && raw.is_empty() {
+        st.crawlers
+            .test_search_crawler(crawler_id, keyword, "", check_article, prefer_resolution)
+            .await
+            .map_err(bad)?
+    } else {
+        st.crawlers
+            .test_crawler(crawler_id, raw, check_article)
+            .await
+            .map_err(bad)?
+    };
     Ok(ok(json!({"ok": true, "result": result})))
 }
 
