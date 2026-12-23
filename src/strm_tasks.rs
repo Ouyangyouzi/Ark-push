@@ -291,6 +291,42 @@ impl StrmService {
         self.tasks.read().iter().find(|t| t.id == id).cloned()
     }
 
+    /// 导出 STRM 任务与普通秘钥，供配置备份使用。
+    pub fn export_backup(&self) -> Value {
+        json!({
+            "tasks": *self.tasks.read(),
+            "keys": *self.keys.read(),
+        })
+    }
+
+    /// 从备份恢复 STRM 任务与普通秘钥；系统秘钥仍由设置中的 strm_token 恢复。
+    pub fn import_backup(&self, data: &Value) -> (usize, usize) {
+        let mut tasks: Vec<StrmTask> = data
+            .get("tasks")
+            .cloned()
+            .and_then(|v| serde_json::from_value::<Vec<StrmTask>>(v).ok())
+            .unwrap_or_default();
+        dedupe_tasks(&mut tasks);
+        for task in &mut tasks {
+            if matches!(task.last_status.as_str(), "queued" | "running") {
+                task.last_status = "error".into();
+                task.last_error = "备份恢复的任务已中断".into();
+            }
+        }
+        let keys: Vec<StrmKey> = data
+            .get("keys")
+            .cloned()
+            .and_then(|v| serde_json::from_value::<Vec<StrmKey>>(v).ok())
+            .unwrap_or_default();
+        let task_count = tasks.len();
+        let key_count = keys.len();
+        *self.tasks.write() = tasks;
+        *self.keys.write() = keys;
+        self.save();
+        self.save_keys();
+        (task_count, key_count)
+    }
+
     fn set_task_report(&self, id: i64, status: &str, report: Value, save: bool) -> bool {
         let changed = {
             let mut list = self.tasks.write();

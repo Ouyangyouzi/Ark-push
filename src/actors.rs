@@ -1,12 +1,13 @@
 use crate::search_fts::SearchStore;
 use crate::state::StateStore;
-use crate::util::{actor_from_path, norm_actor_name, read_json, sha1_hex};
+use crate::util::{actor_from_path, norm_actor_name, read_json, sha1_hex, write_json};
 use chrono::Datelike;
 use parking_lot::{Mutex, RwLock};
 use reqwest::Client;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -72,6 +73,136 @@ fn format_profile(p: &Value) -> String {
     bits.join(" ")
 }
 
+fn profile_i64(p: &Value, keys: &[&str]) -> Option<i64> {
+    for key in keys {
+        let Some(v) = p.get(*key) else { continue };
+        if let Some(n) = v.as_i64() {
+            return Some(n);
+        }
+        if let Some(f) = v.as_f64() {
+            return Some(f.round() as i64);
+        }
+        if let Some(s) = v.as_str() {
+            let cleaned: String = s
+                .trim()
+                .trim_end_matches("cm")
+                .trim_end_matches("CM")
+                .trim_end_matches("kg")
+                .trim_end_matches("KG")
+                .chars()
+                .filter(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            if let Ok(f) = cleaned.parse::<f64>() {
+                return Some(f.round() as i64);
+            }
+        }
+    }
+    None
+}
+
+fn age_from_birthday(bd: &str) -> Option<i64> {
+    let re = regex::Regex::new(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})").ok()?;
+    let c = re.captures(bd.trim())?;
+    let y: i32 = c[1].parse().ok()?;
+    let m: u32 = c[2].parse().ok()?;
+    let d: u32 = c[3].parse().ok()?;
+    if y < 1900 {
+        return None;
+    }
+    let now = chrono::Local::now();
+    Some((now.year() - y - if (now.month(), now.day()) < (m, d) { 1 } else { 0 }) as i64)
+}
+
+pub fn cup_rank(raw: &str) -> i64 {
+    let s = raw.trim().to_uppercase();
+    if s.is_empty() {
+        return 0;
+    }
+    let letters: String = s.chars().filter(|c| c.is_ascii_uppercase()).collect();
+    if letters.is_empty() {
+        return 0;
+    }
+    let mut score = 0i64;
+    for ch in letters.chars() {
+        score = score * 10 + (ch as i64 - 'A' as i64 + 1);
+    }
+    // 双字母罩杯（AA/DD 等）按字母均值附近排序，AAA 最小
+    let len = letters.len() as i64;
+    if len > 1 {
+        let avg = letters.chars().map(|c| c as i64 - 'A' as i64 + 1).sum::<i64>() as f64 / len as f64;
+        (avg * 10.0).round() as i64
+    } else {
+        score
+    }
+}
+
+pub fn profile_fields(p: &Value) -> Map<String, Value> {
+    let mut out = Map::new();
+    if !p.is_object() || p.as_object().map(|m| m.is_empty()).unwrap_or(true) {
+        return out;
+    }
+    let birthday = p
+        .get("birthday")
+        .or_else(|| p.get("birthDate"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    if !birthday.is_empty() {
+        out.insert("birthday".into(), json!(birthday));
+    }
+    let age = profile_i64(p, &["age"]).or_else(|| age_from_birthday(birthday));
+    if let Some(age) = age {
+        out.insert("age".into(), json!(age));
+    }
+    let height = profile_i64(p, &["heightCm", "height_cm", "height", "stature"]);
+    if let Some(v) = height {
+        out.insert("height_cm".into(), json!(v));
+        out.insert("height".into(), json!(v));
+    }
+    if let Some(v) = profile_i64(p, &["weightKg", "weight_kg", "weight"]) {
+        out.insert("weight_kg".into(), json!(v));
+    }
+    let bust = profile_i64(p, &["bustCm", "bust_cm", "bust", "bwh_b"]);
+    let waist = profile_i64(p, &["waistCm", "waist_cm", "waist", "bwh_w"]);
+    let hip = profile_i64(p, &["hipCm", "hip_cm", "hip", "bwh_h"]);
+    if let Some(v) = bust {
+        out.insert("bust_cm".into(), json!(v));
+    }
+    if let Some(v) = waist {
+        out.insert("waist_cm".into(), json!(v));
+    }
+    if let Some(v) = hip {
+        out.insert("hip_cm".into(), json!(v));
+    }
+    if let (Some(b), Some(w), Some(h)) = (bust, waist, hip) {
+        out.insert("measurements".into(), json!(format!("{b}-{w}-{h}")));
+        out.insert("measurements_score".into(), json!(b * 10000 + w * 100 + h));
+    } else if let Some(b) = bust {
+        out.insert("measurements_score".into(), json!(b * 10000));
+    }
+    let cup = p
+        .get("cup")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    if !cup.is_empty() {
+        out.insert("cup".into(), json!(cup));
+        out.insert("cup_rank".into(), json!(cup_rank(cup)));
+    }
+    if let Some(bt) = p
+        .get("bloodType")
+        .or_else(|| p.get("blood_type"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        out.insert("blood_type".into(), json!(bt));
+    }
+    out
+}
+
 #[derive(Clone)]
 struct MetaEntry {
     value: Value,
@@ -85,6 +216,7 @@ pub struct ActorService {
     http: Client,
     meta: RwLock<HashMap<String, MetaEntry>>,
     profiles: RwLock<HashMap<String, MetaEntry>>,
+    profiles_disk_loaded: AtomicBool,
     inflight: Mutex<HashSet<String>>,
     javxy_last: Mutex<Instant>,
     ban_until: RwLock<Option<i64>>,
@@ -108,6 +240,7 @@ impl ActorService {
             http,
             meta: RwLock::new(HashMap::new()),
             profiles: RwLock::new(HashMap::new()),
+            profiles_disk_loaded: AtomicBool::new(false),
             inflight: Mutex::new(HashSet::new()),
             javxy_last: Mutex::new(Instant::now() - Duration::from_secs(5)),
             ban_until: RwLock::new(None),
@@ -145,6 +278,10 @@ impl ActorService {
 
     pub fn avatar_path(&self, key: &str) -> PathBuf {
         self.avatar_dir().join(format!("{key}.jpg"))
+    }
+
+    pub fn banned_active(&self) -> bool {
+        self.banned().get("banned").and_then(Value::as_bool).unwrap_or(false)
     }
 
     pub fn banned(&self) -> Value {
@@ -387,7 +524,117 @@ impl ActorService {
         out
     }
 
+    fn profiles_file(&self) -> PathBuf {
+        self.cache_dir().join("profiles.json")
+    }
+
+    fn ensure_profiles_loaded(&self) {
+        if self.profiles_disk_loaded.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let Some(obj) = read_json(&self.profiles_file()).and_then(|v| v.as_object().cloned()) else {
+            return;
+        };
+        let mut w = self.profiles.write();
+        for (name, ent) in obj {
+            let Some(value) = ent.get("value").cloned() else { continue };
+            let at = ent.get("at").and_then(Value::as_i64).unwrap_or(0);
+            w.entry(name).or_insert(MetaEntry { value, at });
+        }
+    }
+
+    fn save_profiles(&self) {
+        let snapshot: Map<String, Value> = self
+            .profiles
+            .read()
+            .iter()
+            .map(|(name, ent)| {
+                (
+                    name.clone(),
+                    json!({"value": ent.value, "at": ent.at}),
+                )
+            })
+            .collect();
+        let p = self.profiles_file();
+        if let Some(parent) = p.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = write_json(&p, &Value::Object(snapshot));
+    }
+
+    pub fn profile_fields_for(&self, name: &str) -> Map<String, Value> {
+        self.ensure_profiles_loaded();
+        let trimmed = name.trim();
+        let r = self.profiles.read();
+        let hit = r.get(trimmed).or_else(|| {
+            let norm = trimmed.replace([' ', '\u{3000}'], "");
+            r.iter()
+                .find(|(k, _)| k.replace([' ', '\u{3000}'], "") == norm)
+                .map(|(_, v)| v)
+        });
+        hit.map(|e| profile_fields(&e.value)).unwrap_or_default()
+    }
+
+    pub fn apply_profile_fields(&self, item: &mut Value) {
+        let Some(name) = item.get("name").and_then(Value::as_str).map(str::to_string) else {
+            return;
+        };
+        let fields = self.profile_fields_for(&name);
+        if fields.is_empty() {
+            return;
+        }
+        let Some(obj) = item.as_object_mut() else { return };
+        for (k, v) in fields {
+            obj.insert(k, v);
+        }
+        let facts = format_profile(
+            &json!({
+                "birthday": obj.get("birthday").cloned().unwrap_or(Value::Null),
+                "heightCm": obj.get("height_cm").cloned().unwrap_or(Value::Null),
+                "weightKg": obj.get("weight_kg").cloned().unwrap_or(Value::Null),
+                "bustCm": obj.get("bust_cm").cloned().unwrap_or(Value::Null),
+                "waistCm": obj.get("waist_cm").cloned().unwrap_or(Value::Null),
+                "hipCm": obj.get("hip_cm").cloned().unwrap_or(Value::Null),
+                "cup": obj.get("cup").cloned().unwrap_or(Value::Null),
+                "bloodType": obj.get("blood_type").cloned().unwrap_or(Value::Null),
+            }),
+        );
+        if !facts.is_empty() {
+            let existing = obj.get("facts").and_then(Value::as_str).unwrap_or("").trim();
+            if existing.is_empty() {
+                obj.insert("facts".into(), json!(facts));
+            }
+            obj.insert("profile_facts".into(), json!(facts));
+        }
+    }
+
+    pub async fn ensure_profiles(&self, names: &[String]) {
+        self.ensure_profiles_loaded();
+        let now = chrono::Utc::now().timestamp();
+        let mut todo: Vec<String> = Vec::new();
+        {
+            let r = self.profiles.read();
+            for n in names.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                if let Some(hit) = r.get(n) {
+                    let age = now - hit.at;
+                    let empty = hit.value.as_object().map(|m| m.is_empty()).unwrap_or(true);
+                    if (!empty && age < TTL) || (empty && age < NEG_TTL) {
+                        continue;
+                    }
+                }
+                if !todo.iter().any(|x| x == n) {
+                    todo.push(n.to_string());
+                }
+            }
+        }
+        if todo.is_empty() {
+            return;
+        }
+        let _ = self.profiles(&todo).await;
+    }
+
     pub async fn profile(&self, name: &str) -> Value {
+        self.ensure_profiles_loaded();
         let name = name.trim();
         if name.is_empty() {
             return json!({});
@@ -414,10 +661,12 @@ impl ActorService {
         self.profiles
             .write()
             .insert(name.to_string(), MetaEntry { value: p.clone(), at: now });
+        self.save_profiles();
         p
     }
 
     pub async fn profiles(&self, names: &[String]) -> (Value, Value) {
+        self.ensure_profiles_loaded();
         let mut out = Map::new();
         let mut todo = Vec::new();
         let now = chrono::Utc::now().timestamp();
@@ -455,6 +704,7 @@ impl ActorService {
                     out.insert(n, json!({"facts": format_profile(&p), "profile": p}));
                 }
             }
+            self.save_profiles();
         }
         (Value::Object(out), self.banned())
     }
@@ -472,6 +722,18 @@ impl ActorService {
         read_json(&p)
             .and_then(|v| v.get("actors").and_then(Value::as_object).cloned())
             .unwrap_or_default()
+    }
+
+    fn load_emby_actor_stats(&self) -> Map<String, Value> {
+        let p = self.cache_dir().join("emby_actor_stats.json");
+        read_json(&p)
+            .and_then(|v| v.get("actors").and_then(Value::as_object).cloned())
+            .unwrap_or_default()
+    }
+
+    pub fn emby_stats_cached(&self) -> Option<Value> {
+        let p = self.cache_dir().join("emby_actor_stats.json");
+        read_json(&p)
     }
 
     fn load_actor_dirs(&self) -> Vec<(String, Vec<String>)> {
@@ -647,10 +909,31 @@ impl ActorService {
             }
         }
         let mut items: Vec<Value> = out.into_values().collect();
+        let emby_stats = self.load_emby_actor_stats();
         for item in &mut items {
             if let Some(first) = item.get("folders").and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_str) {
                 item["path"] = json!(first);
             }
+            self.apply_profile_fields(item);
+            let name = item.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+            let norm_name = name.trim().to_lowercase();
+            let mut plays = item.get("plays").and_then(Value::as_i64).unwrap_or(0);
+            let mut favorites = item.get("favorites").and_then(Value::as_i64).unwrap_or(0);
+            if let Some(u) = usage.get(&name) {
+                plays = plays.max(u.get("plays").and_then(Value::as_i64).unwrap_or(0));
+                favorites = favorites.max(u.get("favorites").and_then(Value::as_i64).unwrap_or(0));
+            }
+            if let Some(st) = emby_stats.get(&name).or_else(|| {
+                emby_stats
+                    .iter()
+                    .find(|(k, _)| k.trim().to_lowercase() == norm_name)
+                    .map(|(_, v)| v)
+            }) {
+                plays = plays.max(st.get("plays").and_then(Value::as_i64).unwrap_or(0));
+                favorites = favorites.max(st.get("favorites").and_then(Value::as_i64).unwrap_or(0));
+            }
+            item["plays"] = json!(plays);
+            item["favorites"] = json!(favorites);
         }
         items.sort_by(|a, b| {
             b.get("works").and_then(Value::as_i64).unwrap_or(0)
@@ -665,14 +948,22 @@ impl ActorService {
         let mut items: Vec<Value> = actors
             .iter()
             .map(|a| {
+                let get = |k: &str| a.get(k).cloned().unwrap_or(Value::Null);
                 let downloads = a.get("downloads").and_then(Value::as_i64).unwrap_or(0);
                 let matches = a.get("matches").and_then(Value::as_i64).unwrap_or(0);
                 let works = a.get("works").and_then(Value::as_i64).unwrap_or(0);
-                let heat = downloads * 5 + matches * 2 + works;
+                let plays = a.get("plays").and_then(Value::as_i64).unwrap_or(0);
+                let favs = a.get("favorites").and_then(Value::as_i64).unwrap_or(0);
+                let heat = downloads * 5 + matches * 2 + works + plays * 3 + favs * 2;
                 json!({
                     "name": a.get("name"), "works": works, "downloads": downloads,
                     "matches": matches, "heat": heat, "path": a.get("path"),
-                    "avatar_url": "", "facts": "", "count": works,
+                    "avatar_url": "", "facts": get("facts"), "count": works,
+                    "plays": plays, "favorites": favs,
+                    "age": get("age"), "height": get("height"), "height_cm": get("height_cm"),
+                    "measurements": get("measurements"), "measurements_score": get("measurements_score"),
+                    "cup": get("cup"), "cup_rank": get("cup_rank"),
+                    "birthday": get("birthday"),
                 })
             })
             .collect();
