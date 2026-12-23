@@ -676,7 +676,7 @@ fn native_active(st: &AppState) -> bool {
 
 const NATIVE_ACCOUNT_ID: i64 = -1;
 const NATIVE_CACHE_ACCOUNT: i64 = NATIVE_ACCOUNT_ID;
-const LOCAL_ACCOUNT_ID: i64 = -2;
+pub(crate) const LOCAL_ACCOUNT_ID: i64 = -2;
 
 fn native_active_for(st: &AppState, account_id: i64) -> bool {
     if !st.pan115.is_connected() {
@@ -14544,7 +14544,7 @@ async fn runtime_ffmpeg_install(State(st): State<Arc<AppState>>) -> Response {
 }
 
 // ---------------------------------------------------------------- downloader (HLS / m3u8)
-fn resolve_local_target_dir(st: &AppState, rel: &str) -> Result<String, String> {
+pub(crate) fn resolve_local_target_dir(st: &AppState, rel: &str) -> Result<String, String> {
     let root = local_root_path(st)?;
     let rel = rel.trim_matches('/');
     let target = if rel.is_empty() {
