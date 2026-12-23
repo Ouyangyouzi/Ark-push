@@ -904,11 +904,33 @@
   /* ========== 浮层 ========== */
   .player-ov{position:fixed;inset:0;z-index:65;background:rgba(3,5,10,.88);backdrop-filter:blur(10px);
     display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px}
-  .player-box{width:min(960px,96vw);max-height:92vh;display:flex;flex-direction:column;gap:10px}
-  .player-head{display:flex;align-items:center;gap:12px;color:#e9ecf3;font-size:14px}
+  .player-box{width:min(960px,96vw);max-height:94vh;display:flex;flex-direction:column;gap:10px}
+  .player-box.has-side{width:min(1360px,97vw);flex-direction:row;align-items:stretch}
+  .player-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:10px}
+  .player-head{display:flex;align-items:center;gap:12px;color:#e9ecf3;font-size:14px;flex-wrap:wrap}
   .player-head .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .player-ov .player-head .btn,.player-ov .player-head .btn.ghost{flex:0 0 auto;color:#f1f5f9;border-color:rgba(255,255,255,.34);background:rgba(255,255,255,.1);font-weight:650;text-shadow:0 1px 2px rgba(0,0,0,.45)}
+  .player-ov .player-head .btn:hover{color:#fff;border-color:rgba(255,255,255,.62);background:rgba(255,255,255,.2)}
+  .player-ov .player-head .btn.hidden{display:none}
   .player-box video{width:100%;max-height:80vh;background:#000;border-radius:var(--r-lg);outline:none;
     box-shadow:var(--shadow-lg)}
+  .player-side{flex:0 0 280px;min-width:0;display:flex;flex-direction:column;border:1px solid rgba(255,255,255,.16);border-radius:14px;background:rgba(12,16,26,.88);overflow:hidden;max-height:88vh}
+  .player-side.hidden{display:none}
+  .player-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 12px;border-bottom:1px solid rgba(255,255,255,.12);color:#f1f5f9;font-size:13px}
+  .player-side-head .sub{font-size:11px;color:#94a3b8}
+  .player-side-list{flex:1;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px}
+  .player-side-item{display:flex;align-items:flex-start;gap:8px;width:100%;text-align:left;padding:8px 9px;border:1px solid transparent;border-radius:10px;background:transparent;color:#cbd5e1;cursor:pointer;font:inherit;transition:background .15s,border-color .15s,color .15s}
+  .player-side-item:hover{background:rgba(255,255,255,.08);color:#fff}
+  .player-side-item.on{background:rgba(99,102,241,.26);border-color:rgba(129,140,248,.75);color:#fff}
+  .psi-idx{flex:0 0 20px;height:20px;border-radius:6px;background:rgba(255,255,255,.1);display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:700;color:#cbd5e1}
+  .player-side-item.on .psi-idx{background:#6366f1;color:#fff}
+  .psi-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .psi-name{font-size:12px;font-weight:600;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+  .psi-main small{font-size:10.5px;color:#94a3b8}
+  .player-side-item.on .psi-main small{color:#c7d2fe}
+  .psi-now{flex:0 0 auto;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;background:#6366f1;color:#fff}
+  @media(max-width:860px){.player-box.has-side{flex-direction:column;width:min(960px,97vw)}.player-side{flex:0 0 auto;max-height:32vh;width:100%}}
+  .player-setting-range{width:100%;max-width:440px;accent-color:var(--accent)}
   .search-ov{position:fixed;inset:0;z-index:60;background:rgba(3,5,10,.66);backdrop-filter:blur(8px);
     display:flex;justify-content:center;align-items:flex-start;padding:8vh 16px 24px}
   .search-box{width:min(880px,94vw);max-height:80vh;display:flex;flex-direction:column;
@@ -4319,6 +4341,7 @@
       <div class="settings-layout">
         <aside class="settings-nav">
           <button class="snav on" data-g="theme"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2.2-.8 2.2-1.8 0-.6-.2-1-.5-1.4-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8.7-9-8.7Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/><circle cx="17" cy="10.5" r="1"/></svg><span>外观主题</span></button>
+          <button class="snav" data-g="player"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5"/><path d="M18.5 7a7 7 0 0 1 0 10"/></svg><span>播放设置</span></button>
           <button class="snav" data-g="auth"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg><span>账号与安全</span></button>
           <button class="snav" data-g="backup"><svg viewBox="0 0 24 24"><path d="M12 3v10m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>备份与恢复</span></button>
           <button class="snav" data-g="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10.5V16m0-8.5v.2"/></svg><span>说明</span></button>
@@ -4349,6 +4372,28 @@
             <button class="btn" type="button" id="btnThemeModeDark">暗色模式</button>
             <button class="btn" type="button" id="btnThemeModeAuto">跟随系统</button>
             <span class="sub" id="themeModeHint"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sgroup hidden" data-g="player">
+        <div class="settings-card">
+          <h3>播放弹窗默认声音</h3>
+          <div class="desc">打开视频播放弹窗（文件夹视频播放器和容器内嵌 Emby 播放器）时使用的默认静音状态与音量；静音后可在播放器控制条手动取消静音。</div>
+          <div style="display:flex;flex-direction:column;gap:14px;margin-top:16px">
+            <label class="sub-switch" style="max-width:460px">
+              <input type="checkbox" id="playerDefaultMuted" checked>
+              <span class="sub-switch-copy"><b>默认静音</b><small>打开视频弹窗时先静音播放，必须手动取消静音才有声音</small></span>
+            </label>
+            <div class="field" style="margin:0;max-width:460px">
+              <label for="playerDefaultVolume">默认音量 <span id="playerDefaultVolumeLabel">80%</span></label>
+              <input id="playerDefaultVolume" class="player-setting-range" type="range" min="0" max="100" step="1" value="80">
+              <div class="hint">0%~100%；取消静音后使用该音量，播放器内临时调整不会改动这里的默认值。</div>
+            </div>
+            <div class="row" style="margin:0">
+              <button class="btn primary" id="btnPlayerSettingsSave" type="button">保存播放设置</button>
+              <span class="sub" id="playerSettingsHint"></span>
+            </div>
           </div>
         </div>
       </div>
@@ -5779,13 +5824,19 @@
 
 <!-- 播放浮层 -->
 <div class="player-ov hidden" id="playerOv">
-  <div class="player-box">
-    <div class="player-head">
-      <span class="grow" id="playerTitle"></span>
-      <button class="btn sm ghost hidden" id="btnPlayerLoc">打开目录</button>
-      <button class="btn sm ghost" id="btnPlayerClose">关闭 (Esc)</button>
+  <div class="player-box" id="playerBox">
+    <div class="player-main">
+      <div class="player-head">
+        <span class="grow" id="playerTitle"></span>
+        <button class="btn sm ghost hidden" id="btnPlayerLoc">打开目录</button>
+        <button class="btn sm ghost" id="btnPlayerClose">关闭 (Esc)</button>
+      </div>
+      <video id="playerVideo" controls autoplay playsinline></video>
     </div>
-    <video id="playerVideo" controls autoplay playsinline></video>
+    <aside class="player-side hidden" id="playerSide" aria-label="当前文件夹视频">
+      <div class="player-side-head"><b>当前文件夹视频</b><span class="sub" id="playerSideCount"></span></div>
+      <div class="player-side-list" id="playerSideList"></div>
+    </aside>
   </div>
 </div>
 
@@ -6638,6 +6689,18 @@ document.addEventListener("click", async e => {
   if (e.target.closest && e.target.closest("#btnThemeModeDark")){ setThemeModeExplicit("dark"); return; }
   if (e.target.closest && e.target.closest("#btnThemeModeAuto")){ setThemeModeExplicit("auto"); return; }
 });
+$("playerDefaultVolume")?.addEventListener("input", e => {
+  const n = Math.max(0, Math.min(100, Math.round(Number(e.target.value || 0))));
+  const l = $("playerDefaultVolumeLabel");
+  if (l) l.textContent = n + "%";
+});
+$("playerDefaultMuted")?.addEventListener("change", () => {
+  const hint = $("playerSettingsHint");
+  if (hint) hint.textContent = $("playerDefaultMuted").checked
+    ? ("保存后：打开视频弹窗默认静音，取消静音后音量 " + Math.round(Number($("playerDefaultVolume").value || 0)) + "%")
+    : ("保存后：打开视频弹窗直接有声，默认音量 " + Math.round(Number($("playerDefaultVolume").value || 0)) + "%");
+});
+$("btnPlayerSettingsSave")?.addEventListener("click", savePlayerSettings);
 
 function toast(msg, isErr){
   const t = $("toast");
@@ -8306,10 +8369,53 @@ const NAV_TITLES = {
 };
 const SETTINGS_TITLES = {
   theme: "外观主题 · 主题颜色与明暗模式",
+  player: "播放设置 · 默认静音与音量",
   auth: "登录账号 · 密码、会话与 API Key",
   backup: "配置备份与恢复",
   about: "说明与工作原理"
 };
+let playerDefaultMuted = true;
+let playerDefaultVolume = 80;
+function applyPlayerSettingsPayload(d){
+  if (!d || typeof d !== "object") return;
+  if (d.player_default_muted !== undefined) playerDefaultMuted = !!d.player_default_muted;
+  if (d.player_default_volume !== undefined){
+    const n = Number(d.player_default_volume);
+    if (Number.isFinite(n)) playerDefaultVolume = Math.max(0, Math.min(100, Math.round(n)));
+  }
+}
+async function loadPlayerSettings(){
+  try { const d = await api("/api/settings"); applyPlayerSettingsPayload(d); } catch(e){}
+  renderPlayerSettingsForm();
+}
+function renderPlayerSettingsForm(){
+  const m = $("playerDefaultMuted");
+  if (m) m.checked = !!playerDefaultMuted;
+  const v = $("playerDefaultVolume");
+  if (v) v.value = String(playerDefaultVolume);
+  const l = $("playerDefaultVolumeLabel");
+  if (l) l.textContent = playerDefaultVolume + "%";
+  const hint = $("playerSettingsHint");
+  if (hint) hint.textContent = playerDefaultMuted
+    ? ("当前：打开视频弹窗默认静音，取消静音后音量 " + playerDefaultVolume + "%")
+    : ("当前：打开视频弹窗直接有声，默认音量 " + playerDefaultVolume + "%");
+}
+function applyPlayerAudioDefaults(video){
+  if (!video) return;
+  const vol = Math.max(0, Math.min(100, Number(playerDefaultVolume) || 0));
+  try { video.volume = vol / 100; } catch(e){}
+  video.muted = !!playerDefaultMuted;
+}
+async function savePlayerSettings(){
+  const muted = !!$("playerDefaultMuted")?.checked;
+  const vol = Math.max(0, Math.min(100, Math.round(Number($("playerDefaultVolume")?.value || 0))));
+  try {
+    const d = await api("/api/settings", { player_default_muted: muted, player_default_volume: vol });
+    applyPlayerSettingsPayload(d);
+    renderPlayerSettingsForm();
+    toast("播放设置已保存");
+  } catch(e){ toast("保存播放设置失败：" + e.message, true); }
+}
 let curSGroup = "theme";
 function showSettingsGroup(g){
   if (g === "match"){ switchView("enhance"); enhShowTab("match"); return; }
@@ -8322,6 +8428,7 @@ function showSettingsGroup(g){
   $("pageSub").textContent = SETTINGS_TITLES[g] || "";
   if (g === "about") loadStorage();
   if (g === "theme"){ renderThemeSettings(); loadThemeSettings(); }
+  if (g === "player"){ loadPlayerSettings(); renderPlayerSettingsForm(); }
   if (g === "auth") loadApiKey();
 }
 function loadAccountsView(){
@@ -8957,6 +9064,7 @@ async function openEmbyPlayer(item){
   const v = $("embyPlayerVideo");
   const url = "/api/emby/play/" + encodeURIComponent(item.id);
   let attached = false;
+  applyPlayerAudioDefaults(v);
   if (v){ try { v.pause(); v.removeAttribute("src"); v.load(); } catch(e){} }
   setEmbyPlayerStatus("正在连接媒体服务并准备播放（首次转码可能需要几秒）…");
   try {
@@ -11082,21 +11190,83 @@ async function openContainingFolder(it, accountId){
   else dir = currentPath();
   await openPath(accountId || it.account_id || browse.accountId, dir);
 }
-let playerItem = null, playerAccount = 0;
+let playerItem = null, playerAccount = 0, playerSideVideos = [];
+function playerSameItem(a, b){
+  if (!a || !b) return false;
+  if (a.id != null && b.id != null && String(a.id) === String(b.id)) return true;
+  return String(a.name || "") === String(b.name || "")
+    && String(a.path || "") === String(b.path || "");
+}
+function playerFolderVideos(){
+  if (!playerItem) return [];
+  const acc = String(browse.accountId || "");
+  if (playerAccount && acc && String(playerAccount) !== acc) return [];
+  const source = (Array.isArray(browse.sorted) && browse.sorted.length) ? browse.sorted : (browse.items || []);
+  const seen = new Set();
+  const out = [];
+  for (const it of source){
+    if (!it || it.is_dir || !isPlayable(it.name)) continue;
+    const key = String(it.id ?? "") + "|" + String(it.name || "");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(it);
+  }
+  return out;
+}
+function renderPlayerSide(){
+  const side = $("playerSide"), list = $("playerSideList"), box = $("playerBox");
+  if (!side || !list || !box) return;
+  const vids = playerFolderVideos();
+  const hasCurrent = vids.some(it => playerSameItem(it, playerItem));
+  const show = vids.length > 1 && hasCurrent;
+  playerSideVideos = show ? vids : [];
+  side.classList.toggle("hidden", !show);
+  box.classList.toggle("has-side", show);
+  if (!show){ list.innerHTML = ""; return; }
+  const count = $("playerSideCount");
+  if (count) count.textContent = vids.length + " 个视频";
+  list.innerHTML = vids.map((it, idx) => {
+    const on = playerSameItem(it, playerItem);
+    return '<button type="button" class="player-side-item' + (on ? " on" : "") + '" data-player-side-idx="' + idx + '" title="' + esc(it.name || "") + '">'
+      + '<span class="psi-idx">' + (idx + 1) + '</span>'
+      + '<span class="psi-main"><span class="psi-name">' + esc(it.name || "") + '</span>'
+      + '<small>' + esc(fileKindLabel(it) + (it.size ? " · " + fmtSize(it.size) : "")) + '</small></span>'
+      + (on ? '<span class="psi-now">播放中</span>' : '')
+      + '</button>';
+  }).join("");
+  const onEl = list.querySelector(".player-side-item.on");
+  if (onEl && onEl.scrollIntoView){ try { onEl.scrollIntoView({ block: "nearest" }); } catch(e){} }
+}
 function openPlayer(url, title, item, accountId){
+  playerItem = item || null;
+  playerAccount = Number(accountId || 0);
   $("playerTitle").textContent = title || "";
   const v = $("playerVideo");
+  applyPlayerAudioDefaults(v);
   v.src = url;
   $("playerOv").classList.remove("hidden");
-  playerItem = item || null; playerAccount = Number(accountId || 0);
   const lb = $("btnPlayerLoc"); if (lb) lb.classList.toggle("hidden", !playerItem);
+  renderPlayerSide();
   v.play().catch(() => {});
 }
 function closePlayer(){
   const v = $("playerVideo");
   v.pause(); v.removeAttribute("src"); v.load();
   $("playerOv").classList.add("hidden");
+  playerItem = null;
+  playerSideVideos = [];
+  const side = $("playerSide"), box = $("playerBox");
+  if (side) side.classList.add("hidden");
+  if (box) box.classList.remove("has-side");
 }
+$("playerSideList")?.addEventListener("click", e => {
+  const btn = e.target.closest && e.target.closest("[data-player-side-idx]");
+  if (!btn) return;
+  const it = playerSideVideos[Number(btn.dataset.playerSideIdx)];
+  if (!it) return;
+  if (playerSameItem(it, playerItem)) return;
+  playItem(it, playerAccount || browse.accountId);
+});
 $("btnPlayerClose").addEventListener("click", closePlayer);
 $("btnPlayerLoc") && $("btnPlayerLoc").addEventListener("click", () => {
   const it = playerItem; if (!it) return;
@@ -22287,6 +22457,7 @@ async function start115Login(){
   loadSettings();
   loadNativeSettings();
   loadThemeSettings();
+  loadPlayerSettings();
   loadShareRecords(true);
   // ---- Ark 播放「所在目录」深链：#ark=<accountId>:<path> ----
   async function handleArkHash(){

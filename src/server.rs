@@ -2745,6 +2745,8 @@ async fn get_settings(State(st): State<Arc<AppState>>) -> Response {
         "avatar_dir": avatar_dir(&st),
         "avatar_dir_default": st.cfg.avatar_dir_resolved(),
         "theme_color": st.state.get_str("theme_color", "graphite"),
+        "player_default_muted": st.state.get_bool("player_default_muted", Some(true)).unwrap_or(true),
+        "player_default_volume": st.state.get_setting("player_default_volume", json!(80)).as_i64().unwrap_or(80).clamp(0, 100),
         "cli_enabled": st.state.get_bool("cli_enabled", Some(true)).unwrap_or(true),
         "cleanup_accounts": st.state.get_setting("cleanup_accounts", json!([])),
         "ark_actor_roots": st.state.get_setting("ark_actor_roots", json!([])),
@@ -2835,6 +2837,22 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
             return Err(bad("未知的主题颜色"));
         }
         patch.insert("theme_color".into(), Value::String(raw));
+    }
+    if let Some(v) = body.get("player_default_muted") {
+        patch.insert(
+            "player_default_muted".into(),
+            Value::Bool(bool_from(Some(v), true)),
+        );
+    }
+    if let Some(v) = body.get("player_default_volume") {
+        let raw = v
+            .as_i64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            .ok_or_else(|| bad("player_default_volume 需为整数"))?;
+        if !(0..=100).contains(&raw) {
+            return Err(bad("默认音量需在 0 ~ 100 之间"));
+        }
+        patch.insert("player_default_volume".into(), json!(raw));
     }
     for key in ["emby_proxy_enabled", "fnos_proxy_enabled", "cli_enabled"] {
         if let Some(v) = body.get(key) {

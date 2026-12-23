@@ -747,6 +747,23 @@ impl DownloadStore {
         });
     }
 
+    /// 查询指定作者当前仍在进行中的下载任务（同一作者/订阅严格串行，避免并发下载打乱文章顺序）。
+    pub fn active_task_id_for_author(&self, author_name: &str) -> Option<String> {
+        let author = author_name.trim();
+        if author.is_empty() {
+            return None;
+        }
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT id FROM download_tasks WHERE TRIM(author_name)=?1 AND status IN ('queued','downloading','merging','uploading') ORDER BY created_at DESC, id DESC LIMIT 1",
+            params![author],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
     pub fn concurrency(&self) -> usize {
         self.gate.limit()
     }

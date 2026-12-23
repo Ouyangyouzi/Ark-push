@@ -1589,6 +1589,58 @@ impl SubscriptionStore {
         Some(removed)
     }
 
+    pub(crate) fn serial_author_key(s: &Subscription) -> String {
+        let name = s.author_name.trim().to_lowercase();
+        if !name.is_empty() {
+            return format!("author:{name}");
+        }
+        s.author_url.trim().trim_end_matches('/').to_lowercase()
+    }
+
+    /// 检查是否有另一个已启用订阅正在下载同一位作者，避免同一作者被多个订阅并发下载。
+    fn any_other_active_same_author(&self, id: &str, key: &str) -> bool {
+        if key.is_empty() {
+            return false;
+        }
+        self.items.read().iter().any(|s| {
+            s.id != id
+                && s.enabled
+                && (s.current.is_some() || !s.current_task_id.is_empty())
+                && Self::serial_author_key(s) == key
+        })
+    }
+
+    /// 原子领取订阅队列中的第一篇待处理文章并标记为 resolving。
+    /// 只有当前没有正在解析/下载的任务时才允许领取，保证同一订阅严格一篇一篇串行执行。
+    fn claim_next_post(&self, id: &str) -> Option<(Subscription, SubPost)> {
+        let mut items = self.items.write();
+        let s = items.iter_mut().find(|s| s.id == id)?;
+        if !s.enabled
+            || !s.current_task_id.is_empty()
+            || s.current.is_some()
+            || s.pending.is_empty()
+        {
+            return None;
+        }
+        let mut post = s.pending[0].clone();
+        post.status = "resolving".into();
+        post.task_id.clear();
+        post.error.clear();
+        post.finished_at = 0;
+        if let Some(front) = s.pending.first_mut() {
+            front.status = "resolving".into();
+            front.task_id.clear();
+            front.error.clear();
+            front.finished_at = 0;
+        }
+        s.current = Some(post.clone());
+        s.last_error.clear();
+        s.updated_at = now_secs();
+        let out = s.clone();
+        self.save_locked(&items);
+        Some((out, post))
+    }
+
     pub fn start(&self, id: &str) -> Option<Subscription> {
         self.mutate(id, |s| {
             s.enabled = true;
@@ -2882,17 +2934,6 @@ async fn start_post(st: &Arc<AppState>, sub: &Subscription, post: SubPost) {
             return;
         }
     };
-    let _ = st.subscriptions.mutate(&sub.id, |s| {
-        if let Some(front) = s.pending.first_mut() {
-            if front.id == post.id {
-                front.status = "resolving".into();
-            }
-        }
-        let mut cur = post.clone();
-        cur.status = "resolving".into();
-        s.current = Some(cur);
-        s.last_error.clear();
-    });
     let prefer_resolution = st.subscriptions.effective_resolution(sub);
     let article = match st
         .crawlers
@@ -3113,8 +3154,20 @@ async fn worker_tick(st: &Arc<AppState>) {
         {
             continue;
         }
-        let post = sub2.pending[0].clone();
-        start_post(st, &sub2, post).await;
+        // 严格串行：同一作者只允许一个进行中的下载任务，且必须有文章视频解析完成后才提交下一任务。
+        if let Some(active_tid) = st.downloader.active_task_id_for_author(&sub2.author_name) {
+            if !active_tid.is_empty() {
+                continue;
+            }
+        }
+        let key = SubscriptionStore::serial_author_key(&sub2);
+        if st.subscriptions.any_other_active_same_author(&sub2.id, &key) {
+            continue;
+        }
+        let Some((claimed_sub, post)) = st.subscriptions.claim_next_post(&sub2.id) else {
+            continue;
+        };
+        start_post(st, &claimed_sub, post).await;
         sub.last_error.clear();
     }
 }
@@ -3666,6 +3719,65 @@ mod tests {
             let ids: Vec<&str> = sub.pending.iter().map(|p| p.id.as_str()).collect();
             assert_eq!(ids, vec!["old", "new1", "new2", "new3", "new4", "new5"], "mode {mode}");
         }
+    }
+
+    #[test]
+    fn claim_next_post_is_strictly_single_flight_and_fifo() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-claim-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sub = test_sub(
+            "s1",
+            true,
+            None,
+            vec![
+                test_post("3", "pending", ""),
+                test_post("5", "pending", ""),
+                test_post("6", "pending", ""),
+            ],
+            vec![],
+        );
+        std::fs::write(dir.join("subscriptions.json"), serde_json::to_vec(&vec![sub]).unwrap()).unwrap();
+        let store = SubscriptionStore::new(dir.to_str().unwrap());
+        // 只有第一篇会被领取，且在任务结束前不能再次领取下一篇。
+        let (claimed, post) = store.claim_next_post("s1").expect("first claim");
+        assert_eq!(post.id, "3");
+        assert_eq!(claimed.current.as_ref().map(|p| p.id.as_str()), Some("3"));
+        assert_eq!(claimed.pending[0].status, "resolving");
+        assert!(store.claim_next_post("s1").is_none(), "must not start a second post while one is active");
+        // 模拟第一篇下载完成并清理当前任务后，才能领取下一篇（FIFO 顺序）。
+        store.mutate("s1", |s| {
+            s.current = None;
+            s.current_task_id.clear();
+            s.pending.remove(0);
+        });
+        let (_, post2) = store.claim_next_post("s1").expect("second claim");
+        assert_eq!(post2.id, "5");
+        // 停用后不再领取。
+        store.mutate("s1", |s| {
+            s.enabled = false;
+            s.current = None;
+            s.current_task_id.clear();
+        });
+        assert!(store.claim_next_post("s1").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn other_active_subscription_with_same_author_is_detected() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-serial-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s1 = test_sub("s1", true, Some(test_post("3", "downloading", "")), vec![test_post("3", "downloading", "")], vec![]);
+        s1.author_name = "同作者".into();
+        let mut s2 = test_sub("s2", true, None, vec![test_post("5", "pending", "")], vec![]);
+        s2.author_name = "同作者".into();
+        std::fs::write(dir.join("subscriptions.json"), serde_json::to_vec(&vec![s1, s2]).unwrap()).unwrap();
+        let store = SubscriptionStore::new(dir.to_str().unwrap());
+        let key = SubscriptionStore::serial_author_key(&store.get("s2").unwrap());
+        assert!(store.any_other_active_same_author("s2", &key), "s1 is active on same author");
+        assert!(!store.any_other_active_same_author("s1", &key));
+        store.mutate("s1", |s| { s.current = None; s.current_task_id.clear(); });
+        assert!(!store.any_other_active_same_author("s2", &key));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
