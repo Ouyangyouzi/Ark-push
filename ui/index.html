@@ -5575,7 +5575,7 @@
                     </label>
                     <label class="sub-switch">
                       <input type="checkbox" id="subResumeCheckDownloaded">
-                      <span class="sub-switch-copy"><b>检查已下载并续下</b><small>检查已完成下载的作品；例如共 60 集、已下载到第 32 集，就从第 33 集开始下载剩余作品并持续追更。开启会自动关闭「跳过历史作品」。</small></span>
+                      <span class="sub-switch-copy"><b>检查已下载并续下</b><small>检查下载记录以及保存文件夹中已存在的视频文件；已下载的作品会自动跳过，例如共 60 集、已下载到第 32 集，就从第 33 集开始下载剩余作品并持续追更。开启会自动关闭「跳过历史作品」。</small></span>
                     </label>
                     <div class="sub-resume-hint" id="subResumeHint"></div>
                   </div>
@@ -18579,7 +18579,7 @@ function subFindById(id){
 }
 function subResumeHintText(st){
   if (!st || st.mode !== "resume") return "";
-  if (st.resumeCheckDownloaded) return "当前：检查已下载记录，跳过已完成作品，从下一篇未下载作品继续并持续追更。";
+  if (st.resumeCheckDownloaded) return "当前：检查下载记录与保存文件夹中已有文件，跳过已完成作品，从下一篇未下载作品继续并持续追更。";
   if (st.resumeSkipHistory !== false) return "当前：跳过历史作品，只下载订阅后新发布的作品。";
   return "当前：不跳过历史，补全全部历史作品（等同完整订阅的历史补全，但保留现有队列与记录）。";
 }
@@ -19141,7 +19141,7 @@ async function openSubModal(sub){
   $("subUrlTip").dataset.tip = editing
     ? "编辑订阅时修改该订阅的订阅模式、匹配文件夹与保存模式与保存分辨率，作者主页链接与搜索关键词保持不变；订阅模式与自动匹配规则来自该订阅绑定的爬虫。"
     : "粘贴作者主页链接（需匹配「增强功能 → 爬虫」中已启用爬虫的 URL 规则），点击「读取作者」自动识别爬虫、预览并按该爬虫规则匹配文件夹。";
-  if ($("subModeTip")) $("subModeTip").dataset.tip = "订阅模式的选项和说明由当前网站的爬虫定义；读取作者后会自动切换为该爬虫提供的模式。「续接订阅」可在下方选择跳过历史作品，或检查已下载记录并从下一篇未下载作品续下（例如共 60 集已下载到第 32 集，就从第 33 集继续）。两种模式都可以选择一级分类文件夹和作者文件夹。";
+  if ($("subModeTip")) $("subModeTip").dataset.tip = "订阅模式的选项和说明由当前网站的爬虫定义；读取作者后会自动切换为该爬虫提供的模式。「续接订阅」可在下方选择跳过历史作品，或检查已下载记录与保存文件夹中已有文件并从下一篇未下载作品续下（例如共 60 集已下载到第 32 集，就从第 33 集继续）。两种模式都可以选择一级分类文件夹和作者文件夹。";
   $("subPreviewHint").textContent = "";
   $("subPrefixChips").innerHTML = "";
   $("subCandList").innerHTML = "";

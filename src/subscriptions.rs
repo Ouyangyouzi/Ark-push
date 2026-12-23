@@ -10,7 +10,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -708,6 +708,8 @@ struct DownloadedMark {
     title_key: String,
     author_key: String,
     referer_key: String,
+    /// 来自订阅保存文件夹中的实际文件（文件名可能因 150 字节上限被截断）。
+    from_folder: bool,
 }
 
 fn normalize_progress_key(raw: &str) -> String {
@@ -735,28 +737,59 @@ fn normalize_progress_url(raw: &str) -> String {
 }
 
 fn collect_downloaded_marks(downloads: &[Value]) -> Vec<DownloadedMark> {
-    downloads
-        .iter()
-        .filter_map(|task| {
-            let status = task.get("status").and_then(Value::as_str).unwrap_or("");
-            if !status.eq_ignore_ascii_case("completed") {
-                return None;
+    let mut marks = Vec::new();
+    for task in downloads {
+        let status = task.get("status").and_then(Value::as_str).unwrap_or("");
+        if !status.eq_ignore_ascii_case("completed") {
+            continue;
+        }
+        let title_key = normalize_progress_key(
+            task.get("title").and_then(Value::as_str).unwrap_or(""),
+        );
+        let author_key = normalize_progress_key(
+            task.get("author_name").and_then(Value::as_str).unwrap_or(""),
+        );
+        let referer_key = normalize_progress_url(
+            task.get("referer").and_then(Value::as_str).unwrap_or(""),
+        );
+        if title_key.is_empty() && referer_key.is_empty() {
+            continue;
+        }
+        marks.push(DownloadedMark {
+            title_key: title_key.clone(),
+            author_key: author_key.clone(),
+            referer_key: referer_key.clone(),
+            from_folder: false,
+        });
+        // 下载记录里的实际文件名 / 输出路径也能识别作品，避免标题与文件名轻微差异导致漏判。
+        for raw in [
+            task.get("file_name").and_then(Value::as_str).unwrap_or(""),
+            task.get("output_path")
+                .and_then(Value::as_str)
+                .and_then(|p| p.rsplit(['/', '\\']).next())
+                .unwrap_or(""),
+        ] {
+            let key = normalize_file_name_key(raw);
+            if key.is_empty() || key == title_key {
+                continue;
             }
-            let title_key = normalize_progress_key(
-                task.get("title").and_then(Value::as_str).unwrap_or(""),
-            );
-            let author_key = normalize_progress_key(
-                task.get("author_name").and_then(Value::as_str).unwrap_or(""),
-            );
-            let referer_key = normalize_progress_url(
-                task.get("referer").and_then(Value::as_str).unwrap_or(""),
-            );
-            if title_key.is_empty() && referer_key.is_empty() {
-                return None;
+            if marks.iter().any(|m| {
+                !m.from_folder
+                    && m.title_key == key
+                    && m.author_key == author_key
+                    && m.referer_key == referer_key
+            }) {
+                continue;
             }
-            Some(DownloadedMark { title_key, author_key, referer_key })
-        })
-        .collect()
+            marks.push(DownloadedMark {
+                title_key: key,
+                author_key: author_key.clone(),
+                referer_key: referer_key.clone(),
+                from_folder: false,
+            });
+        }
+    }
+    marks
 }
 
 fn post_matches_downloaded(post: &SubPost, author_key: &str, marks: &[DownloadedMark]) -> bool {
@@ -766,11 +799,359 @@ fn post_matches_downloaded(post: &SubPost, author_key: &str, marks: &[Downloaded
         if !post_url.is_empty() && !m.referer_key.is_empty() && m.referer_key == post_url {
             return true;
         }
-        if post_title.is_empty() || m.title_key.is_empty() || m.title_key != post_title {
+        if post_title.is_empty() || m.title_key.is_empty() {
+            return false;
+        }
+        let title_hit = if m.title_key == post_title {
+            true
+        } else {
+            // 下载文件名最多保留 150 字节，超长标题会被截断，按前缀识别同一条作品。
+            m.from_folder
+                && m.title_key.chars().count() >= 35
+                && post_title.starts_with(&m.title_key)
+        };
+        if !title_hit {
             return false;
         }
         m.author_key.is_empty() || author_key.is_empty() || m.author_key == author_key
     })
+}
+
+fn is_media_file_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "mp4" | "mkv" | "ts" | "mov" | "avi" | "flv" | "webm" | "m4v" | "wmv" | "mpg" | "mpeg" | "strm"
+    )
+}
+
+/// 去掉媒体扩展名（仅识别常见视频后缀，避免误伤标题本来就带小数点的情况）。
+fn media_file_stem(name: &str) -> &str {
+    let trimmed = name.trim();
+    if let Some(path) = Path::new(trimmed).file_name().and_then(|s| s.to_str()) {
+        if let Some(ext) = Path::new(path).extension().and_then(|e| e.to_str()) {
+            if is_media_file_ext(&ext.to_ascii_lowercase()) {
+                if let Some(stem) = Path::new(path).file_stem().and_then(|s| s.to_str()) {
+                    return stem;
+                }
+            }
+        }
+        return path;
+    }
+    trimmed
+}
+
+/// 去掉同名文件自动重命名产生的副本后缀，如 " (1)"、"（2）"、"_1712345678901"。
+fn strip_copy_suffix(stem: &str) -> String {
+    let mut s = stem.trim().to_string();
+    if let Some(idx) = s.rfind('_') {
+        let tail = &s[idx + 1..];
+        if tail.len() >= 10 && tail.chars().all(|c| c.is_ascii_digit()) {
+            s.truncate(idx);
+            s = s.trim_end().to_string();
+        }
+    }
+    loop {
+        let t = s.trim_end();
+        let Some(last) = t.chars().last() else {
+            break;
+        };
+        let Some(open_char) = (match last {
+            ')' => Some('('),
+            '）' => Some('（'),
+            ']' => Some('['),
+            '】' => Some('【'),
+            _ => None,
+        }) else {
+            break;
+        };
+        let Some(open_pos) = t.rfind(open_char) else {
+            break;
+        };
+        let Some((close_pos, _)) = t.char_indices().last() else {
+            break;
+        };
+        let inner = &t[open_pos + open_char.len_utf8()..close_pos];
+        let inner_trim = inner.trim();
+        if inner_trim.is_empty() || !inner_trim.chars().all(|c| c.is_ascii_digit()) {
+            break;
+        }
+        s = t[..open_pos].trim_end().to_string();
+    }
+    s
+}
+
+fn normalize_file_name_key(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    let stem = media_file_stem(raw);
+    let cleaned = strip_copy_suffix(stem);
+    normalize_progress_key(&cleaned)
+}
+
+fn active_download_output_paths(downloads: &[Value]) -> HashSet<PathBuf> {
+    let mut out: HashSet<PathBuf> = HashSet::new();
+    for task in downloads {
+        let status = task.get("status").and_then(Value::as_str).unwrap_or("");
+        if status.eq_ignore_ascii_case("completed")
+            || status.eq_ignore_ascii_case("error")
+            || status.eq_ignore_ascii_case("cancelled")
+        {
+            continue;
+        }
+        let Some(path) = task
+            .get("output_path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        out.insert(PathBuf::from(path));
+    }
+    out
+}
+
+fn collect_file_marks_in_dir(
+    dir: &Path,
+    author_key: &str,
+    active_paths: &HashSet<PathBuf>,
+) -> Vec<DownloadedMark> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let active_names: HashSet<String> = active_paths
+        .iter()
+        .filter_map(|p| p.file_name().and_then(|s| s.to_str()))
+        .map(|s| s.to_lowercase())
+        .collect();
+    let mut marks = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_nonempty_file = path
+            .metadata()
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false);
+        if !is_nonempty_file {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        if active_paths.contains(&path) || active_names.contains(&name.to_lowercase()) {
+            // 正在下载中的任务会直接写入最终路径，不能当成已下载完成。
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".part")
+            || lower.ends_with(".tmp")
+            || lower.ends_with(".crdownload")
+            || lower.ends_with(".download")
+        {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !is_media_file_ext(&ext) {
+            continue;
+        }
+        let key = normalize_file_name_key(&name);
+        if key.is_empty() {
+            continue;
+        }
+        marks.push(DownloadedMark {
+            title_key: key,
+            author_key: author_key.to_string(),
+            referer_key: String::new(),
+            from_folder: true,
+        });
+    }
+    marks
+}
+
+fn local_target_dir_for(
+    st: &AppState,
+    spec: &Value,
+    segments: &[&str],
+) -> Option<PathBuf> {
+    if !spec.is_object() {
+        return None;
+    }
+    let account_id = spec
+        .get("account_id")
+        .and_then(|x| {
+            x.as_i64()
+                .or_else(|| x.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+        })
+        .unwrap_or(0);
+    if account_id != crate::server::LOCAL_ACCOUNT_ID {
+        return None;
+    }
+    let mut path = spec
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    for seg in segments {
+        let seg = seg.trim();
+        if !seg.is_empty() {
+            path = crate::server::append_folder_segment(&path, seg);
+        }
+    }
+    crate::server::resolve_local_target_dir(st, &path)
+        .ok()
+        .map(PathBuf::from)
+}
+
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, dir: Option<PathBuf>) {
+    if let Some(dir) = dir {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+}
+
+/// 推导订阅当前实际可能写入的本地目录（含作者子目录），用于识别文件夹里已下载好的视频。
+fn local_scan_dirs_for_config(
+    st: &AppState,
+    folder_mode: &str,
+    target: &Value,
+    preferred_target: &Value,
+    base_target: &Value,
+    style_name: &str,
+    author_name: &str,
+    folder_name: &str,
+) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let author_owned = if !author_name.trim().is_empty() {
+        author_name.trim().to_string()
+    } else {
+        folder_name.trim().to_string()
+    };
+    let author = author_owned.trim();
+    if folder_mode == "manual" {
+        push_unique_dir(&mut dirs, local_target_dir_for(st, target, &[]));
+        if !author.is_empty() {
+            push_unique_dir(&mut dirs, local_target_dir_for(st, target, &[author]));
+        }
+        return dirs;
+    }
+    let base = if base_target.is_object() {
+        base_target.clone()
+    } else {
+        st.subscriptions.default_target()
+    };
+    let style = style_name.trim();
+    if !style.is_empty() {
+        push_unique_dir(&mut dirs, local_target_dir_for(st, &base, &[style]));
+        if !author.is_empty() {
+            push_unique_dir(&mut dirs, local_target_dir_for(st, &base, &[style, author]));
+        }
+    }
+    if preferred_target.is_object() {
+        push_unique_dir(&mut dirs, local_target_dir_for(st, preferred_target, &[]));
+        if !author.is_empty() {
+            push_unique_dir(&mut dirs, local_target_dir_for(st, preferred_target, &[author]));
+        }
+    }
+    if style.is_empty() {
+        push_unique_dir(&mut dirs, local_target_dir_for(st, &base, &[]));
+        if !author.is_empty() {
+            push_unique_dir(&mut dirs, local_target_dir_for(st, &base, &[author]));
+        }
+    }
+    dirs
+}
+
+fn subscription_file_marks(
+    st: &AppState,
+    folder_mode: &str,
+    target: &Value,
+    preferred_target: &Value,
+    base_target: &Value,
+    style_name: &str,
+    author_name: &str,
+    folder_name: &str,
+    downloads: &[Value],
+) -> Vec<DownloadedMark> {
+    let author_key = normalize_progress_key(author_name);
+    let active_paths = active_download_output_paths(downloads);
+    let mut marks = Vec::new();
+    for dir in local_scan_dirs_for_config(
+        st,
+        folder_mode,
+        target,
+        preferred_target,
+        base_target,
+        style_name,
+        author_name,
+        folder_name,
+    ) {
+        marks.extend(collect_file_marks_in_dir(&dir, &author_key, &active_paths));
+    }
+    marks
+}
+
+fn collect_downloaded_marks_with_files(
+    st: &AppState,
+    folder_mode: &str,
+    target: &Value,
+    preferred_target: &Value,
+    base_target: &Value,
+    style_name: &str,
+    author_name: &str,
+    folder_name: &str,
+    downloads: &[Value],
+) -> Vec<DownloadedMark> {
+    let mut marks = collect_downloaded_marks(downloads);
+    marks.extend(subscription_file_marks(
+        st,
+        folder_mode,
+        target,
+        preferred_target,
+        base_target,
+        style_name,
+        author_name,
+        folder_name,
+        downloads,
+    ));
+    marks
+}
+
+fn build_initial_pending_with_marks(
+    posts_newest_first: &[SubPost],
+    mode: &str,
+    resume_skip_history: bool,
+    resume_check_downloaded: bool,
+    author_name: &str,
+    marks: &[DownloadedMark],
+) -> Vec<SubPost> {
+    let mut queue: Vec<SubPost> = if mode == "full" {
+        posts_newest_first.to_vec()
+    } else if resume_skip_history {
+        Vec::new()
+    } else if resume_check_downloaded {
+        let author_key = normalize_progress_key(author_name);
+        posts_newest_first
+            .iter()
+            .filter(|p| !post_matches_downloaded(p, &author_key, marks))
+            .cloned()
+            .collect()
+    } else {
+        posts_newest_first.to_vec()
+    };
+    queue.reverse();
+    for p in &mut queue {
+        p.status = "pending".into();
+    }
+    queue
 }
 
 /// Build the initial pending queue. Crawler posts arrive newest -> oldest; the queue is
@@ -784,26 +1165,42 @@ fn build_initial_pending(
     author_name: &str,
     downloads: &[Value],
 ) -> Vec<SubPost> {
-    let mut queue: Vec<SubPost> = if mode == "full" {
-        posts_newest_first.to_vec()
-    } else if resume_skip_history {
-        Vec::new()
-    } else if resume_check_downloaded {
-        let marks = collect_downloaded_marks(downloads);
-        let author_key = normalize_progress_key(author_name);
-        posts_newest_first
-            .iter()
-            .filter(|p| !post_matches_downloaded(p, &author_key, &marks))
-            .cloned()
-            .collect()
+    let marks = if resume_check_downloaded {
+        collect_downloaded_marks(downloads)
     } else {
-        posts_newest_first.to_vec()
+        Vec::new()
     };
-    queue.reverse();
-    for p in &mut queue {
+    build_initial_pending_with_marks(
+        posts_newest_first,
+        mode,
+        resume_skip_history,
+        resume_check_downloaded,
+        author_name,
+        &marks,
+    )
+}
+
+fn backfill_missing_posts_with_marks(
+    posts_newest_first: &[SubPost],
+    known_ids: &HashSet<String>,
+    author_name: &str,
+    check_downloaded: bool,
+    marks: &[DownloadedMark],
+) -> Vec<SubPost> {
+    let author_key = normalize_progress_key(author_name);
+    let mut missing: Vec<SubPost> = posts_newest_first
+        .iter()
+        .filter(|p| {
+            !known_ids.contains(&p.id)
+                && !(check_downloaded && post_matches_downloaded(p, &author_key, marks))
+        })
+        .cloned()
+        .collect();
+    missing.reverse();
+    for p in &mut missing {
         p.status = "pending".into();
     }
-    queue
+    missing
 }
 
 /// Missing historical posts for full/resume backfill: not already in subscription
@@ -820,20 +1217,34 @@ fn backfill_missing_posts(
     } else {
         Vec::new()
     };
+    backfill_missing_posts_with_marks(
+        posts_newest_first,
+        known_ids,
+        author_name,
+        check_downloaded,
+        &marks,
+    )
+}
+
+/// 开启「检查已下载并续下」时，从现有待下载队列中剔除已经下载完成（下载记录或目标文件夹已有文件）
+/// 以及已经出现在历史记录中的作品，避免再次整批下载。
+fn prune_downloaded_pending(
+    pending: &mut Vec<SubPost>,
+    history: &[SubPost],
+    author_name: &str,
+    marks: &[DownloadedMark],
+) -> usize {
     let author_key = normalize_progress_key(author_name);
-    let mut missing: Vec<SubPost> = posts_newest_first
+    let finished_ids: HashSet<&str> = history
         .iter()
-        .filter(|p| {
-            !known_ids.contains(&p.id)
-                && !(check_downloaded && post_matches_downloaded(p, &author_key, &marks))
-        })
-        .cloned()
+        .filter(|p| matches!(p.status.as_str(), "completed" | "skipped"))
+        .map(|p| p.id.as_str())
         .collect();
-    missing.reverse();
-    for p in &mut missing {
-        p.status = "pending".into();
-    }
-    missing
+    let before = pending.len();
+    pending.retain(|p| {
+        !finished_ids.contains(p.id.as_str()) && !post_matches_downloaded(p, &author_key, marks)
+    });
+    before - pending.len()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2202,13 +2613,28 @@ impl SubscriptionStore {
             } else {
                 Vec::new()
             };
-        let pending = build_initial_pending(
+        let marks = if mode == "resume" && resume_check_downloaded && !resume_skip_history {
+            collect_downloaded_marks_with_files(
+                st,
+                folder_mode,
+                &target,
+                &preferred_target,
+                &base_target,
+                &style_name,
+                &author_name,
+                &folder_name,
+                &downloads,
+            )
+        } else {
+            Vec::new()
+        };
+        let pending = build_initial_pending_with_marks(
             &posts,
             mode,
             resume_skip_history,
             resume_check_downloaded,
             &author_name,
-            &downloads,
+            &marks,
         );
         let sub = Subscription {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
@@ -2430,6 +2856,9 @@ impl SubscriptionStore {
             existing.preferred_target.clone()
         };
         let mut backfill: Vec<SubPost> = Vec::new();
+        let mut extra_seen_ids: Vec<String> = Vec::new();
+        let mut downloaded_marks: Vec<DownloadedMark> = Vec::new();
+        let check_downloaded = mode == "resume" && resume_check_downloaded;
         let should_backfill = if mode == "full" {
             existing.mode != "full"
         } else if mode == "resume" && !resume_skip_history {
@@ -2440,6 +2869,20 @@ impl SubscriptionStore {
         } else {
             false
         };
+        if check_downloaded {
+            let downloads = st.downloader.list();
+            downloaded_marks = collect_downloaded_marks_with_files(
+                st,
+                folder_mode,
+                &target,
+                &preferred_target,
+                &base_target,
+                &style_name,
+                &existing.author_name,
+                &folder_name,
+                &downloads,
+            );
+        }
         let resolution_update = match v.get("resolution").and_then(Value::as_str) {
             Some(raw) => Some(normalize_subscription_resolution(raw)?),
             None => None,
@@ -2458,19 +2901,21 @@ impl SubscriptionStore {
             for p in &existing.pending {
                 known.insert(p.id.clone());
             }
-            let check_downloaded = mode == "resume" && resume_check_downloaded;
-            let downloads: Vec<Value> = if check_downloaded {
-                st.downloader.list()
-            } else {
-                Vec::new()
-            };
-            backfill = backfill_missing_posts(
+            backfill = backfill_missing_posts_with_marks(
                 &posts,
                 &known,
                 &existing.author_name,
                 check_downloaded,
-                &downloads,
+                &downloaded_marks,
             );
+            if check_downloaded {
+                let author_key = normalize_progress_key(&existing.author_name);
+                for p in &posts {
+                    if post_matches_downloaded(p, &author_key, &downloaded_marks) {
+                        extra_seen_ids.push(p.id.clone());
+                    }
+                }
+            }
         }
         let crawler_id_value = crawler.manifest.id.clone();
         let updated = self.mutate(id, |s| {
@@ -2478,6 +2923,19 @@ impl SubscriptionStore {
             s.mode = mode.clone();
             s.resume_skip_history = if s.mode == "resume" { resume_skip_history } else { true };
             s.resume_check_downloaded = if s.mode == "resume" { resume_check_downloaded } else { false };
+            if check_downloaded {
+                prune_downloaded_pending(
+                    &mut s.pending,
+                    &s.history,
+                    &s.author_name,
+                    &downloaded_marks,
+                );
+            }
+            for id in &extra_seen_ids {
+                if !s.seen_ids.iter().any(|x| x == id) {
+                    s.seen_ids.push(id.clone());
+                }
+            }
             if !backfill.is_empty() {
                 for p in &backfill {
                     if !s.seen_ids.iter().any(|x| x == &p.id) {
@@ -3205,11 +3663,40 @@ async fn worker_tick(st: &Arc<AppState>) {
                 let finished_at = now_secs();
                 match check_result {
                     Ok(raw_new_posts) => {
-                        let new_posts: Vec<SubPost> =
+                        let mut new_posts: Vec<SubPost> =
                             raw_new_posts.into_iter().map(sub_post_from_crawler).collect();
+                        let mut skipped_ids: Vec<String> = Vec::new();
+                        if !new_posts.is_empty() && sub.resume_check_downloaded {
+                            let downloads = st.downloader.list();
+                            let marks = collect_downloaded_marks_with_files(
+                                st,
+                                &sub.folder_mode,
+                                &sub.target,
+                                &sub.preferred_target,
+                                &sub.base_target,
+                                &sub.style_name,
+                                &sub.author_name,
+                                &sub.folder_name,
+                                &downloads,
+                            );
+                            let author_key = normalize_progress_key(&sub.author_name);
+                            new_posts.retain(|p| {
+                                if post_matches_downloaded(p, &author_key, &marks) {
+                                    skipped_ids.push(p.id.clone());
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                        }
                         let _ = st.subscriptions.mutate(&sub.id, |s| {
                             s.last_checked_at = now;
                             s.last_error.clear();
+                            for id in &skipped_ids {
+                                if !s.seen_ids.iter().any(|x| x == id) {
+                                    s.seen_ids.push(id.clone());
+                                }
+                            }
                             append_new_posts_chronological(s, new_posts);
                         });
                     }
@@ -3908,6 +4395,96 @@ mod tests {
         assert_eq!(ids(&missing), "4,5");
         let missing_all = backfill_missing_posts(&posts, &known, "作者甲", false, &[]);
         assert_eq!(ids(&missing_all), "3,4,5,6");
+    }
+
+    #[test]
+    fn file_name_keys_ignore_extension_and_copy_suffix() {
+        assert_eq!(
+            normalize_file_name_key("剧集 01 (1).mp4"),
+            normalize_progress_key("剧集 01")
+        );
+        assert_eq!(
+            normalize_file_name_key("剧集 02_1712345678901.mp4"),
+            normalize_progress_key("剧集 02")
+        );
+        assert_eq!(
+            normalize_file_name_key("剧集 03.mp4"),
+            normalize_progress_key("剧集 03")
+        );
+        assert_eq!(
+            normalize_file_name_key("标题带点.2024.mp4"),
+            normalize_progress_key("标题带点.2024")
+        );
+    }
+
+    #[test]
+    fn folder_file_marks_skip_existing_downloaded_files() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-files-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "第1集.mp4",
+            "第2集 (1).mp4",
+            "第3集.mp4.part",
+            "第4集.jpg",
+            "第5集_1712345678901.mp4",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let long_title = "超长标题片段".repeat(12);
+        let truncated: String = long_title.chars().take(50).collect();
+        std::fs::write(dir.join(format!("{truncated}.mp4")), b"x").unwrap();
+        std::fs::write(dir.join("第6集.mp4"), b"").unwrap();
+        std::fs::write(dir.join("第7集.mp4"), b"x").unwrap();
+        let mut active = HashSet::new();
+        active.insert(dir.join("第7集.mp4"));
+
+        let marks = collect_file_marks_in_dir(&dir, &normalize_progress_key("作者甲"), &active);
+        let mk = |title: &str| SubPost {
+            id: title.into(),
+            url: String::new(),
+            title: title.into(),
+            date: String::new(),
+            status: "pending".into(),
+            task_id: String::new(),
+            error: String::new(),
+            finished_at: 0,
+            task_snapshot: Value::Null,
+        };
+        let author = normalize_progress_key("作者甲");
+        assert!(post_matches_downloaded(&mk("第1集"), &author, &marks));
+        assert!(post_matches_downloaded(&mk("第2集"), &author, &marks));
+        assert!(!post_matches_downloaded(&mk("第3集"), &author, &marks), ".part is not downloaded");
+        assert!(!post_matches_downloaded(&mk("第4集"), &author, &marks), "non-video file ignored");
+        assert!(post_matches_downloaded(&mk("第5集"), &author, &marks));
+        assert!(!post_matches_downloaded(&mk("第6集"), &author, &marks), "empty file is not downloaded");
+        assert!(!post_matches_downloaded(&mk("第7集"), &author, &marks), "active download output ignored");
+        assert!(post_matches_downloaded(&mk(&long_title), &author, &marks), "truncated filename matches long title");
+        assert!(!post_matches_downloaded(
+            &mk("第1集"),
+            &normalize_progress_key("别的作者"),
+            &marks
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_downloaded_pending_removes_finished_and_folder_files() {
+        let mut pending = vec![
+            test_post("1", "pending", ""),
+            test_post("2", "pending", ""),
+            test_post("3", "pending", ""),
+        ];
+        let history = vec![test_post("1", "completed", "")];
+        let marks = vec![DownloadedMark {
+            title_key: normalize_progress_key("作品2"),
+            author_key: normalize_progress_key("测试作者"),
+            referer_key: String::new(),
+            from_folder: true,
+        }];
+        let removed = prune_downloaded_pending(&mut pending, &history, "测试作者", &marks);
+        assert_eq!(removed, 2);
+        let ids: Vec<&str> = pending.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["3"]);
     }
 
     #[test]
