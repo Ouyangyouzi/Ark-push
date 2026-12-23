@@ -1,18 +1,11 @@
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-pub const BUILTIN_CRAWLER_ID: &str = "hjw01";
-/// 所有内置爬虫 id（不可被自定义爬虫占用、不可编辑/删除/停用）。
-pub const BUILTIN_CRAWLER_IDS: &[&str] = &["hjw01", "pornhub"];
-fn is_reserved_builtin_id(id: &str) -> bool {
-    BUILTIN_CRAWLER_IDS.iter().any(|x| *x == id)
-}
-const RESERVED_IDS_TEXT: &str = "hjw01、pornhub";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 const FETCH_ATTEMPTS: usize = 3;
 const FETCH_RETRY_DELAY_MS: u64 = 300;
@@ -96,6 +89,30 @@ pub struct CrawlerManifest {
     pub url: CrawlerUrlConfig,
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    /// 站点根地址（用于设置面板展示，并作为 search.site 默认值）。
+    #[serde(default)]
+    pub site: String,
+    /// 请求 Cookie（可选，用户手动配置）。
+    #[serde(default)]
+    pub cookie: String,
+    /// 自定义 User-Agent（可选，留空使用默认浏览器 UA）。
+    #[serde(default)]
+    pub user_agent: String,
+    /// 每次请求前冷却秒数（0 表示不等待）。
+    #[serde(default)]
+    pub cooldown_secs: u64,
+    /// 同一爬虫最大并发请求数（0 使用默认 4，范围 1~16）。
+    #[serde(default)]
+    pub max_concurrency: u32,
+    /// 是否覆盖全局失败重试次数。
+    #[serde(default)]
+    pub override_retries: bool,
+    /// 覆盖时的总尝试次数（1~20）。
+    #[serde(default)]
+    pub retry_count: u32,
+    /// 代理地址（可选；填 null 表示该爬虫不使用代理）。
+    #[serde(default)]
+    pub proxy: String,
     #[serde(default)]
     pub author_name: AuthorNameConfig,
     #[serde(default)]
@@ -122,6 +139,14 @@ impl Default for CrawlerManifest {
             enabled: true,
             url: CrawlerUrlConfig::default(),
             headers: BTreeMap::new(),
+            site: String::new(),
+            cookie: String::new(),
+            user_agent: String::new(),
+            cooldown_secs: 0,
+            max_concurrency: 0,
+            override_retries: false,
+            retry_count: 0,
+            proxy: String::new(),
             author_name: AuthorNameConfig::default(),
             posts: PostsConfig::default(),
             article: ArticleConfig::default(),
@@ -392,7 +417,6 @@ impl Default for FolderRule {
 #[derive(Debug, Clone)]
 pub struct CrawlerEntry {
     pub manifest: CrawlerManifest,
-    pub builtin: bool,
     pub source_file: String,
     pub raw: String,
 }
@@ -433,16 +457,27 @@ pub struct CrawlerStore {
     dir: PathBuf,
     http: reqwest::Client,
     state: RwLock<CrawlerRegistry>,
+    last_request: Mutex<HashMap<String, Instant>>,
+    semaphores: RwLock<HashMap<String, std::sync::Arc<tokio::sync::Semaphore>>>,
 }
 
 fn decode_html_entities(s: &str) -> String {
     s.replace("&amp;", "&")
         .replace("&quot;", "\"")
+        .replace("&#039;", "'")
         .replace("&#39;", "'")
         .replace("&#x27;", "'")
+        .replace("&apos;", "'")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&nbsp;", " ")
+        .replace("&#8217;", "’")
+        .replace("&#8216;", "‘")
+        .replace("&#8220;", "“")
+        .replace("&#8221;", "”")
+        .replace("&#8211;", "–")
+        .replace("&#8212;", "—")
+        .replace("&#8230;", "…")
 }
 
 fn decode_js_url(raw: &str) -> String {
@@ -607,7 +642,7 @@ fn apply_cut_markers(mut s: String, cut_before: &[String], cut_after: &[String])
     s
 }
 
-fn validate_manifest(mut m: CrawlerManifest, allow_builtin_id: bool) -> Result<CrawlerManifest, String> {
+fn validate_manifest(mut m: CrawlerManifest) -> Result<CrawlerManifest, String> {
     if m.schema != 1 {
         return Err(format!("不支持的爬虫 schema：{}（当前仅支持 1）", m.schema));
     }
@@ -622,12 +657,6 @@ fn validate_manifest(mut m: CrawlerManifest, allow_builtin_id: bool) -> Result<C
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
     {
         return Err("id 只能包含小写字母、数字、下划线和连字符，长度 1~40".into());
-    }
-    if is_reserved_builtin_id(&m.id) && !allow_builtin_id {
-        return Err(format!(
-            "id `{}` 为内置爬虫保留（内置 id：{RESERVED_IDS_TEXT}），请换一个 id",
-            m.id
-        ));
     }
     m.name = m.name.trim().to_string();
     if m.name.is_empty() {
@@ -676,6 +705,77 @@ fn validate_manifest(mut m: CrawlerManifest, allow_builtin_id: bool) -> Result<C
     m.url.author_url = m.url.author_url.trim().to_string();
     m.url.page_url = m.url.page_url.trim().to_string();
     m.url.next_page_regex = next_pat;
+
+    // ---- runtime settings ----
+    m.site = m.site.trim().trim_end_matches('/').to_string();
+    if m.site.is_empty() {
+        m.site = m.search.site.trim().trim_end_matches('/').to_string();
+    }
+    if !m.site.is_empty() {
+        let s = if m.site.starts_with("http://") || m.site.starts_with("https://") {
+            m.site.clone()
+        } else {
+            format!("https://{}", m.site)
+        };
+        let u = url::Url::parse(&s).map_err(|_| format!("site 不是有效的网站地址：{}", m.site))?;
+        if u.scheme() != "http" && u.scheme() != "https" {
+            return Err("site 需为 http:// 或 https:// 网站地址".into());
+        }
+        m.site = origin_of(&u);
+    }
+    // 兼容旧文件：把 headers 里的 Cookie / User-Agent 迁移到独立设置字段
+    let header_keys: Vec<String> = m
+        .headers
+        .keys()
+        .filter(|k| {
+            let lk = k.trim().to_ascii_lowercase();
+            lk == "cookie" || lk == "user-agent"
+        })
+        .cloned()
+        .collect();
+    let mut header_cookie: Option<String> = None;
+    let mut header_ua: Option<String> = None;
+    for k in header_keys {
+        let lk = k.trim().to_ascii_lowercase();
+        if let Some(v) = m.headers.remove(&k) {
+            if lk == "cookie" {
+                header_cookie = Some(v);
+            } else if lk == "user-agent" {
+                header_ua = Some(v);
+            }
+        }
+    }
+    if m.cookie.trim().is_empty() {
+        if let Some(v) = header_cookie {
+            m.cookie = v;
+        }
+    }
+    if m.user_agent.trim().is_empty() {
+        if let Some(v) = header_ua {
+            m.user_agent = v;
+        }
+    }
+    m.cookie = m.cookie.replace(['\r', '\n'], " ").trim().to_string();
+    m.user_agent = m.user_agent.replace(['\r', '\n'], " ").trim().to_string();
+    if m.cookie.chars().count() > 16384 {
+        return Err("Cookie 不能超过 16384 个字符".into());
+    }
+    if m.user_agent.chars().count() > 512 {
+        return Err("User-Agent 不能超过 512 个字符".into());
+    }
+    m.proxy = m.proxy.trim().to_string();
+    if m.proxy.eq_ignore_ascii_case("null") {
+        m.proxy.clear();
+    }
+    if !m.proxy.is_empty() {
+        reqwest::Proxy::all(&m.proxy).map_err(|e| format!("代理地址无效：{e}"))?;
+    }
+    m.cooldown_secs = m.cooldown_secs.min(3600);
+    m.max_concurrency = m.max_concurrency.min(16);
+    m.retry_count = m.retry_count.min(20);
+    if m.override_retries && m.retry_count == 0 {
+        m.retry_count = FETCH_ATTEMPTS as u32;
+    }
 
     // ---- headers ----
     for (k, v) in &m.headers {
@@ -807,6 +907,9 @@ fn validate_manifest(mut m: CrawlerManifest, allow_builtin_id: bool) -> Result<C
 
     // ---- search（关键词订阅） ----
     m.search.site = m.search.site.trim().trim_end_matches('/').to_string();
+    if m.search.site.is_empty() && !m.search.url.trim().is_empty() && !m.site.is_empty() {
+        m.search.site = m.site.clone();
+    }
     m.search.url = m.search.url.trim().to_string();
     m.search.page_url = m.search.page_url.trim().to_string();
     m.search.next_page_regex = m.search.next_page_regex.trim().to_string();
@@ -1061,26 +1164,31 @@ fn validate_manifest(mut m: CrawlerManifest, allow_builtin_id: bool) -> Result<C
     Ok(m)
 }
 
-pub fn builtin_manifest() -> CrawlerManifest {
-    CrawlerManifest::default()
-}
-
-pub fn builtin_manifests() -> Vec<CrawlerManifest> {
-    Vec::new()
-}
-
-fn parse_manifest_content(content: &str, allow_builtin_id: bool) -> Result<CrawlerManifest, String> {
+fn parse_manifest_content(content: &str) -> Result<CrawlerManifest, String> {
     let value: Value = serde_json::from_str(content).map_err(|e| format!("JSON 解析失败：{e}"))?;
     if !value.is_object() {
         return Err("爬虫文件必须是一个 JSON 对象".into());
     }
     let manifest: CrawlerManifest =
         serde_json::from_value(value).map_err(|e| format!("爬虫字段格式错误：{e}"))?;
-    validate_manifest(manifest, allow_builtin_id)
+    validate_manifest(manifest)
 }
 
 pub fn validate_crawler_content(content: &str) -> Result<CrawlerManifest, String> {
-    parse_manifest_content(content, false)
+    parse_manifest_content(content)
+}
+
+fn crawler_config_json(m: &CrawlerManifest) -> Value {
+    json!({
+        "site": m.site,
+        "cookie": m.cookie,
+        "user_agent": m.user_agent,
+        "cooldown_secs": m.cooldown_secs,
+        "max_concurrency": m.max_concurrency,
+        "override_retries": m.override_retries,
+        "retry_count": m.retry_count,
+        "proxy": m.proxy,
+    })
 }
 
 pub fn crawler_public_info(entry: &CrawlerEntry) -> Value {
@@ -1091,7 +1199,6 @@ pub fn crawler_public_info(entry: &CrawlerEntry) -> Value {
         "version": m.version,
         "description": m.description,
         "enabled": m.enabled,
-        "builtin": entry.builtin,
         "source_file": entry.source_file,
         "modes": m.modes,
         "folder_match": {
@@ -1105,6 +1212,7 @@ pub fn crawler_public_info(entry: &CrawlerEntry) -> Value {
             "site": m.search.site,
             "url": m.search.url,
         },
+        "config": crawler_config_json(m),
     })
 }
 
@@ -1116,13 +1224,14 @@ pub fn crawler_item_summary(entry: &CrawlerEntry) -> Value {
         "version": m.version,
         "description": m.description,
         "enabled": m.enabled,
-        "builtin": entry.builtin,
         "source_file": entry.source_file,
         "modes": m.modes,
         "folder_match_description": m.folder_match.description,
         "url_match": m.url.match_regex,
         "search_enabled": !m.search.url.trim().is_empty(),
         "search_site": m.search.site,
+        "site": m.site,
+        "config": crawler_config_json(m),
     })
 }
 
@@ -1758,6 +1867,8 @@ impl CrawlerStore {
             dir,
             http,
             state: RwLock::new(CrawlerRegistry::default()),
+            last_request: Mutex::new(HashMap::new()),
+            semaphores: RwLock::new(HashMap::new()),
         };
         store.reload();
         store
@@ -1796,18 +1907,8 @@ impl CrawlerStore {
                         continue;
                     }
                 };
-                match parse_manifest_content(&raw, false) {
+                match parse_manifest_content(&raw) {
                     Ok(manifest) => {
-                        if is_reserved_builtin_id(&manifest.id) {
-                            errors.push(CrawlerLoadError {
-                                file,
-                                error: format!(
-                                    "id `{}` 为内置爬虫保留（内置 id：{RESERVED_IDS_TEXT}）",
-                                    manifest.id
-                                ),
-                            });
-                            continue;
-                        }
                         if !seen_ids.insert(manifest.id.clone()) {
                             errors.push(CrawlerLoadError {
                                 file,
@@ -1817,7 +1918,6 @@ impl CrawlerStore {
                         }
                         custom.push(CrawlerEntry {
                             manifest,
-                            builtin: false,
                             source_file: file,
                             raw,
                         });
@@ -1826,37 +1926,33 @@ impl CrawlerStore {
                 }
             }
         }
-        let mut entries = custom;
-        for manifest in builtin_manifests() {
-            let builtin_raw = serde_json::to_string_pretty(&manifest).unwrap_or_default();
-            entries.push(CrawlerEntry {
-                manifest,
-                builtin: true,
-                source_file: String::new(),
-                raw: builtin_raw,
-            });
-        }
+        let entries = custom;
         let mut reg = self.state.write();
         reg.entries = entries;
         reg.errors = errors;
+        let limits: Vec<(String, u32)> = reg
+            .entries
+            .iter()
+            .map(|e| {
+                let limit = if e.manifest.max_concurrency == 0 {
+                    4
+                } else {
+                    e.manifest.max_concurrency.clamp(1, 16)
+                };
+                (e.manifest.id.clone(), limit)
+            })
+            .collect();
+        drop(reg);
+        let mut sems: HashMap<String, std::sync::Arc<tokio::sync::Semaphore>> = HashMap::new();
+        for (id, limit) in limits {
+            sems.insert(id, std::sync::Arc::new(tokio::sync::Semaphore::new(limit as usize)));
+        }
+        *self.semaphores.write() = sems;
     }
 
     pub fn list_payload(&self) -> Value {
         let reg = self.state.read();
-        let mut items: Vec<Value> = reg
-            .entries
-            .iter()
-            .filter(|e| e.builtin)
-            .map(crawler_item_summary)
-            .collect();
-        for item in reg
-            .entries
-            .iter()
-            .filter(|e| !e.builtin)
-            .map(crawler_item_summary)
-        {
-            items.push(item);
-        }
+        let items: Vec<Value> = reg.entries.iter().map(crawler_item_summary).collect();
         let errors: Vec<Value> = reg
             .errors
             .iter()
@@ -1865,29 +1961,25 @@ impl CrawlerStore {
         json!({
             "items": items,
             "errors": errors,
-            "guide_version": 2,
-            "builtin_id": BUILTIN_CRAWLER_ID,
-            "builtin_ids": BUILTIN_CRAWLER_IDS,
+            "guide_version": 3,
         })
     }
 
-    /// 导出自定义爬虫（内置爬虫随程序自带，不导出）。
+    /// 导出已安装的爬虫。
     pub fn export_backup(&self) -> Vec<Value> {
         let reg = self.state.read();
         reg.entries
             .iter()
-            .filter(|e| !e.builtin)
             .map(|e| json!({"file": e.source_file, "content": e.raw}))
             .collect()
     }
 
-    /// 从备份恢复自定义爬虫，整体替换当前自定义爬虫文件。
+    /// 从备份恢复爬虫，整体替换当前爬虫文件。
     pub fn import_backup(&self, rows: &[Value]) -> usize {
         let existing: Vec<String> = {
             let reg = self.state.read();
             reg.entries
                 .iter()
-                .filter(|e| !e.builtin)
                 .map(|e| e.source_file.clone())
                 .collect()
         };
@@ -1902,12 +1994,9 @@ impl CrawlerStore {
             if content.trim().is_empty() {
                 continue;
             }
-            let Ok(manifest) = parse_manifest_content(content, false) else {
+            let Ok(manifest) = parse_manifest_content(content) else {
                 continue;
             };
-            if is_reserved_builtin_id(&manifest.id) {
-                continue;
-            }
             let file_name = format!("{}.crawler.json", manifest.id);
             if self.persist_manifest(&manifest, &file_name).is_ok() {
                 count += 1;
@@ -1961,19 +2050,66 @@ impl CrawlerStore {
         Ok(())
     }
 
+    fn unique_crawler_id(&self, base: &str, entries: &[CrawlerEntry]) -> String {
+        let base = base.trim();
+        for n in 2..=9999u32 {
+            let suffix = format!("_{n}");
+            let max_base = 40usize.saturating_sub(suffix.len());
+            let mut stem: String = base.chars().take(max_base).collect();
+            stem = stem.trim_end_matches(|c| c == '_' || c == '-').to_string();
+            if stem.is_empty() {
+                stem = "crawler".chars().take(max_base).collect();
+            }
+            let cand = format!("{stem}{suffix}");
+            if !entries.iter().any(|e| e.manifest.id == cand) {
+                return cand;
+            }
+        }
+        format!("crawler_{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
+    }
+
+    fn unique_crawler_name(&self, base: &str, entries: &[CrawlerEntry]) -> String {
+        let base = base.trim();
+        for n in 2..=9999u32 {
+            let suffix = format!(" ({n})");
+            let max_base = 60usize.saturating_sub(suffix.chars().count());
+            let stem: String = base.chars().take(max_base).collect();
+            let stem = stem.trim();
+            let stem = if stem.is_empty() { "爬虫" } else { stem };
+            let cand = format!("{stem}{suffix}");
+            if !entries
+                .iter()
+                .any(|e| e.manifest.name.trim().eq_ignore_ascii_case(cand.trim()))
+            {
+                return cand;
+            }
+        }
+        format!("{base} (副本)").chars().take(60).collect()
+    }
+
     pub fn create_from_content(&self, content: &str) -> Result<Value, String> {
-        let manifest = parse_manifest_content(content, false)?;
-        if self
-            .state
-            .read()
-            .entries
+        let entries = self.state.read().entries.clone();
+        let mut manifest = parse_manifest_content(content)?;
+        let mut renamed_from: Option<String> = None;
+        let mut renamed_name_from: Option<String> = None;
+        if let Some(existing) = entries.iter().find(|e| e.manifest.id == manifest.id) {
+            let same = serde_json::to_value(&existing.manifest).ok()
+                == serde_json::to_value(&manifest).ok();
+            if same {
+                return Err(format!(
+                    "爬虫 id `{}` 已存在且内容相同，无需重复导入",
+                    manifest.id
+                ));
+            }
+            renamed_from = Some(manifest.id.clone());
+            manifest.id = self.unique_crawler_id(&manifest.id, &entries);
+        }
+        if entries
             .iter()
-            .any(|e| e.manifest.id == manifest.id)
+            .any(|e| e.manifest.name.trim().eq_ignore_ascii_case(manifest.name.trim()))
         {
-            return Err(format!(
-                "爬虫 id `{}` 已存在；如需修改请使用编辑/更新",
-                manifest.id
-            ));
+            renamed_name_from = Some(manifest.name.clone());
+            manifest.name = self.unique_crawler_name(&manifest.name, &entries);
         }
         let file_name = format!("{}.crawler.json", manifest.id);
         self.persist_manifest(&manifest, &file_name)?;
@@ -1981,16 +2117,22 @@ impl CrawlerStore {
         let entry = self
             .get(&manifest.id)
             .ok_or_else(|| "保存后未能加载爬虫".to_string())?;
-        Ok(crawler_public_info(&entry))
+        let mut info = crawler_public_info(&entry);
+        if let Some(o) = info.as_object_mut() {
+            if let Some(from) = renamed_from {
+                o.insert("renamed_from".into(), json!(from));
+            }
+            if let Some(from) = renamed_name_from {
+                o.insert("renamed_name_from".into(), json!(from));
+            }
+        }
+        Ok(info)
     }
 
     pub fn update_from_content(&self, id: &str, content: &str) -> Result<Value, String> {
         let id = id.trim();
         let existing = self.get(id).ok_or_else(|| "爬虫不存在".to_string())?;
-        if existing.builtin {
-            return Err("内置爬虫不可修改；可在下方复制说明后新建自定义爬虫".into());
-        }
-        let manifest = parse_manifest_content(content, false)?;
+        let manifest = parse_manifest_content(content)?;
         if manifest.id != existing.manifest.id {
             return Err(format!(
                 "爬虫 id 不可修改（文件 id 为 {}，提交内容 id 为 {}）",
@@ -2007,9 +2149,6 @@ impl CrawlerStore {
 
     pub fn delete(&self, id: &str) -> Result<Value, String> {
         let entry = self.get(id).ok_or_else(|| "爬虫不存在".to_string())?;
-        if entry.builtin {
-            return Err("内置爬虫不可删除".into());
-        }
         let path = self.dir.join(&entry.source_file);
         if path.exists() {
             std::fs::remove_file(&path).map_err(|e| format!("删除爬虫文件失败：{e}"))?;
@@ -2020,15 +2159,71 @@ impl CrawlerStore {
 
     pub fn toggle(&self, id: &str, enabled: Option<bool>) -> Result<Value, String> {
         let entry = self.get(id).ok_or_else(|| "爬虫不存在".to_string())?;
-        if entry.builtin {
-            return Err("内置爬虫始终启用，不可停用".into());
-        }
         let mut manifest = entry.manifest.clone();
         manifest.enabled = enabled.unwrap_or(!manifest.enabled);
         self.persist_manifest(&manifest, &entry.source_file)?;
         self.reload();
         let updated = self.get(id).ok_or_else(|| "更新后未能加载爬虫".to_string())?;
         Ok(crawler_public_info(&updated))
+    }
+
+    pub fn update_config(&self, id: &str, v: &Value) -> Result<Value, String> {
+        let id = id.trim();
+        let existing = self.get(id).ok_or_else(|| "爬虫不存在".to_string())?;
+        let mut manifest = existing.manifest.clone();
+        if let Some(s) = v.get("site").and_then(Value::as_str) {
+            let site = s.trim().trim_end_matches('/').to_string();
+            manifest.site = site.clone();
+            if !manifest.search.url.trim().is_empty() || !manifest.search.site.trim().is_empty() {
+                manifest.search.site = site;
+            }
+        }
+        if let Some(s) = v.get("cookie").and_then(Value::as_str) {
+            manifest.cookie = s.trim().to_string();
+        }
+        if let Some(s) = v.get("user_agent").and_then(Value::as_str) {
+            manifest.user_agent = s.trim().to_string();
+        }
+        if let Some(s) = v.get("proxy").and_then(Value::as_str) {
+            manifest.proxy = s.trim().to_string();
+        }
+        let num = |key: &str, cur: u64| -> u64 {
+            match v.get(key) {
+                Some(x) if x.is_null() => 0,
+                Some(x) => x
+                    .as_u64()
+                    .or_else(|| x.as_f64().map(|f| f.max(0.0).round() as u64))
+                    .or_else(|| {
+                        x.as_str()
+                            .and_then(|s| s.trim().parse::<f64>().ok())
+                            .map(|f| f.max(0.0).round() as u64)
+                    })
+                    .unwrap_or(cur),
+                None => cur,
+            }
+        };
+        if v.get("cooldown_secs").is_some() {
+            manifest.cooldown_secs = num("cooldown_secs", manifest.cooldown_secs);
+        }
+        if v.get("max_concurrency").is_some() {
+            manifest.max_concurrency = num("max_concurrency", manifest.max_concurrency as u64) as u32;
+        }
+        if v.get("retry_count").is_some() {
+            manifest.retry_count = num("retry_count", manifest.retry_count as u64) as u32;
+        }
+        if let Some(x) = v.get("override_retries") {
+            manifest.override_retries = x
+                .as_bool()
+                .or_else(|| x.as_i64().map(|n| n != 0))
+                .unwrap_or(manifest.override_retries);
+        }
+        let manifest = validate_manifest(manifest)?;
+        self.persist_manifest(&manifest, &existing.source_file)?;
+        self.reload();
+        let entry = self
+            .get(id)
+            .ok_or_else(|| "更新后未能加载爬虫".to_string())?;
+        Ok(crawler_public_info(&entry))
     }
 
     pub fn resolve_entry_url(&self, entry: &CrawlerEntry, raw: &str) -> Result<ResolvedUrl, String> {
@@ -2058,7 +2253,7 @@ impl CrawlerStore {
         }
         let entries = self.state.read().entries.clone();
         let mut disabled_match: Option<CrawlerEntry> = None;
-        for entry in entries.iter().filter(|e| !e.builtin) {
+        for entry in entries.iter() {
             let Ok(re) = Regex::new(&entry.manifest.url.match_regex) else {
                 continue;
             };
@@ -2071,15 +2266,6 @@ impl CrawlerStore {
             }
             let resolved = entry.resolve_url(trimmed)?;
             return Ok((entry.clone(), resolved));
-        }
-        for entry in entries.iter().filter(|e| e.builtin) {
-            let Ok(re) = Regex::new(&entry.manifest.url.match_regex) else {
-                continue;
-            };
-            if re.is_match(trimmed) {
-                let resolved = entry.resolve_url(trimmed)?;
-                return Ok((entry.clone(), resolved));
-            }
         }
         if let Some(entry) = disabled_match {
             return Err(format!(
@@ -2141,23 +2327,15 @@ impl CrawlerStore {
         } else {
             let mut picked: Option<CrawlerEntry> = None;
             let mut disabled: Option<CrawlerEntry> = None;
-            for entry in entries.iter().filter(|e| e.builtin && e.manifest.enabled) {
-                if entry.search_supported() {
+            for entry in entries.iter() {
+                if !entry.search_supported() {
+                    continue;
+                }
+                if entry.manifest.enabled {
                     picked = Some(entry.clone());
                     break;
-                }
-            }
-            if picked.is_none() {
-                for entry in entries.iter().filter(|e| !e.builtin) {
-                    if !entry.search_supported() {
-                        continue;
-                    }
-                    if entry.manifest.enabled {
-                        picked = Some(entry.clone());
-                        break;
-                    } else if disabled.is_none() {
-                        disabled = Some(entry.clone());
-                    }
+                } else if disabled.is_none() {
+                    disabled = Some(entry.clone());
                 }
             }
             match picked {
@@ -2170,7 +2348,7 @@ impl CrawlerStore {
                         ));
                     }
                     return Err(
-                        "当前没有支持关键词订阅的爬虫：请先在「增强功能 → 爬虫」中导入带 search 配置的爬虫。"
+                        "当前没有支持关键词订阅的爬虫：请先在「增强功能 → 爬虫」中导入或启用带 search 配置的爬虫。"
                             .into(),
                     );
                 }
@@ -2220,16 +2398,70 @@ impl CrawlerStore {
         Ok((entry, resolved))
     }
 
+    fn http_client_for(&self, entry: &CrawlerEntry) -> Result<reqwest::Client, String> {
+        let proxy = entry.manifest.proxy.trim();
+        if proxy.is_empty() {
+            return Ok(self.http.clone());
+        }
+        let p = reqwest::Proxy::all(proxy).map_err(|e| format!("代理地址无效：{e}"))?;
+        reqwest::Client::builder()
+            .proxy(p)
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(25))
+            .pool_idle_timeout(Duration::from_secs(45))
+            .build()
+            .map_err(|e| format!("创建代理请求客户端失败：{e}"))
+    }
+
     async fn fetch_text(
         &self,
         entry: &CrawlerEntry,
         url: &str,
         label: &str,
     ) -> Result<Option<String>, String> {
+        let sem = self.semaphores.read().get(&entry.manifest.id).cloned();
+        let _permit = match sem {
+            Some(s) => Some(
+                s.acquire_owned()
+                    .await
+                    .map_err(|e| format!("爬虫并发限制器异常：{e}"))?,
+            ),
+            None => None,
+        };
+        if entry.manifest.cooldown_secs > 0 {
+            let wait = {
+                let map = self.last_request.lock();
+                match map.get(&entry.manifest.id) {
+                    Some(prev) => {
+                        let need = Duration::from_secs(entry.manifest.cooldown_secs);
+                        let elapsed = prev.elapsed();
+                        if elapsed < need {
+                            need - elapsed
+                        } else {
+                            Duration::ZERO
+                        }
+                    }
+                    None => Duration::ZERO,
+                }
+            };
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+            self.last_request
+                .lock()
+                .insert(entry.manifest.id.clone(), Instant::now());
+        }
+        let client = self.http_client_for(entry)?;
+        let ua = if entry.manifest.user_agent.trim().is_empty() {
+            USER_AGENT
+        } else {
+            entry.manifest.user_agent.trim()
+        };
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(
             reqwest::header::USER_AGENT,
-            reqwest::header::HeaderValue::from_static(USER_AGENT),
+            reqwest::header::HeaderValue::from_str(ua)
+                .map_err(|e| format!("User-Agent 无效：{e}"))?,
         );
         headers.insert(
             reqwest::header::ACCEPT,
@@ -2248,18 +2480,28 @@ impl CrawlerStore {
                 .map_err(|e| format!("爬虫请求头 `{k}` 的值无效：{e}"))?;
             headers.insert(name, value);
         }
+        if !entry.manifest.cookie.trim().is_empty() {
+            let value = reqwest::header::HeaderValue::from_str(entry.manifest.cookie.trim())
+                .map_err(|e| format!("Cookie 无效：{e}"))?;
+            headers.insert(reqwest::header::COOKIE, value);
+        }
+        let attempts: usize = if entry.manifest.override_retries {
+            entry.manifest.retry_count.clamp(1, 20) as usize
+        } else {
+            FETCH_ATTEMPTS
+        };
         let mut last_error = String::new();
-        for attempt in 0..FETCH_ATTEMPTS {
-            let resp = match self.http.get(url).headers(headers.clone()).send().await {
+        for attempt in 0..attempts {
+            let resp = match client.get(url).headers(headers.clone()).send().await {
                 Ok(resp) => resp,
                 Err(e) => {
                     last_error = format!("请求{label}失败: {}", error_chain(&e));
-                    if attempt + 1 < FETCH_ATTEMPTS {
+                    if attempt + 1 < attempts {
                         tracing::warn!(
                             "crawler fetch {} attempt {}/{} failed: {}; retrying",
                             url,
                             attempt + 1,
-                            FETCH_ATTEMPTS,
+                            attempts,
                             last_error
                         );
                         tokio::time::sleep(Duration::from_millis(
@@ -2279,12 +2521,12 @@ impl CrawlerStore {
                 last_error = format!("{label}返回 HTTP {}", status.as_u16());
                 let retryable = status == reqwest::StatusCode::TOO_MANY_REQUESTS
                     || status.is_server_error();
-                if retryable && attempt + 1 < FETCH_ATTEMPTS {
+                if retryable && attempt + 1 < attempts {
                     tracing::warn!(
                         "crawler fetch {} attempt {}/{} got {}; retrying",
                         url,
                         attempt + 1,
-                        FETCH_ATTEMPTS,
+                        attempts,
                         last_error
                     );
                     tokio::time::sleep(Duration::from_millis(
@@ -2299,12 +2541,12 @@ impl CrawlerStore {
                 Ok(text) => return Ok(Some(text)),
                 Err(e) => {
                     last_error = format!("读取{label}失败: {}", error_chain(&e));
-                    if attempt + 1 < FETCH_ATTEMPTS {
+                    if attempt + 1 < attempts {
                         tracing::warn!(
                             "crawler fetch body {} attempt {}/{} failed: {}; retrying",
                             url,
                             attempt + 1,
-                            FETCH_ATTEMPTS,
+                            attempts,
                             last_error
                         );
                         tokio::time::sleep(Duration::from_millis(
@@ -2680,7 +2922,7 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
 一、交付要求
 ==============================
 1. 只输出一个 JSON 对象（放在一个 ```json 代码块里即可），不要输出脚本、Python/JS 代码或额外解释。
-2. 文件保存为 `<id>.crawler.json`，用户会在「增强功能 → 爬虫 → 添加爬虫」中粘贴或导入。
+2. 文件保存为 `<id>.crawler.json`，用户会在「增强功能 → 爬虫 → 添加爬虫」中粘贴或导入（支持一次选择多个 `.crawler.json` 文件批量导入；如果导入的爬虫 id/名称与已有爬虫重名但文件内容不同，系统会自动重命名，不会覆盖已有爬虫）。
 3. 运行时没有 Node/Python，爬虫是声明式 JSON 配置；HTML 抓取用 HTTP GET，正则使用 Rust regex 语法：
    - 命名捕获组必须写 `(?P<name>...)`（不要用 `(?<name>...)`）。
    - 不支持环视（lookahead/lookbehind）和反向引用（\1）；需要时改用多次简单正则或 split。
@@ -2693,6 +2935,7 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
    - `modes`：这个网站的订阅模式选项（值只能是 full / resume，标签和说明可按该网站语义自定义，可只开放其中一个）；
    - `folder_match`：这个网站专用的「自动匹配文件夹」规则（含中文 description 与 rules）；
    - `search`（推荐）：关键词搜索订阅配置，让用户在「添加订阅 → 关键词订阅」中只输入关键词（如演员名）就能搜索并订阅该关键词的结果。
+   - 运行时设置（`site` / `cookie` / `user_agent` / `cooldown_secs` / `max_concurrency` / `override_retries` / `retry_count` / `proxy`）均为可选字段：可以在 JSON 中给出合理默认值，也可以省略，之后由用户在「爬虫设置」弹窗中配置并自动保存。若目标网站有 Cloudflare/登录限制，请在 `description` 中提醒用户导入后到「爬虫设置」填写 Cookie 和 User-Agent。
 7. 写完后自查：JSON 能被解析；所有正则能编译；所有 `{占位符}` 都在本文档列出的可用范围内；`url.match` 与 `author_url` 生成的标准链接都能匹配；用目标网址走一遍能解析出作者名、作品列表、标题和文章页 m3u8 地址。
 
 ==============================
@@ -2700,13 +2943,21 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
 ==============================
 顶层字段（不要添加未列出的字段，多余字段会被校验拒绝）：
 - `schema`: 固定为 1
-- `id`: 爬虫唯一标识，小写字母/数字/下划线/连字符，长度 1~40，不能是保留的 `hjw01`、`pornhub`；例如 `example_site`
+- `id`: 爬虫唯一标识，小写字母/数字/下划线/连字符，长度 1~40；例如 `example_site`
 - `name`: 显示名称（中文，≤60 字），例如 `示例站点`
 - `version`: 版本号，例如 `1.0.0`
 - `description`: 适配的网站/页面说明
 - `enabled`: true 或 false（导入后是否启用）
 - `url`: 链接识别与分页配置（见下）
-- `headers`: 可选，额外 HTTP 请求头对象，例如 `{"Referer": "https://example.com/"}`；不写则用默认浏览器 UA
+- `headers`: 可选，额外 HTTP 请求头对象，例如 `{"Referer": "https://example.com/"}`；不写则用默认浏览器 UA。Cookie 与 User-Agent 推荐改用下面的 `cookie` / `user_agent` 字段（旧文件中的 headers.Cookie / headers.User-Agent 会自动迁移）
+- `site`: 可选，网站根地址（例如 `https://www.example.com`）；不写时取 `search.site`，用于「爬虫设置」面板展示，也可作为 `search.site` 的默认值
+- `cookie`: 可选，请求 Cookie 字符串（遇到 Cloudflare 验证、登录墙或访问不稳定时由用户在「爬虫设置」中填写；也可直接写在爬虫 JSON 里）
+- `user_agent`: 可选，自定义 User-Agent；留空使用默认浏览器 UA
+- `cooldown_secs`: 可选，每次请求前的冷却秒数（0~3600，默认 0；可减少触发站点风控）
+- `max_concurrency`: 可选，同一爬虫最大并发请求数（0 表示使用默认推荐值 4，范围 1~16）
+- `override_retries`: 可选，是否覆盖全局失败重试次数（默认 false）
+- `retry_count`: 可选，覆盖全局时的总尝试次数（1~20；`override_retries=true` 且为 0 时按 3 次）
+- `proxy`: 可选，该爬虫独立代理地址（例如 `http://127.0.0.1:7890`；填 `null` 表示该爬虫不使用代理）
 - `author_name`: 作者名提取规则
 - `posts`: 作品列表提取规则
 - `article`: 文章页视频提取规则
@@ -2821,6 +3072,7 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
   "version": "1.0.0",
   "description": "适配 example.com 作者页与文章页",
   "enabled": true,
+  "site": "https://example.com",
   "url": {
     "match": "^https?://(?:www\\.)?example\\.com/author/(?P<author_id>\\d+)(?:/|$)",
     "author_url": "{origin}/author/{author_id}/new/",
@@ -2915,7 +3167,7 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
 ==============================
 四、输出前自检清单
 ==============================
-- [ ] `schema` = 1；`id` 唯一且不是 `hjw01`/`pornhub`；`name`/`version`/`description` 已填写。
+- [ ] `schema` = 1；`id` 唯一；`name`/`version`/`description` 已填写。
 - [ ] `url.match` 能匹配目标网址，且包含 `(?P<author_id>...)`；`url.author_url` 生成的标准链接也能被 `url.match` 匹配。
 - [ ] `url.page_url` 与 `next_page_regex` 对应真实分页规则（或确认网站没有下一页标记时留空）。
 - [ ] `posts.item_regex` 能从真实列表 HTML 抓到 `id`（或 `id_regex`）和 `title`，能拼出可访问的文章 URL；列表顺序为网站默认的最新→最旧，历史分页完整，便于续接订阅的「检查已下载并续下」识别进度。
@@ -2996,57 +3248,6 @@ mod tests {
     }
 
     #[test]
-    fn builtin_manifest_validates_and_matches_legacy_urls() {
-        let dir = temp_state("builtin");
-        let store = CrawlerStore::new(dir.to_str().unwrap());
-        let list = store.list_payload();
-        let items = list["items"].as_array().unwrap();
-        assert!(items.iter().any(|it| it["id"] == BUILTIN_CRAWLER_ID && it["builtin"] == true));
-
-        let (entry, resolved) = store
-            .resolve_url("https://www.hjw01.com/author/309691/new/")
-            .unwrap();
-        assert_eq!(entry.manifest.id, BUILTIN_CRAWLER_ID);
-        assert_eq!(resolved.author_id, "309691");
-        assert_eq!(resolved.author_url, "https://www.hjw01.com/author/309691/new/");
-        assert_eq!(resolved.origin, "https://www.hjw01.com");
-        assert!(entry.allows_mode("full"));
-        assert!(entry.allows_mode("resume"));
-        assert_eq!(entry.manifest.modes[0].label, "完整订阅");
-
-        let html = r#"
-            <span class="blogger-name-text">测试作者</span>
-            <a href="/archives/199663/" title="亲生母子 真实母子 测试标题" >x</a>
-            <a href="/archives/199663/" title="重复链接">x</a>
-            <a href="/archives/198112/" title="第二条 &amp; 内容">x</a>
-        "#;
-        let author = parse_author_name_with(&entry, html, &resolved);
-        assert_eq!(author, "测试作者");
-        let posts = parse_page_posts_with(&entry, html, &resolved.author_url, &resolved).unwrap();
-        assert_eq!(posts.len(), 2);
-        assert_eq!(posts[0].id, "199663");
-        assert_eq!(posts[0].url, "https://www.hjw01.com/archives/199663/");
-        assert_eq!(posts[1].title, "第二条 & 内容");
-
-        let groups = entry.folder_match_groups(" 作者甲 ", "标题测试内容");
-        assert_eq!(groups[0], vec!["作者甲".to_string()]);
-        assert_eq!(
-            groups[1],
-            vec![
-                "标题".to_string(),
-                "标题测".to_string(),
-                "标题测试".to_string(),
-                "标题测试内".to_string()
-            ]
-        );
-        let article = r#"<title>文章标题</title><script>{"video":{"url":"https:\/\/cdn.example.com\/a\/b.m3u8?x=1\u0026y=2"}}</script>"#;
-        let (video, title) = parse_article_video_with(&entry, article).unwrap();
-        assert_eq!(video, "https://cdn.example.com/a/b.m3u8?x=1&y=2");
-        assert_eq!(title, "文章标题");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn custom_crawler_save_resolve_modes_and_folder_rules() {
         let dir = temp_state("custom");
         let store = CrawlerStore::new(dir.to_str().unwrap());
@@ -3097,7 +3298,7 @@ mod tests {
     }
 
     #[test]
-    fn custom_crawler_rejects_invalid_or_builtin_and_supports_toggle_delete() {
+    fn custom_crawler_validates_and_supports_toggle_delete() {
         let dir = temp_state("validate");
         let store = CrawlerStore::new(dir.to_str().unwrap());
         let mut v: Value = serde_json::from_str(&sample_custom()).unwrap();
@@ -3115,8 +3316,9 @@ mod tests {
         v["folder_match"]["rules"] = json!([]);
         assert!(store.create_from_content(&v.to_string()).unwrap_err().contains("folder_match.rules"));
         let mut v: Value = serde_json::from_str(&sample_custom()).unwrap();
-        v["id"] = json!(BUILTIN_CRAWLER_ID);
-        assert!(store.create_from_content(&v.to_string()).unwrap_err().contains("保留"));
+        v["id"] = json!("custom_id");
+        assert!(store.create_from_content(&v.to_string()).is_ok());
+        store.delete("custom_id").unwrap();
 
         assert!(store.create_from_content(&sample_custom()).is_ok());
         let err = store.create_from_content(&sample_custom()).unwrap_err();
@@ -3126,7 +3328,6 @@ mod tests {
         assert!(store.resolve_url("https://video.example.org/creator/abc/").is_err());
         let toggled = store.toggle("demo_site", Some(true)).unwrap();
         assert_eq!(toggled["enabled"], true);
-        assert!(store.delete(BUILTIN_CRAWLER_ID).is_err());
         let deleted = store.delete("demo_site").unwrap();
         assert_eq!(deleted["deleted"], true);
         assert!(store.get("demo_site").is_none());
@@ -3151,6 +3352,16 @@ mod tests {
             "关键词订阅",
             "resolution_group",
             "保存分辨率",
+            "site",
+            "cookie",
+            "user_agent",
+            "cooldown_secs",
+            "max_concurrency",
+            "override_retries",
+            "retry_count",
+            "proxy",
+            "批量导入",
+            "自动重命名",
         ] {
             assert!(CRAWLER_AUTHORING_GUIDE.contains(needle), "guide missing {needle}");
         }
@@ -3163,61 +3374,105 @@ mod tests {
     }
 
     #[test]
-    fn builtin_search_and_pornhub_manifest() {
-        let dir = temp_state("builtin2");
+    fn custom_search_and_resolution_selection() {
+        let dir = temp_state("search");
         let store = CrawlerStore::new(dir.to_str().unwrap());
-        let payload = store.list_payload();
-        let items = payload["items"].as_array().unwrap();
-        assert!(items.iter().any(|it| it["id"] == "pornhub" && it["builtin"] == true));
-        assert!(items.iter().any(|it| it["id"] == "pornhub" && it["search_enabled"] == true));
-        assert!(items.iter().any(|it| it["id"] == BUILTIN_CRAWLER_ID && it["search_enabled"] == true));
-        // 保留 id 不能用于自定义爬虫
         let mut v: Value = serde_json::from_str(&sample_custom()).unwrap();
-        v["id"] = json!("pornhub");
-        let err = store.create_from_content(&v.to_string()).unwrap_err();
-        assert!(err.contains("保留"), "unexpected err: {err}");
+        v["search"] = json!({
+            "site": "https://video.example.org",
+            "url": "{origin}/search/{keyword}/",
+            "page_url": "{origin}/search/{keyword}/page/{page}/",
+            "page_start": 2,
+            "max_pages": 10,
+            "new_max_pages": 5,
+            "next_page_regex": "/page/{next_page}/",
+            "item_regex": ""
+        });
+        v["article"]["video_regexes"] = json!([
+            {"regex": "\"format\":\"hls\",\"videoUrl\":\"(?P<url>[^\"]+?\\.m3u8[^\"]*)\",\"quality\":\"(?P<quality>\\d+)\"", "group": "url", "js_unescape": true, "resolution": "", "resolution_group": "quality", "all_matches": true}
+        ]);
+        assert!(store.create_from_content(&v.to_string()).is_ok());
 
-        // 关键词解析（内置海角网）
         let (entry, resolved) = store.resolve_keyword("", "演员 甲", None).unwrap();
-        assert_eq!(entry.manifest.id, BUILTIN_CRAWLER_ID);
-        assert_eq!(resolved.keyword, "演员 甲");
-        assert!(resolved.author_url.starts_with("https://www.hjw01.com/search/"));
-        assert!(resolved.author_url.contains("%E6%BC%94%E5%91%98%20%E7%94%B2"));
+        assert_eq!(entry.manifest.id, "demo_site");
         assert_eq!(resolved.author_id, "演员 甲");
+        assert!(resolved.author_url.starts_with("https://video.example.org/search/"));
+        assert!(resolved.author_url.contains("%E6%BC%94%E5%91%98%20%E7%94%B2"));
+        let p2 = store.page_url_for(&entry, &resolved, 2).unwrap();
+        assert!(p2.ends_with("/page/2/"), "unexpected page url {p2}");
 
-        // pornhub 作者链接与关键词
-        let (ph_entry, ph_resolved) = store
-            .resolve_url("https://www.pornhub.com/model/belle-delphine?page=3")
-            .unwrap();
-        assert_eq!(ph_entry.manifest.id, "pornhub");
-        assert_eq!(ph_resolved.author_id, "belle-delphine");
-        assert_eq!(ph_resolved.author_url, "https://www.pornhub.com/model/belle-delphine");
-        let (_, ph_search) = store.resolve_keyword("pornhub", "belle delphine", None).unwrap();
-        assert_eq!(
-            ph_search.author_url,
-            "https://www.pornhub.com/video/search?search=belle+delphine"
-        );
-        // 分页模板
-        let entry_ph = store.get("pornhub").unwrap();
-        let p2 = store.page_url_for(&entry_ph, &ph_search, 2).unwrap();
-        assert_eq!(
-            p2,
-            "https://www.pornhub.com/video/search?search=belle+delphine&page=2"
-        );
-
-        // 多清晰度选择：按页面 mediaDefinitions 的清晰度挑选
-        let ph_html = r#"<script>var flashvars = {"mediaDefinitions":[{"group":1,"height":1080,"width":1920,"defaultQuality":false,"format":"hls","videoUrl":"https:\/\/cdn.example.com\/hls\/1080P_4000K\/master.m3u8?h=a","quality":"1080"},{"group":1,"height":720,"width":1280,"defaultQuality":false,"format":"hls","videoUrl":"https:\/\/cdn.example.com\/hls\/720P_4000K\/master.m3u8?h=b","quality":"720"},{"group":1,"height":480,"width":854,"defaultQuality":false,"format":"hls","videoUrl":"https:\/\/cdn.example.com\/hls\/480P_2000K\/master.m3u8?h=c","quality":"480"}]};</script>"#;
-        let (u1080, _) = parse_article_video_with_pref(&entry_ph, ph_html, "1080p").unwrap();
+        let html = r#"<script>var x = {"mediaDefinitions":[{"group":1,"format":"hls","videoUrl":"https:\/\/cdn.example.com\/hls\/1080P_4000K\/master.m3u8?h=a","quality":"1080"},{"group":1,"format":"hls","videoUrl":"https:\/\/cdn.example.com\/hls\/720P_4000K\/master.m3u8?h=b","quality":"720"},{"group":1,"format":"hls","videoUrl":"https:\/\/cdn.example.com\/hls\/480P_2000K\/master.m3u8?h=c","quality":"480"}]};</script>"#;
+        let (u1080, _) = parse_article_video_with_pref(&entry, html, "1080p").unwrap();
         assert!(u1080.contains("/1080P_4000K/"), "got {u1080}");
-        let (u720, _) = parse_article_video_with_pref(&entry_ph, ph_html, "720p").unwrap();
+        let (u720, _) = parse_article_video_with_pref(&entry, html, "720p").unwrap();
         assert!(u720.contains("/720P_4000K/"), "got {u720}");
-        let (u4k, _) = parse_article_video_with_pref(&entry_ph, ph_html, "4K").unwrap();
+        let (u4k, _) = parse_article_video_with_pref(&entry, html, "4K").unwrap();
         assert!(u4k.contains("/1080P_4000K/"), "fallback highest, got {u4k}");
-        let (u360, _) = parse_article_video_with_pref(&entry_ph, ph_html, "360p").unwrap();
+        let (u360, _) = parse_article_video_with_pref(&entry, html, "360p").unwrap();
         assert!(u360.contains("/480P_2000K/"), "lowest above, got {u360}");
-        let (uauto, _) = parse_article_video_with_pref(&entry_ph, ph_html, "").unwrap();
+        let (uauto, _) = parse_article_video_with_pref(&entry, html, "").unwrap();
         assert!(uauto.contains("/1080P_4000K/"), "auto highest, got {uauto}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duplicate_import_auto_renames_different_content() {
+        let dir = temp_state("dup");
+        let store = CrawlerStore::new(dir.to_str().unwrap());
+        let base = sample_custom();
+        store.create_from_content(&base).unwrap();
+        let err = store.create_from_content(&base).unwrap_err();
+        assert!(err.contains("内容相同"), "unexpected err: {err}");
+        let mut v: Value = serde_json::from_str(&base).unwrap();
+        v["description"] = json!("另一个版本");
+        let renamed = store.create_from_content(&v.to_string()).unwrap();
+        assert_eq!(renamed["id"], "demo_site_2");
+        assert_eq!(renamed["name"], "演示站 (2)");
+        assert_eq!(renamed["renamed_from"], "demo_site");
+        assert_eq!(renamed["renamed_name_from"], "演示站");
+        assert!(store.get("demo_site_2").is_some());
+        let mut v2: Value = serde_json::from_str(&base).unwrap();
+        v2["description"] = json!("第三个版本");
+        let third = store.create_from_content(&v2.to_string()).unwrap();
+        assert_eq!(third["id"], "demo_site_3");
+        assert_eq!(third["name"], "演示站 (3)");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crawler_backup_roundtrip_keeps_runtime_config() {
+        let dir = temp_state("backup");
+        let store = CrawlerStore::new(dir.to_str().unwrap());
+        store.create_from_content(&sample_custom()).unwrap();
+        store
+            .update_config(
+                "demo_site",
+                &json!({
+                    "site": "https://video.example.org",
+                    "cookie": "sid=backup",
+                    "user_agent": "BackupUA/1.0",
+                    "cooldown_secs": 3,
+                    "max_concurrency": 2,
+                    "override_retries": true,
+                    "retry_count": 4,
+                    "proxy": ""
+                }),
+            )
+            .unwrap();
+        let backup = store.export_backup();
+        assert_eq!(backup.len(), 1);
+        let content = backup[0]["content"].as_str().unwrap_or("");
+        assert!(content.contains("sid=backup"));
+        assert!(content.contains("BackupUA/1.0"));
+        let dir2 = temp_state("backup2");
+        let store2 = CrawlerStore::new(dir2.to_str().unwrap());
+        assert_eq!(store2.import_backup(&backup), 1);
+        let entry = store2.get("demo_site").unwrap();
+        assert_eq!(entry.manifest.cookie, "sid=backup");
+        assert_eq!(entry.manifest.user_agent, "BackupUA/1.0");
+        assert_eq!(entry.manifest.cooldown_secs, 3);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
     }
 
     #[tokio::test]
@@ -3240,8 +3495,9 @@ mod tests {
         });
         let dir = temp_state("retry");
         let store = CrawlerStore::new(dir.to_str().unwrap());
+        store.create_from_content(&sample_custom()).unwrap();
         let (entry, _resolved) = store
-            .resolve_url("https://www.hjw01.com/author/309691/new/")
+            .resolve_url("https://video.example.org/creator/abc/")
             .unwrap();
         let text = store
             .fetch_text(&entry, &format!("http://{addr}/retry"), "测试页面")
@@ -3249,6 +3505,69 @@ mod tests {
             .unwrap();
         assert_eq!(text.as_deref(), Some("ok"));
         server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn crawler_config_updates_and_fetch_uses_cookie_and_ua() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let _ = tx.send(req);
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+        let dir = temp_state("cfg");
+        let store = CrawlerStore::new(dir.to_str().unwrap());
+        store.create_from_content(&sample_custom()).unwrap();
+        let updated = store
+            .update_config(
+                "demo_site",
+                &json!({
+                    "site": "https://video.example.org/watch",
+                    "cookie": "sid=abc; theme=dark",
+                    "user_agent": "ArkTestUA/1.0",
+                    "cooldown_secs": 0,
+                    "max_concurrency": 1,
+                    "override_retries": true,
+                    "retry_count": 4,
+                    "proxy": "null"
+                }),
+            )
+            .unwrap();
+        let cfg = &updated["config"];
+        assert_eq!(cfg["site"], "https://video.example.org");
+        assert_eq!(cfg["cookie"], "sid=abc; theme=dark");
+        assert_eq!(cfg["user_agent"], "ArkTestUA/1.0");
+        assert_eq!(cfg["max_concurrency"], 1);
+        assert_eq!(cfg["override_retries"], true);
+        assert_eq!(cfg["retry_count"], 4);
+        assert_eq!(cfg["proxy"], "");
+        let (entry, _) = store
+            .resolve_url("https://video.example.org/creator/abc/")
+            .unwrap();
+        assert_eq!(entry.manifest.cookie, "sid=abc; theme=dark");
+        let text = store
+            .fetch_text(&entry, &format!("http://{addr}/cfg"), "测试页面")
+            .await
+            .unwrap();
+        assert_eq!(text.as_deref(), Some("ok"));
+        let req = rx.await.unwrap();
+        let lower = req.to_ascii_lowercase();
+        assert!(lower.contains("cookie: sid=abc; theme=dark"), "missing cookie header: {req}");
+        assert!(lower.contains("arktestua/1.0"), "missing custom user-agent: {req}");
+        server.await.unwrap();
+        let err = store
+            .update_config("demo_site", &json!({"proxy": "://bad"}))
+            .unwrap_err();
+        assert!(!err.is_empty(), "unexpected err: {err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

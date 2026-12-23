@@ -617,6 +617,32 @@
   .storage-form-fields .full{grid-column:1/-1}
 
 
+  /* ========== v0.1.150 媒体库（演员 / 收藏 / 媒体）+ 演员页 ========== */
+  .lib-tabs{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 16px;align-items:center}
+  .lib-tab{padding:9px 22px;border:1px solid var(--line);border-radius:999px;background:var(--glass-2);color:var(--muted);
+    font-family:inherit;font-size:13.5px;font-weight:700;cursor:pointer;letter-spacing:.02em;
+    transition:border-color .15s,background .15s,color .15s,transform .15s}
+  .lib-tab:hover{color:var(--text);border-color:var(--btn-hov-line);transform:translateY(-1px)}
+  .lib-tab.on{color:var(--chip-on-text);border-color:var(--chip-on-line);background:var(--chip-on-bg);box-shadow:0 2px 10px rgba(124,140,255,.2)}
+  .lib-panel.hidden{display:none}
+  .accounts-settings-grid{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:16px;align-items:start}
+  .accounts-settings-grid>.settings-card{margin:0}
+  .engine-flash{animation:engineFlash 1.4s ease-out}
+  @keyframes engineFlash{0%{box-shadow:0 0 0 0 var(--chip-on-line);border-color:var(--chip-on-line)}35%{box-shadow:0 0 0 5px var(--chip-on-bg);border-color:var(--chip-on-line)}100%{box-shadow:0 0 0 0 transparent}}
+  @media(max-width:900px){.accounts-settings-grid{grid-template-columns:1fr}}
+  .actor-fav-btn{position:absolute;left:8px;top:8px;z-index:4;width:32px;height:32px;border-radius:50%;
+    display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+    background:rgba(6,10,20,.62);border:1px solid rgba(255,255,255,.26);color:#fff;font-size:16px;line-height:1;
+    transition:transform .15s,background .15s,color .15s;user-select:none;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+  .actor-fav-btn:hover{transform:scale(1.1);background:rgba(236,72,115,.72);border-color:rgba(255,255,255,.5)}
+  .actor-fav-btn.on{background:rgba(236,72,115,.92);border-color:rgba(255,255,255,.62);color:#ffe27a}
+  .sub-resolution-row{display:flex;flex-direction:column;align-items:stretch;gap:6px}
+  .sub-resolution-row select{width:100%;max-width:100%;flex:none;min-width:0}
+  .sub-resolution-row>span,.sub-resolution-row>span.hint{font-size:11.5px;line-height:1.45;color:var(--muted);white-space:normal;display:block}
+  .sub-base-chip .chk{font-size:10px;font-weight:900;line-height:1}
+  .sub-base-pick{border-style:dashed;color:var(--chip-on-text);border-color:var(--chip-on-line);background:transparent}
+  .sub-base-pick:hover{background:var(--chip-on-bg)}
+
   /* ========== v0.1.148 演员页：年龄/身高/三围/罩杯/播放/收藏 + Emby 内嵌播放 ========== */
   .actor-tile .actor-name-row{display:flex;align-items:center;gap:6px;margin:11px 0 6px;min-width:0}
   .actor-tile .actor-name-row h4{margin:0;flex:1;min-width:0}
@@ -1298,8 +1324,10 @@
   }
 
   /* ========== 增强功能:STRM 任务 / 密钥 / 反代 ========== */
-  .enh-tabs{display:flex;gap:8px;margin:0 0 16px;flex-wrap:wrap}
-  .enh-tabs .chip{display:inline-flex;align-items:center;gap:7px}
+  .enh-tabs{display:flex;gap:10px;margin:0 0 18px;flex-wrap:wrap;align-items:center}
+  .enh-tabs .chip{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:9px 20px;font-size:14px;font-weight:700;color:var(--text);border-color:var(--line);letter-spacing:.01em}
+  .enh-tabs .chip:hover{color:var(--text);border-color:var(--chip-on-line);background:var(--btn-hov-bg)}
+  .enh-tabs .chip.on{color:var(--chip-on-text);font-weight:800;background:var(--chip-on-bg);border-color:var(--chip-on-line)}
   .strm-subtabs{display:flex;gap:8px;margin:0 0 16px;flex-wrap:wrap}
   .strm-subtabs .chip{padding:5px 12px;font-size:12px}
   .strm-subpanel.hidden{display:none}
@@ -2419,6 +2447,85 @@
   #crawlerModalHint{font-size:12px;line-height:1.55}
   .crawler-modal-card textarea[readonly]{opacity:.86}
 
+  /* ========== v0.1.150：爬虫卡片列表 + 设置弹窗（Cookie / UA / 并发 / 重试 / 代理） ========== */
+  .crawler-list{gap:11px}
+  .crawler-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;
+    border:1px solid var(--line-soft);border-radius:14px;background:var(--glass);cursor:pointer;
+    transition:border-color .15s,background .15s,box-shadow .15s}
+  .crawler-card:hover{border-color:var(--chip-on-line);background:var(--glass-2);box-shadow:0 4px 16px rgba(0,0,0,.12)}
+  .crawler-card.off{background:var(--glass);opacity:.82}
+  .crawler-card-main{min-width:0;flex:1;outline:none}
+  .crawler-card-main:focus-visible{box-shadow:0 0 0 2px var(--focus-ring);border-radius:8px}
+  .crawler-card.off .crawler-card-title,.crawler-card.off .crawler-card-url{opacity:.62}
+  .crawler-card-title{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:14px;font-weight:700;color:var(--text);line-height:1.35}
+  .crawler-card-title b{font-weight:700}
+  .crawler-status-dot{width:8px;height:8px;border-radius:50%;flex:0 0 8px;background:#e06c75;
+    box-shadow:0 0 0 3px rgba(224,108,117,.16);transition:background .18s,box-shadow .18s}
+  .crawler-status-dot.on{background:#3ddc97;box-shadow:0 0 0 3px rgba(61,220,151,.2)}
+  .crawler-card-url{margin-top:4px;font-size:12px;line-height:1.45;color:var(--muted);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .crawler-card-meta{margin-top:3px;font-size:11px;line-height:1.5;color:var(--muted-2);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .crawler-switch{position:relative;display:inline-flex;align-items:center;flex:0 0 auto;cursor:pointer;margin:0 2px 0 4px}
+  .crawler-switch input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:2}
+  .crawler-switch .track{width:44px;height:24px;border-radius:999px;background:var(--line);display:block;position:relative;transition:background .18s;flex:0 0 44px}
+  .crawler-switch .track::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;
+    background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .18s}
+  .crawler-switch input:checked + .track{background:#1fbf75}
+  .crawler-switch input:checked + .track::after{transform:translateX(20px)}
+  .crawler-switch input:focus-visible + .track{box-shadow:0 0 0 3px var(--focus-ring)}
+  .crawler-switch input:disabled + .track{opacity:.6}
+  .crawler-cfg-card{width:min(540px,94vw);max-height:92vh}
+  .crawler-cfg-body{display:flex;flex-direction:column;gap:13px}
+  .crawler-cfg-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .crawler-cfg-field>label{font-size:12.5px;font-weight:650;color:var(--text);line-height:1.4}
+  .crawler-cfg-field input[type="text"],.crawler-cfg-field input[type="url"],.crawler-cfg-field input[type="number"],.crawler-cfg-field textarea{
+    width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--line);border-radius:11px;
+    background:var(--glass-2);color:var(--text);font:inherit;font-size:12.5px;line-height:1.45;outline:none;
+    transition:border-color .15s,box-shadow .15s}
+  .crawler-cfg-field textarea{resize:vertical;min-height:58px;max-height:160px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px}
+  .crawler-cfg-field input:focus,.crawler-cfg-field textarea:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--focus-ring)}
+  .crawler-cfg-field input:disabled{opacity:.55;cursor:not-allowed}
+  .crawler-cfg-field .hint{font-size:11px;line-height:1.5;color:var(--muted-2)}
+  .crawler-cfg-grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .crawler-cfg-switchrow{flex-direction:row;align-items:center;justify-content:space-between;gap:12px}
+  .crawler-cfg-switchrow>div{min-width:0;display:flex;flex-direction:column;gap:3px}
+  .crawler-cfg-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .crawler-cfg-foot-left,.crawler-cfg-foot-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  @media(max-width:520px){.crawler-cfg-grid2{grid-template-columns:1fr}}
+  .crawler-batch-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding:8px 12px;border:1px solid var(--line-soft);border-radius:11px;background:var(--glass)}
+  .crawler-batch-bar.hidden{display:none}
+  .crawler-sel-all{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;user-select:none;position:relative}
+  .crawler-batch-count{font-size:11.5px;color:var(--muted-2)}
+  .crawler-sel-all input,.crawler-check input{position:absolute;opacity:0;width:0;height:0;margin:0;pointer-events:none}
+  .crawler-sel-box,.crawler-check-box{width:16px;height:16px;border-radius:5px;border:1px solid var(--line);background:var(--glass-2);display:inline-flex;align-items:center;justify-content:center;transition:background .15s,border-color .15s;flex:0 0 16px}
+  .crawler-sel-all input:checked + .crawler-sel-box,.crawler-check input:checked + .crawler-check-box{background:var(--accent);border-color:var(--accent)}
+  .crawler-sel-all input:checked + .crawler-sel-box::after,.crawler-check input:checked + .crawler-check-box::after{content:"✓";font-size:11px;font-weight:800;color:#fff;line-height:1}
+  .crawler-sel-all input:indeterminate + .crawler-sel-box{background:var(--accent);border-color:var(--accent)}
+  .crawler-sel-all input:indeterminate + .crawler-sel-box::after{content:"–";font-size:12px;font-weight:800;color:#fff;line-height:1}
+  .crawler-sel-all input:focus-visible + .crawler-sel-box,.crawler-check input:focus-visible + .crawler-check-box{box-shadow:0 0 0 3px var(--focus-ring)}
+  .crawler-card.sel{border-color:var(--chip-on-line);background:var(--chip-on-bg)}
+  .crawler-check{position:relative;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto;padding:6px;margin-left:-6px}
+  .crawler-card-actions{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+  .crawler-save-btn{padding:5px 9px;border-radius:8px;border:1px solid var(--line-soft);background:var(--glass-2);color:var(--muted);
+    font:inherit;font-size:11.5px;font-weight:650;cursor:pointer;white-space:nowrap;line-height:1.2;
+    transition:color .15s,border-color .15s,background .15s}
+  .crawler-save-btn:hover{color:var(--text);border-color:var(--chip-on-line);background:var(--btn-hov-bg)}
+  .crawler-save-btn:disabled{opacity:.55;cursor:wait}
+  .crawler-del-btn{padding:5px 9px;border-radius:8px;border:1px solid var(--line-soft);background:var(--glass-2);color:var(--muted);
+    font:inherit;font-size:11.5px;font-weight:650;cursor:pointer;white-space:nowrap;line-height:1.2;
+    transition:color .15s,border-color .15s,background .15s}
+  .crawler-del-btn:hover{color:#ff9c9c;border-color:rgba(224,108,117,.5);background:rgba(224,108,117,.12)}
+  /* 演员海报底部叠加入名字（参考 Emby 演员卡片） */
+  .actor-tile .picwrap .actor-poster-caption{position:absolute;left:0;right:0;bottom:0;z-index:3;padding:30px 12px 10px;
+    background:linear-gradient(180deg,rgba(4,8,16,0) 0%,rgba(4,8,16,.58) 45%,rgba(4,8,16,.92) 100%);
+    display:flex;flex-direction:column;gap:4px;pointer-events:none}
+  .actor-tile .picwrap .actor-name-row{display:flex;align-items:center;gap:7px;margin:0;min-width:0}
+  .actor-tile .picwrap .actor-name-row h4{margin:0;flex:1;min-width:0;font-size:18px;font-weight:800;line-height:1.25;
+    color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.85);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .actor-tile .picwrap .actor-poster-caption{padding:26px 12px 10px}
+  .actor-tile .actor-detail-chips{display:flex;flex-wrap:wrap;gap:5px;margin:9px 0 6px}
+
   /* ========== v0.1.136：反代配置单页切换 / 折叠订阅卡片 / 逐个检查间隔 ========== */
   .proxy-tabs-card{margin-bottom:14px}
   .proxy-tabs-card .desc{margin-bottom:0}
@@ -3494,8 +3601,7 @@
   <div class="side-caption">工作台导航</div>
   <nav class="side-nav" id="mainTabs">
     <button class="tnav" data-view="dashboard"><svg viewBox="0 0 24 24"><path d="M4 19a8 8 0 1 1 16 0"/><path d="m12 15 4-4"/><path d="M12 19h.01"/></svg><span>仪表盘</span></button>
-    <button class="tnav on" data-view="actors"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="16.5" cy="9" r="2.5"/><path d="M16.5 14c2.2.3 3.7 1.8 4.2 4.4"/></svg><span>演员</span></button>
-    <button class="tnav" data-view="favorites"><svg viewBox="0 0 24 24"><path d="m12 3.6 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.8l5.9-.8z"/></svg><span>收藏</span></button>
+    <button class="tnav on" data-view="actors"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></svg><span>媒体库</span></button>
     <button class="tnav" data-view="browse"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>存储池</span></button>
     <button class="tnav" type="button" data-view="pending"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span>记录</span></button>
     <button class="tnav" data-view="enhance"><svg viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/><path d="m5 3 .7 1.8L7.5 5l-1.8.7L5 7.5l-.7-1.8L2.5 5l1.8-.7z"/></svg><span>增强功能</span></button>
@@ -3628,7 +3734,13 @@
       </div>
     </section>
     <section id="view-actors">
-      
+      <div class="lib-tabs" id="libTabs" role="tablist" aria-label="媒体库分类">
+        <button class="lib-tab on" type="button" data-lib-tab="actors" role="tab" aria-selected="true">演员</button>
+        <button class="lib-tab" type="button" data-lib-tab="favorites" role="tab" aria-selected="false">收藏</button>
+        <button class="lib-tab" type="button" data-lib-tab="media" role="tab" aria-selected="false">媒体</button>
+      </div>
+
+      <div class="lib-panel" id="libPanelActors">
       <div class="toolbar">
         <input id="actorFilter" type="search" placeholder="按名字过滤…" style="max-width:220px">
         <div class="actor-sort-wrap">
@@ -3638,6 +3750,7 @@
             <option value="plays">播放次数</option>
             <option value="favorites">收藏次数</option>
             <option value="downloads">下载次数</option>
+            <option value="pushes">推送次数</option>
             <option value="age">年龄</option>
             <option value="height">身高</option>
             <option value="measurements">三围</option>
@@ -3646,7 +3759,7 @@
           </select>
           <button class="btn sm actor-sort-dir" id="actorSortDir" type="button" title="切换升序 / 降序">降序 ↓</button>
         </div>
-        <label class="check-line" title="只显示在 Emby / Jellyfin 里收藏过的演员"><input type="checkbox" id="actorFavOnly"> 只看收藏</label>
+        <label class="check-line" title="只显示已收藏的演员，以及在 Emby / Jellyfin 里收藏过作品的演员"><input type="checkbox" id="actorFavOnly"> 只看收藏</label>
         <span class="grow"></span>
         <button class="btn sm ghost" id="btnActorsSyncEmby" title="从匹配服务同步播放次数与收藏">同步收藏</button>
         <button class="btn sm ghost" id="btnActorsRefresh">刷新</button>
@@ -3654,9 +3767,9 @@
       <div class="sub" id="actorsMeta" style="margin-bottom:14px">加载中…</div>
       <div class="actor-grid" id="actorGrid"></div>
       <div id="actorMore" style="text-align:center;margin:18px 0"></div>
-    </section>
+      </div>
 
-    <section id="view-favorites" class="hidden">
+      <div class="lib-panel hidden" id="libPanelFavorites">
       <div class="toolbar">
         <input id="favFilter" type="search" placeholder="搜索收藏的影片 / 演员 / 类型…" style="max-width:240px">
         <div class="actor-sort-wrap">
@@ -3683,6 +3796,36 @@
       </div>
       <div class="sub" id="favMeta" style="margin-bottom:14px"></div>
       <div id="favBody"><div class="emby-lib-loading"><span class="sp"></span>加载收藏…</div></div>
+      </div>
+
+      <div class="lib-panel hidden" id="libPanelMedia">
+      <div class="toolbar">
+        <input id="mediaFilter" type="search" placeholder="搜索媒体库影片 / 演员 / 类型…" style="max-width:240px">
+        <div class="actor-sort-wrap">
+          <label for="mediaSort">排序</label>
+          <select id="mediaSort" aria-label="媒体排序">
+            <option value="added">最新加入</option>
+            <option value="premiere">发行日期</option>
+            <option value="plays">播放次数</option>
+            <option value="resolution">分辨率</option>
+            <option value="duration">时长</option>
+            <option value="rating">评分</option>
+            <option value="name">名称</option>
+          </select>
+        </div>
+        <select id="mediaRes" aria-label="分辨率筛选" style="max-width:140px">
+          <option value="">全部分辨率</option>
+          <option value="2160">4K</option>
+          <option value="1080">1080p</option>
+          <option value="720">720p</option>
+        </select>
+        <span class="grow"></span>
+        <span class="sub" id="mediaCount"></span>
+        <button class="btn sm ghost" id="btnMediaRefresh" type="button" title="重新从 Emby / Jellyfin 读取媒体库">刷新</button>
+      </div>
+      <div class="sub" id="mediaMeta" style="margin-bottom:14px"></div>
+      <div id="mediaBody"><div class="emby-lib-loading"><span class="sp"></span>加载媒体…</div></div>
+      </div>
     </section>
 
     <section id="view-actrank" class="hidden">
@@ -3968,6 +4111,13 @@
                 </div>
               </div>
               <div class="bm-section">
+                <div class="bm-title">视频信息 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="是否在视频图标上显示分辨率和时长角标。默认关闭，按当前存储池分别保存（115、本地硬盘等互不影响）。开启后只会低频探测当前屏幕可见的视频，并缓存结果，避免频繁请求网盘接口。">?</span></div>
+                <div class="bm-view-grid">
+                  <label class="bm-box" style="grid-column:1/-1"><span>显示分辨率 / 时长</span><input type="checkbox" id="bmVideoMeta"><i class="bm-switch"></i></label>
+                </div>
+                <div class="hint" style="margin:2px 2px 0;font-size:11px">仅对当前存储池生效，默认关闭；开启后只探测屏幕内可见的视频并缓存。</div>
+              </div>
+              <div class="bm-section">
                 <div class="bm-title">文件排序</div>
                 <div class="bm-sort-grid">
                   <button type="button" data-bm-sort="name:1">↑ A-Z</button>
@@ -4083,6 +4233,7 @@
         </div>
 
         <div class="row" style="justify-content:flex-end;margin-bottom:12px">
+          <button class="btn sm" id="btnAccountsEngineSettings" type="button" title="跳到引擎保活与显示设置">引擎设置</button>
           <button class="btn primary sm" id="btnStorageAdd" type="button">添加账号</button>
           <button class="btn sm" id="btnStorageAccountsRefresh" type="button">刷新</button>
         </div>
@@ -4090,57 +4241,17 @@
         <div class="sub" id="storageAccountHint" style="margin-top:10px"></div>
       </div>
 
-      <div class="settings-card">
-        <h3>垃圾清理范围</h3>
-        <div class="desc">只对勾选的账号执行「清理垃圾」（广告图 / 无番号图 / nfo / torrent / 过小视频等）。<b>不勾选任何账号 = 全部账号</b>；整理改名和生成 STRM 不受影响。</div>
-        <div class="cleanup-scope-list" id="cleanupScopeList"><span class="sub">正在读取账号…</span></div>
-        <div class="row" id="cleanupScopeActions" style="margin-top:12px">
-          <button class="btn" id="btnCleanupScopeSave">保存清理范围</button>
-          <span class="sub" id="cleanupScopeHint"></span>
-        </div>
-      </div>
-    </section>
-
-    <section id="view-settings" class="hidden">
-      <div class="settings-layout">
-        <aside class="settings-nav">
-          <button class="snav on" data-g="extra"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg><span>其他</span></button>
-          <button class="snav" data-g="auth"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg><span>账号与安全</span></button>
-          <button class="snav" data-g="theme"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2.2-.8 2.2-1.8 0-.6-.2-1-.5-1.4-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8.7-9-8.7Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/><circle cx="17" cy="10.5" r="1"/></svg><span>外观主题</span></button>
-          <button class="snav" data-g="backup"><svg viewBox="0 0 24 24"><path d="M12 3v10m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>备份与恢复</span></button>
-          <button class="snav" data-g="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10.5V16m0-8.5v.2"/></svg><span>说明</span></button>
-        </aside>
-        <div class="settings-main">
-
-      <div class="sgroup hidden" data-g="theme">
+      <div class="accounts-settings-grid">
         <div class="settings-card">
-          <div class="svc-head">
-            <div style="flex:1;min-width:0">
-              <h3>主题颜色</h3>
-              <div class="desc">选择一套界面主题颜色，立即应用到当前浏览器；也可以设为服务端默认主题颜色，新设备或未单独选择颜色的浏览器会自动使用该默认颜色。</div>
-            </div>
-            <span class="badge" id="themeDefaultBadge" style="white-space:nowrap">默认：灰黑</span>
-          </div>
-          <div class="theme-preset-grid" id="themePresetGrid"></div>
-          <div class="row" style="margin-top:16px;gap:10px;flex-wrap:wrap">
-            <button class="btn primary" id="btnThemeSetDefault" type="button">设为默认主题颜色</button>
-            <button class="btn" id="btnThemeUseDefault" type="button">使用默认颜色</button>
-            <span class="sub" id="themeHint"></span>
+          <h3>垃圾清理范围</h3>
+          <div class="desc">只对勾选的账号执行「清理垃圾」（广告图 / 无番号图 / nfo / torrent / 过小视频等）。<b>不勾选任何账号 = 全部账号</b>；整理改名和生成 STRM 不受影响。</div>
+          <div class="cleanup-scope-list" id="cleanupScopeList"><span class="sub">正在读取账号…</span></div>
+          <div class="row" id="cleanupScopeActions" style="margin-top:12px">
+            <button class="btn" id="btnCleanupScopeSave">保存清理范围</button>
+            <span class="sub" id="cleanupScopeHint"></span>
           </div>
         </div>
-        <div class="settings-card">
-          <h3>明暗模式</h3>
-          <div class="desc">亮色 / 暗色 / 跟随系统之间切换；明暗模式与主题颜色独立生效，可自由搭配。</div>
-          <div class="row" style="margin-top:12px;gap:10px;flex-wrap:wrap">
-            <button class="btn" type="button" id="btnThemeModeLight">亮色模式</button>
-            <button class="btn" type="button" id="btnThemeModeDark">暗色模式</button>
-            <button class="btn" type="button" id="btnThemeModeAuto">跟随系统</button>
-            <span class="sub" id="themeModeHint"></span>
-          </div>
-        </div>
-      </div>
 
-      <div class="sgroup" data-g="extra">
         <div class="settings-card" id="engineSettingsCard">
           <div class="svc-head">
             <div style="flex:1;min-width:0">
@@ -4201,7 +4312,45 @@
             <span class="sub" id="engineHint"></span>
           </div>
         </div>
+      </div>
+    </section>
 
+    <section id="view-settings" class="hidden">
+      <div class="settings-layout">
+        <aside class="settings-nav">
+          <button class="snav on" data-g="theme"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2.2-.8 2.2-1.8 0-.6-.2-1-.5-1.4-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8.7-9-8.7Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/><circle cx="17" cy="10.5" r="1"/></svg><span>外观主题</span></button>
+          <button class="snav" data-g="auth"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg><span>账号与安全</span></button>
+          <button class="snav" data-g="backup"><svg viewBox="0 0 24 24"><path d="M12 3v10m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>备份与恢复</span></button>
+          <button class="snav" data-g="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10.5V16m0-8.5v.2"/></svg><span>说明</span></button>
+        </aside>
+        <div class="settings-main">
+
+      <div class="sgroup hidden" data-g="theme">
+        <div class="settings-card">
+          <div class="svc-head">
+            <div style="flex:1;min-width:0">
+              <h3>主题颜色</h3>
+              <div class="desc">选择一套界面主题颜色，立即应用到当前浏览器；也可以设为服务端默认主题颜色，新设备或未单独选择颜色的浏览器会自动使用该默认颜色。</div>
+            </div>
+            <span class="badge" id="themeDefaultBadge" style="white-space:nowrap">默认：灰黑</span>
+          </div>
+          <div class="theme-preset-grid" id="themePresetGrid"></div>
+          <div class="row" style="margin-top:16px;gap:10px;flex-wrap:wrap">
+            <button class="btn primary" id="btnThemeSetDefault" type="button">设为默认主题颜色</button>
+            <button class="btn" id="btnThemeUseDefault" type="button">使用默认颜色</button>
+            <span class="sub" id="themeHint"></span>
+          </div>
+        </div>
+        <div class="settings-card">
+          <h3>明暗模式</h3>
+          <div class="desc">亮色 / 暗色 / 跟随系统之间切换；明暗模式与主题颜色独立生效，可自由搭配。</div>
+          <div class="row" style="margin-top:12px;gap:10px;flex-wrap:wrap">
+            <button class="btn" type="button" id="btnThemeModeLight">亮色模式</button>
+            <button class="btn" type="button" id="btnThemeModeDark">暗色模式</button>
+            <button class="btn" type="button" id="btnThemeModeAuto">跟随系统</button>
+            <span class="sub" id="themeModeHint"></span>
+          </div>
+        </div>
       </div>
 
       <div class="sgroup hidden" data-g="auth">
@@ -4288,7 +4437,7 @@
       <div class="sgroup hidden" data-g="backup">
         <div class="settings-card">
           <h3>导出 / 导入配置</h3>
-          <div class="desc">把 <b>全部设置与主题、存储引擎、匹配服务、STRM 外部地址、Emby/飞牛反代、索引/演员目录、登录账号、CLI 密钥、分享记录、订阅、下载器/M3U8 记录、STRM 任务与密钥、采集规则、115 网盘 Cookie、待生成任务</b> 导出成一个文件。更换容器或换机器后，导入这个文件即可恢复，不用重新配置。<br><b>导出时必须设置一个密码</b>，文件以加密形式保存；导入时需要输入同一个密码。</div>
+          <div class="desc">把 <b>全部设置与主题、存储引擎、匹配服务、STRM 外部地址、Emby/飞牛反代、索引/演员目录、登录账号、CLI 密钥、分享记录、订阅、下载器/M3U8 记录、STRM 任务与密钥、爬虫脚本（含 Cookie / 代理等设置）、115 网盘 Cookie、待生成任务</b> 导出成一个文件。更换容器或换机器后，导入这个文件即可恢复，不用重新配置。<br><b>导出时必须设置一个密码</b>，文件以加密形式保存；导入时需要输入同一个密码。</div>
           <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
             <button class="btn sm primary" id="btnBackupExport">导出备份</button>
             <button class="btn sm" id="btnBackupImport">导入备份…</button>
@@ -4944,6 +5093,7 @@
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap">
                 <button class="btn sm ghost" type="button" id="btnCrawlerRefresh">刷新</button>
+                <button class="btn sm ghost" type="button" id="btnCrawlerBackupAll" title="把全部爬虫脚本备份为单个 JSON 文件">备份全部</button>
                 <button class="btn sm primary" type="button" id="btnCrawlerAdd">＋ 添加爬虫</button>
               </div>
             </div>
@@ -4955,6 +5105,14 @@
             </div>
             <div class="hint" id="crawlerTestHint"></div>
             <div id="crawlerTestResult" class="crawler-test-result"></div>
+            <div class="crawler-batch-bar hidden" id="crawlerBatchBar">
+              <label class="crawler-sel-all" title="全选 / 取消全选爬虫"><input type="checkbox" id="crawlerSelectAll"><span class="crawler-sel-box"></span><span>全选</span></label>
+              <span class="crawler-batch-count" id="crawlerSelCount">勾选爬虫后可批量保存</span>
+              <span class="grow"></span>
+              <button class="btn sm ghost" type="button" id="btnCrawlerBackupSelected" disabled title="把所选爬虫脚本备份为单个备份文件">备份所选</button>
+              <button class="btn sm ghost" type="button" id="btnCrawlerSaveSelected" disabled title="保存所选爬虫文件（多个会打包为 ZIP）">保存所选</button>
+              <button class="btn sm ghost del" type="button" id="btnCrawlerDeleteSelected" disabled title="删除所选爬虫">删除所选</button>
+            </div>
             <div id="crawlerList" class="crawler-list"><div class="empty">加载中…</div></div>
           </div>
 
@@ -5144,7 +5302,7 @@
                 </div>
                 <div class="sub-panel-field">
                   <label for="subPanelResolution">保存分辨率（全局默认） <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="订阅下载遇到文章页提供多档清晰度（如 4K/1080p/720p/480p）时，按此分辨率抓取对应的 m3u8。自动 = 取最高清晰度；指定 1080p 时若没有 1080p 会取不高于它的最高档。添加订阅时可在「保存分辨率」里为单个订阅单独选择，选择「跟随全局设置」的订阅会使用这里的设置。保存后立即生效。">?</span></label>
-                  <div class="sub-panel-row">
+                  <div class="sub-panel-row sub-resolution-row">
                     <select id="subPanelResolution" aria-label="全局保存分辨率">
                       <option value="">自动（最高清晰度）</option>
                       <option value="2160">4K</option>
@@ -5188,7 +5346,7 @@
                 <button type="button" class="sub-source-tab" data-sub-source="search" role="tab" aria-selected="false">关键词订阅</button>
               </div>
               <div id="subAuthorBox">
-                <label>作者主页链接 <span class="q-tip" id="subUrlTip" tabindex="0" role="button" aria-label="说明" data-tip="粘贴作者主页链接（需匹配「增强功能 → 爬虫」中已启用爬虫的 URL 规则，例如海角网 https://www.hjw01.com/author/数字/new/、Pornhub https://www.pornhub.com/model/xxx），点击「读取作者」自动识别爬虫、预览并按该爬虫规则匹配文件夹。">?</span></label>
+                <label>作者主页链接 <span class="q-tip" id="subUrlTip" tabindex="0" role="button" aria-label="说明" data-tip="粘贴作者主页链接（需匹配「增强功能 → 爬虫」中已启用爬虫的 URL 规则），点击「读取作者」自动识别爬虫、预览并按该爬虫规则匹配文件夹。">?</span></label>
                 <div class="sub-modal-url-row">
                   <input id="subUrl" type="text" autocomplete="off" placeholder="粘贴作者主页链接">
                   <button class="btn sm ghost" type="button" id="subPreviewBtn">读取作者</button>
@@ -5233,8 +5391,8 @@
                   </div>
                 </div>
                 <div class="field" id="subResolutionField">
-                  <label>保存分辨率 <span class="q-tip" id="subResolutionTip" tabindex="0" role="button" aria-label="说明" data-tip="当文章页同时提供多档清晰度（如 Pornhub 的 1080p/720p/480p）时，按这里选择的清晰度抓取对应的 m3u8 视频。自动 = 取最高清晰度；设置 1080p 时若没有 1080p 会取不高于它的最高档，再没有则取最接近的低档。选择「跟随全局设置」时使用「订阅下载设置」里的全局保存分辨率。">?</span></label>
-                  <div class="sub-panel-row">
+                  <label>保存分辨率 <span class="q-tip" id="subResolutionTip" tabindex="0" role="button" aria-label="说明" data-tip="当文章页同时提供多档清晰度（如 1080p/720p/480p）时，按这里选择的清晰度抓取对应的 m3u8 视频。自动 = 取最高清晰度；设置 1080p 时若没有 1080p 会取不高于它的最高档，再没有则取最接近的低档。选择「跟随全局设置」时使用「订阅下载设置」里的全局保存分辨率。">?</span></label>
+                  <div class="sub-panel-row sub-resolution-row">
                     <select id="subResolution" aria-label="保存分辨率">
                       <option value="">跟随全局设置</option>
                       <option value="auto">自动（最高清晰度）</option>
@@ -5316,10 +5474,10 @@
             <button class="modal-x" id="crawlerModalClose" type="button" title="关闭">✕</button>
           </div>
           <div class="modal-body">
-            <div class="hint" style="margin:0">粘贴 Agent 生成的爬虫 JSON，或从文件导入。保存前会自动校验字段、正则、模板占位符、订阅模式与匹配规则。</div>
+            <div class="hint" style="margin:0">粘贴 Agent 生成的爬虫 JSON，或从文件导入（支持一次选择多个文件批量导入）。保存前会自动校验字段、正则、模板占位符、订阅模式与匹配规则。</div>
             <div class="crawler-modal-tools">
-              <label class="btn sm ghost crawler-file-btn">选择爬虫文件<input id="crawlerFileInput" type="file" accept=".json,.crawler.json,application/json"></label>
-              <button class="btn sm ghost" type="button" id="btnCrawlerModalTemplate">填入内置示例</button>
+              <label class="btn sm ghost crawler-file-btn">选择爬虫文件（可多选）<input id="crawlerFileInput" type="file" accept=".json,.crawler.json,application/json" multiple></label>
+              <button class="btn sm ghost" type="button" id="btnCrawlerModalTemplate">填入示例模板</button>
               <button class="btn sm ghost" type="button" id="btnCrawlerModalValidate">校验 JSON</button>
             </div>
             <textarea id="crawlerContentInput" spellcheck="false" placeholder="在这里粘贴爬虫 JSON 文件内容..."></textarea>
@@ -5328,6 +5486,67 @@
           <div class="modal-foot">
             <button class="btn sm ghost" type="button" id="crawlerModalCancel">取消</button>
             <button class="btn sm primary" type="button" id="crawlerModalSave">保存爬虫</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 爬虫设置弹窗：网站地址 / Cookie / User-Agent / 冷却 / 并发 / 重试 / 代理 -->
+      <div class="modal-ov" id="crawlerCfgOv">
+        <div class="modal-card crawler-cfg-card">
+          <div class="modal-head">
+            <b id="crawlerCfgTitle">爬虫设置</b>
+            <button class="modal-x" id="crawlerCfgClose" type="button" title="关闭">✕</button>
+          </div>
+          <div class="modal-body crawler-cfg-body">
+            <div class="crawler-cfg-field">
+              <label for="crawlerCfgSite">网站地址</label>
+              <input id="crawlerCfgSite" type="url" autocomplete="off" placeholder="https://example.com">
+            </div>
+            <div class="crawler-cfg-field">
+              <label for="crawlerCfgCookie">Cookie</label>
+              <textarea id="crawlerCfgCookie" rows="2" spellcheck="false" placeholder="遇到CF墙或者访问不稳定时配置"></textarea>
+            </div>
+            <div class="crawler-cfg-field">
+              <label for="crawlerCfgUa">User-Agent</label>
+              <input id="crawlerCfgUa" type="text" autocomplete="off" placeholder="遇到CF墙或者访问不稳定时配置（留空使用默认浏览器 UA）">
+            </div>
+            <div class="crawler-cfg-grid2">
+              <div class="crawler-cfg-field">
+                <label for="crawlerCfgCooldown">冷却时间(s)</label>
+                <input id="crawlerCfgCooldown" type="number" min="0" max="3600" step="1" value="0">
+              </div>
+              <div class="crawler-cfg-field">
+                <label for="crawlerCfgConcurrency">最大并发数</label>
+                <input id="crawlerCfgConcurrency" type="number" min="1" max="16" step="1" placeholder="留空使用推荐值（1-16）">
+              </div>
+            </div>
+            <div class="crawler-cfg-field crawler-cfg-switchrow">
+              <div>
+                <label for="crawlerCfgOverrideRetries">覆盖全局重试次数</label>
+                <div class="hint" id="crawlerCfgRetryHint">关闭时使用全局默认值：3</div>
+              </div>
+              <label class="crawler-switch" title="覆盖全局重试次数"><input type="checkbox" id="crawlerCfgOverrideRetries"><span class="track"></span></label>
+            </div>
+            <div class="crawler-cfg-field">
+              <label for="crawlerCfgRetryCount">失败重试次数</label>
+              <input id="crawlerCfgRetryCount" type="number" min="1" max="20" step="1" value="3" disabled>
+              <div class="hint" id="crawlerCfgRetryCountHint">按全局默认重试次数自动重试</div>
+            </div>
+            <div class="crawler-cfg-field">
+              <label for="crawlerCfgProxy">代理地址</label>
+              <input id="crawlerCfgProxy" type="text" autocomplete="off" placeholder="会覆盖全局代理设置，填 null 则表示该数据源不使用代理">
+            </div>
+            <div class="hint" id="crawlerCfgHint"></div>
+          </div>
+          <div class="modal-foot crawler-cfg-foot">
+            <div class="crawler-cfg-foot-left">
+              <button class="btn sm ghost" type="button" id="crawlerCfgEditJson">编辑 JSON</button>
+              <button class="btn sm ghost del" type="button" id="crawlerCfgDelete">删除爬虫</button>
+            </div>
+            <div class="crawler-cfg-foot-right">
+              <button class="btn sm ghost" type="button" id="crawlerCfgCancel">取消</button>
+              <button class="btn sm primary" type="button" id="crawlerCfgSave">保存修改</button>
+            </div>
           </div>
         </div>
       </div>
@@ -5969,7 +6188,7 @@
         <div class="bk-label">备份文件</div>
         <div class="bk-note" id="bkFileName">—</div>
       </div>
-      <div class="bk-note" id="bkTip">备份包含管理员登录信息、API/CLI 密钥、网盘账号、分享/订阅/下载记录、STRM 任务与密钥、采集规则等敏感数据，因此必须用密码加密保存。密码只用于本地加解密，不会上传，忘记后只能重新导出。</div>
+      <div class="bk-note" id="bkTip">备份包含管理员登录信息、API/CLI 密钥、网盘账号、分享/订阅/下载记录、STRM 任务与密钥、爬虫脚本（含 Cookie / 代理等设置）等敏感数据，因此必须用密码加密保存。密码只用于本地加解密，不会上传，忘记后只能重新导出。</div>
       <div>
         <div class="bk-label">备份密码 <em>*</em></div>
         <input class="bk-input" id="bkPass" type="password" autocomplete="new-password" placeholder="至少 8 位；忘记后无法恢复">
@@ -5981,7 +6200,7 @@
       <label class="bk-check" id="bkIncludeRow">
         <input type="checkbox" id="bkInclude" checked>
         <span><b>包含网盘账号、登录凭据和全部业务数据</b><br>
-          <span class="bk-note">包含主题与全部设置、CLI 密钥、分享记录、订阅、下载器/M3U8 记录、STRM 任务与密钥、采集规则、115 网盘 Cookie、待生成任务。取消勾选只备份设置与主题。</span></span>
+          <span class="bk-note">包含主题与全部设置、CLI 密钥、分享记录、订阅、下载器/M3U8 记录、STRM 任务与密钥、爬虫脚本（含 Cookie / 代理等设置）、115 网盘 Cookie、待生成任务。取消勾选只备份设置与主题。</span></span>
       </label>
     </div>
     <div class="bk-foot">
@@ -6730,7 +6949,7 @@ async function loadPickerAccounts(kind){
   if (localStatus && localStatus.configured){
     add({ id: -2, name: localStatus.name || (localStatus.account && localStatus.account.name) || "本地存储", native_local: true, driver: "localfs" });
   }
-  if (kind === "dl_scope" || kind === "cloudpush_scope" || kind === "sub_target" || kind === "sub_default") return out.filter(a => a.id !== -1);
+  if (kind === "dl_scope" || kind === "cloudpush_scope" || kind === "sub_target" || kind === "sub_default" || kind === "sub_base") return out.filter(a => a.id !== -1);
   return out;
 }
 function dpickCrumbsHtml(){
@@ -6880,6 +7099,7 @@ async function openNetdiskPicker(kind){
     cloudpush_scope: "添加云推送固定匹配搜索目录",
     sub_target: "选择订阅保存文件夹",
     sub_default: "添加订阅文件夹",
+    sub_base: "选择订阅文件夹",
     move: "移动到…(选择目标目录)", copy: "复制到…(选择目标目录)" };
   $("dpickTitle").textContent = titles[kind] || "选择网盘目录";
   $("dpickOk").textContent = kind === "move" ? "移动到此处目录"
@@ -6888,6 +7108,7 @@ async function openNetdiskPicker(kind){
     : kind === "cloudpush_scope" ? "添加此目录到云推送范围"
     : kind === "sub_target" ? "保存到当前目录"
     : kind === "sub_default" ? "添加为订阅文件夹"
+    : kind === "sub_base" ? "设为订阅文件夹"
     : (kind === "cloud_dl" || kind === "dl_save") ? "保存到当前目录" : "选择此目录";
   $("dpickOv").classList.add("show");
   $("dpickList").innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">加载中…</div>';
@@ -6925,11 +7146,16 @@ async function openNetdiskPicker(kind){
       $("dpickAcc").disabled = false;
     }
     $("dpickAcc").value = String(dpick.accountId);
-    if (kind === "dl_save" || kind === "dl_scope" || kind === "cloudpush_scope" || kind === "sub_target" || kind === "sub_default"){
+    if (kind === "dl_save" || kind === "dl_scope" || kind === "cloudpush_scope" || kind === "sub_target" || kind === "sub_default" || kind === "sub_base"){
       const scopeSaved = kind === "dl_scope"
         ? (scopeVolumes(dlScopeCache).slice(-1)[0] || (dlScopeCache && dlScopeCache.volume))
         : (kind === "cloudpush_scope" ? (scopeVolumes(cpScopeCache).slice(-1)[0] || (cpScopeCache && cpScopeCache.volume)) : null);
-      const saved = (kind === "dl_save" ? dlTargetCache : (kind === "dl_scope" || kind === "cloudpush_scope") ? scopeSaved : kind === "sub_default" ? (subSettingsCache && subSettingsCache.default_target) : subTargetCache) || {};
+      const subBaseCur = (subModalState && subModalState.baseTarget) || (subSettingsCache && subSettingsCache.default_target) || {};
+      const saved = (kind === "dl_save" ? dlTargetCache
+        : (kind === "dl_scope" || kind === "cloudpush_scope") ? scopeSaved
+        : kind === "sub_base" ? subBaseCur
+        : kind === "sub_default" ? (subSettingsCache && subSettingsCache.default_target)
+        : subTargetCache) || {};
       let opened = false;
       if (saved.path && String(saved.account_id) === String(dpick.accountId)) {
         try {
@@ -7855,6 +8081,22 @@ $("dpickOk").addEventListener("click", async () => {
     } catch(err){ toast("添加搜索目录失败:" + err.message, true); }
     return;
   }
+  if (dpick.target === "sub_base"){
+    const accountId = Number(dpick.accountId) || 0;
+    const accountName = dpickAccName();
+    const path = dpick.path || "";
+    const base = { account_id: accountId, account_name: accountName, parent_id: dpick.parentId || "", path };
+    base.folder_target_uid = subTargetUid(base);
+    if (subModalState){
+      subModalState.baseTarget = base;
+      renderSubBaseList();
+      renderSubTargetBox();
+      if (typeof updateSubStyleControls === "function") updateSubStyleControls();
+    }
+    $("dpickOv").classList.remove("show");
+    toast("已选择订阅文件夹：" + accountName + " / " + (path || "根目录"));
+    return;
+  }
   if (dpick.target === "sub_target"){
     const accountId = Number(dpick.accountId) || 0;
     const accountName = dpickAccName();
@@ -8051,8 +8293,7 @@ $("cdirOk").addEventListener("click", () => {
 /* ---------- 侧边导航:一级分组 / 二级页面 / 三级快捷项 ---------- */
 const NAV_TITLES = {
   dashboard: ["仪表盘", "运行概况 · 存储 / 索引 / 任务 / 反代"],
-  actors: ["演员", "作品与资料自动补全"],
-  favorites: ["收藏", "Emby / Jellyfin 收藏的视频"],
+  actors: ["媒体库", "演员 · 收藏 · 媒体视频"],
   actrank: ["演员排行榜", "下载 · 匹配热度排名"],
   browse: ["存储池", "网盘浏览"],
   pending: ["记录", "云盘记录 · 推送 / 上传 / 下载 · M3U8记录"],
@@ -8064,16 +8305,16 @@ const NAV_TITLES = {
   settings: ["设置", ""]
 };
 const SETTINGS_TITLES = {
-  extra: "其他设置 · 多平台引擎保活 / 115 直连令牌 / 播放策略",
   theme: "外观主题 · 主题颜色与明暗模式",
   auth: "登录账号 · 密码、会话与 API Key",
   backup: "配置备份与恢复",
   about: "说明与工作原理"
 };
-let curSGroup = "extra";
+let curSGroup = "theme";
 function showSettingsGroup(g){
   if (g === "match"){ switchView("enhance"); enhShowTab("match"); return; }
-  if (g === "conn" || g === "native" || g === "accounts"){ switchView("accounts"); return; }
+  if (g === "conn" || g === "native" || g === "accounts" || g === "extra"){ switchView("accounts"); return; }
+  if (!document.querySelector('.sgroup[data-g="' + g + '"]')) g = "theme";
   curSGroup = g;
   document.querySelectorAll(".snav").forEach(x => x.classList.toggle("on", x.dataset.g === g));
   document.querySelectorAll(".sgroup").forEach(x => x.classList.toggle("hidden", x.dataset.g !== g));
@@ -8081,7 +8322,6 @@ function showSettingsGroup(g){
   $("pageSub").textContent = SETTINGS_TITLES[g] || "";
   if (g === "about") loadStorage();
   if (g === "theme"){ renderThemeSettings(); loadThemeSettings(); }
-  if (g === "extra"){ loadEngineSettings(); loadNativeSettings(); }
   if (g === "auth") loadApiKey();
 }
 function loadAccountsView(){
@@ -8090,7 +8330,17 @@ function loadAccountsView(){
   loadNativeSettings();
   loadStorageAccounts();
   loadCleanupScope();
+  loadEngineSettings();
 }
+$("btnAccountsEngineSettings") && $("btnAccountsEngineSettings").addEventListener("click", () => {
+  const card = $("engineSettingsCard");
+  if (!card) return;
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
+  card.classList.remove("engine-flash");
+  void card.offsetWidth;
+  card.classList.add("engine-flash");
+  loadEngineSettings();
+});
 document.querySelectorAll(".snav").forEach(b => b.addEventListener("click", () => {
   showSettingsGroup(b.dataset.g);
 }));
@@ -8159,7 +8409,31 @@ function closeDrawer(){
   $("sidebar").classList.remove("open");
   $("sideOv").classList.remove("show");
 }
+let libTab = "actors";
+function setLibTabUi(tab){
+  libTab = ["actors","favorites","media"].includes(tab) ? tab : "actors";
+  document.querySelectorAll("#libTabs [data-lib-tab]").forEach(b => {
+    const on = b.dataset.libTab === libTab;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  const panels = { actors: "libPanelActors", favorites: "libPanelFavorites", media: "libPanelMedia" };
+  Object.keys(panels).forEach(k => {
+    const el = $(panels[k]);
+    if (el) el.classList.toggle("hidden", k !== libTab);
+  });
+}
+function switchLibTab(tab){
+  setLibTabUi(tab);
+  if (libTab === "actors") loadActors();
+  else if (libTab === "favorites") loadFavorites();
+  else if (libTab === "media") loadMediaLibrary();
+}
+document.querySelectorAll("#libTabs [data-lib-tab]").forEach(b => {
+  b.addEventListener("click", () => switchLibTab(b.dataset.libTab));
+});
 function switchView(v){
+  if (v === "favorites"){ libTab = "favorites"; v = "actors"; }
   closeNavMenus();
   actorHydrateSeq++;
   actorLoadSeq++;
@@ -8168,7 +8442,7 @@ function switchView(v){
   if (v !== "pluginhost"){
     try { localStorage.setItem("lps.view", v); } catch(e){}
   }
-  ["dashboard","actors","favorites","actrank","pending","browse","plugins","pluginhost","enhance","accounts","settings"]
+  ["dashboard","actors","actrank","pending","browse","plugins","pluginhost","enhance","accounts","settings"]
     .forEach(n => $("view-" + n).classList.toggle("hidden", n !== v));
   document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === v));
   document.querySelectorAll("[data-nav-group]").forEach(b => {
@@ -8189,8 +8463,7 @@ function switchView(v){
   if (v === "accounts") loadAccountsView();
   if (v === "pending") recordShowTab(recordTab);
   if (v === "settings") loadSettings();
-  if (v === "actors") loadActors();
-  if (v === "favorites") loadFavorites();
+  if (v === "actors") switchLibTab(libTab || "actors");
   if (v === "actrank"){ loadActorRanking(); if (!actorStatsSynced){ actorStatsSynced = true; syncActorEmbyStats(false, true); } }
   if (v === "enhance") loadEnhance();
   if (v === "plugins"){ loadPlugins(); }
@@ -8233,7 +8506,19 @@ function actorPosterHTML(a, opts){
   let overlays = "";
   if (opts.rank) overlays += '<div class="rank-no' + (opts.rank <= 3 ? " top" + opts.rank : "") + '">#' + opts.rank + '</div>';
   if (opts.heat !== undefined) overlays += '<div class="heat">🔥 ' + opts.heat + '</div>';
+  if (opts.fav) overlays += '<span role="button" tabindex="0" class="actor-fav-btn' + (opts.favOn ? " on" : "") + '" data-actor-fav="' + esc(a.name) + '" title="' + (opts.favOn ? "取消收藏演员" : "收藏演员") + '">' + (opts.favOn ? "★" : "☆") + '</span>';
+  if (opts.caption) overlays += opts.caption;
   return '<div class="picwrap">' + inner + overlays + '</div>';
+}
+function actorAgeFromFacts(facts){
+  const m = String(facts || "").match(/出生\s*(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (!m) return 0;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (!y) return 0;
+  const now = new Date();
+  let age = now.getFullYear() - y;
+  if (now.getMonth() + 1 < mo || (now.getMonth() + 1 === mo && now.getDate() < d)) age--;
+  return age > 0 && age < 120 ? age : 0;
 }
 /* 缺头像的演员:异步逐个补(限并发 2);总览与排行榜共用
    javxy 一旦返回 IP 封禁就立刻停止,避免继续把封禁时间往后推 */
@@ -8594,8 +8879,39 @@ async function toggleEmbyFavorite(id){
       syncEmbyPlayerButtons();
     }
     syncFavoritesFavoriteState(id, want);
+    syncMediaFavoriteState(id, want);
     toast(want ? "已加入收藏" : "已取消收藏");
   } catch(err){ toast("收藏操作失败：" + err.message, true); }
+}
+function embyPlayerInfoText(it){
+  if (!it) return "";
+  const bits = [];
+  if (it.resolution_label) bits.push(it.resolution_label);
+  if (it.duration) bits.push(it.duration);
+  if (it.video_codec) bits.push("视频 " + String(it.video_codec).toUpperCase());
+  if (it.audio_codec) bits.push("音频 " + String(it.audio_codec).toUpperCase());
+  if (it.container) bits.push(String(it.container).toUpperCase());
+  if (Number(it.play_count || 0) > 0) bits.push("已播放 " + it.play_count + " 次");
+  return bits.join(" · ");
+}
+function setEmbyPlayerStatus(text, isErr){
+  const meta = $("embyPlayerMeta");
+  if (!meta) return;
+  meta.textContent = text || "";
+  meta.style.color = isErr ? "#ff9c9c" : "";
+}
+function hlsErrorDetail(data){
+  const resp = data && data.response;
+  if (resp){
+    const code = resp.code ? ("HTTP " + resp.code) : "";
+    let text = String(resp.text || resp.data || "").trim();
+    if (text){
+      try { const j = JSON.parse(text); text = j.error || j.message || text; } catch(_){}
+      text = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
+    }
+    return [code, text].filter(Boolean).join(" ");
+  }
+  return String((data && (data.details || data.reason)) || "");
 }
 function syncEmbyPlayerButtons(){
   const it = embyPlayerState.item;
@@ -8605,14 +8921,8 @@ function syncEmbyPlayerButtons(){
   if (ext) ext.classList.toggle("hidden", !(it && it.web_url));
   const meta = $("embyPlayerMeta");
   if (meta && it){
-    const bits = [];
-    if (it.resolution_label) bits.push(it.resolution_label);
-    if (it.duration) bits.push(it.duration);
-    if (it.video_codec) bits.push("视频 " + String(it.video_codec).toUpperCase());
-    if (it.audio_codec) bits.push("音频 " + String(it.audio_codec).toUpperCase());
-    if (it.container) bits.push(String(it.container).toUpperCase());
-    if (Number(it.play_count || 0) > 0) bits.push("已播放 " + it.play_count + " 次");
-    meta.textContent = bits.join(" · ");
+    meta.style.color = "";
+    meta.textContent = embyPlayerInfoText(it);
   }
 }
 function disposeEmbyPlayer(){
@@ -8634,6 +8944,7 @@ function closeEmbyPlayer(){
 }
 async function openEmbyPlayer(item){
   if (!item || !item.id){ toast("缺少媒体 id", true); return; }
+  try { delete item._failed; } catch(e){}
   const wasPlaying = !!embyPlayerState.item;
   disposeEmbyPlayer();
   embyPlayerState = { item: item, timer: null, hls: null, token: embyPlayerState.token + 1 };
@@ -8646,22 +8957,65 @@ async function openEmbyPlayer(item){
   const v = $("embyPlayerVideo");
   const url = "/api/emby/play/" + encodeURIComponent(item.id);
   let attached = false;
+  if (v){ try { v.pause(); v.removeAttribute("src"); v.load(); } catch(e){} }
+  setEmbyPlayerStatus("正在连接媒体服务并准备播放（首次转码可能需要几秒）…");
   try {
     await loadHlsLib();
     if (token !== embyPlayerState.token) return;
     if (window.Hls && window.Hls.isSupported()){
-      const hls = new window.Hls({ enableWorker: true, lowLatencyMode: false, manifestLoadingTimeOut: 15000 });
+      const hls = new window.Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        manifestLoadingTimeOut: 60000,
+        manifestLoadingMaxRetry: 2,
+        manifestLoadingRetryDelay: 1200,
+        levelLoadingTimeOut: 60000,
+        levelLoadingMaxRetry: 2,
+        fragLoadingTimeOut: 60000,
+        fragLoadingMaxRetry: 2
+      });
       embyPlayerState.hls = hls;
+      let netRetries = 0, mediaRetries = 0;
       hls.loadSource(url);
       hls.attachMedia(v);
       attached = true;
-      hls.on(window.Hls.Events.MANIFEST_PARSED, () => { try { v.play(); } catch(e){} });
+      hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+        if (token !== embyPlayerState.token) return;
+        setEmbyPlayerStatus("正在缓冲视频…");
+        try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch(e){}
+      });
       hls.on(window.Hls.Events.ERROR, (ev, data) => {
         if (!data || !data.fatal) return;
+        if (token !== embyPlayerState.token) return;
+        const detail = hlsErrorDetail(data);
         if (data.type === "networkError"){
-          try { hls.startLoad(); } catch(e){}
+          if (netRetries < 2){
+            netRetries++;
+            setEmbyPlayerStatus("播放源加载失败，正在重试（" + netRetries + "/2）…" + (detail ? " " + detail : ""));
+            setTimeout(() => {
+              if (embyPlayerState.hls === hls && token === embyPlayerState.token){
+                try { hls.startLoad(); } catch(e){}
+              }
+            }, 1500);
+            return;
+          }
+          const msg = detail || "媒体服务连接失败或转码超时";
+          if (embyPlayerState.item) embyPlayerState.item._failed = true;
+          setEmbyPlayerStatus("无法播放：" + msg + "（可尝试点击「在 Emby 打开」）", true);
+          toast("视频播放失败：" + msg, true);
         } else if (data.type === "mediaError"){
-          try { hls.recoverMediaError(); } catch(e){}
+          if (mediaRetries < 2){
+            mediaRetries++;
+            setEmbyPlayerStatus("视频解码异常，正在尝试恢复（" + mediaRetries + "/2）…");
+            try { hls.recoverMediaError(); } catch(e){}
+            return;
+          }
+          if (embyPlayerState.item) embyPlayerState.item._failed = true;
+          setEmbyPlayerStatus("无法播放：浏览器无法解码该视频流（可尝试点击「在 Emby 打开」）", true);
+          toast("视频解码失败，可尝试在 Emby 中打开", true);
+        } else {
+          if (embyPlayerState.item) embyPlayerState.item._failed = true;
+          setEmbyPlayerStatus("无法播放：" + (detail || "未知错误"), true);
         }
       });
     }
@@ -8675,7 +9029,7 @@ async function openEmbyPlayer(item){
       v.play().catch(() => {});
     } else {
       toast("当前浏览器不支持 HLS 播放，请换用 Chrome / Edge / Safari", true);
-      $("embyPlayerMeta").textContent = "当前浏览器不支持 HLS 播放";
+      setEmbyPlayerStatus("当前浏览器不支持 HLS 播放", true);
     }
   }
   embyPlayerState.timer = setInterval(async () => {
@@ -8762,6 +9116,23 @@ async function hydrateActorsFromMedia(container, list, seq, signal){
       if (factsEl && m.facts){
         factsEl.textContent = m.facts;
         factsEl.title = m.overview || m.facts;
+      }
+      const embyAge = Number(m.age) || actorAgeFromFacts(m.facts || m.overview || "");
+      if (embyAge > 0 && !actorMetaValue(a, "age")) a.age = embyAge;
+      const ageNum = Number(actorMetaValue(a, "age")) || embyAge;
+      if (ageNum > 0){
+        const row = tile.querySelector(".actor-detail-chips") || tile.querySelector(".actor-meta-chips") || tile.querySelector(".actor-name-row");
+        if (row){
+          let pill = row.querySelector(".actor-age-pill");
+          if (!pill){
+            pill = document.createElement("span");
+            pill.className = "actor-age-pill";
+            pill.title = "年龄";
+            if (row.classList.contains("actor-detail-chips")) row.insertBefore(pill, row.firstChild);
+            else row.appendChild(pill);
+          }
+          pill.textContent = String(ageNum) + " 岁";
+        }
       }
       const countEl = tile.querySelector("[data-emby]");
       if (countEl) countEl.textContent = String(m.count ?? 0);
@@ -8851,7 +9222,7 @@ function visibleActors(){
   const f = actorFilter.trim().toLowerCase();
   let list = actors;
   if (f) list = list.filter(a => a.name.toLowerCase().includes(f) || (a.facts || "").toLowerCase().includes(f));
-  if (actorFavOnly) list = list.filter(a => Number(a.favorites || (embyActorStatsFor(a.name) || {}).favorites || 0) > 0);
+  if (actorFavOnly) list = list.filter(a => !!(a.actor_favorite || Number(a.favorites || (embyActorStatsFor(a.name) || {}).favorites || 0) > 0));
   return list;
 }
 function actorMetaValue(a, field){
@@ -8891,11 +9262,16 @@ function actorTileHTML(a){
     ? '<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>'
     : '⋯';
   const moreTitle = libOpen ? ("展开 " + a.name + " 的作品列表") : ("在 " + activeMatchLabel() + " 打开 " + a.name);
+  const posterCaption = '<div class="actor-poster-caption">'
+    + '<div class="actor-name-row"><h4>' + esc(a.name) + '</h4></div>'
+    + '</div>';
+  const detailBits = ageBits
+    + '<span class="actor-meta-chip" title="作品数">作品 <b>' + Number(a.works || 0) + '</b> 部</span>'
+    + chips;
   return '<button class="actor-tile" data-actor="' + esc(a.name) + '">'
     + '<div class="more actor-lib" title="' + esc(moreTitle) + '">' + moreIcon + '</div>'
-    + actorPosterHTML(a)
-    + '<div class="actor-name-row"><h4>' + esc(a.name) + '</h4>' + ageBits + '</div>'
-    + (chips ? '<div class="actor-meta-chips">' + chips + '</div>' : '')
+    + actorPosterHTML(a, { fav: true, favOn: !!a.actor_favorite, caption: posterCaption })
+    + '<div class="actor-meta-chips actor-detail-chips">' + detailBits + '</div>'
     + '<div class="actor-highlights">'
     + '<span class="actor-emby-badge" title="在 ' + esc(activeMatchLabel()) + ' 中匹配到的作品数"><span class="dot"></span>' + esc(activeMatchLabel()) + ' <b data-emby="' + esc(a.name) + '">…</b> 部</span>'
     + actorStatBits(a)
@@ -8938,6 +9314,13 @@ function renderActors(hydrateList){
       if (actorOpenMode() === "embed") openActorLibrary(name);
       else openActorMedia(name);
     });
+    const favBtn = tile.querySelector(".actor-fav-btn");
+    if (favBtn){
+      favBtn.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); toggleActorFavorite(name, favBtn); });
+      favBtn.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " "){ e.preventDefault(); e.stopPropagation(); toggleActorFavorite(name, favBtn); }
+      });
+    }
     tile.addEventListener("click", e => {
       const r = tile.getBoundingClientRect();
       openActorPop(name, r.left + r.width - 224, r.bottom + 8);
@@ -8949,6 +9332,24 @@ function renderActors(hydrateList){
     : "";
   const more = $("btnActorsMore");
   if (more) more.addEventListener("click", () => fetchActorsPage(actors.length, false, false));
+}
+async function toggleActorFavorite(name, btn){
+  const a = actors.find(x => x.name === name);
+  const cur = a ? !!a.actor_favorite : !!(btn && btn.classList.contains("on"));
+  const want = !cur;
+  try {
+    const d = await api("/api/actors/favorite", { name, favorite: want });
+    if (!d.ok) throw new Error(d.error || "操作失败");
+    if (a) a.actor_favorite = want;
+    document.querySelectorAll('#actorGrid [data-actor-fav]').forEach(b => {
+      if ((b.dataset.actorFav || "") !== name) return;
+      b.classList.toggle("on", want);
+      b.textContent = want ? "★" : "☆";
+      b.title = want ? "取消收藏演员" : "收藏演员";
+    });
+    toast(want ? "已收藏演员：" + name : "已取消收藏演员：" + name);
+    if (actorFavOnly && !want){ actors = []; loadActors(true); }
+  } catch(e){ toast("收藏演员失败：" + e.message, true); }
 }
 function syncActorSortUI(){
   const sel = $("actorSort"), dir = $("actorSortDir");
@@ -9317,12 +9718,19 @@ $("embyPlayerFav") && $("embyPlayerFav").addEventListener("click", () => {
     syncEmbyPlayerButtons();
     if (embyLibState.loaded) { renderEmbyLibraryHeader(); renderEmbyLibrary(); }
     syncFavoritesFavoriteState(it.id, want);
+    syncMediaFavoriteState(it.id, want);
     toast(want ? "已加入收藏" : "已取消收藏");
   }).catch(err => toast("收藏操作失败：" + err.message, true));
 });
 $("embyPlayerExt") && $("embyPlayerExt").addEventListener("click", () => {
   const it = embyPlayerState.item;
   if (it && it.web_url) window.open(it.web_url, "_blank");
+});
+$("embyPlayerVideo") && $("embyPlayerVideo").addEventListener("playing", () => {
+  if (embyPlayerState.item && !embyPlayerState.item._failed) setEmbyPlayerStatus(embyPlayerInfoText(embyPlayerState.item));
+});
+$("embyPlayerVideo") && $("embyPlayerVideo").addEventListener("waiting", () => {
+  if (embyPlayerState.item && !embyPlayerState.item._failed) setEmbyPlayerStatus("缓冲中…");
 });
 
 /* ---------------- 收藏页（Emby / Jellyfin 收藏的视频，收藏状态双向同步） ---------------- */
@@ -9482,6 +9890,7 @@ async function toggleFavoriteFromFavorites(id){
     if (embyLibState.loaded){ renderEmbyLibraryHeader(); renderEmbyLibrary(); }
     if (embyPlayerState.item && String(embyPlayerState.item.id) === String(id)){ embyPlayerState.item.is_favorite = want; syncEmbyPlayerButtons(); }
     renderFavorites();
+    syncMediaFavoriteState(id, want);
     toast(want ? "已加入收藏" : "已取消收藏（已同步到 Emby）");
   } catch(err){ toast("收藏操作失败：" + err.message, true); }
 }
@@ -9495,7 +9904,7 @@ function syncFavoritesFavoriteState(id, want){
   } else if (want){
     // 在演员作品列表 / 播放器里新增收藏：标记收藏页需要刷新，若正在收藏页则立即重新读取
     favState.loaded = false;
-    if (!$("view-favorites")?.classList.contains("hidden")) loadFavorites();
+    if (!$("view-actors")?.classList.contains("hidden") && libTab === "favorites") loadFavorites();
   }
 }
 $("favBody") && $("favBody").addEventListener("click", e => {
@@ -9531,6 +9940,196 @@ $("favBody") && $("favBody").addEventListener("keydown", e => {
   el.addEventListener(id === "favFilter" ? "input" : "change", renderFavorites);
 });
 $("btnFavRefresh") && $("btnFavRefresh").addEventListener("click", () => loadFavorites(true));
+
+/* ---------------- 媒体页（Emby / Jellyfin 媒体库全部影片 / 剧集） ---------------- */
+let mediaLibState = { items: [], loaded: false, loading: false, seq: 0, label: "", service: "", error: "" };
+function mediaLibFilteredSorted(){
+  const filter = String(($("mediaFilter") || {}).value || "").trim().toLowerCase();
+  const res = String(($("mediaRes") || {}).value || "").trim();
+  const sort = String(($("mediaSort") || {}).value || "added");
+  let list = (mediaLibState.items || []).slice();
+  if (filter){
+    list = list.filter(it => {
+      const hay = [it.name, it.raw_name, it.series_name, it.overview, it.resolution, it.resolution_label, it.container, it.video_codec, it.audio_codec, it.year, it.path, (it.actors || []).join(" "), (it.genres || []).join(" ")].join(" ").toLowerCase();
+      return hay.includes(filter);
+    });
+  }
+  if (res){
+    const want = favNormRes(res);
+    list = list.filter(it => favNormRes(it.resolution || it.resolution_label) === want || String(it.resolution_label || "").includes(res));
+  }
+  const num = (it, k) => Number(it[k] || 0);
+  const keyMap = {
+    added: it => it.added_at || "",
+    premiere: it => it.premiere || "",
+    plays: it => num(it, "play_count"),
+    resolution: it => num(it, "height") * 10000 + num(it, "width"),
+    duration: it => num(it, "runtime_secs"),
+    rating: it => num(it, "rating"),
+    name: it => String(it.name || ""),
+  };
+  const keyFn = keyMap[sort] || keyMap.added;
+  list.sort((a, b) => {
+    const va = keyFn(a), vb = keyFn(b);
+    if (typeof va === "number" && typeof vb === "number") return vb - va;
+    return String(vb).localeCompare(String(va));
+  });
+  return list;
+}
+function renderMediaLibrary(){
+  const box = $("mediaBody");
+  if (!box) return;
+  const total = (mediaLibState.items || []).length;
+  const list = mediaLibFilteredSorted();
+  const countEl = $("mediaCount");
+  if (countEl) countEl.textContent = total ? ("显示 " + list.length + " / " + total + " 部") : "";
+  const metaEl = $("mediaMeta");
+  if (metaEl){
+    metaEl.textContent = mediaLibState.loaded
+      ? ("来自 " + (mediaLibState.label || activeMatchLabel()) + " 的媒体库" + (mediaLibState.service ? "（" + mediaLibState.service + "）" : "") + " · 这里显示 Emby / Jellyfin 媒体库中的影片与剧集；点击卡片在容器内播放，点海报右上角 ★ 可收藏 / 取消收藏并同步回 Emby。")
+      : "";
+  }
+  if (mediaLibState.loading && !mediaLibState.loaded){
+    box.innerHTML = '<div class="emby-lib-loading"><span class="sp"></span>正在从 ' + esc(activeMatchLabel()) + ' 读取媒体库…</div>';
+    return;
+  }
+  if (mediaLibState.error && !mediaLibState.loaded){
+    box.innerHTML = '<div class="emby-lib-note err">' + esc(mediaLibState.error) + '</div>';
+    return;
+  }
+  if (!total){
+    box.innerHTML = '<div class="empty">媒体库里还没有影片或剧集。请确认 Emby / Jellyfin 中已有媒体，然后点击「刷新」。</div>';
+    return;
+  }
+  if (!list.length){
+    box.innerHTML = '<div class="empty">当前筛选条件下没有媒体</div>';
+    return;
+  }
+  const parts = [];
+  list.forEach((it, idx) => {
+    const rawId = it.id || "";
+    const poster = it.image_url
+      ? '<img src="' + esc(it.image_url) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'">'
+      : '<div class="ew-ph">' + esc(String(it.name || "无海报").slice(0, 24)) + '</div>';
+    const subBits = [];
+    if (it.year) subBits.push(String(it.year));
+    if (it.container) subBits.push(esc(String(it.container).toUpperCase()));
+    if (it.video_codec) subBits.push(esc(String(it.video_codec).toUpperCase()));
+    if (it.audio_codec) subBits.push(esc(String(it.audio_codec).toUpperCase()));
+    if (it.rating) subBits.push("★ " + Number(it.rating).toFixed(1));
+    const badges = [];
+    const actors = Array.isArray(it.actors) ? it.actors.filter(Boolean) : [];
+    const genres = Array.isArray(it.genres) ? it.genres.filter(Boolean) : [];
+    if (actors.length) badges.push('<span class="ew-badge">' + esc(actors.slice(0, 2).join(" / ")) + '</span>');
+    if (genres.length) badges.push('<span class="ew-badge">' + esc(genres.slice(0, 2).join(" / ")) + '</span>');
+    if (Number(it.play_count || 0) > 0) badges.push('<span class="ew-badge play">播放 ' + Number(it.play_count) + '</span>');
+    if (it.played) badges.push('<span class="ew-badge done">已看完</span>');
+    parts.push('<div class="emby-work" data-media-id="' + esc(rawId) + '" data-media-idx="' + idx + '" role="button" tabindex="0" title="' + esc(it.name || "") + '">'
+      + '<div class="ew-poster">' + poster
+        + (it.resolution ? '<span class="ew-res">' + esc(it.resolution) + '</span>' : '')
+        + (it.duration ? '<span class="ew-dur">' + esc(it.duration) + '</span>' : '')
+        + '<button type="button" class="ew-fav' + (it.is_favorite ? ' on' : '') + '" data-media-btn="' + esc(rawId) + '" title="' + (it.is_favorite ? '取消收藏（同步到 Emby）' : '收藏') + '"><svg viewBox="0 0 24 24"><path d="m12 3.6 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.8l5.9-.8z"/></svg></button>'
+        + '<span class="ew-play"><i><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></i></span>'
+      + '</div>'
+      + '<div class="ew-name">' + esc(it.name || "未命名") + '</div>'
+      + '<div class="ew-sub">' + subBits.join('<span class="dot-sep">·</span>') + '</div>'
+      + (badges.length ? '<div class="ew-badges">' + badges.join("") + '</div>' : '')
+      + '</div>');
+  });
+  box.innerHTML = '<div class="emby-work-grid">' + parts.join("") + '</div>';
+}
+async function loadMediaLibrary(force){
+  const body = $("mediaBody");
+  if (!body) return;
+  if (!matchMediaReady()){
+    mediaLibState = { items: [], loaded: false, loading: false, seq: mediaLibState.seq + 1, label: "", service: "", error: "" };
+    if ($("mediaCount")) $("mediaCount").textContent = "";
+    if ($("mediaMeta")) $("mediaMeta").textContent = "";
+    body.innerHTML = '<div class="emby-lib-note err">还没有配置匹配服务。请先到「增强功能 → 匹配服务」填写 Emby / Jellyfin 地址与认证方式。</div>'
+      + '<div style="text-align:center;margin-top:12px"><button class="btn sm primary" id="mediaGoMatch" type="button">去配置匹配服务</button></div>';
+    const go = $("mediaGoMatch");
+    if (go) go.addEventListener("click", () => { switchView("enhance"); enhShowTab("match"); });
+    return;
+  }
+  const seq = ++mediaLibState.seq;
+  mediaLibState.loading = true;
+  mediaLibState.error = "";
+  if (!mediaLibState.loaded) renderMediaLibrary();
+  try {
+    const d = await api("/api/emby/library", { refresh: !!force });
+    if (seq !== mediaLibState.seq) return;
+    mediaLibState.items = Array.isArray(d.items) ? d.items : [];
+    mediaLibState.label = d.label || activeMatchLabel();
+    mediaLibState.service = d.service || "";
+    mediaLibState.loaded = true;
+    mediaLibState.loading = false;
+    mediaLibState.error = "";
+    renderMediaLibrary();
+  } catch(err){
+    if (seq !== mediaLibState.seq) return;
+    mediaLibState.loading = false;
+    mediaLibState.error = "读取媒体库失败：" + (err.message || err);
+    if (!mediaLibState.loaded) renderMediaLibrary();
+    else toast(mediaLibState.error, true);
+  }
+}
+function syncMediaFavoriteState(id, want){
+  if (!mediaLibState.loaded) return;
+  const hit = (mediaLibState.items || []).find(it => String(it.id) === String(id));
+  if (hit){
+    hit.is_favorite = want;
+    renderMediaLibrary();
+  }
+}
+async function toggleFavoriteFromMedia(id){
+  const item = (mediaLibState.items || []).find(it => String(it.id) === String(id));
+  if (!item) return;
+  const want = !item.is_favorite;
+  try {
+    const d = await api("/api/emby/favorite", { id: id, favorite: want });
+    if (!d.ok) throw new Error(d.error || "操作失败");
+    item.is_favorite = want;
+    if (embyLibState.items) embyLibState.items.forEach(x => { if (String(x.id) === String(id)) x.is_favorite = want; });
+    if (embyLibState.loaded){ renderEmbyLibraryHeader(); renderEmbyLibrary(); }
+    if (embyPlayerState.item && String(embyPlayerState.item.id) === String(id)){ embyPlayerState.item.is_favorite = want; syncEmbyPlayerButtons(); }
+    syncFavoritesFavoriteState(id, want);
+    renderMediaLibrary();
+    toast(want ? "已加入收藏" : "已取消收藏（已同步到 Emby）");
+  } catch(err){ toast("收藏操作失败：" + err.message, true); }
+}
+$("mediaBody") && $("mediaBody").addEventListener("click", e => {
+  const favBtn = e.target.closest && e.target.closest("[data-media-btn]");
+  if (favBtn){
+    e.preventDefault(); e.stopPropagation();
+    toggleFavoriteFromMedia(favBtn.dataset.mediaBtn);
+    return;
+  }
+  const card = e.target.closest && e.target.closest(".emby-work[data-media-idx]");
+  if (!card) return;
+  const list = mediaLibFilteredSorted();
+  const it = list[Number(card.dataset.mediaIdx)] || (mediaLibState.items || []).find(x => String(x.id) === String(card.dataset.mediaId));
+  if (!it) return;
+  embyLibState = { name: "", items: [], actor: null, service: "", label: "", fromPlayer: false, loaded: false };
+  openEmbyPlayer(it);
+});
+$("mediaBody") && $("mediaBody").addEventListener("keydown", e => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const card = e.target.closest && e.target.closest(".emby-work[data-media-idx]");
+  if (!card) return;
+  e.preventDefault();
+  const list = mediaLibFilteredSorted();
+  const it = list[Number(card.dataset.mediaIdx)] || (mediaLibState.items || []).find(x => String(x.id) === String(card.dataset.mediaId));
+  if (it){
+    embyLibState = { name: "", items: [], actor: null, service: "", label: "", fromPlayer: false, loaded: false };
+    openEmbyPlayer(it);
+  }
+});
+["mediaFilter", "mediaSort", "mediaRes"].forEach(id => {
+  const el = $(id);
+  if (!el) return;
+  el.addEventListener(id === "mediaFilter" ? "input" : "change", renderMediaLibrary);
+});
+$("btnMediaRefresh") && $("btnMediaRefresh").addEventListener("click", () => loadMediaLibrary(true));
 
 async function refreshStats(){
   try {
@@ -9718,6 +10317,7 @@ async function loadDir(parentId, path, stack, authRetry, fresh){
   browse.editing = null;
   browse.page = 1;
   if (!browse.accountId) return;
+  resetMediaInfoQueue();
   resetBrowseSearch();
   $("rows").innerHTML = '<div class="empty">加载中…</div>';
   $("banner").classList.add("hidden");
@@ -9852,8 +10452,25 @@ function syncFileFilterBoxes(){
     b.classList.toggle("on", k === "all" ? !filterActive() : fileFilter.has(k));
   });
 }
-/* ---------- 视频分辨率 / 时长：按文件懒加载并本地缓存 ---------- */
+/* ---------- 视频分辨率 / 时长：按文件懒加载并本地缓存（按存储池开关 + 低频可见区探测） ---------- */
 const MEDIA_INFO_LS = "lps.mediaInfo.v1";
+const VIDEO_META_ACCOUNTS_LS = "lps.videoMetaAccounts.v1";
+let videoMetaAccounts = {};
+try {
+  const raw = JSON.parse(localStorage.getItem(VIDEO_META_ACCOUNTS_LS) || "{}");
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) videoMetaAccounts = raw;
+} catch(e){}
+function videoMetaEnabled(accountId){
+  return !!videoMetaAccounts[String(accountId ?? browse.accountId ?? "")];
+}
+function saveVideoMetaAccounts(){
+  try { localStorage.setItem(VIDEO_META_ACCOUNTS_LS, JSON.stringify(videoMetaAccounts)); } catch(e){}
+}
+function setVideoMetaEnabled(accountId, on){
+  const key = String(accountId ?? browse.accountId ?? "");
+  if (on) videoMetaAccounts[key] = true; else delete videoMetaAccounts[key];
+  saveVideoMetaAccounts();
+}
 let mediaInfoCache = new Map();
 try {
   const saved = JSON.parse(localStorage.getItem(MEDIA_INFO_LS) || "null");
@@ -9889,8 +10506,10 @@ function saveMediaInfoCache(){
 }
 function paintVideoMeta(key){
   const meta = mediaInfoCache.get(key);
-  const resText = meta && !meta.none && meta.resolution ? String(meta.resolution) : "";
-  const durText = mediaMetaDuration(meta);
+  const accKey = String(key || "").split("|")[0];
+  const enabled = videoMetaEnabled(accKey);
+  const resText = enabled && meta && !meta.none && meta.resolution ? String(meta.resolution) : "";
+  const durText = enabled ? mediaMetaDuration(meta) : "";
   document.querySelectorAll("[data-video-meta-key]").forEach(ico => {
     if (ico.dataset.videoMetaKey !== key) return;
     const res = ico.querySelector(".res-badge");
@@ -9903,8 +10522,19 @@ function paintVideoMeta(key){
 }
 let mediaInfoQueue = [];
 let mediaInfoBusy = false;
+let mediaInfoObserver = null;
+let mediaInfoEpoch = 0;
+function resetMediaInfoQueue(){
+  mediaInfoEpoch++;
+  mediaInfoQueue = [];
+  if (mediaInfoObserver){
+    try { mediaInfoObserver.disconnect(); } catch(e){}
+    mediaInfoObserver = null;
+  }
+}
 function queueMediaInfo(accountId, items){
   const acc = String(accountId ?? browse.accountId ?? "");
+  if (!videoMetaEnabled(acc)) return;
   for (const it of (items || [])){
     if (!it || it.is_dir) continue;
     if (fileKind(it.name, false) !== "video") continue;
@@ -9923,17 +10553,20 @@ async function runMediaInfoQueue(){
   try {
     while (mediaInfoQueue.length){
       const first = mediaInfoQueue.shift();
+      if (!videoMetaEnabled(first.accountId)) continue;
       const batch = [first];
-      for (let i = 0; i < mediaInfoQueue.length && batch.length < 6; ){
+      for (let i = 0; i < mediaInfoQueue.length && batch.length < 3; ){
         if (mediaInfoQueue[i].accountId === first.accountId) batch.push(mediaInfoQueue.splice(i, 1)[0]);
         else i++;
       }
+      const epoch = mediaInfoEpoch;
       const accountId = Number(first.accountId);
       try {
         const d = await api("/api/litepan/media-info", Object.assign({}, creds(), {
           account_id: accountId,
           items: batch.map(x => ({ file_id: String(x.it.id), name: String(x.it.name || ""), size: Number(x.it.size) || 0 }))
         }));
+        if (epoch !== mediaInfoEpoch) continue;
         const byId = new Map();
         for (const r of (d.items || [])) byId.set(String(r.file_id), r);
         for (const x of batch){
@@ -9954,16 +10587,60 @@ async function runMediaInfoQueue(){
         }
         saveMediaInfoCache();
       } catch(e){
+        if (epoch !== mediaInfoEpoch) continue;
         for (const x of batch){
           mediaInfoCache.set(x.key, { none: true, at: Date.now() });
           paintVideoMeta(x.key);
         }
         saveMediaInfoCache();
       }
+      // 批次之间留出间隔，避免短时间集中访问网盘接口触发风控
+      if (mediaInfoQueue.length) await new Promise(r => setTimeout(r, 420 + Math.floor(Math.random() * 260)));
     }
   } finally {
     mediaInfoBusy = false;
   }
+}
+function setupVideoMetaObserver(){
+  if (mediaInfoObserver){
+    try { mediaInfoObserver.disconnect(); } catch(e){}
+    mediaInfoObserver = null;
+  }
+  if (!videoMetaEnabled(browse.accountId)) return;
+  const icons = [...document.querySelectorAll("#rows .ico.k-video[data-video-meta-key]")];
+  const need = icons.filter(ico => {
+    const key = ico.dataset.videoMetaKey || "";
+    if (!key) return false;
+    const ex = mediaInfoCache.get(key);
+    return !(ex && !mediaInfoExpired(ex));
+  });
+  if (!need.length) return;
+  const queueByKey = key => {
+    const it = browse._metaItems && browse._metaItems.get(key);
+    if (it && videoMetaEnabled(browse.accountId)) queueMediaInfo(browse.accountId, [it]);
+  };
+  if (typeof IntersectionObserver === "undefined"){
+    need.slice(0, 6).forEach(ico => queueByKey(ico.dataset.videoMetaKey || ""));
+    return;
+  }
+  mediaInfoObserver = new IntersectionObserver(entries => {
+    for (const en of entries){
+      if (!en.isIntersecting) continue;
+      const key = en.target.dataset.videoMetaKey || "";
+      try { mediaInfoObserver && mediaInfoObserver.unobserve(en.target); } catch(e){}
+      queueByKey(key);
+    }
+  }, { root: null, rootMargin: "60px 0px", threshold: 0.01 });
+  need.forEach(ico => mediaInfoObserver.observe(ico));
+}
+function maybeQueueSelectedVideoMeta(){
+  if (!videoMetaEnabled(browse.accountId) || browse.sel.size !== 1) return;
+  const src = filterActive()
+    ? (browse.filterResults || [])
+    : ((browse.sorted && browse.sorted.length) ? browse.sorted : browse.items);
+  const it = (src || []).find(x => browse.sel.has(String(x.id)));
+  if (!it || it.is_dir || fileKind(it.name, false) !== "video") return;
+  queueMediaInfo(browse.accountId, [it]);
 }
 function browseTreeKey(){
   return String(browse.accountId || "") + "|" + String(browse.parentId || "") + "|" + currentPath();
@@ -10092,6 +10769,7 @@ function fileKindLabel(it){
 }
 function browseIconHtml(it, k, metaKey, meta){
   if (k === "video"){
+    if (!videoMetaEnabled(browse.accountId)) return '<i class="ico k-video" title="' + esc(it.name) + '">' + ICO_HTML[k] + '</i>';
     const hasRes = !!(meta && !meta.none && meta.resolution);
     const durText = mediaMetaDuration(meta);
     const hasDur = !!durText;
@@ -10125,6 +10803,8 @@ function syncBrowseViewControls(){
   if (ffCb) ffCb.checked = !!browsePrefs.foldersFirst;
   if (coverCb) coverCb.checked = !!browsePrefs.showCover;
   if (sfCb) sfCb.checked = browsePrefs.shortcutFoldEnabled !== false;
+  const vmCb = $("bmVideoMeta");
+  if (vmCb) vmCb.checked = videoMetaEnabled(browse.accountId);
   document.querySelectorAll("#browseMoreMenu [data-viewmode]").forEach(b =>
     b.classList.toggle("on", b.dataset.viewmode === browsePrefs.viewMode));
   document.querySelectorAll("#browseMoreMenu [data-bm-sort]").forEach(b => {
@@ -10158,7 +10838,7 @@ function renderPropsPanel(){
   const it = selected[0];
   const k = fileKind(it.name, it.is_dir);
   const metaKey = k === "video" ? mediaInfoKey(browse.accountId, it) : "";
-  const meta = metaKey ? mediaInfoCache.get(metaKey) : null;
+  const meta = metaKey && videoMetaEnabled(browse.accountId) ? mediaInfoCache.get(metaKey) : null;
   const resText = meta && !meta.none && meta.resolution ? String(meta.resolution) : "";
   const durText = mediaMetaDuration(meta);
   const rel = it._filterRel || "";
@@ -10192,6 +10872,7 @@ function renderPropsPanel(){
       + (!it.is_dir ? '<button class="btn sm" type="button" data-props-act="download">下载</button>' : '')
       + '<button class="btn sm danger" type="button" data-props-act="delete">删除</button>'
     + '</div></div>';
+  maybeQueueSelectedVideoMeta();
 }
 function renderRows(){
   const filtering = filterActive();
@@ -10263,11 +10944,13 @@ function renderRows(){
   if (browse.page > totalPages) browse.page = totalPages;
   const startIdx = (browse.page - 1) * pageSize;
   const pageItems = all.slice(startIdx, startIdx + pageSize);
+  const metaItemMap = new Map();
   $("rows").innerHTML = creatingRow + pageItems.map((it, i) => {
     const idx = startIdx + i;
     const k = fileKind(it.name, it.is_dir);
     const metaKey = k === "video" ? mediaInfoKey(browse.accountId, it) : "";
-    const meta = metaKey ? mediaInfoCache.get(metaKey) : null;
+    if (metaKey) metaItemMap.set(metaKey, it);
+    const meta = metaKey && videoMetaEnabled(browse.accountId) ? mediaInfoCache.get(metaKey) : null;
     const checked = browse.sel.has(String(it.id)) ? " checked" : "";
     const editing = browse.editing && String(browse.editing.id) === String(it.id);
     const rel = filtering ? String(it._filterRel || "") : "";
@@ -10343,7 +11026,8 @@ function renderRows(){
   const sa = $("selAll");
   if (sa) sa.checked = all.length > 0 && all.every(i => browse.sel.has(String(i.id)));
   renderPropsPanel();
-  queueMediaInfo(browse.accountId, pageItems.filter(it => !it.is_dir && fileKind(it.name, false) === "video"));
+  browse._metaItems = metaItemMap;
+  setupVideoMetaObserver();
 }
 /* ---------- 多选:勾选 / 全选 / 批量操作条 ---------- */
 function updateSelBar(){
@@ -12106,6 +12790,13 @@ $("browseMoreMenu").addEventListener("change", e => {
   if (id === "bmHideDot") browsePrefs.hideDot = !!e.target.checked;
   else if (id === "bmFoldersFirst") browsePrefs.foldersFirst = !!e.target.checked;
   else if (id === "bmShowCover") browsePrefs.showCover = !!e.target.checked;
+  else if (id === "bmVideoMeta"){
+    setVideoMetaEnabled(browse.accountId, !!e.target.checked);
+    resetMediaInfoQueue();
+    renderRows();
+    toast(e.target.checked ? ("已开启视频信息角标（仅当前存储池）") : "已关闭视频信息角标（仅当前存储池）");
+    return;
+  }
   else if (id === "bmShortcutFold"){
     browsePrefs.shortcutFoldEnabled = !!e.target.checked;
     if (!browsePrefs.shortcutFoldEnabled) browsePrefs.shortcutCollapsed = false;
@@ -15122,8 +15813,8 @@ function openBackupModal(mode, file){
   $("bkFileName").textContent = bkFile ? (bkFile.name || "备份文件") : "—";
   $("bkPass").placeholder = importing ? "输入导出时设置的密码" : "至少 8 位；忘记后无法恢复";
   $("bkTip").textContent = importing
-    ? "恢复会覆盖当前容器的同名配置与业务数据（主题、设置、CLI 密钥、存储引擎、匹配服务、登录账号、索引/演员目录、分享记录、订阅、下载器/M3U8 记录、STRM 任务与密钥、采集规则、115 网盘 Cookie、待生成任务等）。加密备份必须输入导出时设置的密码。"
-    : "备份包含管理员登录信息、API/CLI 密钥、网盘账号、分享/订阅/下载记录、STRM 任务与密钥、采集规则等敏感数据，因此必须用密码加密保存。密码只用于本地加解密，不会上传，忘记后只能重新导出。";
+    ? "恢复会覆盖当前容器的同名配置与业务数据（主题、设置、CLI 密钥、存储引擎、匹配服务、登录账号、索引/演员目录、分享记录、订阅、下载器/M3U8 记录、STRM 任务与密钥、爬虫脚本（含 Cookie / 代理等设置）、115 网盘 Cookie、待生成任务等）。加密备份必须输入导出时设置的密码。"
+    : "备份包含管理员登录信息、API/CLI 密钥、网盘账号、分享/订阅/下载记录、STRM 任务与密钥、爬虫脚本（含 Cookie / 代理等设置）等敏感数据，因此必须用密码加密保存。密码只用于本地加解密，不会上传，忘记后只能重新导出。";
   $("bkNote").value = "";
   $("bkPass").value = "";
   $("bkPass2").value = "";
@@ -15201,7 +15892,7 @@ async function bkRestore(){
     const encrypted = !!(data && data.kind === "arkpan-push-backup-enc");
     if (!encrypted && (!data || data.kind !== "arkpan-push-backup")) throw new Error("不是本容器导出的备份文件");
     if (encrypted && !pw) { toast("请输入备份密码", true); return; }
-  if (!window.confirm("恢复会用备份覆盖当前容器的配置与数据：\n\n· 主题与全部设置\n· 存储引擎与网盘账号（含 115 Cookie）\n· 匹配服务 (Emby / Jellyfin / 飞牛 / WebDAV)\n· STRM 外部地址、STRM 任务与密钥、Emby/飞牛反代\n· 索引目录、演员目录与缓存规则\n· 登录账号、API 密钥、CLI 密钥\n· 分享记录、订阅、下载器/M3U8 记录、采集规则\n· 待生成任务（如果备份里包含）\n\n确定继续吗？")) return;
+  if (!window.confirm("恢复会用备份覆盖当前容器的配置与数据：\n\n· 主题与全部设置\n· 存储引擎与网盘账号（含 115 Cookie）\n· 匹配服务 (Emby / Jellyfin / 飞牛 / WebDAV)\n· STRM 外部地址、STRM 任务与密钥、Emby/飞牛反代\n· 索引目录、演员目录与缓存规则\n· 登录账号、API 密钥、CLI 密钥\n· 分享记录、订阅、下载器/M3U8 记录、爬虫脚本（含 Cookie / 代理等设置）\n· 待生成任务（如果备份里包含）\n\n确定继续吗？")) return;
     const d = await api("/api/backup/import", { data: data, password: pw });
     const parts = ["已恢复 " + (d.settings || 0) + " 项设置"];
     if (d.tasks) parts.push(d.tasks + " 个待生成任务");
@@ -15210,7 +15901,7 @@ async function bkRestore(){
     if (d.downloader) parts.push(d.downloader + " 条下载记录");
     if (d.strm_tasks) parts.push(d.strm_tasks + " 个 STRM 任务");
     if (d.strm_keys) parts.push(d.strm_keys + " 个 STRM 密钥");
-    if (d.crawlers) parts.push(d.crawlers + " 条采集规则");
+    if (d.crawlers) parts.push(d.crawlers + " 个爬虫脚本");
     if (d.has_litepan) parts.push("内置引擎凭据");
     if (d.has_match) parts.push("匹配服务");
     if (d.has_auth) parts.push("登录账号");
@@ -16706,6 +17397,7 @@ function subResolutionHintText(){
   const own = String($("subResolution")?.value || "").trim();
   const globalRes = subSettingsCache && subSettingsCache.resolution ? String(subSettingsCache.resolution) : "";
   if (!own) return "当前跟随全局设置：" + subResolutionLabel(globalRes);
+  if (own === "auto") return "已指定：" + subResolutionLabel(own);
   return "已指定：" + subResolutionLabel(own) + "（无对应档位时取不高于它的最高档）";
 }
 function isSubSearchSource(src){ return String(src || "").trim().toLowerCase() === "search"; }
@@ -17686,18 +18378,21 @@ function renderSubBaseList(){
   const st = subModalState;
   if (!st) return;
   const list = subFolderTargetsList();
-  if (!list.length){
-    box.innerHTML = '<span class="hint">尚未添加订阅文件夹，点击右上角「管理」添加</span>';
-    return;
-  }
-  box.innerHTML = list.map((t, idx) => {
+  const curExtra = st.baseTarget && !list.some(t => subSameTarget(st.baseTarget, t)) ? st.baseTarget : null;
+  const rows = (curExtra ? [curExtra] : []).concat(list);
+  const chips = rows.map((t, idx) => {
     const on = subSameTarget(st.baseTarget, t) || (!st.baseTarget && !!t.is_default);
     const label = (t.account_name || ("账号 " + t.account_id)) + " / " + (t.path || "根目录");
     return '<button type="button" class="sub-base-chip' + (on ? " on" : "") + '" data-sub-base-idx="' + idx + '" title="' + esc(label) + '">'
+      + (on ? '<span class="chk">✓</span>' : '')
       + (t.is_default ? '<span class="def">默认</span>' : '')
-      + '<span class="nm">' + esc((t.account_name || ("账号 " + t.account_id)) + " / " + (t.path || "根目录")) + '</span>'
+      + '<span class="nm">' + esc(label) + '</span>'
       + '</button>';
   }).join("");
+  const pickChip = '<button type="button" class="sub-base-chip sub-base-pick" data-sub-base-pick="1" title="在存储账号中选择其它文件夹作为该订阅的保存根目录">＋ 选择其它文件夹…</button>';
+  box.innerHTML = (rows.length ? chips : '<span class="hint">尚未添加订阅文件夹，可直接选择其它文件夹作为该订阅的保存根目录。</span>') + pickChip;
+  // 把 chip 索引映射到实际目标（自定义目标可能不在已保存列表中）
+  subBaseChipRows = rows;
   const hintEl = $("subBaseHint");
   if (hintEl){
     const cur = st.baseTarget || (list.find(t => t.is_default) || null);
@@ -17723,7 +18418,7 @@ function updateSubKeywordHint(){
   const id = sel.value || "";
   const it = subKeywordCrawlers.find(c => c.id === id);
   if (!subKeywordCrawlers.length){
-    hint.textContent = "没有支持关键词搜索的爬虫：请先在「增强功能 → 爬虫」启用带 search 配置的爬虫（如内置「海角网」「Pornhub」）。";
+    hint.textContent = "没有支持关键词搜索的爬虫：请先在「增强功能 → 爬虫」添加或启用带 search 配置的爬虫。";
     return;
   }
   hint.textContent = it
@@ -17743,7 +18438,7 @@ async function loadSubKeywordCrawlers(selectedId){
   if (!subKeywordCrawlers.length){
     sel.innerHTML = '<option value="">没有支持关键词搜索的爬虫</option>';
   } else {
-    sel.innerHTML = subKeywordCrawlers.map(c => '<option value="' + esc(c.id) + '">' + esc((c.name || c.id) + (c.builtin ? "（内置）" : "")) + '</option>').join("");
+    sel.innerHTML = subKeywordCrawlers.map(c => '<option value="' + esc(c.id) + '">' + esc(c.name || c.id) + '</option>').join("");
   }
   if (old && subKeywordCrawlers.some(c => c.id === old)) sel.value = old;
   else if (subKeywordCrawlers.length) sel.value = subKeywordCrawlers[0].id;
@@ -17812,7 +18507,7 @@ async function openSubModal(sub){
   if ($("subKeywordPreviewBtn")) $("subKeywordPreviewBtn").style.display = editing ? "none" : "";
   $("subUrlTip").dataset.tip = editing
     ? "编辑订阅时修改该订阅的订阅模式、匹配文件夹与保存模式与保存分辨率，作者主页链接与搜索关键词保持不变；订阅模式与自动匹配规则来自该订阅绑定的爬虫。"
-    : "粘贴作者主页链接（需匹配「增强功能 → 爬虫」中已启用爬虫的 URL 规则；例如海角网 https://www.hjw01.com/author/数字/new/、Pornhub https://www.pornhub.com/model/xxx），点击「读取作者」自动识别爬虫、预览并按该爬虫规则匹配文件夹。";
+    : "粘贴作者主页链接（需匹配「增强功能 → 爬虫」中已启用爬虫的 URL 规则），点击「读取作者」自动识别爬虫、预览并按该爬虫规则匹配文件夹。";
   if ($("subModeTip")) $("subModeTip").dataset.tip = "订阅模式的选项和说明由当前网站的爬虫定义；读取作者后会自动切换为该爬虫提供的模式。「续接订阅」可在下方选择跳过历史作品，或检查已下载记录并从下一篇未下载作品续下（例如共 60 集已下载到第 32 集，就从第 33 集继续）。两种模式都可以选择一级分类文件夹和作者文件夹。";
   $("subPreviewHint").textContent = "";
   $("subPrefixChips").innerHTML = "";
@@ -18097,10 +18792,13 @@ $("subFolderList")?.addEventListener("click", e => {
   if (delBtn){ subRemoveFolderTarget(delBtn.dataset.subFolderDel); return; }
 });
 $("subBaseManage")?.addEventListener("click", () => { closeSubModal(); openSubSettingsModal(); });
+let subBaseChipRows = [];
 $("subBaseList")?.addEventListener("click", e => {
+  const pick = e.target.closest && e.target.closest("[data-sub-base-pick]");
+  if (pick && subModalState){ openNetdiskPicker("sub_base"); return; }
   const chip = e.target.closest && e.target.closest("[data-sub-base-idx]");
   if (!chip || !subModalState) return;
-  const list = subFolderTargetsList();
+  const list = subBaseChipRows.length ? subBaseChipRows : subFolderTargetsList();
   const t = list[Number(chip.dataset.subBaseIdx)];
   if (!t) return;
   subModalState.baseTarget = {
@@ -18113,6 +18811,7 @@ $("subBaseList")?.addEventListener("click", e => {
   renderSubBaseList();
   renderSubTargetBox();
   updateSubStyleControls();
+  toast("已选择订阅文件夹：" + subFolderTargetLabel(t));
 });
 $("subSettingsScopeJump")?.addEventListener("click", jumpToSubMatchScopeSettings);
 $("subDefaultPick").addEventListener("click", () => openSubDefaultPicker(false));
@@ -18394,11 +19093,260 @@ $("subList").addEventListener("click", async e => {
 /* ---------------- 增强功能：爬虫管理 ---------------- */
 let crawlerListCache = [];
 let crawlerLoadErrors = [];
-let crawlerBuiltinId = "hjw01";
 let crawlerGuideCache = "";
 let crawlerModalMode = "add";
 let crawlerModalId = "";
 let crawlerModalBusy = false;
+let crawlerCfgId = "";
+let crawlerCfgBusy = false;
+let crawlerSelected = new Set();
+let crawlerSaveBusy = false;
+let crawlerBackupBusy = false;
+let crawlerCrcTable = null;
+
+function crawlerFileName(id){
+  const safe = String(id || "crawler").trim().replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "crawler";
+  return safe + ".crawler.json";
+}
+function triggerCrawlerDownload(filename, data, mime){
+  const blob = (typeof Blob !== "undefined" && data instanceof Blob)
+    ? data : new Blob([data], { type: mime || "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => { try { URL.revokeObjectURL(url); } catch(_){} }, 2000);
+}
+async function fetchCrawlerContent(id){
+  const d = await api("/api/crawlers/" + encodeURIComponent(id));
+  const it = (d && d.item) || {};
+  let content = String(it.content || "");
+  if (!content && it.normalized) content = JSON.stringify(it.normalized, null, 2);
+  if (!content) throw new Error("爬虫文件内容为空");
+  return content.endsWith("\n") ? content : content + "\n";
+}
+function crawlerCrc32(bytes){
+  if (!crawlerCrcTable){
+    crawlerCrcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++){
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      crawlerCrcTable[n] = c >>> 0;
+    }
+  }
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) crc = crawlerCrcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+function buildCrawlerZip(files){
+  const enc = new TextEncoder();
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  for (const f of files){
+    const nameBytes = enc.encode(f.name);
+    const dataBytes = enc.encode(f.text);
+    const crc = crawlerCrc32(dataBytes);
+    const local = new Uint8Array(30 + nameBytes.length);
+    const dv = new DataView(local.buffer);
+    dv.setUint32(0, 0x04034b50, true);
+    dv.setUint16(4, 20, true);
+    dv.setUint16(6, 0x0800, true);
+    dv.setUint16(8, 0, true);
+    dv.setUint16(10, 0, true);
+    dv.setUint16(12, 0, true);
+    dv.setUint32(14, crc, true);
+    dv.setUint32(18, dataBytes.length, true);
+    dv.setUint32(22, dataBytes.length, true);
+    dv.setUint16(26, nameBytes.length, true);
+    dv.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+    chunks.push(local, dataBytes);
+    central.push({ nameBytes, crc, size: dataBytes.length, offset });
+    offset += local.length + dataBytes.length;
+  }
+  const centralChunks = [];
+  let centralSize = 0;
+  for (const c of central){
+    const h = new Uint8Array(46 + c.nameBytes.length);
+    const dv = new DataView(h.buffer);
+    dv.setUint32(0, 0x02014b50, true);
+    dv.setUint16(4, 20, true);
+    dv.setUint16(6, 20, true);
+    dv.setUint16(8, 0x0800, true);
+    dv.setUint16(10, 0, true);
+    dv.setUint16(12, 0, true);
+    dv.setUint16(14, 0, true);
+    dv.setUint32(16, c.crc, true);
+    dv.setUint32(20, c.size, true);
+    dv.setUint32(24, c.size, true);
+    dv.setUint16(28, c.nameBytes.length, true);
+    dv.setUint16(30, 0, true);
+    dv.setUint16(32, 0, true);
+    dv.setUint16(34, 0, true);
+    dv.setUint16(36, 0, true);
+    dv.setUint32(38, 0, true);
+    dv.setUint32(42, c.offset, true);
+    h.set(c.nameBytes, 46);
+    centralChunks.push(h);
+    centralSize += h.length;
+  }
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, central.length, true);
+  ev.setUint16(10, central.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  return new Blob([...chunks, ...centralChunks, end], { type: "application/zip" });
+}
+async function saveCrawlerFile(id, btn){
+  if (!id) return;
+  if (btn) btn.disabled = true;
+  try {
+    const content = await fetchCrawlerContent(id);
+    const name = crawlerFileName(id);
+    triggerCrawlerDownload(name, content);
+    toast("已保存爬虫文件：" + name);
+  } catch(e) {
+    toast("保存爬虫文件失败：" + e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+function buildCrawlerBackup(files){
+  const now = new Date();
+  const pad = n => String(n).padStart(2, "0");
+  const iso = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) + "T" + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
+  return JSON.stringify({
+    kind: "ark-crawlers-backup",
+    version: 1,
+    exported_at: iso,
+    crawlers: files.map(f => {
+      let meta = {};
+      try { const p = JSON.parse(f.text); meta = { id: p.id || "", name: p.name || "" }; } catch(_){}
+      return { file: f.name, id: meta.id, name: meta.name, content: f.text };
+    })
+  }, null, 2) + "\n";
+}
+function crawlerBackupStamp(){
+  const d = new Date();
+  const pad = n => String(n).padStart(2, "0");
+  return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "-" + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+}
+async function backupCrawlers(ids){
+  if (crawlerBackupBusy) return;
+  const list = (Array.isArray(ids) ? ids : [ids]).map(x => String(x || "")).filter(Boolean);
+  if (!list.length) return;
+  crawlerBackupBusy = true;
+  updateCrawlerBatchUi();
+  try {
+    const files = [];
+    for (const id of list) files.push({ name: crawlerFileName(id), text: await fetchCrawlerContent(id) });
+    const backupName = "ark-crawlers-backup-" + crawlerBackupStamp() + ".json";
+    triggerCrawlerDownload(backupName, buildCrawlerBackup(files));
+    toast("已备份 " + files.length + " 个爬虫脚本：" + backupName);
+  } catch(e) {
+    toast("备份爬虫失败：" + e.message, true);
+  } finally {
+    crawlerBackupBusy = false;
+    updateCrawlerBatchUi();
+  }
+}
+async function saveSelectedCrawlers(){
+  if (crawlerSaveBusy) return;
+  const ids = crawlerListCache.map(c => c.id).filter(id => crawlerSelected.has(id));
+  if (!ids.length) return;
+  crawlerSaveBusy = true;
+  updateCrawlerBatchUi();
+  try {
+    const files = [];
+    for (const id of ids) files.push({ name: crawlerFileName(id), text: await fetchCrawlerContent(id) });
+    if (files.length === 1){
+      triggerCrawlerDownload(files[0].name, files[0].text);
+      toast("已保存爬虫文件：" + files[0].name);
+    } else {
+      const d = new Date();
+      const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
+      const zipName = "ark-crawlers-" + stamp + ".zip";
+      triggerCrawlerDownload(zipName, buildCrawlerZip(files), "application/zip");
+      toast("已打包保存 " + files.length + " 个爬虫文件：" + zipName);
+    }
+  } catch(e) {
+    toast("批量保存爬虫失败：" + e.message, true);
+  } finally {
+    crawlerSaveBusy = false;
+    updateCrawlerBatchUi();
+  }
+}
+async function deleteCrawlerIds(ids){
+  const list = (Array.isArray(ids) ? ids : [ids]).map(x => String(x || "")).filter(Boolean);
+  if (!list.length) return false;
+  const names = list.map(id => { const it = crawlerFind(id); return (it && it.name) || id; });
+  const multi = list.length > 1;
+  const ok = await showConfirmDialog({
+    title: multi ? "批量删除爬虫" : "删除爬虫",
+    message: multi
+      ? ("确定删除所选 " + list.length + " 个爬虫：" + names.join("、") + "？若已有订阅绑定这些爬虫，删除后这些订阅将无法继续抓取（已下载文件与记录不受影响）。")
+      : ("确定删除爬虫「" + names[0] + "」？若已有订阅绑定该爬虫，删除后这些订阅将无法继续抓取（已下载文件与记录不受影响）。"),
+    okText: "删除",
+    danger: true
+  });
+  if (!ok) return false;
+  let okCount = 0;
+  const errs = [];
+  for (const id of list){
+    try {
+      const d = await apiDelete("/api/crawlers/" + encodeURIComponent(id));
+      if (d && Array.isArray(d.items)) crawlerListCache = d.items;
+      if (d && Array.isArray(d.errors)) crawlerLoadErrors = d.errors;
+      crawlerSelected.delete(id);
+      okCount += 1;
+    } catch(e) {
+      errs.push(((crawlerFind(id) || {}).name || id) + "：" + e.message);
+    }
+  }
+  renderCrawlerList();
+  if (errs.length) toast("已删除 " + okCount + " 个爬虫，" + errs.length + " 个失败：" + errs.join("；"), true);
+  else toast(multi ? ("已删除 " + okCount + " 个爬虫") : "爬虫已删除");
+  return okCount > 0;
+}
+function updateCrawlerBatchUi(){
+  const ids = crawlerListCache.map(c => c.id);
+  for (const id of [...crawlerSelected]) if (!ids.includes(id)) crawlerSelected.delete(id);
+  const bar = $("crawlerBatchBar");
+  if (bar) bar.classList.toggle("hidden", !crawlerListCache.length);
+  const n = crawlerSelected.size;
+  const count = $("crawlerSelCount");
+  if (count) count.textContent = n ? ("已选 " + n + " 个爬虫") : "勾选爬虫后可批量保存";
+  const all = $("crawlerSelectAll");
+  if (all){
+    all.disabled = !ids.length;
+    all.checked = ids.length > 0 && n === ids.length;
+    all.indeterminate = n > 0 && n < ids.length;
+  }
+  const btn = $("btnCrawlerSaveSelected");
+  if (btn){
+    btn.disabled = !n || crawlerSaveBusy || crawlerBackupBusy;
+    btn.textContent = crawlerSaveBusy ? "保存中…" : "保存所选";
+  }
+  const delBtn = $("btnCrawlerDeleteSelected");
+  if (delBtn) delBtn.disabled = !n || crawlerSaveBusy || crawlerBackupBusy;
+  const backupSelBtn = $("btnCrawlerBackupSelected");
+  if (backupSelBtn) backupSelBtn.disabled = !n || crawlerSaveBusy || crawlerBackupBusy;
+  const backupAllBtn = $("btnCrawlerBackupAll");
+  if (backupAllBtn) backupAllBtn.disabled = !ids.length || crawlerBackupBusy;
+  document.querySelectorAll("#crawlerList .crawler-card").forEach(card => {
+    const on = crawlerSelected.has(card.dataset.crawlerCard);
+    card.classList.toggle("sel", on);
+    const cb = card.querySelector("[data-crawler-sel]");
+    if (cb && cb.checked !== on) cb.checked = on;
+  });
+}
 
 function crawlerFind(id){
   return crawlerListCache.find(x => String(x.id) === String(id));
@@ -18406,6 +19354,23 @@ function crawlerFind(id){
 function crawlerModeLabels(c){
   const modes = Array.isArray(c && c.modes) ? c.modes : [];
   return modes.map(m => (m.label || m.value || "")).filter(Boolean).join(" / ");
+}
+function crawlerSiteLabel(c){
+  const cfg = (c && c.config) || {};
+  return String((c && (c.site || c.search_site)) || cfg.site || "").trim();
+}
+function crawlerCardMeta(c){
+  const cfg = (c && c.config) || {};
+  const bits = [];
+  if (cfg.cookie) bits.push("已配置 Cookie");
+  if (cfg.user_agent) bits.push("自定义 UA");
+  if (cfg.proxy) bits.push("代理 " + cfg.proxy);
+  if (Number(cfg.cooldown_secs) > 0) bits.push("冷却 " + cfg.cooldown_secs + "s");
+  if (Number(cfg.max_concurrency) > 0) bits.push("并发 " + cfg.max_concurrency);
+  if (cfg.override_retries) bits.push("重试 " + (Number(cfg.retry_count) || 3));
+  const modes = crawlerModeLabels(c);
+  if (modes) bits.push(modes);
+  return bits.join(" · ");
 }
 function renderCrawlerList(){
   const box = $("crawlerList");
@@ -18415,7 +19380,7 @@ function renderCrawlerList(){
   const sel = $("crawlerTestSelect");
   if (sel){
     const old = sel.value;
-    sel.innerHTML = '<option value="">自动识别爬虫</option>' + crawlerListCache.map(c => '<option value="' + esc(c.id) + '">' + esc((c.builtin ? "内置 · " : "") + c.name + (c.search_enabled ? "（支持关键词）" : "") + (c.enabled === false ? "（已停用）" : "")) + '</option>').join("");
+    sel.innerHTML = '<option value="">自动识别爬虫</option>' + crawlerListCache.map(c => '<option value="' + esc(c.id) + '">' + esc((c.name || c.id) + (c.search_enabled ? "（支持关键词）" : "") + (c.enabled === false ? "（已停用）" : "")) + '</option>').join("");
     if (old && crawlerListCache.some(c => c.id === old)) sel.value = old;
   }
   let html = "";
@@ -18428,39 +19393,127 @@ function renderCrawlerList(){
   } else {
     html += crawlerListCache.map(c => {
       const enabled = c.enabled !== false;
-      const modes = crawlerModeLabels(c);
-      const actions = c.builtin
-        ? '<button class="btn sm ghost" type="button" data-crawler-view="' + esc(c.id) + '">查看 JSON</button>'
-        : '<button class="btn sm ghost" type="button" data-crawler-edit="' + esc(c.id) + '">编辑</button>'
-          + '<button class="btn sm ghost" type="button" data-crawler-toggle="' + esc(c.id) + '">' + (enabled ? "停用" : "启用") + '</button>'
-          + '<button class="btn sm ghost" type="button" data-crawler-del="' + esc(c.id) + '">删除</button>';
-      return '<div class="crawler-item' + (enabled ? "" : " off") + '">'
-        + '<div class="crawler-item-head">'
-        + '<div style="min-width:0;flex:1">'
-        + '<div class="crawler-item-title">' + esc(c.name || c.id)
-        + (c.builtin ? '<span class="sub-badge">内置</span>' : '<span class="sub-badge">自定义</span>')
-        + (enabled ? '<span class="sub-badge on">已启用</span>' : '<span class="sub-badge warn">已停用</span>')
+      const site = crawlerSiteLabel(c);
+      const meta = crawlerCardMeta(c);
+      const desc = c.description || "";
+      const sel = crawlerSelected.has(c.id);
+      return '<div class="crawler-card' + (enabled ? "" : " off") + (sel ? " sel" : "") + '" data-crawler-card="' + esc(c.id) + '" title="' + esc(desc || c.name || c.id) + '">'
+        + '<label class="crawler-check" title="勾选以批量保存"><input type="checkbox" data-crawler-sel="' + esc(c.id) + '"' + (sel ? " checked" : "") + ' aria-label="选择爬虫"><span class="crawler-check-box"></span></label>'
+        + '<div class="crawler-card-main" data-crawler-config="' + esc(c.id) + '" role="button" tabindex="0" aria-label="打开爬虫设置">'
+        + '<div class="crawler-card-title"><span class="crawler-status-dot' + (enabled ? " on" : "") + '" aria-hidden="true"></span><b>' + esc(c.name || c.id) + '</b>'
         + (c.search_enabled ? '<span class="sub-badge">关键词订阅</span>' : '')
         + '<span class="sub-badge">v' + esc(c.version || "1.0.0") + '</span></div>'
-        + (c.description ? '<div class="crawler-item-desc">' + esc(c.description) + '</div>' : '')
-        + '<div class="crawler-item-meta">ID：' + esc(c.id)
-        + (modes ? ' · 订阅模式：' + esc(modes) : '')
-        + (c.search_enabled ? ' · 支持关键词订阅' : '')
+        + '<div class="crawler-card-url">' + esc(site || ("ID：" + c.id)) + '</div>'
+        + (meta ? '<div class="crawler-card-meta">' + esc(meta) + '</div>' : '')
         + '</div>'
-        + (c.folder_match_description ? '<div class="crawler-item-meta">自动匹配规则：' + esc(c.folder_match_description) + '</div>' : '')
+        + '<div class="crawler-card-actions">'
+        + '<button class="crawler-save-btn" type="button" data-crawler-save="' + esc(c.id) + '" title="保存爬虫文件到本地">保存</button>'
+        + '<button class="crawler-del-btn" type="button" data-crawler-del="' + esc(c.id) + '" title="删除该爬虫">删除</button>'
+        + '<label class="crawler-switch" title="' + (enabled ? "点击停用" : "点击启用") + '"><input type="checkbox" data-crawler-toggle="' + esc(c.id) + '"' + (enabled ? " checked" : "") + ' aria-label="启用或停用爬虫"><span class="track"></span></label>'
         + '</div>'
-        + '<div class="crawler-item-actions">' + actions + '</div>'
-        + '</div></div>';
+        + '</div>';
     }).join("");
   }
   box.innerHTML = html;
+  updateCrawlerBatchUi();
+}
+function updateCrawlerCfgRetryUi(){
+  const ov = !!$("crawlerCfgOverrideRetries")?.checked;
+  const input = $("crawlerCfgRetryCount");
+  if (input){
+    input.disabled = !ov;
+    if (ov && !(Number(input.value) > 0)) input.value = 3;
+  }
+  const hint = $("crawlerCfgRetryHint");
+  if (hint) hint.textContent = "关闭时使用全局默认值：3";
+  const hint2 = $("crawlerCfgRetryCountHint");
+  if (hint2) hint2.textContent = ov ? "覆盖全局默认值：请求失败后的重试次数（1-20）" : "按全局默认重试次数自动重试";
+}
+function crawlerCfgFill(cfg, c){
+  const x = cfg || {};
+  $("crawlerCfgSite").value = x.site || crawlerSiteLabel(c || {});
+  $("crawlerCfgCookie").value = x.cookie || "";
+  $("crawlerCfgUa").value = x.user_agent || "";
+  $("crawlerCfgCooldown").value = x.cooldown_secs != null ? x.cooldown_secs : 0;
+  $("crawlerCfgConcurrency").value = Number(x.max_concurrency) > 0 ? x.max_concurrency : "";
+  $("crawlerCfgOverrideRetries").checked = !!x.override_retries;
+  $("crawlerCfgRetryCount").value = Number(x.retry_count) > 0 ? x.retry_count : 3;
+  $("crawlerCfgProxy").value = x.proxy || "";
+  updateCrawlerCfgRetryUi();
+}
+async function openCrawlerConfig(id){
+  const c = crawlerFind(id);
+  if (!c){ toast("爬虫不存在，请刷新列表", true); return; }
+  crawlerCfgId = id;
+  $("crawlerCfgTitle").textContent = "爬虫设置 · " + (c.name || id);
+  $("crawlerCfgHint").textContent = "";
+  crawlerCfgFill(c.config || {}, c);
+  $("crawlerCfgOv").classList.add("show");
+  try {
+    const d = await api("/api/crawlers/" + encodeURIComponent(id));
+    if (crawlerCfgId !== id) return;
+    const it = d.item || {};
+    crawlerCfgFill(it.config || (c.config || {}), it);
+  } catch(e) {
+    if (crawlerCfgId === id) $("crawlerCfgHint").textContent = "读取爬虫配置失败：" + e.message;
+  }
+}
+function closeCrawlerConfig(){
+  if (crawlerCfgBusy) return;
+  $("crawlerCfgOv").classList.remove("show");
+  crawlerCfgId = "";
+  $("crawlerCfgHint").textContent = "";
+}
+async function saveCrawlerConfig(){
+  if (crawlerCfgBusy || !crawlerCfgId) return;
+  const hint = $("crawlerCfgHint");
+  const cooldown = Number($("crawlerCfgCooldown").value || 0);
+  const concurrencyRaw = String($("crawlerCfgConcurrency").value || "").trim();
+  const concurrency = concurrencyRaw === "" ? 0 : Number(concurrencyRaw);
+  const override = !!$("crawlerCfgOverrideRetries").checked;
+  const retryCount = Number($("crawlerCfgRetryCount").value || 0);
+  if (!Number.isFinite(cooldown) || cooldown < 0 || cooldown > 3600){ hint.style.color = "var(--err)"; hint.textContent = "冷却时间需在 0~3600 秒之间"; return; }
+  if (concurrencyRaw !== "" && (!Number.isFinite(concurrency) || concurrency < 1 || concurrency > 16)){ hint.style.color = "var(--err)"; hint.textContent = "最大并发数需在 1~16 之间，留空使用推荐值"; return; }
+  if (override && (!Number.isFinite(retryCount) || retryCount < 1 || retryCount > 20)){ hint.style.color = "var(--err)"; hint.textContent = "失败重试次数需在 1~20 之间"; return; }
+  const payload = {
+    site: String($("crawlerCfgSite").value || "").trim(),
+    cookie: String($("crawlerCfgCookie").value || "").trim(),
+    user_agent: String($("crawlerCfgUa").value || "").trim(),
+    cooldown_secs: Math.round(cooldown),
+    max_concurrency: concurrencyRaw === "" ? 0 : Math.round(concurrency),
+    override_retries: override,
+    retry_count: override ? Math.round(retryCount) : 0,
+    proxy: String($("crawlerCfgProxy").value || "").trim()
+  };
+  crawlerCfgBusy = true;
+  const btn = $("crawlerCfgSave");
+  const oldText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "保存中…";
+  hint.style.color = ""; hint.textContent = "正在保存爬虫设置…";
+  try {
+    const d = await api("/api/crawlers/" + encodeURIComponent(crawlerCfgId) + "/config", payload);
+    if (Array.isArray(d.items)) crawlerListCache = d.items;
+    if (Array.isArray(d.errors)) crawlerLoadErrors = d.errors;
+    crawlerCfgBusy = false;
+    closeCrawlerConfig();
+    renderCrawlerList();
+    toast("爬虫设置已保存");
+  } catch(e) {
+    crawlerCfgBusy = false;
+    hint.style.color = "var(--err)";
+    hint.textContent = "保存失败：" + e.message;
+    toast("保存爬虫设置失败：" + e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
 }
 async function loadCrawlers(reloadGuide){
   try {
     const d = await api("/api/crawlers");
     crawlerListCache = Array.isArray(d.items) ? d.items : [];
     crawlerLoadErrors = Array.isArray(d.errors) ? d.errors : [];
-    if (d.builtin_id) crawlerBuiltinId = d.builtin_id;
     renderCrawlerList();
   } catch(e) {
     const box = $("crawlerList");
@@ -18570,14 +19623,18 @@ async function saveCrawlerModal(){
   hint.style.color = ""; hint.textContent = "正在校验并保存爬虫…";
   try {
     const editing = crawlerModalMode === "edit";
+    let saved = null;
     if (editing){
       await apiPut("/api/crawlers/" + encodeURIComponent(crawlerModalId), { content });
     } else {
-      await api("/api/crawlers", { content });
+      saved = await api("/api/crawlers", { content });
     }
     crawlerModalBusy = false;
     closeCrawlerModal();
-    toast(editing ? "爬虫已更新" : "爬虫已添加");
+    const savedItem = saved && saved.item;
+    toast(editing ? "爬虫已更新" : (savedItem && savedItem.renamed_from
+      ? ("爬虫已添加，重名已自动重命名为：" + savedItem.id + (savedItem.name ? "（" + savedItem.name + "）" : ""))
+      : "爬虫已添加"));
     await loadCrawlers(false);
   } catch(e) {
     crawlerModalBusy = false;
@@ -18655,63 +19712,187 @@ $("crawlerModalCancel")?.addEventListener("click", closeCrawlerModal);
 $("crawlerModalOv")?.addEventListener("mousedown", e => { if (e.target === $("crawlerModalOv")) closeCrawlerModal(); });
 $("btnCrawlerModalValidate")?.addEventListener("click", validateCrawlerModal);
 $("crawlerModalSave")?.addEventListener("click", saveCrawlerModal);
-$("crawlerFileInput")?.addEventListener("change", e => {
-  const f = e.target.files && e.target.files[0];
-  if (!f) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    $("crawlerContentInput").value = String(reader.result || "");
-    $("crawlerModalHint").style.color = "";
-    $("crawlerModalHint").textContent = "已导入文件：" + f.name + "，请点击「校验 JSON」或「保存爬虫」。";
-  };
-  reader.onerror = () => toast("读取文件失败", true);
-  reader.readAsText(f, "utf-8");
-  e.target.value = "";
+function expandCrawlerImportFile(name, text){
+  try {
+    const j = JSON.parse(text);
+    if (j && j.kind === "ark-crawlers-backup" && Array.isArray(j.crawlers)){
+      return j.crawlers.map((c, idx) => {
+        if (typeof c === "string") return { name: "crawler_" + (idx + 1) + ".crawler.json", content: c };
+        const content = typeof c.content === "string" ? c.content : JSON.stringify(c, null, 2);
+        const fname = (c && c.file) || (((c && c.id) || ("crawler_" + (idx + 1))) + ".crawler.json");
+        return { name: fname, content };
+      });
+    }
+  } catch(_){}
+  return [{ name: name || "crawler.crawler.json", content: text }];
+}
+$("crawlerFileInput")?.addEventListener("change", async e => {
+  const files = [...((e.target && e.target.files) || [])];
+  if (!files.length) return;
+  const readFile = f => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("读取文件失败"));
+    reader.readAsText(f, "utf-8");
+  });
+  const hint = $("crawlerModalHint");
+  try {
+    const items = [];
+    for (const f of files){
+      const text = await readFile(f);
+      items.push(...expandCrawlerImportFile(f.name, text));
+    }
+    e.target.value = "";
+    if (items.length === 1){
+      $("crawlerContentInput").value = items[0].content;
+      hint.style.color = "";
+      hint.textContent = "已导入文件：" + items[0].name + "，请点击「校验 JSON」或「保存爬虫」。";
+      return;
+    }
+    hint.style.color = "";
+    hint.textContent = "正在批量导入 " + items.length + " 个爬虫文件…";
+    const d = await api("/api/crawlers/batch-import", { items });
+    if (Array.isArray(d.items)) crawlerListCache = d.items;
+    if (Array.isArray(d.errors)) crawlerLoadErrors = d.errors;
+    const imported = Array.isArray(d.imported) ? d.imported : [];
+    const failed = Array.isArray(d.failed) ? d.failed : [];
+    const renamed = imported.filter(x => x.renamed_from || x.renamed_name_from);
+    const renamedNote = renamed.length
+      ? "（" + renamed.length + " 个重名已自动重命名：" + renamed.slice(0, 3).map(x => x.id + (x.renamed_name_from ? "/" + x.name : "")).join("、") + (renamed.length > 3 ? " 等" : "") + "）"
+      : "";
+    if (imported.length){
+      renderCrawlerList();
+      if (!failed.length){
+        closeCrawlerModal();
+        toast("已批量导入 " + imported.length + " 个爬虫" + renamedNote);
+      } else {
+        hint.style.color = "#d8b45a";
+        hint.textContent = "已导入 " + imported.length + " 个" + renamedNote + "，失败 " + failed.length + " 个：" + failed.map(x => (x.file || "") + "（" + x.error + "）").join("；");
+        toast("已导入 " + imported.length + " 个爬虫，" + failed.length + " 个失败", true);
+      }
+    } else {
+      hint.style.color = "var(--err)";
+      hint.textContent = "批量导入失败：" + failed.map(x => (x.file || "") + "（" + x.error + "）").join("；");
+      toast("批量导入失败", true);
+    }
+  } catch(err) {
+    hint.style.color = "var(--err)";
+    hint.textContent = "导入失败：" + err.message;
+    toast("导入失败：" + err.message, true);
+  }
 });
 $("btnCrawlerModalTemplate")?.addEventListener("click", async () => {
   try {
-    const d = await api("/api/crawlers/" + encodeURIComponent(crawlerBuiltinId));
-    $("crawlerContentInput").value = (d.item && d.item.content) || "";
+    if (!crawlerGuideCache){
+      const g = await api("/api/crawlers/guide");
+      crawlerGuideCache = String(g.guide || "");
+      const pre = $("crawlerGuideText");
+      if (pre) pre.textContent = crawlerGuideCache || "（编写说明为空）";
+    }
+    const m = crawlerGuideCache.match(/(?:^|\n)```json\r?\n([\s\S]*?)\r?\n```/);
+    const tpl = m ? m[1].trim() : "";
+    if (!tpl){ toast("示例模板加载失败，请先刷新爬虫编写说明", true); return; }
+    $("crawlerContentInput").value = tpl;
     $("crawlerModalHint").style.color = "";
-    $("crawlerModalHint").textContent = "已填入内置示例（海角网爬虫）。请修改 id、name、url、正则、modes 和 folder_match 后再保存。";
+    $("crawlerModalHint").textContent = "已填入示例模板（example_site）。请修改 id、name、url、正则、modes 和 folder_match 后再保存。";
     $("crawlerContentInput").focus();
-  } catch(e) { toast("读取内置示例失败：" + e.message, true); }
+  } catch(e) { toast("读取示例模板失败：" + e.message, true); }
 });
 $("crawlerList")?.addEventListener("click", async e => {
-  const viewEl = e.target.closest("[data-crawler-view]");
-  if (viewEl){ openCrawlerModal("view", viewEl.dataset.crawlerView); return; }
-  const editEl = e.target.closest("[data-crawler-edit]");
-  if (editEl){ openCrawlerModal("edit", editEl.dataset.crawlerEdit); return; }
-  const toggleEl = e.target.closest("[data-crawler-toggle]");
-  if (toggleEl){
-    const id = toggleEl.dataset.crawlerToggle;
-    const it = crawlerFind(id);
-    try {
-      await api("/api/crawlers/" + encodeURIComponent(id) + "/toggle", { enabled: !(it && it.enabled !== false) });
-      toast("爬虫已" + (it && it.enabled !== false ? "停用" : "启用"));
-      await loadCrawlers(false);
-    } catch(err){ toast("切换爬虫状态失败：" + err.message, true); }
+  const saveEl = e.target.closest("[data-crawler-save]");
+  if (saveEl){ e.preventDefault(); e.stopPropagation(); saveCrawlerFile(saveEl.dataset.crawlerSave, saveEl); return; }
+  const delEl = e.target.closest("[data-crawler-del]");
+  if (delEl){ e.preventDefault(); e.stopPropagation(); deleteCrawlerIds([delEl.dataset.crawlerDel]); return; }
+  const cfgEl = e.target.closest("[data-crawler-config]");
+  if (cfgEl){ openCrawlerConfig(cfgEl.dataset.crawlerConfig); return; }
+});
+$("crawlerSelectAll")?.addEventListener("change", e => {
+  const on = !!e.target.checked;
+  crawlerListCache.forEach(c => { if (on) crawlerSelected.add(c.id); else crawlerSelected.delete(c.id); });
+  updateCrawlerBatchUi();
+});
+$("btnCrawlerSaveSelected")?.addEventListener("click", () => saveSelectedCrawlers());
+$("btnCrawlerDeleteSelected")?.addEventListener("click", () => {
+  const ids = crawlerListCache.map(c => c.id).filter(id => crawlerSelected.has(id));
+  if (ids.length) deleteCrawlerIds(ids);
+});
+$("btnCrawlerBackupSelected")?.addEventListener("click", () => {
+  const ids = crawlerListCache.map(c => c.id).filter(id => crawlerSelected.has(id));
+  if (ids.length) backupCrawlers(ids);
+});
+$("btnCrawlerBackupAll")?.addEventListener("click", () => {
+  const ids = crawlerListCache.map(c => c.id);
+  if (ids.length) backupCrawlers(ids);
+});
+$("crawlerList")?.addEventListener("keydown", e => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const cfgEl = e.target.closest && e.target.closest("[data-crawler-config]");
+  if (!cfgEl) return;
+  e.preventDefault();
+  openCrawlerConfig(cfgEl.dataset.crawlerConfig);
+});
+$("crawlerList")?.addEventListener("change", async e => {
+  const selBox = e.target.closest && e.target.closest("[data-crawler-sel]");
+  if (selBox){
+    if (selBox.checked) crawlerSelected.add(selBox.dataset.crawlerSel);
+    else crawlerSelected.delete(selBox.dataset.crawlerSel);
+    updateCrawlerBatchUi();
     return;
   }
-  const delEl = e.target.closest("[data-crawler-del]");
-  if (delEl){
-    const id = delEl.dataset.crawlerDel;
-    const it = crawlerFind(id);
-    const ok = await showConfirmDialog({
-      title: "删除爬虫",
-      message: "确定删除爬虫「" + ((it && it.name) || id) + "」？若已有订阅绑定该爬虫，删除后这些订阅将无法继续抓取（已下载文件与记录不受影响）。",
-      okText: "删除",
-      danger: true
-    });
-    if (!ok) return;
-    try {
-      await apiDelete("/api/crawlers/" + encodeURIComponent(id));
-      toast("爬虫已删除");
-      await loadCrawlers(false);
-    } catch(err){ toast("删除爬虫失败：" + err.message, true); }
+  const input = e.target.closest && e.target.closest("[data-crawler-toggle]");
+  if (!input) return;
+  const id = input.dataset.crawlerToggle;
+  const want = !!input.checked;
+  input.disabled = true;
+  try {
+    const d = await api("/api/crawlers/" + encodeURIComponent(id) + "/toggle", { enabled: want });
+    if (Array.isArray(d.items)) crawlerListCache = d.items;
+    if (Array.isArray(d.errors)) crawlerLoadErrors = d.errors;
+    renderCrawlerList();
+    toast("爬虫已" + (want ? "启用" : "停用"));
+  } catch(err) {
+    input.checked = !want;
+    input.disabled = false;
+    toast("切换爬虫状态失败：" + err.message, true);
   }
 });
+$("crawlerCfgClose")?.addEventListener("click", closeCrawlerConfig);
+$("crawlerCfgCancel")?.addEventListener("click", closeCrawlerConfig);
+$("crawlerCfgOv")?.addEventListener("mousedown", e => { if (e.target === $("crawlerCfgOv")) closeCrawlerConfig(); });
+$("crawlerCfgOverrideRetries")?.addEventListener("change", updateCrawlerCfgRetryUi);
+$("crawlerCfgSave")?.addEventListener("click", saveCrawlerConfig);
+$("crawlerCfgEditJson")?.addEventListener("click", () => {
+  const id = crawlerCfgId;
+  if (!id) return;
+  crawlerCfgBusy = false;
+  closeCrawlerConfig();
+  openCrawlerModal("edit", id);
+});
+$("crawlerCfgDelete")?.addEventListener("click", async () => {
+  const id = crawlerCfgId;
+  const it = crawlerFind(id);
+  if (!id) return;
+  const ok = await showConfirmDialog({
+    title: "删除爬虫",
+    message: "确定删除爬虫「" + ((it && it.name) || id) + "」？若已有订阅绑定该爬虫，删除后这些订阅将无法继续抓取（已下载文件与记录不受影响）。",
+    okText: "删除",
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    const d = await apiDelete("/api/crawlers/" + encodeURIComponent(id));
+    if (d && Array.isArray(d.items)) crawlerListCache = d.items;
+    if (d && Array.isArray(d.errors)) crawlerLoadErrors = d.errors;
+    crawlerCfgBusy = false;
+    closeCrawlerConfig();
+    renderCrawlerList();
+    toast("爬虫已删除");
+  } catch(err) { toast("删除爬虫失败：" + err.message, true); }
+});
 document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $("crawlerCfgOv")?.classList.contains("show")) closeCrawlerConfig();
+  if (e.key === "Escape" && $("crawlerModalOv")?.classList.contains("show")) closeCrawlerModal();
+});document.addEventListener("keydown", e => {
   if (e.key === "Escape" && $("crawlerModalOv")?.classList.contains("show")) closeCrawlerModal();
 });
 

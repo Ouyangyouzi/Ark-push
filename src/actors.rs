@@ -100,7 +100,7 @@ fn profile_i64(p: &Value, keys: &[&str]) -> Option<i64> {
     None
 }
 
-fn age_from_birthday(bd: &str) -> Option<i64> {
+pub fn age_from_birthday(bd: &str) -> Option<i64> {
     let re = regex::Regex::new(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})").ok()?;
     let c = re.captures(bd.trim())?;
     let y: i32 = c[1].parse().ok()?;

@@ -2460,36 +2460,6 @@ fn bool_value(v: Option<&Value>) -> bool {
     }
 }
 
-fn decode_html_entities(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#x27;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&nbsp;", " ")
-}
-
-pub fn parse_author_url(_raw: &str) -> Result<(String, String, String), String> {
-    Err("内置爬虫解析已移除".into())
-}
-
-pub fn parse_author_name(_html: &str) -> String {
-    String::new()
-}
-
-pub fn parse_author_posts(_html: &str, _base: &str) -> Vec<SubPost> {
-    Vec::new()
-}
-
-fn decode_js_url(raw: &str) -> String {
-    String::from(raw.trim())
-}
-
-pub fn parse_article_video(_html: &str) -> Option<(String, String)> {
-    None
-}
-
 pub fn build_title_prefixes(title: &str) -> Vec<String> {
     let raw = title.trim();
     let raw = raw.trim_start_matches(|c: char| {
@@ -3165,40 +3135,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_author_url_and_posts() {
-        let (id, url, base) = parse_author_url("https://www.hjw01.com/author/309691/new/").unwrap();
-        assert_eq!(id, "309691");
-        assert_eq!(url, "https://www.hjw01.com/author/309691/new/");
-        assert_eq!(base, "https://www.hjw01.com");
-        let html = r#"
-            <a href="/archives/199663/" title="亲生母子 真实母子 测试标题" >x</a>
-            <a href="/archives/199663/" title="重复链接">x</a>
-            <a href="/archives/198112/" title="第二条 &amp; 内容">x</a>
-        "#;
-        let posts = parse_author_posts(html, &base);
-        assert_eq!(posts.len(), 2);
-        assert_eq!(posts[0].id, "199663");
-        assert_eq!(posts[0].url, "https://www.hjw01.com/archives/199663/");
-        assert_eq!(posts[1].title, "第二条 & 内容");
-    }
-
-    #[test]
-    fn parses_article_video_and_prefixes() {
-        let html = r#"<title>亲生母子 测试 | 海角网</title>"video":{"url":"https:\/\/hls.example.com\/a\/b.m3u8?auth_key=1&v=3","pic":""}"#;
-        let (url, title) = parse_article_video(html).unwrap();
-        assert_eq!(url, "https://hls.example.com/a/b.m3u8?auth_key=1&v=3");
-        assert!(title.contains("亲生母子"));
-        let prefixes = build_title_prefixes("亲生母子 测试");
-        assert_eq!(prefixes[0], "亲生");
-        assert_eq!(prefixes[1], "亲生母");
-        assert_eq!(prefixes[2], "亲生母子");
+    fn builds_title_prefixes() {
+        let prefixes = build_title_prefixes("测试标题 内容");
+        assert_eq!(prefixes[0], "测试");
+        assert_eq!(prefixes[1], "测试标");
+        assert_eq!(prefixes[2], "测试标题");
     }
 
     #[test]
     fn records_json_orders_history_current_pending() {
         let mk = |id: &str, title: &str, status: &str| SubPost {
             id: id.into(),
-            url: format!("https://www.hjw01.com/archives/{id}/"),
+            url: format!("https://example.com/archives/{id}/"),
             title: title.into(),
             date: String::new(),
             status: status.into(),
@@ -3209,12 +3157,12 @@ mod tests {
         };
         let sub = Subscription {
             id: "s1".into(),
-            author_url: "https://www.hjw01.com/author/1/new/".into(),
+            author_url: "https://example.com/author/1/new/".into(),
             author_id: "1".into(),
             source: "author".into(),
             keyword: String::new(),
             resolution: String::new(),
-            crawler_id: "hjw01".into(),
+            crawler_id: "demo_site".into(),
             author_name: "测试作者".into(),
             title: "测试作者".into(),
             mode: "full".into(),
@@ -3260,12 +3208,12 @@ mod tests {
     fn test_sub(id: &str, enabled: bool, current: Option<SubPost>, pending: Vec<SubPost>, history: Vec<SubPost>) -> Subscription {
         Subscription {
             id: id.into(),
-            author_url: "https://www.hjw01.com/author/1/new/".into(),
+            author_url: "https://example.com/author/1/new/".into(),
             author_id: "1".into(),
             source: "author".into(),
             keyword: String::new(),
             resolution: String::new(),
-            crawler_id: "hjw01".into(),
+            crawler_id: "demo_site".into(),
             author_name: "测试作者".into(),
             title: "测试作者".into(),
             mode: "full".into(),
@@ -3301,7 +3249,7 @@ mod tests {
     fn test_post(id: &str, status: &str, error: &str) -> SubPost {
         SubPost {
             id: id.into(),
-            url: format!("https://www.hjw01.com/archives/{id}/"),
+            url: format!("https://example.com/archives/{id}/"),
             title: format!("作品{id}"),
             date: String::new(),
             status: status.into(),
