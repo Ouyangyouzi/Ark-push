@@ -1471,6 +1471,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/ark/delete", post(ark_delete))
         .route("/api/actor", get(actor_info))
         .route("/api/actors", get(actors_list))
+        .route("/api/actors/favorite", post(actor_favorite))
         .route("/api/actor/dirs", post(actor_dirs))
         .route("/api/actor/profiles", post(actor_profiles))
         .route("/api/actor/by-code", post(actor_by_code))
@@ -1481,6 +1482,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/emby/actor-stats", post(emby_actor_stats))
         .route("/api/emby/actor/works", post(emby_actor_works))
         .route("/api/emby/favorites", post(emby_favorites))
+        .route("/api/emby/library", post(emby_library))
         .route("/api/emby/img", get(emby_image))
         .route("/api/emby/play/{id}", get(emby_play_playlist))
         .route("/api/emby/hls/proxy", get(emby_hls_proxy))
@@ -1531,9 +1533,11 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/crawlers", get(crawlers_list).post(crawlers_create))
         .route("/api/crawlers/guide", get(crawlers_guide))
         .route("/api/crawlers/validate", post(crawlers_validate))
+        .route("/api/crawlers/batch-import", post(crawlers_batch_import))
         .route("/api/crawlers/test", post(crawlers_test))
         .route("/api/crawlers/{id}", get(crawlers_get).put(crawlers_update).delete(crawlers_delete))
         .route("/api/crawlers/{id}/toggle", post(crawlers_toggle))
+        .route("/api/crawlers/{id}/config", post(crawlers_update_config))
         .route("/api/plugins", get(plugins_list))
         .route("/api/plugins/summary", get(plugins_summary))
         .route("/api/plugins/nav", get(plugins_nav))
@@ -5240,7 +5244,7 @@ async fn lp_media_info(State(st): State<Arc<AppState>>, headers: HeaderMap, body
             let http2 = http.clone();
             async move { probe_media_info_item(st2, payload2, item, http2).await }
         })
-        .buffer_unordered(4)
+        .buffer_unordered(2)
         .collect()
         .await;
     Ok(ok(json!({"ok": true, "items": results})))
@@ -11122,6 +11126,17 @@ async fn actors_list(
         .iter()
         .filter(|item| item.get("scanned").and_then(Value::as_bool).unwrap_or(false))
         .count();
+    let fav_raw = st.state.get_setting("actor_favorites", json!([]));
+    let actor_favs: HashSet<String> = fav_raw
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
     let keyword = q.get("q").map(|value| value.trim().to_lowercase()).unwrap_or_default();
     let exact_name = q.get("name").map(|value| value.trim().to_string()).unwrap_or_default();
     let sort_key = q.get("sort").map(|v| v.trim().to_lowercase()).unwrap_or_default();
@@ -11149,7 +11164,16 @@ async fn actors_list(
     let filtered: Vec<&Value> = if fav_only {
         filtered
             .into_iter()
-            .filter(|item| item.get("favorites").and_then(Value::as_i64).unwrap_or(0) > 0)
+            .filter(|item| {
+                let name = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_lowercase();
+                actor_favs.contains(&name)
+                    || item.get("favorites").and_then(Value::as_i64).unwrap_or(0) > 0
+            })
             .collect()
     } else {
         filtered
@@ -11188,6 +11212,13 @@ async fn actors_list(
         .map(|item| {
             let mut it = item.clone();
             st.actors.apply_profile_fields(&mut it);
+            let name = it
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_lowercase();
+            it["actor_favorite"] = json!(actor_favs.contains(&name));
             it
         })
         .collect();
@@ -11251,9 +11282,54 @@ async fn actors_list(
     }))
 }
 
+async fn actor_favorite(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let name = json_str(&v, "name");
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(bad("缺少演员名"));
+    }
+    let favorite = bool_from(v.get("favorite"), true);
+    let mut list: Vec<String> = st
+        .state
+        .get_setting("actor_favorites", json!([]))
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let norm = name.to_lowercase();
+    if favorite {
+        if !list.iter().any(|x| x.trim().to_lowercase() == norm) {
+            list.push(name.to_string());
+        }
+    } else {
+        list.retain(|x| x.trim().to_lowercase() != norm);
+    }
+    st.state.set_setting("actor_favorites", json!(list));
+    Ok(ok(json!({"ok": true, "name": name, "favorite": favorite})))
+}
+
 async fn actor_ranking(State(st): State<Arc<AppState>>, Query(q): Query<HashMap<String, String>>) -> Response {
     let limit = q.get("limit").and_then(|s| s.parse::<usize>().ok()).unwrap_or(24);
     ok(st.actors.ranking(limit))
+}
+
+fn emby_media_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            // 播放/转码与 HLS 分片代理需要较长超时：Emby 首次转码或远程源拉流可能超过 12 秒
+            .danger_accept_invalid_certs(true)
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(1800))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
 }
 
 fn emby_client() -> &'static reqwest::Client {
@@ -12122,12 +12198,11 @@ fn emby_items_with_web_url(items: &[Value], auth: &EmbyAuth, service: &str) -> V
         .collect()
 }
 
-/// 收藏页：读取当前媒体用户收藏的影片/剧集（Emby / Jellyfin）。
-async fn emby_favorites(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
-    let v = parse_body(&body).unwrap_or_else(|_| json!({}));
-    let (auth, service) = match emby_auth_stored(&st).await {
+/// 读取 Emby / Jellyfin 媒体库（favorite_only=true 时只返回当前用户收藏的影片/剧集）。
+async fn emby_library_items(st: &Arc<AppState>, favorite_only: bool) -> Value {
+    let (auth, service) = match emby_auth_stored(st).await {
         Ok(x) => x,
-        Err(e) => return Ok(ok(json!({"ok": false, "error": e, "items": [], "total": 0}))),
+        Err(e) => return json!({"ok": false, "error": e, "items": [], "total": 0}),
     };
     let uid = emby_user_id(&auth, "").await.unwrap_or_default();
     let fields = emby_fields();
@@ -12136,7 +12211,12 @@ async fn emby_favorites(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResu
         let base_path = if uid.is_empty() {
             format!("{}{}/Items", auth.base, auth.prefix)
         } else {
-            format!("{}{}/Users/{}/Items", auth.base, auth.prefix, urlencoding::encode(&uid))
+            format!(
+                "{}{}/Users/{}/Items",
+                auth.base,
+                auth.prefix,
+                urlencoding::encode(&uid)
+            )
         };
         let mut url = format!(
             "{}?Recursive=true&IncludeItemTypes=Movie,Episode&Fields={}&SortBy=DateCreated&SortOrder=Descending&Limit=500&api_key={}",
@@ -12152,8 +12232,13 @@ async fn emby_favorites(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResu
     let mut raw_items: Vec<Value> = Vec::new();
     let mut total = 0i64;
     let mut last_err = String::new();
-    // 优先让服务端按收藏过滤；某些老版本/代理不支持 Filters 时回退到全量查询后本地过滤。
-    for with_filter in [true, false] {
+    // 收藏页优先让服务端按收藏过滤；某些老版本/代理不支持 Filters 时回退到全量查询后本地过滤。
+    let attempts: Vec<bool> = if favorite_only {
+        vec![true, false]
+    } else {
+        vec![false]
+    };
+    for with_filter in attempts {
         let resp = client
             .get(build_url(with_filter))
             .header("X-MediaBrowser-Token", &auth.token)
@@ -12162,38 +12247,72 @@ async fn emby_favorites(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResu
         match resp {
             Ok(r) if r.status().is_success() => {
                 let val: Value = r.json().await.unwrap_or_else(|_| json!({}));
-                let items = val.get("Items").and_then(Value::as_array).cloned().unwrap_or_default();
-                let count = val.get("TotalRecordCount").and_then(Value::as_i64).unwrap_or(items.len() as i64);
-                if with_filter {
-                    if !items.is_empty() {
-                        raw_items = items;
-                        total = count;
-                        break;
-                    }
+                let items = val
+                    .get("Items")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let count = val
+                    .get("TotalRecordCount")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(items.len() as i64);
+                if favorite_only && with_filter && items.is_empty() {
                     // 服务端可能未实现 Filters，继续走全量回退
                     last_err.clear();
                     continue;
                 }
                 raw_items = items;
                 total = count;
+                if !favorite_only {
+                    last_err.clear();
+                }
+                if favorite_only && !with_filter {
+                    last_err.clear();
+                }
+                break;
             }
             Ok(r) => {
-                last_err = format!("获取收藏失败:HTTP {}", r.status().as_u16());
+                last_err = if favorite_only {
+                    format!("获取收藏失败:HTTP {}", r.status().as_u16())
+                } else {
+                    format!("获取媒体库失败:HTTP {}", r.status().as_u16())
+                };
             }
             Err(e) => {
-                last_err = format!("获取收藏失败:{e}");
+                last_err = if favorite_only {
+                    format!("获取收藏失败:{e}")
+                } else {
+                    format!("获取媒体库失败:{e}")
+                };
             }
         }
     }
     let mut items = emby_items_with_web_url(&raw_items, &auth, &service);
-    items.retain(|it| it.get("is_favorite").and_then(Value::as_bool).unwrap_or(false));
-    let total = if total > 0 { total.min(items.len() as i64) } else { items.len() as i64 };
-    let _ = &last_err;
-    Ok(ok(json!({
+    if favorite_only {
+        items.retain(|it| it.get("is_favorite").and_then(Value::as_bool).unwrap_or(false));
+    }
+    let total = if total > 0 {
+        total.min(items.len() as i64)
+    } else {
+        items.len() as i64
+    };
+    json!({
         "ok": true, "items": items, "total": total,
         "service": service, "label": emby_service_label(&service),
         "note": last_err,
-    })))
+    })
+}
+
+/// 收藏页：读取当前媒体用户收藏的影片/剧集（Emby / Jellyfin）。
+async fn emby_favorites(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let _ = parse_body(&body).unwrap_or_else(|_| json!({}));
+    Ok(ok(emby_library_items(&st, true).await))
+}
+
+/// 媒体页：读取 Emby / Jellyfin 媒体库全部影片/剧集（类似 Emby 视频播放页列表）。
+async fn emby_library(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let _ = parse_body(&body).unwrap_or_else(|_| json!({}));
+    Ok(ok(emby_library_items(&st, false).await))
 }
 
 async fn emby_image(
@@ -12336,7 +12455,7 @@ async fn emby_play_playlist(
         Ok(x) => x,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
     };
-    let client = emby_client();
+    let client = emby_media_client();
     let mut media_source_id = id.clone();
     let info_url = format!(
         "{}{}/Items/{}/PlaybackInfo?api_key={}",
@@ -12392,6 +12511,7 @@ async fn emby_play_playlist(
         Ok(r) => r,
         Err(e) => return (StatusCode::BAD_GATEWAY, format!("连接媒体服务失败:{e}")).into_response(),
     };
+    let final_url = resp.url().clone();
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -12405,7 +12525,11 @@ async fn emby_play_playlist(
         )
             .into_response();
     }
-    let Ok(base) = reqwest::Url::parse(&master) else {
+    let base = if final_url.scheme() == "http" || final_url.scheme() == "https" {
+        final_url
+    } else if let Ok(u) = reqwest::Url::parse(&master) {
+        u
+    } else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "播放地址解析失败").into_response();
     };
     let body = rewrite_playlist(&text, &base);
@@ -12463,7 +12587,7 @@ async fn emby_hls_proxy(
         }
         qp.append_pair("api_key", &auth.token);
     }
-    let client = emby_client();
+    let client = emby_media_client();
     let mut req = client
         .get(url.clone())
         .header("X-MediaBrowser-Token", &auth.token);
@@ -12630,6 +12754,23 @@ fn media_actor_facts(overview: &str, premiere: &str, year: i64) -> String {
     parts.join(" · ")
 }
 
+fn media_actor_age(premiere: &str, year: i64) -> Option<i64> {
+    if let Some(age) = crate::actors::age_from_birthday(premiere) {
+        if (1..=120).contains(&age) {
+            return Some(age);
+        }
+    }
+    if year > 0 {
+        if let Ok(now_year) = chrono::Local::now().format("%Y").to_string().parse::<i64>() {
+            let age = now_year - year;
+            if (1..=120).contains(&age) {
+                return Some(age);
+            }
+        }
+    }
+    None
+}
+
 async fn media_actor_item(auth: &EmbyAuth, name: &str, service: &str) -> (String, Value) {
     let (item, matched_name) = match emby_find_person_item(auth, name).await {
         Ok(hit) => hit,
@@ -12693,6 +12834,8 @@ async fn media_actor_item(auth: &EmbyAuth, name: &str, service: &str) -> (String
             "name": matched_name,
             "overview": overview,
             "facts": facts,
+            "age": media_actor_age(&premiere, year),
+            "birthday": premiere,
             "count": count,
             "has_image": !image_url.is_empty(),
             "image_url": image_url,
@@ -19064,6 +19207,74 @@ async fn crawlers_toggle(
     if let Some(o) = payload.as_object_mut() {
         o.insert("ok".into(), json!(true));
         o.insert("item".into(), item);
+    }
+    Ok(ok(payload))
+}
+
+async fn crawlers_update_config(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    let item = st.crawlers.update_config(&id, &v).map_err(bad)?;
+    let mut payload = st.crawlers.list_payload();
+    if let Some(o) = payload.as_object_mut() {
+        o.insert("ok".into(), json!(true));
+        o.insert("item".into(), item);
+    }
+    Ok(ok(payload))
+}
+
+async fn crawlers_batch_import(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let rows = v
+        .get("items")
+        .or_else(|| v.get("files"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if rows.is_empty() {
+        return Err(bad("请选择要导入的爬虫文件"));
+    }
+    let mut imported: Vec<Value> = Vec::new();
+    let mut failed: Vec<Value> = Vec::new();
+    for row in rows {
+        let file = row
+            .get("name")
+            .or_else(|| row.get("file"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let content = row.get("content").and_then(Value::as_str).unwrap_or("");
+        if content.trim().is_empty() {
+            failed.push(json!({"file": file, "error": "文件内容为空"}));
+            continue;
+        }
+        match st.crawlers.create_from_content(content) {
+            Ok(item) => {
+                let mut row = json!({
+                    "file": file,
+                    "id": item.get("id").cloned().unwrap_or(Value::Null),
+                    "name": item.get("name").cloned().unwrap_or(Value::Null),
+                });
+                if let Some(from) = item.get("renamed_from") {
+                    row["renamed_from"] = from.clone();
+                }
+                if let Some(from) = item.get("renamed_name_from") {
+                    row["renamed_name_from"] = from.clone();
+                }
+                imported.push(row);
+            }
+            Err(e) => failed.push(json!({"file": file, "error": e})),
+        }
+    }
+    let mut payload = st.crawlers.list_payload();
+    if let Some(o) = payload.as_object_mut() {
+        o.insert("ok".into(), json!(true));
+        o.insert("imported".into(), json!(imported));
+        o.insert("failed".into(), json!(failed));
     }
     Ok(ok(payload))
 }
