@@ -1485,6 +1485,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/emby/library", post(emby_library))
         .route("/api/emby/img", get(emby_image))
         .route("/api/emby/play/{id}", get(emby_play_playlist))
+        .route("/api/emby/direct/{id}", get(emby_direct_stream))
         .route("/api/emby/hls/proxy", get(emby_hls_proxy))
         .route("/api/emby/favorite", post(emby_favorite))
         .route("/api/emby/played", post(emby_played))
@@ -1517,6 +1518,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/downloader/tasks/{id}/file", get(downloader_file))
         .route("/api/subscriptions", get(subscriptions_list).post(subscriptions_create))
         .route("/api/subscriptions/preview", post(subscriptions_preview))
+        .route("/api/subscriptions/batch-delete", post(subscriptions_batch_delete))
         .route("/api/subscriptions/settings", get(subscription_settings_get).post(subscription_settings_post))
         .route("/api/subscriptions/folders", get(subscription_folders_get).post(subscription_folders_post))
         .route("/api/subscriptions/styles", get(subscription_styles_get).post(subscription_styles_post))
@@ -2744,7 +2746,7 @@ async fn get_settings(State(st): State<Arc<AppState>>) -> Response {
         "cache_dir_default": st.cfg.cache_dir_resolved(),
         "avatar_dir": avatar_dir(&st),
         "avatar_dir_default": st.cfg.avatar_dir_resolved(),
-        "theme_color": st.state.get_str("theme_color", "graphite"),
+        "theme_color": st.state.get_str("theme_color", "liquid"),
         "player_default_muted": st.state.get_bool("player_default_muted", Some(true)).unwrap_or(true),
         "player_default_volume": st.state.get_setting("player_default_volume", json!(80)).as_i64().unwrap_or(80).clamp(0, 100),
         "cli_enabled": st.state.get_bool("cli_enabled", Some(true)).unwrap_or(true),
@@ -12460,28 +12462,18 @@ fn rewrite_playlist(text: &str, base: &reqwest::Url) -> String {
     out
 }
 
-async fn emby_play_playlist(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<String>,
-    Query(q): Query<HashMap<String, String>>,
-) -> Response {
-    let id = id.trim().to_string();
-    if id.is_empty() {
-        return (StatusCode::BAD_REQUEST, "缺少媒体 id").into_response();
-    }
-    let (auth, _) = match emby_auth_stored(&st).await {
-        Ok(x) => x,
-        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
-    };
+/// 读取媒体条目的 PlaybackInfo，返回首个 MediaSource 的 Id 与 Container。
+async fn emby_playback_source(auth: &EmbyAuth, id: &str) -> (String, String) {
     let client = emby_media_client();
-    let mut media_source_id = id.clone();
     let info_url = format!(
         "{}{}/Items/{}/PlaybackInfo?api_key={}",
         auth.base,
         auth.prefix,
-        urlencoding::encode(&id),
+        urlencoding::encode(id),
         urlencoding::encode(&auth.token)
     );
+    let mut media_source_id = id.to_string();
+    let mut container = String::new();
     if let Ok(resp) = client
         .get(&info_url)
         .header("X-MediaBrowser-Token", &auth.token)
@@ -12499,9 +12491,143 @@ async fn emby_play_playlist(
                 if !msid.is_empty() {
                     media_source_id = msid;
                 }
+                container = emby_pick(first, &["Container", "container"]);
             }
         }
     }
+    (media_source_id, container)
+}
+
+/// 构造 Emby 原始文件直链（Static=true）：不在 Emby 端转码，由浏览器自行解码。
+fn emby_direct_stream_url(auth: &EmbyAuth, id: &str, media_source_id: &str) -> String {
+    let session_id = format!("ark-{}", &uuid::Uuid::new_v4().to_string()[..12]);
+    format!(
+        "{}{}/Videos/{}/stream?Static=true&MediaSourceId={}&api_key={}&DeviceId=ark-push-web&PlaySessionId={}",
+        auth.base,
+        auth.prefix,
+        urlencoding::encode(id),
+        urlencoding::encode(media_source_id),
+        urlencoding::encode(&auth.token),
+        urlencoding::encode(&session_id)
+    )
+}
+
+async fn emby_play_playlist(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let mode = q
+        .get("mode")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    if mode == "hls" {
+        return emby_play_hls(st, id, q).await;
+    }
+    let id = id.trim().to_string();
+    if id.is_empty() {
+        return (StatusCode::BAD_REQUEST, "缺少媒体 id").into_response();
+    }
+    let (auth, _) = match emby_auth_stored(&st).await {
+        Ok(x) => x,
+        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+    };
+    let (media_source_id, _container) = emby_playback_source(&auth, &id).await;
+    let url = emby_direct_stream_url(&auth, &id, &media_source_id);
+    let mut out = Response::new(Body::empty());
+    *out.status_mut() = StatusCode::FOUND;
+    let headers = out.headers_mut();
+    match HeaderValue::from_str(&url) {
+        Ok(v) => {
+            headers.insert(header::LOCATION, v);
+        }
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "直链地址无效").into_response(),
+    }
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert("X-Ark-Play-Mode", HeaderValue::from_static("direct-302"));
+    out
+}
+
+/// 同源 302 直连兜底：由 Ark 代理原始文件字节（支持 Range），仍然不转码，由浏览器本地解码。
+async fn emby_direct_stream(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    req_headers: HeaderMap,
+) -> Response {
+    let id = id.trim().to_string();
+    if id.is_empty() {
+        return (StatusCode::BAD_REQUEST, "缺少媒体 id").into_response();
+    }
+    let (auth, _) = match emby_auth_stored(&st).await {
+        Ok(x) => x,
+        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+    };
+    let (media_source_id, _container) = emby_playback_source(&auth, &id).await;
+    let url = emby_direct_stream_url(&auth, &id, &media_source_id);
+    let client = emby_media_client();
+    let mut req = client
+        .get(url)
+        .header("X-MediaBrowser-Token", &auth.token);
+    if let Some(range) = req_headers.get(header::RANGE) {
+        if let Ok(v) = range.to_str() {
+            req = req.header(header::RANGE, v);
+        }
+    }
+    if let Some(if_range) = req_headers.get(header::IF_RANGE) {
+        if let Ok(v) = if_range.to_str() {
+            req = req.header(header::IF_RANGE, v);
+        }
+    }
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => return (StatusCode::BAD_GATEWAY, format!("直连媒体失败:{e}")).into_response(),
+    };
+    let status = resp.status();
+    if !(status.is_success() || status == StatusCode::PARTIAL_CONTENT || status == StatusCode::NOT_MODIFIED) {
+        return (
+            StatusCode::BAD_GATEWAY,
+            format!("直连媒体失败:HTTP {}", status.as_u16()),
+        )
+            .into_response();
+    }
+    let mut out_headers = HeaderMap::new();
+    for name in [
+        header::CONTENT_TYPE,
+        header::CONTENT_RANGE,
+        header::ACCEPT_RANGES,
+        header::CONTENT_LENGTH,
+        header::LAST_MODIFIED,
+        header::ETAG,
+    ] {
+        if let Some(v) = resp.headers().get(&name) {
+            out_headers.insert(name.clone(), v.clone());
+        }
+    }
+    if !out_headers.contains_key(header::ACCEPT_RANGES) {
+        out_headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    }
+    out_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    let mut out = Response::new(Body::from_stream(resp.bytes_stream()));
+    *out.status_mut() = status;
+    *out.headers_mut() = out_headers;
+    out
+}
+
+async fn emby_play_hls(
+    st: Arc<AppState>,
+    id: String,
+    q: HashMap<String, String>,
+) -> Response {
+    let id = id.trim().to_string();
+    if id.is_empty() {
+        return (StatusCode::BAD_REQUEST, "缺少媒体 id").into_response();
+    }
+    let (auth, _) = match emby_auth_stored(&st).await {
+        Ok(x) => x,
+        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+    };
+    let client = emby_media_client();
+    let (media_source_id, _container) = emby_playback_source(&auth, &id).await;
     let session_id = format!("ark-{}", &uuid::Uuid::new_v4().to_string()[..12]);
     let start_ticks = q
         .get("start_ticks")
@@ -17897,6 +18023,7 @@ fn subscription_settings_payload(st: &AppState) -> Value {
         "concurrency": concurrency,
         "resolution": st.subscriptions.resolution(),
         "resolution_label": crate::subscriptions::subscription_resolution_label(&st.subscriptions.resolution()),
+        "record_sort": st.subscriptions.record_sort(),
         "style_history": st.subscriptions.style_history(),
         "folder_targets": st.subscriptions.folder_targets(),
     })
@@ -17974,6 +18101,11 @@ async fn subscription_settings_post(
     if v.get("resolution").is_some() {
         let raw = v.get("resolution").and_then(Value::as_str).unwrap_or("");
         st.subscriptions.set_resolution(raw).map_err(bad)?;
+        changed = true;
+    }
+    if v.get("record_sort").is_some() {
+        let raw = v.get("record_sort").and_then(Value::as_str).unwrap_or("");
+        st.subscriptions.set_record_sort(raw).map_err(bad)?;
         changed = true;
     }
     if !changed {
@@ -18237,6 +18369,7 @@ async fn subscription_records(State(st): State<Arc<AppState>>) -> Response {
         "no_video_delete_value": no_video.value,
         "no_video_delete_unit": no_video.unit,
         "max_retries": st.subscriptions.max_retries(),
+        "record_sort": st.subscriptions.record_sort(),
     }))
 }
 
@@ -18484,6 +18617,42 @@ async fn subscription_delete(State(st): State<Arc<AppState>>, Path(id): Path<Str
         }
         None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
     }
+}
+
+async fn subscriptions_batch_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let ids: Vec<String> = v
+        .get("ids")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return Err(bad("请先勾选要删除的订阅"));
+    }
+    let removed = st.subscriptions.remove_many(&ids);
+    let mut deleted_ids: Vec<String> = Vec::new();
+    for sub in &removed {
+        if !sub.current_task_id.is_empty() {
+            st.downloader.cancel(&sub.current_task_id);
+        }
+        deleted_ids.push(sub.id.clone());
+    }
+    let missing: Vec<String> = ids
+        .iter()
+        .filter(|id| !deleted_ids.iter().any(|d| d == *id))
+        .cloned()
+        .collect();
+    Ok(ok(json!({
+        "ok": true,
+        "deleted": deleted_ids,
+        "count": deleted_ids.len(),
+        "missing": missing,
+    })))
 }
 
 async fn subscription_toggle(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {

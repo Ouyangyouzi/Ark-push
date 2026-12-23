@@ -7,12 +7,12 @@
 <script>
 (function(){
   try{
-    var m = localStorage.getItem("lps.theme") || "dark";
+    var m = localStorage.getItem("lps.theme") || "auto";
     var eff = m === "auto"
       ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
       : m;
     document.documentElement.dataset.theme = eff;
-    var color = localStorage.getItem("lps.colorTheme") || localStorage.getItem("lps.defaultColorTheme") || "graphite";
+    var color = localStorage.getItem("lps.colorTheme") || localStorage.getItem("lps.defaultColorTheme") || "liquid";
     document.documentElement.dataset.colorTheme = color;
   }catch(e){}
 })();
@@ -1346,10 +1346,20 @@
   }
 
   /* ========== 增强功能:STRM 任务 / 密钥 / 反代 ========== */
+  .enh-shell{display:grid;grid-template-columns:168px minmax(0,1fr);gap:18px;align-items:start}
+  .enh-side{position:sticky;top:16px;display:flex;flex-direction:column;gap:8px;min-width:0;
+    padding:10px;border:1px solid var(--line);border-radius:16px;background:var(--glass);
+    box-shadow:var(--shadow-md),inset 0 1px 0 var(--glass-hi)}
+  .enh-side-title{font-size:11.5px;font-weight:750;letter-spacing:.06em;color:var(--muted);padding:2px 8px 4px}
+  .enh-content{min-width:0}
   .enh-tabs{display:flex;gap:10px;margin:0 0 18px;flex-wrap:wrap;align-items:center}
   .enh-tabs .chip{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:9px 20px;font-size:14px;font-weight:700;color:var(--text);border-color:var(--line);letter-spacing:.01em}
   .enh-tabs .chip:hover{color:var(--text);border-color:var(--chip-on-line);background:var(--btn-hov-bg)}
   .enh-tabs .chip.on{color:var(--chip-on-text);font-weight:800;background:var(--chip-on-bg);border-color:var(--chip-on-line)}
+  .enh-side .enh-tabs{margin:0;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:6px}
+  .enh-side .enh-tabs .chip{display:flex;justify-content:flex-start;width:100%;min-height:38px;padding:8px 12px;
+    border-radius:10px;font-size:13.5px;font-weight:700;text-align:left;white-space:nowrap;box-shadow:none}
+  .enh-side .enh-tabs .chip.on{box-shadow:0 2px 10px rgba(47,111,237,.16)}
   .strm-subtabs{display:flex;gap:8px;margin:0 0 16px;flex-wrap:wrap}
   .strm-subtabs .chip{padding:5px 12px;font-size:12px}
   .strm-subpanel.hidden{display:none}
@@ -1759,6 +1769,14 @@
   .sub-rec-title a{color:var(--text);text-decoration:none}
   .sub-rec-title a:hover{color:var(--accent);text-decoration:underline}
   .sub-rec-sub{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;font-size:11.5px;color:var(--muted-2)}
+  .records-sort{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap}
+  .records-sort select{padding:5px 8px;font-size:12px;border-radius:9px;max-width:160px}
+  .sub-rec-tile{appearance:none;text-align:left;font:inherit;color:inherit;cursor:pointer;width:100%}
+  .sub-rec-tile:hover{border-color:var(--chip-on-line)}
+  .sub-rec-meta-btn{display:inline;padding:0;margin:0;border:0;background:transparent;color:var(--accent);font:inherit;
+    font-weight:650;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px}
+  .sub-rec-meta-btn:hover{color:var(--text);text-decoration-style:solid}
+  .sub-rec-meta-btn.zero{color:var(--muted-2);font-weight:500;text-decoration:none;cursor:default}
   /* API Key 设置 */
   .api-key-box{margin-top:12px}
   .api-key-box .field{margin-bottom:12px}
@@ -2577,6 +2595,19 @@
   }
 
   /* 订阅列表折叠紧凑卡片 */
+  .sub-batch-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--line-soft);border-radius:11px;background:var(--glass)}
+  .sub-batch-count{font-size:11.5px;color:var(--muted-2)}
+  .sub-batch-bar .sub-del-selected{margin-left:auto}
+  .sub-sel-all,.sub-check{position:relative;display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;user-select:none}
+  .sub-sel-all input,.sub-check input{position:absolute;opacity:0;width:0;height:0;margin:0;pointer-events:none}
+  .sub-sel-box,.sub-check-box{width:16px;height:16px;border-radius:5px;border:1px solid var(--line);background:var(--glass-2);display:inline-flex;align-items:center;justify-content:center;transition:background .15s,border-color .15s;flex:0 0 16px}
+  .sub-sel-all input:checked + .sub-sel-box,.sub-check input:checked + .sub-check-box{background:var(--accent);border-color:var(--accent)}
+  .sub-sel-all input:checked + .sub-sel-box::after,.sub-check input:checked + .sub-check-box::after{content:"✓";font-size:11px;font-weight:800;color:#fff;line-height:1}
+  .sub-sel-all input:indeterminate + .sub-sel-box{background:var(--accent);border-color:var(--accent)}
+  .sub-sel-all input:indeterminate + .sub-sel-box::after{content:"–";font-size:12px;font-weight:800;color:#fff;line-height:1}
+  .sub-sel-all input:focus-visible + .sub-sel-box,.sub-check input:focus-visible + .sub-check-box{box-shadow:0 0 0 3px var(--focus-ring)}
+  .sub-check{flex:0 0 auto;padding:5px 2px 5px 0;margin-top:1px}
+  .sub-card.sel{border-color:var(--chip-on-line);background:var(--chip-on-bg)}
   .sub-card{display:block;padding:10px 12px;border-radius:12px}
   .sub-card-row{display:flex;align-items:flex-start;gap:9px;min-width:0}
   .sub-fold-btn{flex:0 0 24px;width:24px;height:24px;margin-top:4px;padding:0;border:1px solid var(--line-soft);
@@ -2843,6 +2874,15 @@
     border:1px solid rgba(255,255,255,.2);padding:5px 11px;font-size:12px;border-radius:999px;
   }
   .side-ov{background:rgba(8,25,60,.45);backdrop-filter:blur(3px)}
+  @media (max-width:1023px){
+    .enh-shell{grid-template-columns:1fr;gap:12px}
+    .enh-side{position:static;padding:8px;border-radius:14px}
+    .enh-side-title{display:none}
+    .enh-side .enh-tabs{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;gap:6px;padding:1px 1px 3px;
+      scrollbar-width:none;-webkit-overflow-scrolling:touch}
+    .enh-side .enh-tabs::-webkit-scrollbar{display:none}
+    .enh-side .enh-tabs .chip{width:auto;flex:0 0 auto;min-height:36px;padding:7px 12px;font-size:13px}
+  }
 
   /* ---- 主内容区 ---- */
   .main{
@@ -2940,9 +2980,48 @@
   .crawler-guide-pre{background:var(--glass-2);color:var(--muted);border-color:var(--line)}
   .sub-rec-records,.m3u8-rec-group-body{background:var(--glass-2)}
   @media (max-width:720px){
-    .main{padding:72px 12px 76px}
-    .wrap{max-width:none}
+    html,body{max-width:100%;overflow-x:hidden}
+    .main{padding:70px 10px 76px}
+    .wrap{max-width:none;width:100%}
     .topbar{height:54px}
+    .page-head{flex-wrap:wrap;gap:6px;margin:2px 2px 14px}
+    .page-head h1{font-size:19px}
+    .page-head .stat-pill{font-size:11px;padding:4px 10px}
+    .settings-card{padding:14px 12px;border-radius:14px}
+    .enh-hero{padding:14px 12px;border-radius:14px}
+    .enh-hero-main{gap:10px}
+    .enh-hero-copy h3{font-size:15.5px}
+    .enh-hero-actions{padding-left:0;width:100%;justify-content:flex-start}
+    .enh-hero-actions .btn{flex:1 1 auto;justify-content:center}
+    .enh-grid-2,.crawler-grid,.sub-panel-settings-grid,.sub-top-grid,.accounts-settings-grid,.cli-grid,.cp-config-grid,.sub-modal-cols,.crawler-cfg-grid2{grid-template-columns:1fr!important}
+    .modal-card{width:min(680px,96vw)!important;max-height:92vh;border-radius:14px}
+    .sub-modal-card{width:min(980px,96vw)!important}
+    .modal-head,.modal-body,.modal-foot{padding-left:14px;padding-right:14px}
+    .sub-modal-url-row{flex-wrap:wrap}
+    .sub-modal-url-row input{flex:1 1 100%;min-width:0;width:100%}
+    .sub-modal-url-row .btn{flex:1 1 auto;min-height:38px;justify-content:center}
+    .sub-keyword-row select{flex:1 1 100%;width:100%}
+    .sub-source-tabs{width:100%}
+    .sub-source-tab{flex:1;justify-content:center;text-align:center}
+    .crawler-test-row select,.crawler-test-row input,.crawler-prompt-row input{flex:1 1 100%;width:100%;min-width:0}
+    .crawler-test-row .btn,.crawler-prompt-row .btn{flex:1 1 auto;justify-content:center}
+    .crawler-card{flex-wrap:wrap}
+    .crawler-card-actions{width:100%;justify-content:flex-end}
+    .crawler-batch-bar,.sub-batch-bar{gap:6px}
+    .sub-batch-bar .sub-del-selected{margin-left:0;width:100%;justify-content:center}
+    .sub-card-detail .sub-card-actions .btn{flex:1 1 auto}
+    .emby-lib-head{padding:11px 12px;gap:8px}
+    .emby-lib-tools{padding:8px 12px}
+    .emby-lib-tools select,.emby-lib-tools input[type="search"]{flex:1 1 130px;min-width:0;max-width:none}
+    .emby-lib-body{padding:10px 11px 14px}
+    .emby-work-grid{grid-template-columns:repeat(auto-fill,minmax(122px,1fr));gap:9px}
+    .player-box,.player-box.has-side{width:min(960px,97vw)!important}
+    .player-head{gap:6px}
+    .player-head .grow{flex:1 1 100%}
+    .player-ov .player-head .btn{flex:1 1 auto;justify-content:center;padding:6px 8px;font-size:12px}
+    .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .settings-nav,.browse-props{display:none!important}
+    .key-table-wrap,.task-table-wrap{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
   }
   /* ---- 主题颜色预设 ---- */
   .theme-preset-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:14px}
@@ -4009,6 +4088,15 @@
             <div class="toolbar">
               <span class="sub grow">按作者查看订阅下载记录；每位作者的作品按顺序逐个下载。点击作者名展开每一条下载记录（以网页标题排版），打开本页时每 3 秒静默刷新。</span>
               <div class="records-toolbar-right">
+                <label class="records-sort">排序
+                  <select id="subRecordSort" aria-label="订阅记录排序规则">
+                    <option value="newest">最新作品在前</option>
+                    <option value="oldest">最早作品在前</option>
+                    <option value="finished_desc">最近完成在前</option>
+                    <option value="finished_asc">最早完成在前</option>
+                    <option value="status">按状态优先</option>
+                  </select>
+                </label>
                 <button class="btn sm ghost" id="btnSubRecordsRefresh" type="button">刷新</button>
               </div>
             </div>
@@ -4039,6 +4127,17 @@
                   <button type="button" data-sub-novideo-preset="1:days">1天</button>
                   <button type="button" data-sub-novideo-preset="2:days">2天</button>
                 </div>
+              </div>
+              <div class="rec-cleanup-line">
+                <span class="rec-cleanup-title">记录默认排序</span>
+                <select id="subRecordSortDefault" aria-label="订阅记录默认排序规则">
+                  <option value="newest">最新作品在前</option>
+                  <option value="oldest">最早作品在前</option>
+                  <option value="finished_desc">最近完成在前</option>
+                  <option value="finished_asc">最早完成在前</option>
+                  <option value="status">按状态优先</option>
+                </select>
+                <span class="hint">打开「订阅下载记录」时默认使用的排序；页面上方排序下拉可临时切换，保存后生效。</span>
               </div>
               <div class="rec-cleanup-line">
                 <span class="rec-cleanup-title">订阅失败重试</span>
@@ -4519,18 +4618,23 @@
     </section>
 
     <section id="view-enhance" class="hidden">
-      <div class="enh-tabs" id="enhTabs">
-        <button class="chip on" data-enh="strm">STRM 任务</button>
-        <button class="chip" data-enh="match">匹配服务</button>
-        <button class="chip" data-enh="proxy">反代配置</button>
-        <button class="chip" data-enh="poster">海报生成</button>
-        <button class="chip" data-enh="m3u8">M3U8 推送</button>
-        <button class="chip" data-enh="cloudpush">云推送</button>
-        <button class="chip" data-enh="subs">订阅下载</button>
-        <button class="chip" data-enh="crawler">爬虫</button>
-        <button class="chip" data-enh="cli">CLI</button>
-      </div>
+      <div class="enh-shell">
+        <aside class="enh-side" aria-label="增强功能导航">
+          <div class="enh-side-title">增强功能</div>
+          <div class="enh-tabs" id="enhTabs" role="tablist">
+            <button class="chip on" data-enh="strm" role="tab" aria-selected="true">STRM 任务</button>
+            <button class="chip" data-enh="match" role="tab" aria-selected="false">匹配服务</button>
+            <button class="chip" data-enh="proxy" role="tab" aria-selected="false">反代配置</button>
+            <button class="chip" data-enh="poster" role="tab" aria-selected="false">海报生成</button>
+            <button class="chip" data-enh="m3u8" role="tab" aria-selected="false">M3U8 推送</button>
+            <button class="chip" data-enh="cloudpush" role="tab" aria-selected="false">云推送</button>
+            <button class="chip" data-enh="subs" role="tab" aria-selected="false">订阅下载</button>
+            <button class="chip" data-enh="crawler" role="tab" aria-selected="false">爬虫</button>
+            <button class="chip" data-enh="cli" role="tab" aria-selected="false">CLI</button>
+          </div>
+        </aside>
 
+        <div class="enh-content">
       <div class="enh-panel" id="enh-panel-strm">
         <div class="strm-subtabs" id="strmSubTabs">
           <button class="chip on" data-strm-sub="tasks">STRM 任务</button>
@@ -5558,11 +5662,11 @@
             <div class="crawler-cfg-grid2">
               <div class="crawler-cfg-field">
                 <label for="crawlerCfgCooldown">冷却时间(s)</label>
-                <input id="crawlerCfgCooldown" type="number" min="0" max="3600" step="1" value="0">
+                <input id="crawlerCfgCooldown" type="number" min="0" max="3600" step="1" value="0" title="0 表示不额外等待（订阅后台抓取仍会自动加入随机间隔）；建议设 2~5 秒，实际等待会加随机抖动">
               </div>
               <div class="crawler-cfg-field">
                 <label for="crawlerCfgConcurrency">最大并发数</label>
-                <input id="crawlerCfgConcurrency" type="number" min="1" max="16" step="1" placeholder="留空使用推荐值（1-16）">
+                <input id="crawlerCfgConcurrency" type="number" min="1" max="16" step="1" placeholder="留空使用推荐值 1（1-16；建议保持 1 降低风控）">
               </div>
             </div>
             <div class="crawler-cfg-field crawler-cfg-switchrow">
@@ -5593,6 +5697,8 @@
               <button class="btn sm primary" type="button" id="crawlerCfgSave">保存修改</button>
             </div>
           </div>
+        </div>
+      </div>
         </div>
       </div>
 
@@ -6562,9 +6668,9 @@ function setActorOpenMode(mode){
 const themeMql = window.matchMedia("(prefers-color-scheme: light)");
 const THEME_ORDER = ["auto", "light", "dark"];
 const THEME_TITLE = { auto: "主题:自动(跟随系统)", light: "主题:亮色", dark: "主题:暗色" };
-let themeMode = "dark";
-try { themeMode = localStorage.getItem(THEME_LS) || "dark"; } catch(e){}
-if (!THEME_ORDER.includes(themeMode)) themeMode = "dark";
+let themeMode = "auto";
+try { themeMode = localStorage.getItem(THEME_LS) || "auto"; } catch(e){}
+if (!THEME_ORDER.includes(themeMode)) themeMode = "auto";
 function applyTheme(mode){
   const effective = mode === "auto" ? (themeMql.matches ? "light" : "dark") : mode;
   document.documentElement.dataset.theme = effective;
@@ -6585,10 +6691,10 @@ $("btnTheme").addEventListener("click", () => {
 const COLOR_THEME_LS = "lps.colorTheme";
 const COLOR_THEME_DEFAULT_LS = "lps.defaultColorTheme";
 const COLOR_THEME_PRESETS = [
-  { id:"graphite", name:"灰黑", desc:"深灰黑 · 默认主题", side:"linear-gradient(180deg,#2a2f38,#1a1e25 48%,#0d1014)", accent:"#8f9bad", accent2:"#c7d0dd" },
+  { id:"graphite", name:"灰黑", desc:"深灰黑 · 沉稳护眼", side:"linear-gradient(180deg,#2a2f38,#1a1e25 48%,#0d1014)", accent:"#8f9bad", accent2:"#c7d0dd" },
   { id:"graywhite", name:"灰白", desc:"浅灰白 · 清爽护眼", side:"linear-gradient(180deg,#7a8391,#5c6573 48%,#434b58)", accent:"#6b7280", accent2:"#9ca3af" },
   { id:"frosted", name:"毛玻璃", desc:"半透明磨砂 · 柔和层次", side:"linear-gradient(180deg,#3d6fbd,#254c8f 48%,#173566)", accent:"#6f9fe0", accent2:"#a8c9ff", glass:true },
-  { id:"liquid", name:"液态玻璃", desc:"流动光影 · 晶莹通透", side:"linear-gradient(180deg,#3a6ae0,#6a46d8 55%,#1e70a8)", accent:"#4f8fff", accent2:"#9a7dff", glass:true },
+  { id:"liquid", name:"液态玻璃", desc:"流动光影 · 晶莹通透 · 默认主题", side:"linear-gradient(180deg,#3a6ae0,#6a46d8 55%,#1e70a8)", accent:"#4f8fff", accent2:"#9a7dff", glass:true },
   { id:"blue", name:"经典蓝", desc:"明亮沉稳的经典蓝色", side:"linear-gradient(180deg,#2180f3,#1765d8 46%,#0e4db4)", accent:"#2f6fed", accent2:"#5b8def" },
   { id:"teal", name:"清新青", desc:"清爽通透的蓝绿色", side:"linear-gradient(180deg,#1ba9b8,#0e8796 46%,#076a78)", accent:"#12a3b2", accent2:"#28c4bd" },
   { id:"violet", name:"紫罗兰", desc:"柔和优雅的紫色系", side:"linear-gradient(180deg,#8261ef,#6546d3 46%,#4a2fa4)", accent:"#815dff", accent2:"#a88bff" },
@@ -6596,15 +6702,15 @@ const COLOR_THEME_PRESETS = [
   { id:"rose", name:"玫瑰红", desc:"精致柔美的玫红色", side:"linear-gradient(180deg,#e85a8a,#c83265 46%,#961b49)", accent:"#ea4d80", accent2:"#ff86ac" },
   { id:"green", name:"森系绿", desc:"自然舒适的森林绿", side:"linear-gradient(180deg,#1ea67c,#10835f 46%,#0a6246)", accent:"#1ba97a", accent2:"#42cf9f" }
 ];
-let colorThemeDefault = "graphite";
+let colorThemeDefault = "liquid";
 function colorThemeValid(id){ return COLOR_THEME_PRESETS.some(p => p.id === id); }
 function themePresetById(id){ return COLOR_THEME_PRESETS.find(p => p.id === id) || COLOR_THEME_PRESETS[0]; }
-function currentColorTheme(){ return document.documentElement.dataset.colorTheme || "graphite"; }
+function currentColorTheme(){ return document.documentElement.dataset.colorTheme || "liquid"; }
 function hasLocalColorTheme(){
   try { return !!localStorage.getItem(COLOR_THEME_LS); } catch(e){ return false; }
 }
 function applyColorTheme(id, persist){
-  if (!colorThemeValid(id)) id = "graphite";
+  if (!colorThemeValid(id)) id = "liquid";
   document.documentElement.dataset.colorTheme = id;
   if (persist !== false){
     try { localStorage.setItem(COLOR_THEME_LS, id); } catch(e){}
@@ -6636,7 +6742,7 @@ function renderThemeSettings(){
 async function loadThemeSettings(){
   try{
     const d = await api("/api/settings");
-    const def = colorThemeValid(d && d.theme_color) ? d.theme_color : "graphite";
+    const def = colorThemeValid(d && d.theme_color) ? d.theme_color : "liquid";
     colorThemeDefault = def;
     try { localStorage.setItem(COLOR_THEME_DEFAULT_LS, def); } catch(e){}
     let local = "";
@@ -9036,8 +9142,10 @@ function disposeEmbyPlayer(){
   const v = $("embyPlayerVideo");
   const st = embyPlayerState;
   if (st.timer){ clearInterval(st.timer); st.timer = null; }
+  if (st.fallbackTimer){ clearTimeout(st.fallbackTimer); st.fallbackTimer = null; }
   if (st.hls){ try { st.hls.destroy(); } catch(e){} st.hls = null; }
   if (v){
+    try { v.onerror = null; v.onloadedmetadata = null; v.oncanplay = null; v.onplaying = null; } catch(e){}
     try { v.pause(); } catch(e){}
     v.removeAttribute("src");
     try { v.load(); } catch(e){}
@@ -9049,12 +9157,83 @@ function closeEmbyPlayer(){
   disposeEmbyPlayer();
   $("embyPlayerOv").classList.add("hidden");
 }
+function embyPlayUrl(id, opts){
+  const o = opts || {};
+  const base = o.proxy ? ("/api/emby/direct/" + encodeURIComponent(id)) : ("/api/emby/play/" + encodeURIComponent(id));
+  const query = [];
+  if (o.mode) query.push("mode=" + encodeURIComponent(o.mode));
+  query.push("t=" + Date.now());
+  return base + "?" + query.join("&");
+}
+function attachEmbyHlsFallback(v, id, token, failCb){
+  const url = embyPlayUrl(id, { mode: "hls" });
+  if (window.Hls && window.Hls.isSupported()){
+    const hls = new window.Hls({
+      enableWorker: true,
+      lowLatencyMode: false,
+      manifestLoadingTimeOut: 60000,
+      manifestLoadingMaxRetry: 2,
+      manifestLoadingRetryDelay: 1200,
+      levelLoadingTimeOut: 60000,
+      levelLoadingMaxRetry: 2,
+      fragLoadingTimeOut: 60000,
+      fragLoadingMaxRetry: 2
+    });
+    embyPlayerState.hls = hls;
+    let netRetries = 0, mediaRetries = 0;
+    hls.loadSource(url);
+    hls.attachMedia(v);
+    hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+      if (token !== embyPlayerState.token) return;
+      setEmbyPlayerStatus("兼容模式正在缓冲视频…");
+      try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch(e){}
+    });
+    hls.on(window.Hls.Events.ERROR, (ev, data) => {
+      if (!data || !data.fatal) return;
+      if (token !== embyPlayerState.token) return;
+      const detail = hlsErrorDetail(data);
+      if (data.type === "networkError"){
+        if (netRetries < 2){
+          netRetries++;
+          setEmbyPlayerStatus("兼容模式播放源加载失败，正在重试（" + netRetries + "/2）…" + (detail ? " " + detail : ""));
+          setTimeout(() => {
+            if (embyPlayerState.hls === hls && token === embyPlayerState.token){
+              try { hls.startLoad(); } catch(e){}
+            }
+          }, 1500);
+          return;
+        }
+        failCb(detail || "媒体服务连接失败或转码超时");
+      } else if (data.type === "mediaError"){
+        if (mediaRetries < 2){
+          mediaRetries++;
+          setEmbyPlayerStatus("视频解码异常，正在尝试恢复（" + mediaRetries + "/2）…");
+          try { hls.recoverMediaError(); } catch(e){}
+          return;
+        }
+        failCb("浏览器无法解码该视频流");
+      } else {
+        failCb(detail || "未知错误");
+      }
+    });
+    return true;
+  }
+  const useNative = v.canPlayType && v.canPlayType("application/vnd.apple.mpegurl");
+  if (useNative){
+    embyPlayerState.mode = "hls-native";
+    try { v.pause(); v.removeAttribute("src"); v.load(); } catch(e){}
+    v.src = url;
+    try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch(e){}
+    return true;
+  }
+  return false;
+}
 async function openEmbyPlayer(item){
   if (!item || !item.id){ toast("缺少媒体 id", true); return; }
   try { delete item._failed; } catch(e){}
   const wasPlaying = !!embyPlayerState.item;
   disposeEmbyPlayer();
-  embyPlayerState = { item: item, timer: null, hls: null, token: embyPlayerState.token + 1 };
+  embyPlayerState = { item: item, timer: null, hls: null, fallbackTimer: null, token: embyPlayerState.token + 1, mode: "" };
   const token = embyPlayerState.token;
   $("embyPlayerTitle").textContent = item.name || "正在播放";
   syncEmbyPlayerButtons();
@@ -9062,84 +9241,85 @@ async function openEmbyPlayer(item){
   $("embyLibOv").classList.remove("show");
   document.documentElement.classList.add("modal-open");
   const v = $("embyPlayerVideo");
-  const url = "/api/emby/play/" + encodeURIComponent(item.id);
-  let attached = false;
   applyPlayerAudioDefaults(v);
   if (v){ try { v.pause(); v.removeAttribute("src"); v.load(); } catch(e){} }
-  setEmbyPlayerStatus("正在连接媒体服务并准备播放（首次转码可能需要几秒）…");
-  try {
-    await loadHlsLib();
+  const failPlayback = (msg) => {
     if (token !== embyPlayerState.token) return;
-    if (window.Hls && window.Hls.isSupported()){
-      const hls = new window.Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        manifestLoadingTimeOut: 60000,
-        manifestLoadingMaxRetry: 2,
-        manifestLoadingRetryDelay: 1200,
-        levelLoadingTimeOut: 60000,
-        levelLoadingMaxRetry: 2,
-        fragLoadingTimeOut: 60000,
-        fragLoadingMaxRetry: 2
-      });
-      embyPlayerState.hls = hls;
-      let netRetries = 0, mediaRetries = 0;
-      hls.loadSource(url);
-      hls.attachMedia(v);
-      attached = true;
-      hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
-        if (token !== embyPlayerState.token) return;
-        setEmbyPlayerStatus("正在缓冲视频…");
-        try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch(e){}
-      });
-      hls.on(window.Hls.Events.ERROR, (ev, data) => {
-        if (!data || !data.fatal) return;
-        if (token !== embyPlayerState.token) return;
-        const detail = hlsErrorDetail(data);
-        if (data.type === "networkError"){
-          if (netRetries < 2){
-            netRetries++;
-            setEmbyPlayerStatus("播放源加载失败，正在重试（" + netRetries + "/2）…" + (detail ? " " + detail : ""));
-            setTimeout(() => {
-              if (embyPlayerState.hls === hls && token === embyPlayerState.token){
-                try { hls.startLoad(); } catch(e){}
-              }
-            }, 1500);
-            return;
-          }
-          const msg = detail || "媒体服务连接失败或转码超时";
-          if (embyPlayerState.item) embyPlayerState.item._failed = true;
-          setEmbyPlayerStatus("无法播放：" + msg + "（可尝试点击「在 Emby 打开」）", true);
-          toast("视频播放失败：" + msg, true);
-        } else if (data.type === "mediaError"){
-          if (mediaRetries < 2){
-            mediaRetries++;
-            setEmbyPlayerStatus("视频解码异常，正在尝试恢复（" + mediaRetries + "/2）…");
-            try { hls.recoverMediaError(); } catch(e){}
-            return;
-          }
-          if (embyPlayerState.item) embyPlayerState.item._failed = true;
-          setEmbyPlayerStatus("无法播放：浏览器无法解码该视频流（可尝试点击「在 Emby 打开」）", true);
-          toast("视频解码失败，可尝试在 Emby 中打开", true);
-        } else {
-          if (embyPlayerState.item) embyPlayerState.item._failed = true;
-          setEmbyPlayerStatus("无法播放：" + (detail || "未知错误"), true);
-        }
-      });
+    if (embyPlayerState.item) embyPlayerState.item._failed = true;
+    setEmbyPlayerStatus("无法播放：" + (msg || "未知错误") + "（可尝试点击「在 Emby 打开」）", true);
+    toast("视频播放失败：" + (msg || "未知错误"), true);
+  };
+  const clearFallbackTimer = () => {
+    if (embyPlayerState.fallbackTimer){ clearTimeout(embyPlayerState.fallbackTimer); embyPlayerState.fallbackTimer = null; }
+  };
+  const scheduleFallbackTimer = () => {
+    clearFallbackTimer();
+    embyPlayerState.fallbackTimer = setTimeout(() => {
+      if (token !== embyPlayerState.token || !embyPlayerState.item) return;
+      const ready = v && v.readyState >= 2;
+      if (embyPlayerState.mode === "direct-302" && !ready){
+        startDirect(true);
+      } else if (embyPlayerState.mode === "direct-proxy" && !ready){
+        startHls("直连超时");
+      }
+    }, 7000);
+  };
+  const startDirect = (viaProxy) => {
+    if (token !== embyPlayerState.token) return;
+    embyPlayerState.mode = viaProxy ? "direct-proxy" : "direct-302";
+    setEmbyPlayerStatus(viaProxy ? "直链跳转失败或超时，正在改用同源直连（浏览器本地解码）…" : "正在连接直链（浏览器本地解码，不在 Emby 转码）…");
+    const url = embyPlayUrl(item.id, { proxy: viaProxy });
+    try { v.pause(); v.removeAttribute("src"); v.load(); } catch(e){}
+    v.src = url;
+    try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch(e){}
+    scheduleFallbackTimer();
+  };
+  const startHls = async (reason) => {
+    if (token !== embyPlayerState.token) return;
+    clearFallbackTimer();
+    setEmbyPlayerStatus("本地直连失败，正在切换兼容模式…" + (reason ? " " + reason : ""));
+    try {
+      await loadHlsLib();
+      if (token !== embyPlayerState.token) return;
+      embyPlayerState.mode = "hls";
+      if (attachEmbyHlsFallback(v, item.id, token, failPlayback)) return;
+      failPlayback("当前浏览器不支持 HLS 播放");
+    } catch(err){
+      failPlayback((err && err.message) || "hls.js 加载失败");
     }
-  } catch(err){
-    console.warn("hls.js load failed:", err && err.message);
+  };
+  if (v){
+    v.onloadedmetadata = () => {
+      if (token !== embyPlayerState.token) return;
+      if (embyPlayerState.mode === "direct-302" || embyPlayerState.mode === "direct-proxy"){
+        clearFallbackTimer();
+        setEmbyPlayerStatus("已连接直链，正在播放（浏览器本地解码）…");
+      }
+    };
+    v.onplaying = () => {
+      if (token !== embyPlayerState.token) return;
+      clearFallbackTimer();
+      if (embyPlayerState.mode === "direct-302") setEmbyPlayerStatus("正在播放（本地浏览器解码 · 直链 302）");
+      else if (embyPlayerState.mode === "direct-proxy") setEmbyPlayerStatus("正在播放（本地浏览器解码 · 同源直连）");
+    };
+    v.onerror = () => {
+      if (token !== embyPlayerState.token || !embyPlayerState.item) return;
+      clearFallbackTimer();
+      if (embyPlayerState.mode === "direct-302"){
+        startDirect(true);
+        return;
+      }
+      if (embyPlayerState.mode === "direct-proxy"){
+        const code = v.error ? ("MEDIA_ERR_" + v.error.code) : "网络或解码错误";
+        startHls(code);
+        return;
+      }
+      if (embyPlayerState.mode === "hls-native"){
+        failPlayback("浏览器无法播放兼容模式视频流");
+      }
+    };
   }
-  if (!attached){
-    const useNative = v.canPlayType && v.canPlayType("application/vnd.apple.mpegurl");
-    if (useNative){
-      v.src = url + "?t=" + Date.now();
-      v.play().catch(() => {});
-    } else {
-      toast("当前浏览器不支持 HLS 播放，请换用 Chrome / Edge / Safari", true);
-      setEmbyPlayerStatus("当前浏览器不支持 HLS 播放", true);
-    }
-  }
+  startDirect(false);
   embyPlayerState.timer = setInterval(async () => {
     if (token !== embyPlayerState.token) return;
     if (!v || v.paused || !isFinite(v.currentTime) || v.currentTime <= 0) return;
@@ -13080,6 +13260,78 @@ let subRecordsLoading = false;
 let subRecordsTimer = null;
 let subRecordsExpanded = new Set();
 let subRecordsSelected = new Map();
+const SUB_RECORD_SORT_LABELS = {
+  newest: "最新作品在前",
+  oldest: "最早作品在前",
+  finished_desc: "最近完成在前",
+  finished_asc: "最早完成在前",
+  status: "按状态优先"
+};
+let subRecordSort = "newest";
+let subRecordSortTouched = false;
+function normalizeSubRecordSort(v){
+  const s = String(v || "").trim().toLowerCase();
+  if (s === "newest" || s === "latest" || s === "order_desc" || s === "desc") return "newest";
+  if (s === "oldest" || s === "order_asc" || s === "asc") return "oldest";
+  if (s === "finished_desc" || s === "recent") return "finished_desc";
+  if (s === "finished_asc") return "finished_asc";
+  if (s === "status") return "status";
+  return "newest";
+}
+function subRecordBucket(status){
+  const s = String(status || "").toLowerCase();
+  if (s === "completed") return "completed";
+  if (s === "skipped") return "skipped";
+  if (s === "error" || s === "cancelled" || s === "canceled") return "failed";
+  if (s === "pending" || s === "resolving" || s === "downloading") return "pending";
+  return "other";
+}
+function subRecordStatusPriority(status){
+  const b = subRecordBucket(status);
+  return b === "failed" ? 0 : b === "pending" ? 1 : b === "skipped" ? 2 : b === "completed" ? 3 : 4;
+}
+function sortSubRecords(records, mode){
+  const arr = (Array.isArray(records) ? records : []).slice();
+  const ord = r => Number(r && r.order) || 0;
+  const fin = r => Number(r && r.finished_at) || 0;
+  const m = normalizeSubRecordSort(mode);
+  arr.sort((a, b) => {
+    if (m === "newest"){
+      return (ord(b) - ord(a)) || (fin(b) - fin(a));
+    }
+    if (m === "oldest"){
+      return (ord(a) - ord(b)) || (fin(a) - fin(b));
+    }
+    if (m === "finished_desc"){
+      return (fin(b) - fin(a)) || (ord(b) - ord(a));
+    }
+    if (m === "finished_asc"){
+      const fa = fin(a), fb = fin(b);
+      if (!fa && fb) return 1;
+      if (fa && !fb) return -1;
+      return (fa - fb) || (ord(a) - ord(b));
+    }
+    if (m === "status"){
+      return (subRecordStatusPriority(a.status) - subRecordStatusPriority(b.status)) || (ord(b) - ord(a));
+    }
+    return 0;
+  });
+  return arr;
+}
+function syncSubRecordSortSelects(){
+  const sel = $("subRecordSort");
+  if (sel){
+    if (!subRecordSortTouched && subRecordsLast){
+      subRecordSort = normalizeSubRecordSort(subRecordsLast.record_sort);
+    }
+    sel.value = normalizeSubRecordSort(subRecordSort);
+  }
+  const def = $("subRecordSortDefault");
+  const bar = $("subRecordsSettingsBar");
+  if (def && bar && bar.dataset.dirty !== "1" && subRecordsLast){
+    def.value = normalizeSubRecordSort(subRecordsLast.record_sort);
+  }
+}
 let pendingSubRecordFocus = null;
 
 // ---------------- v0.1.126 记录自动清理 / 无视频清理 / 订阅重试设置 ----------------
@@ -13249,9 +13501,12 @@ function updateSubSettingsHint(){
   });
   const hint = $("subRecordsSettingsHint");
   if (hint){
+    const sortEl = $("subRecordSortDefault");
+    const sortLabel = SUB_RECORD_SORT_LABELS[normalizeSubRecordSort(sortEl && sortEl.value)] || "最新作品在前";
     hint.textContent = "记录清理：" + retentionText({ mode, limit })
       + " · 无视频记录：" + (auto ? ("检测到无视频后 " + nvValue + noVideoUnitLabel(nvUnit) + "自动删除") : "保留不自动删除")
-      + " · 订阅下载失败自动重试 " + normalizeSubMaxRetries($("subRecordMaxRetries")?.value) + " 次";
+      + " · 订阅下载失败自动重试 " + normalizeSubMaxRetries($("subRecordMaxRetries")?.value) + " 次"
+      + " · 默认排序：" + sortLabel;
   }
 }
 function syncSubSettingsControls(cfg){
@@ -13274,6 +13529,8 @@ function syncSubSettingsControls(cfg){
   if (nvUnitEl) nvUnitEl.value = nv.unit;
   const retriesEl = $("subRecordMaxRetries");
   if (retriesEl) retriesEl.value = String(normalizeSubMaxRetries(c.max_retries != null ? c.max_retries : 2));
+  const sortDefaultEl = $("subRecordSortDefault");
+  if (sortDefaultEl) sortDefaultEl.value = normalizeSubRecordSort(c.record_sort);
   updateSubSettingsHint();
 }
 function markSubSettingsDirty(){
@@ -13303,16 +13560,20 @@ async function saveSubRecordSettings(){
     toast("订阅下载自动重试次数需在 0 ~ 10 之间", true);
     return;
   }
+  const recordSort = normalizeSubRecordSort($("subRecordSortDefault")?.value || "newest");
   const btn = $("btnSubRecordSettingsSave");
   if (btn) btn.disabled = true;
   try {
     await api("/api/subscriptions/settings", {
       record_retention: { mode, limit: Number.isFinite(limit) ? limit : 50 },
       no_video_cleanup: { auto_delete: auto, value: Number.isFinite(nvValue) ? nvValue : 20, unit: nvUnit },
-      max_retries: retries
+      max_retries: retries,
+      record_sort: recordSort
     });
     if (bar) bar.dataset.dirty = "0";
-    toast("订阅下载设置已保存");
+    subRecordSort = recordSort;
+    subRecordSortTouched = false;
+    toast("订阅下载设置已保存，记录默认排序：" + (SUB_RECORD_SORT_LABELS[recordSort] || recordSort));
     await loadSubRecords(false);
   } catch(err){
     toast("保存订阅设置失败：" + err.message, true);
@@ -14808,6 +15069,7 @@ async function loadSubRecords(silent){
     subRecords = Array.isArray(d.items) ? d.items : [];
     subRecordsLast = d;
     syncSubSettingsControls(d);
+    syncSubRecordSortSelects();
     const activeCount = subRecords.reduce((n, g) => n + (Number(g.pending_count) || 0), 0);
     const cntEl = $("recordSubCnt");
     if (cntEl) cntEl.textContent = activeCount > 0 ? String(activeCount) : "";
@@ -15026,24 +15288,26 @@ function renderSubRecords(){
   const wrap = $("subRecordsList");
   if (!wrap) return;
   const groups = Array.isArray(subRecords) ? subRecords : [];
-  let totalRecords = 0, doneCount = 0, failedCount = 0, activeCount = 0;
+  let totalRecords = 0, doneCount = 0, failedCount = 0, activeCount = 0, skippedCount = 0;
   groups.forEach(g => {
     const list = Array.isArray(g.records) ? g.records : [];
     totalRecords += list.length;
     list.forEach(r => {
-      const s = String(r.status || "").toLowerCase();
-      if (s === "completed") doneCount++;
-      else if (s === "error") failedCount++;
-      else if (s === "pending" || s === "resolving" || s === "downloading") activeCount++;
+      const b = subRecordBucket(r.status);
+      if (b === "completed") doneCount++;
+      else if (b === "failed") failedCount++;
+      else if (b === "pending") activeCount++;
+      else if (b === "skipped") skippedCount++;
     });
   });
   const tiles = $("subRecordTiles");
   if (tiles){
     tiles.innerHTML =
-      '<div class="tile"><b>' + groups.length + '</b><span>订阅作者</span></div>'
-      + '<div class="tile"><b style="color:#6aa6ff">' + activeCount + '</b><span>进行中 / 排队</span></div>'
-      + '<div class="tile"><b style="color:#4fc48a">' + doneCount + '</b><span>已完成</span></div>'
-      + '<div class="tile"><b style="color:#e08b8b">' + failedCount + '</b><span>失败</span></div>';
+      '<button type="button" class="tile sub-rec-tile" data-subrec-jump-top="1" title="回到订阅记录列表顶部"><b>' + groups.length + '</b><span>订阅作者</span></button>'
+      + '<button type="button" class="tile sub-rec-tile" data-subrec-jump-status="pending" title="点击跳转到第一条待处理记录"><b style="color:#6aa6ff">' + activeCount + '</b><span>待处理 / 进行中</span></button>'
+      + '<button type="button" class="tile sub-rec-tile" data-subrec-jump-status="completed" title="点击跳转到第一条已完成记录"><b style="color:#4fc48a">' + doneCount + '</b><span>已完成</span></button>'
+      + '<button type="button" class="tile sub-rec-tile" data-subrec-jump-status="skipped" title="点击跳转到第一条跳过记录"><b style="color:#c9a75a">' + skippedCount + '</b><span>跳过</span></button>'
+      + '<button type="button" class="tile sub-rec-tile" data-subrec-jump-status="failed" title="点击跳转到第一条失败记录"><b style="color:#e08b8b">' + failedCount + '</b><span>失败</span></button>';
   }
   const note = $("subRecordsNote");
   if (note){
@@ -15052,13 +15316,15 @@ function renderSubRecords(){
       ? d.no_video_cleanup
       : { auto_delete: d.no_video_auto_delete, value: d.no_video_delete_value, unit: d.no_video_delete_unit });
     const retryCount = normalizeSubMaxRetries(d.max_retries != null ? d.max_retries : 2);
+    const sortLabel = SUB_RECORD_SORT_LABELS[normalizeSubRecordSort(subRecordSort)] || "最新作品在前";
     const settingBits = [
       "记录自动清理：" + retentionText(d.record_retention),
       "无视频记录：" + (nv.auto_delete ? ("检测到无视频后 " + nv.value + noVideoUnitLabel(nv.unit) + "自动删除") : "保留不自动删除"),
-      "订阅下载失败自动重试：" + retryCount + " 次"
+      "订阅下载失败自动重试：" + retryCount + " 次",
+      "当前排序：" + sortLabel
     ];
     note.textContent = groups.length
-      ? ("共 " + groups.length + " 位订阅作者 · 共 " + totalRecords + " 条下载记录 · 每位作者按作品顺序逐个下载 · 点击作者名展开/收起 · 每 3 秒自动刷新 · " + settingBits.join(" · "))
+      ? ("共 " + groups.length + " 位订阅作者 · 共 " + totalRecords + " 条下载记录 · 每位作者按作品顺序逐个下载 · 点击作者名展开/收起 · 点击待处理/跳过/失败可跳转对应记录 · 每 3 秒自动刷新 · " + settingBits.join(" · "))
       : ("提示：添加订阅并开始下载后，这里会按作者名分组显示每一条作品下载记录。当前设置：" + settingBits.join(" · "));
   }
   if (!groups.length){
@@ -15071,7 +15337,9 @@ function renderSubRecords(){
     const id = String(g.id || "");
     const open = subRecordsExpanded.has(id);
     const gs = subGroupStatusInfo(g);
-    const records = Array.isArray(g.records) ? g.records : [];
+    const records = sortSubRecords(Array.isArray(g.records) ? g.records : [], subRecordSort);
+    const counts = { completed: 0, pending: 0, skipped: 0, failed: 0 };
+    records.forEach(r => { const b = subRecordBucket(r.status); if (counts[b] != null) counts[b]++; });
     const modeLabel = g.mode === "full" ? "完整订阅" : "续接订阅";
     const styleName = String(g.style_name || "").trim();
     const authorActive = !!g.create_author_folder;
@@ -15082,8 +15350,13 @@ function renderSubRecords(){
               ? ("一级分类文件夹「" + styleName + (authorActive ? "/作者名" : "") + "」")
               : ("作者文件夹「" + (g.author_name || "作者名") + "」"))
           : ("自动匹配" + (g.auto_create_folder ? (" · 无匹配时新建「" + (g.folder_name || g.author_name || "作者名") + "」") : "")));
+    const jumpBtn = (bucket, label, count, cls) => {
+      const zero = count <= 0;
+      return '<button type="button" class="sub-rec-meta-btn' + (zero ? ' zero' : '') + '" data-subrec-jump="' + esc(id) + '" data-subrec-jump-status="' + bucket + '"' + (zero ? ' disabled' : '') + ' title="' + (zero ? ("没有" + label + "记录") : ("点击跳转到第一条" + label + "记录")) + '">' + label + ' ' + count + '</button>';
+    };
     const rowsHtml = records.length ? records.map(r => {
       const rawStatus = String(r.status || "").toLowerCase();
+      const bucket = subRecordBucket(r.status);
       const recTask = r.task && typeof r.task === "object" ? r.task : null;
       const st = subRecordStatusInfo(r.status, recTask || (rawStatus === "downloading" ? g.current_task : null));
       const err = r.error ? '<span class="upload-err">' + esc(r.error) + '</span>' : "";
@@ -15109,7 +15382,7 @@ function renderSubRecords(){
       if (canPause) actions.push('<button class="btn sm ghost" type="button" data-subrec-stop="' + esc(id) + '">暂停</button>');
       const actionsHtml = actions.length ? '<div class="sub-rec-actions">' + actions.join("") + '</div>' : "";
       const checked = subRecordsSelected.has(subRecordSelKey(id, r.id));
-      return '<div class="sub-rec-record' + (checked ? ' sel' : '') + '" data-subrec-post="' + esc(r.id) + '">'
+      return '<div class="sub-rec-record' + (checked ? ' sel' : '') + '" data-subrec-post="' + esc(r.id) + '" data-subrec-bucket="' + bucket + '">'
         + '<label class="sub-rec-check" title="选择此记录"><input type="checkbox" class="pcheck" data-subrec-check="' + esc(r.id) + '" data-subrec-check-group="' + esc(id) + '"' + (checked ? ' checked' : '') + ' aria-label="选择此记录"></label>'
         + '<span class="sub-rec-order">' + (Number(r.order) || 0) + '</span>'
         + '<div class="sub-rec-main"><div class="sub-rec-title">' + titleHtml + '</div>'
@@ -15132,7 +15405,7 @@ function renderSubRecords(){
       + '<div style="min-width:0;flex:1">'
       + '<div class="sub-rec-author-name">' + esc(g.author_name || "未命名作者") + '</div>'
       + '<div class="sub-rec-author-meta">' + modeLabel + ' · ' + esc(folder) + '</div>'
-      + '<div class="sub-rec-author-meta">已下载 ' + (Number(g.downloaded_count) || 0) + ' · 待处理 ' + (Number(g.pending_count) || 0) + ' · 跳过 ' + (Number(g.skipped_count) || 0) + ' · 失败 ' + (Number(g.error_count) || 0) + ' · 共 ' + records.length + ' 条</div>'
+      + '<div class="sub-rec-author-meta">已下载 ' + counts.completed + ' · ' + jumpBtn("pending", "待处理", counts.pending) + ' · ' + jumpBtn("skipped", "跳过", counts.skipped) + ' · ' + jumpBtn("failed", "失败", counts.failed) + ' · 共 ' + records.length + ' 条</div>'
       + (g.last_error ? '<div class="sub-rec-error">' + esc(g.last_error) + '</div>' : '')
       + '</div>'
       + '<div class="sub-rec-author-right"><span class="badge ' + gs[1] + '">' + esc(gs[0]) + '</span>' + groupBtn + '</div>'
@@ -15143,6 +15416,54 @@ function renderSubRecords(){
   applySubRecordFocus(wrap);
   updateSubRecordSelectionUI();
 }
+function jumpSubRecordStatus(groupId, bucket){
+  bucket = String(bucket || "");
+  if (bucket === "failed") bucket = "failed";
+  if (!["pending", "skipped", "failed", "completed"].includes(bucket)) return;
+  const groups = Array.isArray(subRecords) ? subRecords : [];
+  let targetGroup = null;
+  let targetRecord = null;
+  for (const g of groups){
+    if (groupId && String(g.id || "") !== String(groupId)) continue;
+    const recs = sortSubRecords(Array.isArray(g.records) ? g.records : [], subRecordSort);
+    const hit = recs.find(r => subRecordBucket(r.status) === bucket);
+    if (hit){ targetGroup = g; targetRecord = hit; break; }
+  }
+  const label = bucket === "pending" ? "待处理" : bucket === "skipped" ? "跳过" : bucket === "failed" ? "失败" : "已完成";
+  if (!targetGroup || !targetRecord){
+    toast("当前没有" + label + "记录", true);
+    return;
+  }
+  const id = String(targetGroup.id || "");
+  if (id) subRecordsExpanded.add(id);
+  renderSubRecords();
+  const wrap = $("subRecordsList");
+  if (!wrap) return;
+  let groupEl = null;
+  wrap.querySelectorAll(".sub-rec-group").forEach(el => {
+    if (String(el.dataset.subrecGroup || "") === id) groupEl = el;
+  });
+  if (!groupEl) return;
+  let rowEl = null;
+  groupEl.querySelectorAll(".sub-rec-record").forEach(el => {
+    if (String(el.dataset.subrecPost || "") === String(targetRecord.id || "")) rowEl = el;
+  });
+  const el = rowEl || groupEl;
+  el.classList.add("sub-rec-focus");
+  try { el.scrollIntoView({ block: "center", behavior: "smooth" }); }
+  catch(e){ try { el.scrollIntoView(); } catch(_){} }
+  setTimeout(() => { try { el.classList.remove("sub-rec-focus"); } catch(_){} }, 2800);
+}
+$("subRecordTiles").addEventListener("click", e => {
+  const top = e.target.closest("[data-subrec-jump-top]");
+  if (top){
+    const list = $("subRecordsList");
+    if (list && list.scrollIntoView) { try { list.scrollIntoView({ block: "start", behavior: "smooth" }); } catch(_){} }
+    return;
+  }
+  const btn = e.target.closest("[data-subrec-jump-status]");
+  if (btn) jumpSubRecordStatus("", btn.dataset.subrecJumpStatus || "");
+});
 $("subRecordsSelectAll").addEventListener("change", e => {
   const on = !!e.target.checked;
   (Array.isArray(subRecords) ? subRecords : []).forEach(g => {
@@ -15179,9 +15500,14 @@ $("subRecordsList").addEventListener("change", e => {
 });
 $("subRecordsSettingsBar").addEventListener("change", e => {
   if (!e.target) return;
-  if (["subRecordRetentionMode", "subRecordRetentionLimit", "subNoVideoAutoDelete", "subNoVideoDeleteValue", "subNoVideoDeleteUnit", "subRecordMaxRetries"].includes(e.target.id)){
+  if (["subRecordRetentionMode", "subRecordRetentionLimit", "subNoVideoAutoDelete", "subNoVideoDeleteValue", "subNoVideoDeleteUnit", "subRecordMaxRetries", "subRecordSortDefault"].includes(e.target.id)){
     markSubSettingsDirty();
   }
+});
+$("subRecordSort").addEventListener("change", e => {
+  subRecordSort = normalizeSubRecordSort(e.target.value);
+  subRecordSortTouched = true;
+  renderSubRecords();
 });
 $("subRecordsSettingsBar").addEventListener("input", e => {
   if (!e.target) return;
@@ -15213,6 +15539,12 @@ $("subRecordsSettingsBar").addEventListener("click", e => {
 });
 $("subRecordsList").addEventListener("click", async e => {
   if (e.target.closest("a")) return;
+  const jumpEl = e.target.closest("[data-subrec-jump]");
+  if (jumpEl){
+    e.preventDefault();
+    jumpSubRecordStatus(jumpEl.dataset.subrecJump || "", jumpEl.dataset.subrecJumpStatus || "");
+    return;
+  }
   const stopEl = e.target.closest("[data-subrec-stop]");
   if (stopEl){
     await subRecordStop(stopEl.dataset.subrecStop || "", stopEl);
@@ -17534,6 +17866,7 @@ function scheduleLabel(t){
 /* ---------------- 增强功能：M3U8 订阅下载 ---------------- */
 let subListCache = [];
 let subExpandedIds = new Set();
+let subSelectedIds = new Set();
 let subPollTimer = null;
 let subTargetCache = null;
 let subPanelBusy = false;
@@ -18007,7 +18340,7 @@ function renderSubscriptions(){
     if (!configured){
       hint.dataset.tip = "请先设置默认订阅下载文件夹；设置完成后才能添加、启用和管理订阅下载。";
     } else if (list.length){
-      hint.dataset.tip = "每 5 秒自动刷新 · 默认折叠显示作者、已下载与保存位置；点击左侧箭头展开详情与操作按钮。";
+      hint.dataset.tip = "每 5 秒自动刷新 · 默认折叠显示作者、已下载与保存位置；点击左侧箭头展开详情与操作按钮；勾选卡片前复选框可在未展开状态批量删除订阅。";
     } else {
       hint.dataset.tip = "添加作者主页订阅后默认不启用，点击「启用」开始自动下载。";
     }
@@ -18020,7 +18353,16 @@ function renderSubscriptions(){
   }
   const liveIds = new Set(list.map(s => String(s.id)));
   for (const id of Array.from(subExpandedIds)) if (!liveIds.has(id)) subExpandedIds.delete(id);
-  box.innerHTML = list.map(s => {
+  for (const id of Array.from(subSelectedIds)) if (!liveIds.has(id)) subSelectedIds.delete(id);
+  const selectedCount = subSelectedIds.size;
+  const allSelected = list.length > 0 && list.every(s => subSelectedIds.has(String(s.id)));
+  const someSelected = selectedCount > 0 && !allSelected;
+  const batchBar = '<div class="sub-batch-bar" id="subBatchBar">'
+    + '<label class="sub-sel-all" title="全选 / 取消全选订阅"><input type="checkbox" id="subSelectAll"' + (allSelected ? " checked" : "") + '><span class="sub-sel-box"></span><span>全选</span></label>'
+    + '<span class="sub-batch-count" id="subSelCount">' + (selectedCount ? ("已选 " + selectedCount + " 个订阅") : "勾选订阅后可批量删除（无需展开详情）") + '</span>'
+    + '<button class="btn sm ghost sub-del-selected" type="button" id="btnSubDeleteSelected"' + (selectedCount ? "" : " disabled") + ' title="删除选中的订阅（不删除已下载文件与记录）">删除所选' + (selectedCount ? ("（" + selectedCount + "）") : "") + '</button>'
+    + '</div>';
+  box.innerHTML = batchBar + list.map(s => {
     const mode = s.mode === "full" ? "full" : "resume";
     const enabled = !!s.enabled;
     const pending = Number(s.pending_count) || 0;
@@ -18067,6 +18409,7 @@ function renderSubscriptions(){
       : "";
     const sid = esc(s.id);
     const expanded = subExpandedIds.has(String(s.id));
+    const selected = subSelectedIds.has(String(s.id));
     const disabledGate = configured ? "" : " disabled";
     const startBtn = '<button class="btn sm primary" type="button" data-sub-start="' + sid + '"' + (enabled || !configured ? " disabled" : "") + '>启用</button>';
     const stopBtn = '<button class="btn sm ghost" type="button" data-sub-stop="' + sid + '"' + (enabled ? "" : " disabled") + '>停止</button>';
@@ -18074,8 +18417,9 @@ function renderSubscriptions(){
     const checkBtn = '<button class="btn sm ghost" type="button" data-sub-check="' + sid + '"' + (enabled && configured ? "" : " disabled") + '>立即检查</button>';
     const delBtn = '<button class="btn sm ghost sub-del-btn" type="button" data-sub-del="' + sid + '">删除</button>';
     const errBadge = s.last_error ? ('<span class="sub-badge err" title="' + esc(s.last_error) + '">' + (/^检查更新失败/.test(s.last_error) ? "检查失败" : "有错误") + '</span>') : '';
-    return '<div class="sub-card' + (expanded ? ' open' : '') + '" data-sub-id="' + sid + '">'
+    return '<div class="sub-card' + (expanded ? ' open' : '') + (selected ? ' sel' : '') + '" data-sub-id="' + sid + '">'
       + '<div class="sub-card-row">'
+      + '<label class="sub-check" title="勾选订阅用于批量删除"><input type="checkbox" data-sub-sel="' + sid + '"' + (selected ? ' checked' : '') + ' aria-label="勾选订阅 ' + esc(authorName) + '"><span class="sub-check-box"></span></label>'
       + '<button type="button" class="sub-fold-btn" data-sub-toggle="' + sid + '" aria-expanded="' + (expanded ? "true" : "false") + '" title="' + (expanded ? "收起详情" : "展开详情") + '">▸</button>'
       + '<div class="sub-card-avatar" aria-hidden="true">' + esc(initial) + '</div>'
       + '<div class="sub-card-body">'
@@ -18113,6 +18457,8 @@ function renderSubscriptions(){
       + delBtn
       + '</div></div></div>';
   }).join("");
+  const selAllBox = box.querySelector("#subSelectAll");
+  if (selAllBox) selAllBox.indeterminate = someSelected;
 }
 function subFindById(id){
   return subListCache.find(x => String(x.id) === String(id));
@@ -18812,11 +19158,14 @@ async function subPreviewAuthor(){
   const seq = ++subPreviewSeq;
   const hint = $("subPreviewHint");
   const btn = isSearch ? $("subKeywordPreviewBtn") : $("subPreviewBtn");
-  if (btn) btn.disabled = true;
-  hint.textContent = isSearch ? "正在搜索关键词并匹配文件夹…" : "正在读取作者主页并匹配文件夹…";
+  const oldBtnText = btn ? btn.textContent : "";
+  if (btn){ btn.disabled = true; btn.textContent = isSearch ? "搜索中…" : "读取中…"; }
+  hint.textContent = isSearch ? "正在搜索关键词并匹配文件夹…" : "正在读取作者主页并匹配文件夹（读取全部历史作品可能需要几秒到几十秒）…";
   $("subPreviewCardBox").style.display = "none";
+  const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+  const abortTimer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch(_){} }, 90000) : null;
   try {
-    const d = await api("/api/subscriptions/preview", body);
+    const d = await api("/api/subscriptions/preview", body, ctrl ? ctrl.signal : undefined);
     if (seq !== subPreviewSeq || !subModalState || subModalState.id) return;
     const pv = d.preview || {};
     const crawler = pv.crawler || {};
@@ -18845,10 +19194,18 @@ async function subPreviewAuthor(){
     await subAutoMatch();
   } catch(e){
     if (seq !== subPreviewSeq) return;
-    hint.textContent = (isSearch ? "搜索失败：" : "读取失败：") + e.message;
-    toast((isSearch ? "搜索关键词失败：" : "读取作者失败：") + e.message, true);
+    const aborted = !!(e && (e.name === "AbortError" || /abort/i.test(String(e.message || ""))));
+    const msg = aborted
+      ? "读取超时（90 秒）：服务器连接目标站点过慢或被拦截，请在爬虫设置里填写代理 / Cookie / User-Agent 后重试"
+      : e.message;
+    hint.textContent = (isSearch ? "搜索失败：" : "读取失败：") + msg;
+    toast((isSearch ? "搜索关键词失败：" : "读取作者失败：") + msg, true);
   } finally {
-    if (seq === subPreviewSeq && btn) btn.disabled = false;
+    if (abortTimer) clearTimeout(abortTimer);
+    if (seq === subPreviewSeq && btn){
+      btn.disabled = false;
+      btn.textContent = oldBtnText || (isSearch ? "搜索预览" : "读取作者");
+    }
   }
 }
 async function subSubmitModal(){
@@ -19195,7 +19552,50 @@ $("subTargetPick").addEventListener("click", () => {
   openNetdiskPicker("sub_target");
 });
 $("subModalSubmit").addEventListener("click", subSubmitModal);
+$("subList").addEventListener("change", e => {
+  const sel = e.target.closest && e.target.closest("[data-sub-sel]");
+  if (sel){
+    const id = String(sel.dataset.subSel || "");
+    if (id){
+      if (sel.checked) subSelectedIds.add(id);
+      else subSelectedIds.delete(id);
+      renderSubscriptions();
+    }
+    return;
+  }
+  if (e.target && e.target.id === "subSelectAll"){
+    const checked = !!e.target.checked;
+    subSelectedIds.clear();
+    if (checked) for (const s of subListCache) subSelectedIds.add(String(s.id));
+    renderSubscriptions();
+  }
+});
 $("subList").addEventListener("click", async e => {
+  if (e.target.closest && e.target.closest(".sub-sel-all, .sub-check")) return;
+  const batchDel = e.target.closest("#btnSubDeleteSelected");
+  if (batchDel){
+    const ids = Array.from(subSelectedIds).filter(Boolean);
+    if (!ids.length){ toast("请先勾选要删除的订阅", true); return; }
+    const ok = await showConfirmDialog({
+      title: "批量删除订阅",
+      message: "确定删除已勾选的 " + ids.length + " 个订阅吗？删除后不再自动检查更新，已下载的作品与 M3U8 记录不会被删除。",
+      okText: "删除所选",
+      danger: true
+    });
+    if (!ok) return;
+    batchDel.disabled = true;
+    try {
+      const d = await api("/api/subscriptions/batch-delete", { ids });
+      const n = Number(d.count || ids.length) || ids.length;
+      subSelectedIds.clear();
+      toast("已删除 " + n + " 个订阅");
+      loadSubscriptions(false);
+    } catch(err){
+      batchDel.disabled = false;
+      toast("批量删除失败：" + err.message, true);
+    }
+    return;
+  }
   const foldEl = e.target.closest("[data-sub-toggle]");
   if (foldEl){
     e.preventDefault();
@@ -19255,7 +19655,12 @@ $("subList").addEventListener("click", async e => {
       danger: true
     });
     if (!ok) return;
-    try { await apiDelete("/api/subscriptions/" + encodeURIComponent(delEl.dataset.subDel)); toast("订阅已删除"); loadSubscriptions(false); }
+    try {
+      await apiDelete("/api/subscriptions/" + encodeURIComponent(delEl.dataset.subDel));
+      subSelectedIds.delete(String(delEl.dataset.subDel || ""));
+      toast("订阅已删除");
+      loadSubscriptions(false);
+    }
     catch(err){ toast("删除失败：" + err.message, true); }
   }
 });
@@ -20289,7 +20694,13 @@ window.addEventListener("focus", cliRefreshEndpointIfOpen);
 
 function enhShowTab(name){
   enhTab = name;
-  document.querySelectorAll("#enhTabs [data-enh]").forEach(b => b.classList.toggle("on", b.dataset.enh === name));
+  document.querySelectorAll("#enhTabs [data-enh]").forEach(b => {
+    const on = b.dataset.enh === name;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  const activeTab = document.querySelector("#enhTabs [data-enh].on");
+  if (activeTab && activeTab.scrollIntoView){ try { activeTab.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch(e){} }
   $("enh-panel-strm").classList.toggle("hidden", name !== "strm");
   $("enh-panel-match").classList.toggle("hidden", name !== "match");
   $("enh-panel-proxy").classList.toggle("hidden", name !== "proxy");

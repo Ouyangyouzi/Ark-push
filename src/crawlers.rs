@@ -1,4 +1,5 @@
 use parking_lot::{Mutex, RwLock};
+use rand::Rng;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -8,7 +9,57 @@ use std::time::{Duration, Instant};
 
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 const FETCH_ATTEMPTS: usize = 3;
-const FETCH_RETRY_DELAY_MS: u64 = 300;
+const FETCH_RETRY_DELAY_MS: u64 = 500;
+const FETCH_RETRY_MAX_DELAY_MS: u64 = 8000;
+/// 订阅后台检查 / 文章抓取在未配置 cooldown_secs 时的自动防风控基础间隔。
+const AUTO_PACE_BASE_MS: u64 = 450;
+const AUTO_PACE_JITTER_MS: u64 = 750;
+const MAX_RETRY_AFTER_SECS: u64 = 60;
+
+fn jitter_ms(max_inclusive: u64) -> u64 {
+    if max_inclusive == 0 {
+        return 0;
+    }
+    rand::thread_rng().gen_range(0..=max_inclusive)
+}
+
+fn retry_delay(attempt: usize, retry_after_secs: Option<u64>) -> Duration {
+    if let Some(secs) = retry_after_secs {
+        return Duration::from_secs(secs.clamp(1, MAX_RETRY_AFTER_SECS));
+    }
+    let exp = FETCH_RETRY_DELAY_MS.saturating_mul(1u64 << attempt.min(5));
+    let base = exp.min(FETCH_RETRY_MAX_DELAY_MS);
+    Duration::from_millis(base + jitter_ms((base / 2).min(1500)))
+}
+
+fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    let raw = headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)?;
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(secs) = raw.parse::<u64>() {
+        return Some(secs.clamp(1, MAX_RETRY_AFTER_SECS));
+    }
+    // 常见 HTTP-date 形式：尝试按 RFC 2822 解析（失败则忽略，退回指数退避）。
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(raw) {
+        let now = chrono::Utc::now();
+        let secs = (dt.with_timezone(&chrono::Utc) - now).num_seconds();
+        if secs > 0 {
+            return Some((secs as u64).clamp(1, MAX_RETRY_AFTER_SECS));
+        }
+    }
+    None
+}
+
+fn request_host_key(url: &str) -> Option<String> {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .filter(|h| !h.is_empty())
+}
 
 fn error_chain<E: std::error::Error + 'static>(err: &E) -> String {
     let mut parts: Vec<String> = Vec::new();
@@ -101,7 +152,7 @@ pub struct CrawlerManifest {
     /// 每次请求前冷却秒数（0 表示不等待）。
     #[serde(default)]
     pub cooldown_secs: u64,
-    /// 同一爬虫最大并发请求数（0 使用默认 4，范围 1~16）。
+    /// 同一爬虫最大并发请求数（0 使用默认防风控值 1，范围 1~16）。
     #[serde(default)]
     pub max_concurrency: u32,
     /// 是否覆盖全局失败重试次数。
@@ -1935,7 +1986,7 @@ impl CrawlerStore {
             .iter()
             .map(|e| {
                 let limit = if e.manifest.max_concurrency == 0 {
-                    4
+                    1
                 } else {
                     e.manifest.max_concurrency.clamp(1, 16)
                 };
@@ -1961,7 +2012,7 @@ impl CrawlerStore {
         json!({
             "items": items,
             "errors": errors,
-            "guide_version": 3,
+            "guide_version": 4,
         })
     }
 
@@ -2413,11 +2464,41 @@ impl CrawlerStore {
             .map_err(|e| format!("创建代理请求客户端失败：{e}"))
     }
 
-    async fn fetch_text(
+    async fn wait_pace_slot(&self, key: &str) {
+        let wait = {
+            let map = self.last_request.lock();
+            map.get(key)
+                .map(|next| next.saturating_duration_since(Instant::now()))
+                .unwrap_or(Duration::ZERO)
+        };
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    fn mark_pace_slot(&self, key: &str, base_ms: u64, jitter_max_ms: u64) {
+        let delay = base_ms.saturating_add(jitter_ms(jitter_max_ms));
+        self.last_request.lock().insert(
+            key.to_string(),
+            Instant::now() + Duration::from_millis(delay),
+        );
+    }
+
+    async fn fetch_text(&self, entry: &CrawlerEntry, url: &str, label: &str) -> Result<Option<String>, String> {
+        self.fetch_text_mode(entry, url, label, false).await
+    }
+
+    /// 订阅后台检查 / 文章抓取：未配置 cooldown_secs 时也自动加入随机间隔，降低触发站点风控的概率。
+    async fn fetch_text_paced(&self, entry: &CrawlerEntry, url: &str, label: &str) -> Result<Option<String>, String> {
+        self.fetch_text_mode(entry, url, label, true).await
+    }
+
+    async fn fetch_text_mode(
         &self,
         entry: &CrawlerEntry,
         url: &str,
         label: &str,
+        background_pace: bool,
     ) -> Result<Option<String>, String> {
         let sem = self.semaphores.read().get(&entry.manifest.id).cloned();
         let _permit = match sem {
@@ -2428,29 +2509,16 @@ impl CrawlerStore {
             ),
             None => None,
         };
-        if entry.manifest.cooldown_secs > 0 {
-            let wait = {
-                let map = self.last_request.lock();
-                match map.get(&entry.manifest.id) {
-                    Some(prev) => {
-                        let need = Duration::from_secs(entry.manifest.cooldown_secs);
-                        let elapsed = prev.elapsed();
-                        if elapsed < need {
-                            need - elapsed
-                        } else {
-                            Duration::ZERO
-                        }
-                    }
-                    None => Duration::ZERO,
-                }
-            };
-            if !wait.is_zero() {
-                tokio::time::sleep(wait).await;
-            }
-            self.last_request
-                .lock()
-                .insert(entry.manifest.id.clone(), Instant::now());
-        }
+        let cooldown_ms = entry.manifest.cooldown_secs.saturating_mul(1000);
+        let (pace_base_ms, pace_jitter_max_ms) = if cooldown_ms > 0 {
+            // 固定冷却 + 随机抖动，避免每次请求都精确卡在同一秒触发风控。
+            (cooldown_ms, (cooldown_ms / 2).min(3000))
+        } else if background_pace {
+            (AUTO_PACE_BASE_MS, AUTO_PACE_JITTER_MS)
+        } else {
+            (0, 0)
+        };
+        let pace_key = request_host_key(url).unwrap_or_else(|| entry.manifest.id.clone());
         let client = self.http_client_for(entry)?;
         let ua = if entry.manifest.user_agent.trim().is_empty() {
             USER_AGENT
@@ -2473,12 +2541,39 @@ impl CrawlerStore {
             reqwest::header::ACCEPT_LANGUAGE,
             reqwest::header::HeaderValue::from_static("zh-CN,zh;q=0.9"),
         );
+        let mut has_referer = false;
         for (k, v) in &entry.manifest.headers {
+            if k.trim().eq_ignore_ascii_case("referer") {
+                has_referer = true;
+            }
             let name = reqwest::header::HeaderName::from_bytes(k.as_bytes())
                 .map_err(|e| format!("爬虫请求头名称 `{k}` 无效：{e}"))?;
             let value = reqwest::header::HeaderValue::from_str(v)
                 .map_err(|e| format!("爬虫请求头 `{k}` 的值无效：{e}"))?;
             headers.insert(name, value);
+        }
+        if !has_referer {
+            let site_ref = if !entry.manifest.site.trim().is_empty() {
+                let s = entry.manifest.site.trim().trim_end_matches('/');
+                if s.starts_with("http://") || s.starts_with("https://") {
+                    Some(format!("{s}/"))
+                } else {
+                    Some(format!("https://{s}/"))
+                }
+            } else {
+                url::Url::parse(url).ok().map(|u| {
+                    let mut origin = format!("{}://{}", u.scheme(), u.host_str().unwrap_or(""));
+                    if let Some(port) = u.port() {
+                        origin.push_str(&format!(":{port}"));
+                    }
+                    format!("{origin}/")
+                })
+            };
+            if let Some(referer) = site_ref {
+                if let Ok(v) = reqwest::header::HeaderValue::from_str(&referer) {
+                    headers.insert(reqwest::header::REFERER, v);
+                }
+            }
         }
         if !entry.manifest.cookie.trim().is_empty() {
             let value = reqwest::header::HeaderValue::from_str(entry.manifest.cookie.trim())
@@ -2492,9 +2587,11 @@ impl CrawlerStore {
         };
         let mut last_error = String::new();
         for attempt in 0..attempts {
+            self.wait_pace_slot(&pace_key).await;
             let resp = match client.get(url).headers(headers.clone()).send().await {
                 Ok(resp) => resp,
                 Err(e) => {
+                    self.mark_pace_slot(&pace_key, pace_base_ms, pace_jitter_max_ms);
                     last_error = format!("请求{label}失败: {}", error_chain(&e));
                     if attempt + 1 < attempts {
                         tracing::warn!(
@@ -2504,22 +2601,30 @@ impl CrawlerStore {
                             attempts,
                             last_error
                         );
-                        tokio::time::sleep(Duration::from_millis(
-                            FETCH_RETRY_DELAY_MS * (attempt as u64 + 1),
-                        ))
-                        .await;
+                        tokio::time::sleep(retry_delay(attempt, None)).await;
                         continue;
                     }
+                    last_error.push_str("；若服务器无法访问该站点，请在「爬虫设置」中填写代理 / Cookie / User-Agent 后重试");
                     return Err(last_error);
                 }
             };
             let status = resp.status();
             if status == reqwest::StatusCode::NOT_FOUND {
+                self.mark_pace_slot(&pace_key, pace_base_ms, pace_jitter_max_ms);
                 return Ok(None);
             }
             if !status.is_success() {
-                last_error = format!("{label}返回 HTTP {}", status.as_u16());
+                let retry_after = parse_retry_after(resp.headers());
+                self.mark_pace_slot(&pace_key, pace_base_ms, pace_jitter_max_ms);
+                last_error = if status == reqwest::StatusCode::FORBIDDEN {
+                    format!(
+                        "{label}返回 HTTP 403（可能触发站点风控，请到爬虫设置填写 Cookie / User-Agent 或配置代理）"
+                    )
+                } else {
+                    format!("{label}返回 HTTP {}", status.as_u16())
+                };
                 let retryable = status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                    || status == reqwest::StatusCode::REQUEST_TIMEOUT
                     || status.is_server_error();
                 if retryable && attempt + 1 < attempts {
                     tracing::warn!(
@@ -2529,17 +2634,18 @@ impl CrawlerStore {
                         attempts,
                         last_error
                     );
-                    tokio::time::sleep(Duration::from_millis(
-                        FETCH_RETRY_DELAY_MS * (attempt as u64 + 1),
-                    ))
-                    .await;
+                    tokio::time::sleep(retry_delay(attempt, retry_after)).await;
                     continue;
                 }
                 return Err(last_error);
             }
             match resp.text().await {
-                Ok(text) => return Ok(Some(text)),
+                Ok(text) => {
+                    self.mark_pace_slot(&pace_key, pace_base_ms, pace_jitter_max_ms);
+                    return Ok(Some(text));
+                }
                 Err(e) => {
+                    self.mark_pace_slot(&pace_key, pace_base_ms, pace_jitter_max_ms);
                     last_error = format!("读取{label}失败: {}", error_chain(&e));
                     if attempt + 1 < attempts {
                         tracing::warn!(
@@ -2549,10 +2655,7 @@ impl CrawlerStore {
                             attempts,
                             last_error
                         );
-                        tokio::time::sleep(Duration::from_millis(
-                            FETCH_RETRY_DELAY_MS * (attempt as u64 + 1),
-                        ))
-                        .await;
+                        tokio::time::sleep(retry_delay(attempt, None)).await;
                         continue;
                     }
                     return Err(last_error);
@@ -2673,19 +2776,39 @@ impl CrawlerStore {
         entry: &CrawlerEntry,
         resolved: &ResolvedUrl,
     ) -> Result<(String, Vec<CrawlerPost>), String> {
+        self.fetch_all_posts_mode(entry, resolved, false).await
+    }
+
+    /// 订阅创建 / 补全历史时使用：分页抓取加入防风控随机间隔。
+    pub async fn fetch_all_posts_paced(
+        &self,
+        entry: &CrawlerEntry,
+        resolved: &ResolvedUrl,
+    ) -> Result<(String, Vec<CrawlerPost>), String> {
+        self.fetch_all_posts_mode(entry, resolved, true).await
+    }
+
+    async fn fetch_all_posts_mode(
+        &self,
+        entry: &CrawlerEntry,
+        resolved: &ResolvedUrl,
+        paced: bool,
+    ) -> Result<(String, Vec<CrawlerPost>), String> {
         let search = Self::is_search_target(resolved);
         let label = Self::page_label(resolved);
         let first_url = self.page_url_for(entry, resolved, 1)?;
-        let first_html = self
-            .fetch_text(entry, &first_url, label)
-            .await?
-            .ok_or_else(|| {
-                if search {
-                    format!("搜索页不存在（HTTP 404）：{first_url}")
-                } else {
-                    "作者主页不存在（HTTP 404）".to_string()
-                }
-            })?;
+        let first_html = if paced {
+            self.fetch_text_paced(entry, &first_url, label).await?
+        } else {
+            self.fetch_text(entry, &first_url, label).await?
+        }
+        .ok_or_else(|| {
+            if search {
+                format!("搜索页不存在（HTTP 404）：{first_url}")
+            } else {
+                "作者主页不存在（HTTP 404）".to_string()
+            }
+        })?;
         let author_name = if search {
             resolved.keyword.clone()
         } else {
@@ -2703,7 +2826,12 @@ impl CrawlerStore {
                 (first_html.clone(), first_page_url.clone())
             } else {
                 let page_url = self.page_url_for(entry, resolved, page)?;
-                match self.fetch_text(entry, &page_url, label).await? {
+                let fetched = if paced {
+                    self.fetch_text_paced(entry, &page_url, label).await?
+                } else {
+                    self.fetch_text(entry, &page_url, label).await?
+                };
+                match fetched {
                     Some(h) => (h, page_url),
                     None => break,
                 }
@@ -2757,7 +2885,7 @@ impl CrawlerStore {
                 break;
             }
             let page_url = self.page_url_for(entry, resolved, page)?;
-            let Some(html) = self.fetch_text(entry, &page_url, label).await? else {
+            let Some(html) = self.fetch_text_paced(entry, &page_url, label).await? else {
                 break;
             };
             let posts = parse_page_posts_with(entry, &html, &page_url, resolved)?;
@@ -2791,7 +2919,7 @@ impl CrawlerStore {
         prefer_resolution: &str,
     ) -> Result<Option<(String, String)>, String> {
         let html = self
-            .fetch_text(entry, url, "文章页面")
+            .fetch_text_paced(entry, url, "文章页面")
             .await?
             .ok_or_else(|| "文章页面不存在（HTTP 404）".to_string())?;
         let Some((mut video_url, title)) = parse_article_video_with_pref(entry, &html, prefer_resolution) else {
@@ -2953,10 +3081,10 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
 - `site`: 可选，网站根地址（例如 `https://www.example.com`）；不写时取 `search.site`，用于「爬虫设置」面板展示，也可作为 `search.site` 的默认值
 - `cookie`: 可选，请求 Cookie 字符串（遇到 Cloudflare 验证、登录墙或访问不稳定时由用户在「爬虫设置」中填写；也可直接写在爬虫 JSON 里）
 - `user_agent`: 可选，自定义 User-Agent；留空使用默认浏览器 UA
-- `cooldown_secs`: 可选，每次请求前的冷却秒数（0~3600，默认 0；可减少触发站点风控）
-- `max_concurrency`: 可选，同一爬虫最大并发请求数（0 表示使用默认推荐值 4，范围 1~16）
+- `cooldown_secs`: 可选，每次请求前的冷却秒数（0~3600，默认 0）。运行时对订阅后台检查、分页补全历史、文章页抓取在未配置冷却时也会自动加 0.45~1.2 秒随机间隔；如需更保守可设为 2~5 秒，实际等待会在冷却基础上再加最多 50% 的随机抖动，避免固定节奏触发风控
+- `max_concurrency`: 可选，同一爬虫最大并发请求数（0 表示使用默认防风控值 1，范围 1~16；建议保持 0 或 1，避免并发请求触发站点风控）
 - `override_retries`: 可选，是否覆盖全局失败重试次数（默认 false）
-- `retry_count`: 可选，覆盖全局时的总尝试次数（1~20；`override_retries=true` 且为 0 时按 3 次）
+- `retry_count`: 可选，覆盖全局时的总尝试次数（1~20；`override_retries=true` 且为 0 时按 3 次）；运行时会自动使用指数退避 + 随机抖动，遇到 HTTP 429/503 会遵守 `Retry-After`，无需在爬虫里写重试逻辑
 - `proxy`: 可选，该爬虫独立代理地址（例如 `http://127.0.0.1:7890`；填 `null` 表示该爬虫不使用代理）
 - `author_name`: 作者名提取规则
 - `posts`: 作品列表提取规则
@@ -3055,11 +3183,19 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
   - `url`（必填才启用关键词订阅）: 第 1 页搜索链接模板，必须是 http(s) 绝对链接或配合 `site`/`{origin}`。可用占位符：`{origin}`（站点根，如 `https://www.example.com`）、`{host}`、`{base}`（同 origin）、`{keyword}`（UTF-8 URL 编码后的关键词）、`{keyword_raw}`（原始关键词）、`{keyword_query}`（form 查询编码，空格为 `+`）、`{page}`（页码，默认替第 1 页为 1）。模板必须包含 `{keyword}`、`{keyword_raw}` 或 `{keyword_query}` 之一。
   - `page_url`: 第 2 页起的翻页模板，可用上面所有占位符以及 `{search_url}`（第 1 页完整搜索链接）、`{page}`、`{next_page}`；留空时：若 `url` 含 `{page}` 就用 `url`，否则只抓第 1 页。
   - `page_start`: 可分页起始页，默认 2（第 1 页用 `url`，从该页起用 `page_url`）。
-  - `max_pages`: 完整订阅最多抓多少页搜索，默认 10；`new_max_pages`: 每次更新检查最多抓多少页，默认 5。
-  - `next_page_regex`: 可选，同 `url.next_page_regex` 的写法（支持 `{next_page}`、`{page}`，以及 `{keyword}`/`{keyword_raw}`/`{keyword_query}`）；留空时程序会一直翻页直到没有新结果或 404。
+  - `max_pages`: 完整订阅最多抓多少页搜索，默认 10；`new_max_pages`: 每次更新检查最多抓多少页，默认 5。关键词结果很多时（例如 20 页）请把 `max_pages` 调大（如 60），否则「第一条」只会是第 10 页最后一条而不是全站最早一条。
+  - `next_page_regex`: 可选，同 `url.next_page_regex` 的写法（支持 `{next_page}`、`{page}`，以及 `{keyword}`/`{keyword_raw}`/`{keyword_query}`）；留空时程序会一直翻页直到某页没有作品（空结果页 / 404 / 标题为未找到）或达到 `max_pages`。**重要**：不要把作者页的分页规则直接套到搜索页；搜索页路径可能是 `/search/{keyword}/{page}/` 而不是 `/search/{keyword}/page/{page}/`，必须实际请求第 2 页确认返回的是第 2 页结果而不是 404 页。若翻页链接由 JS 渲染、原始 HTML 中没有下一页链接，请把 `next_page_regex` 留空并确保最后一页之后返回空结果；不要写一个永远匹配不到的 `next_page_regex`，否则只会抓第 1 页，导致「第一条」识别成第 1 页最后一条。
+  - `page_url` / 分页自查（必做）：用 `search.page_url` 规则实际请求第 2 页和第 3 页，确认第 2 页 HTML 的标题/列表确实是第 2 页；再翻到最后一页，确认 `first` 应该是最后一页的最后一条（全站最早作品），而不是第 1 页最后一条。
   - `item_regex`: 可选；搜索结果列表 HTML 与作者页不同时填这里，捕获组规则（`id_group`、`id_regex`、`url_group`、`url_template`、`title_group`、`date_group`）沿用 `posts` 的定义；留空则复用 `posts.item_regex`。
   - 关键词订阅会把关键词本身当作作者名（用于「作者文件夹」命名和自动匹配文件夹），默认保存文件夹名也是该关键词。
-  - 提示：如果搜索页分页参数是查询参数（如 `?search=关键词&page=2`），可写 `page_url: "{origin}/video/search?search={keyword_query}&page={page}"`；如果搜索结果是相对链接，`posts.url_template` 建议用 `{origin}` 拼成绝对地址。
+  - 提示：如果搜索页分页参数是查询参数（如 `?search=关键词&page=2`），可写 `page_url: "{origin}/video/search?search={keyword_query}&page={page}"`；如果分页是路径末尾数字（如 `/search/关键词/2/`），必须写成 `{origin}/search/{keyword}/{page}/`，不要凭空猜成 `/page/{page}/`；如果搜索结果是相对链接，`posts.url_template` 建议用 `{origin}` 拼成绝对地址。
+
+8) 防风控与稳定性要求（生成爬虫时必须考虑）
+- 默认保持 `max_concurrency` 为 0 或 1，不要为了快把并发调高；订阅后台检查和文章抓取会自动串行并带随机间隔。
+- 即使不写 `cooldown_secs`，运行时也会对分页抓取/文章抓取自动加入 0.45~1.2 秒随机间隔；对容易风控的站点建议在 JSON 里写 `"cooldown_secs": 2`（或提醒用户在爬虫设置里配置），实际等待会带随机抖动。
+- `next_page_regex` 必须基于真实页面 HTML 测试；如果站点靠 JS 渲染分页按钮而原始 HTML 无翻页链接，就留空并依赖「空结果页停止」，同时把 `max_pages` 设得足够覆盖全部历史页。
+- 请求头使用默认浏览器 UA/Accept-Language 即可；遇到 Cloudflare 403/验证码时，不要试图用更高并发重试，应在 `description` 里说明需要在爬虫设置中填写 Cookie / User-Agent 或配置代理。
+- 运行时已内置指数退避、随机抖动与 `Retry-After` 支持，爬虫 JSON 不需要写任何延时或重试脚本。
 
 ==============================
 三、完整示例（不要照抄域名/正则，要按目标网站真实结构修改）
@@ -3172,7 +3308,8 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
 - [ ] `url.page_url` 与 `next_page_regex` 对应真实分页规则（或确认网站没有下一页标记时留空）。
 - [ ] `posts.item_regex` 能从真实列表 HTML 抓到 `id`（或 `id_regex`）和 `title`，能拼出可访问的文章 URL；列表顺序为网站默认的最新→最旧，历史分页完整，便于续接订阅的「检查已下载并续下」识别进度。
 - [ ] `article.video_regexes` 能从真实文章页抓到 `.m3u8` 地址，并注意 JSON 反斜杠转义；文章页有多档清晰度时已配置 `all_matches` / `resolution_group`（或 `resolution`），可配合「保存分辨率」选择。
-- [ ] 若网站提供搜索页，已写 `search.site` + `search.url`（含 `{keyword}` 或 `{keyword_query}`），并实际抓取搜索页确认真实 HTML 结构和分页规则；`search.item_regex` 留空时 `posts` 规则也能解析搜索结果。
+- [ ] 若网站提供搜索页，已写 `search.site` + `search.url`（含 `{keyword}` 或 `{keyword_query}`），并实际抓取搜索页第 1、2 页和最后一页确认真实 HTML 结构、分页 URL 与作品顺序；`search.item_regex` 留空时 `posts` 规则也能解析搜索结果；确认最后一页最后一条才是「第一条（最早作品）」。
+- [ ] 防风控：`max_concurrency` 保持 0 或 1；`cooldown_secs` 按站点风控强度设置或留 0 使用运行时自动随机间隔；分页规则不会导致提前停止翻页。
 - [ ] `modes` 至少包含 full 或 resume，label/description 写清该网站模式行为。
 - [ ] `folder_match.description` 与 `rules` 按该网站标题/作者格式设计，并说明优先级。
 - [ ] 没有字段拼写错误或未列出的字段（校验会拒绝未知字段）。
@@ -3362,6 +3499,10 @@ mod tests {
             "proxy",
             "批量导入",
             "自动重命名",
+            "/search/{keyword}/{page}/",
+            "防风控",
+            "next_page_regex",
+            "第一条",
         ] {
             assert!(CRAWLER_AUTHORING_GUIDE.contains(needle), "guide missing {needle}");
         }

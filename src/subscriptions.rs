@@ -858,8 +858,32 @@ struct SubscriptionSettingsFile {
     /// 全局保存分辨率偏好（空 = 自动取最高清晰度；"1080"/"720"/"480"/"2160" 等）。
     #[serde(default)]
     resolution: Value,
+    /// 订阅下载记录默认排序规则。
+    #[serde(default)]
+    record_sort: Value,
     #[serde(default)]
     updated_at: i64,
+}
+
+pub const DEFAULT_RECORD_SORT: &str = "newest";
+
+/// 归一化订阅下载记录排序规则。
+pub fn normalize_record_sort(raw: &str) -> Result<String, String> {
+    let s = raw.trim().to_ascii_lowercase();
+    let code = match s.as_str() {
+        "" | "newest" | "latest" | "order_desc" | "desc" => "newest",
+        "oldest" | "order_asc" | "asc" => "oldest",
+        "finished_desc" | "recent" => "finished_desc",
+        "finished_asc" => "finished_asc",
+        "status" => "status",
+        _ => {
+            return Err(
+                "订阅记录排序规则无效（可选：newest=最新作品在前 / oldest=最早作品在前 / finished_desc=最近完成在前 / finished_asc=最早完成在前 / status=按状态优先）"
+                    .into(),
+            )
+        }
+    };
+    Ok(code.to_string())
 }
 
 /// 归一化保存分辨率："auto"/"" → ""（自动最高），"4K" → "2160"，"1080p" → "1080"。
@@ -914,6 +938,7 @@ pub struct SubscriptionStore {
     style_history: RwLock<Vec<String>>,
     folder_targets: RwLock<Vec<Value>>,
     resolution: RwLock<String>,
+    record_sort: RwLock<String>,
     items: RwLock<Vec<Subscription>>,
 }
 
@@ -989,6 +1014,11 @@ impl SubscriptionStore {
                 resolution = norm;
             }
         }
+        let record_sort = settings
+            .record_sort
+            .as_str()
+            .and_then(|raw| normalize_record_sort(raw).ok())
+            .unwrap_or_else(|| DEFAULT_RECORD_SORT.to_string());
         let mut items = std::fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Vec<Subscription>>(&b).ok())
@@ -1053,6 +1083,7 @@ impl SubscriptionStore {
             style_history: RwLock::new(style_history),
             folder_targets: RwLock::new(folder_targets),
             resolution: RwLock::new(resolution),
+            record_sort: RwLock::new(record_sort),
             items: RwLock::new(items),
         };
         if history_cleaned {
@@ -1186,6 +1217,7 @@ impl SubscriptionStore {
             style_history: json!(self.style_history.read().clone()),
             folder_targets: json!(self.folder_targets.read().clone()),
             resolution: json!(*self.resolution.read()),
+            record_sort: json!(*self.record_sort.read()),
             updated_at: now_secs(),
         };
         let raw = match serde_json::to_vec(&file) {
@@ -1207,6 +1239,17 @@ impl SubscriptionStore {
     /// 全局保存分辨率偏好（"" = 自动最高）。
     pub fn resolution(&self) -> String {
         self.resolution.read().clone()
+    }
+
+    pub fn record_sort(&self) -> String {
+        self.record_sort.read().clone()
+    }
+
+    pub fn set_record_sort(&self, raw: &str) -> Result<String, String> {
+        let norm = normalize_record_sort(raw)?;
+        *self.record_sort.write() = norm.clone();
+        self.persist_settings();
+        Ok(norm)
     }
 
     pub fn set_resolution(&self, raw: &str) -> Result<String, String> {
@@ -1469,6 +1512,7 @@ impl SubscriptionStore {
             style_history: json!(self.style_history.read().clone()),
             folder_targets: json!(self.folder_targets.read().clone()),
             resolution: json!(*self.resolution.read()),
+            record_sort: json!(*self.record_sort.read()),
             updated_at: now_secs(),
         };
         json!({"items": self.list(), "settings": settings})
@@ -1533,6 +1577,11 @@ impl SubscriptionStore {
                         *self.folder_targets.write() = targets;
                     }
                 }
+                if let Some(raw) = file.record_sort.as_str() {
+                    if let Ok(norm) = normalize_record_sort(raw) {
+                        *self.record_sort.write() = norm;
+                    }
+                }
             }
         }
         {
@@ -1587,6 +1636,36 @@ impl SubscriptionStore {
         self.save_locked(&items);
         self.clear_forced_check(id);
         Some(removed)
+    }
+
+    /// 批量删除订阅；返回实际被删除的订阅（用于取消其当前下载任务）。
+    pub fn remove_many(&self, ids: &[String]) -> Vec<Subscription> {
+        let wanted: HashSet<&str> = ids
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let mut items = self.items.write();
+        let mut removed: Vec<Subscription> = Vec::new();
+        items.retain(|s| {
+            if wanted.contains(s.id.as_str()) {
+                removed.push(s.clone());
+                false
+            } else {
+                true
+            }
+        });
+        if !removed.is_empty() {
+            self.save_locked(&items);
+        }
+        drop(items);
+        for s in &removed {
+            self.clear_forced_check(&s.id);
+        }
+        removed
     }
 
     pub(crate) fn serial_author_key(s: &Subscription) -> String {
@@ -2057,7 +2136,7 @@ impl SubscriptionStore {
             _ => Value::Null,
         };
 
-        let (author_name, raw_posts) = st.crawlers.fetch_all_posts(&crawler, &resolved).await?;
+        let (author_name, raw_posts) = st.crawlers.fetch_all_posts_paced(&crawler, &resolved).await?;
         let posts: Vec<SubPost> = raw_posts.into_iter().map(sub_post_from_crawler).collect();
         if folder_name.is_empty() {
             folder_name = author_name.clone();
@@ -2369,7 +2448,7 @@ impl SubscriptionStore {
             // 完整订阅 / 续接补全历史（含检查已下载进度）：把缺失作品按旧→新补到队列前部。
             let (_, raw_posts) = st
                 .crawlers
-                .fetch_all_posts(&crawler, &existing_resolved)
+                .fetch_all_posts_paced(&crawler, &existing_resolved)
                 .await?;
             let posts: Vec<SubPost> = raw_posts.into_iter().map(sub_post_from_crawler).collect();
             let mut known: HashSet<String> = existing.history.iter().map(|p| p.id.clone()).collect();
@@ -3829,5 +3908,40 @@ mod tests {
         assert_eq!(ids(&missing), "4,5");
         let missing_all = backfill_missing_posts(&posts, &known, "作者甲", false, &[]);
         assert_eq!(ids(&missing_all), "3,4,5,6");
+    }
+
+    #[test]
+    fn record_sort_defaults_persists_and_validates() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-sort-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SubscriptionStore::new(dir.to_str().unwrap());
+        assert_eq!(store.record_sort(), DEFAULT_RECORD_SORT);
+        assert_eq!(store.record_sort(), "newest");
+        assert_eq!(store.set_record_sort("oldest").unwrap(), "oldest");
+        assert_eq!(store.set_record_sort("status").unwrap(), "status");
+        assert!(store.set_record_sort("bad_sort").is_err());
+        assert_eq!(store.set_record_sort("finished_desc").unwrap(), "finished_desc");
+        let reopened = SubscriptionStore::new(dir.to_str().unwrap());
+        assert_eq!(reopened.record_sort(), "finished_desc");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_many_deletes_only_matching_subscriptions() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-rmmany-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = test_sub("a", false, None, vec![], vec![]);
+        let b = test_sub("b", true, None, vec![], vec![]);
+        std::fs::write(dir.join("subscriptions.json"), serde_json::to_vec(&vec![a, b]).unwrap()).unwrap();
+        let store = SubscriptionStore::new(dir.to_str().unwrap());
+        let removed = store.remove_many(&["a".into(), "missing".into()]);
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].id, "a");
+        assert!(store.get("a").is_none());
+        assert!(store.get("b").is_some());
+        let reopened = SubscriptionStore::new(dir.to_str().unwrap());
+        assert!(reopened.get("a").is_none());
+        assert!(reopened.get("b").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
