@@ -474,6 +474,22 @@ fn purge_no_video_items(items: &mut [Subscription], cfg: &NoVideoCleanup, now: i
     deleted
 }
 
+/// 订阅文件夹（基础保存位置）的稳定标识：账号 + 归一化路径。
+pub fn folder_target_uid(target: &Value) -> String {
+    let aid = target
+        .get("account_id")
+        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok())))
+        .unwrap_or(0);
+    let path = target
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_lowercase();
+    crate::util::sha1_hex(&format!("{aid}:{path}")).chars().take(16).collect()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Subscription {
     pub id: String,
@@ -507,6 +523,9 @@ pub struct Subscription {
     /// Optional folder picked from automatic match candidates (auto mode).
     #[serde(default)]
     pub preferred_target: Value,
+    /// 订阅文件夹（基础保存位置）：一级分类文件夹 / 作者文件夹会创建在它下面；为空时使用默认订阅文件夹。
+    #[serde(default)]
+    pub base_target: Value,
     /// 选中的一级文件夹（仅完整订阅有效；优先于自动匹配，低于手动选择文件夹）。
     #[serde(default)]
     pub style_name: String,
@@ -638,6 +657,7 @@ impl Subscription {
             "style_name": self.style_name,
             "create_author_folder": self.create_author_folder,
             "target": self.target,
+            "base_target": self.base_target,
             "downloaded_count": self.downloaded_count,
             "skipped_count": self.skipped_count,
             "error_count": self.error_count,
@@ -803,6 +823,9 @@ struct SubscriptionSettingsFile {
     check_gap_secs: Value,
     #[serde(default)]
     style_history: Value,
+    /// 订阅文件夹：可保存多个候选，其中一个为默认（default_target）。
+    #[serde(default)]
+    folder_targets: Value,
     #[serde(default)]
     updated_at: i64,
 }
@@ -821,6 +844,7 @@ pub struct SubscriptionStore {
     /// 手动「立即检查」触发的订阅，跳过一次逐个检查间隔等待。
     forced_checks: RwLock<HashSet<String>>,
     style_history: RwLock<Vec<String>>,
+    folder_targets: RwLock<Vec<Value>>,
     items: RwLock<Vec<Subscription>>,
 }
 
@@ -874,6 +898,22 @@ impl SubscriptionStore {
                 out
             })
             .unwrap_or_default();
+        let mut folder_targets: Vec<Value> = settings
+            .folder_targets
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter(|v| v.is_object())
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if folder_targets.is_empty() && default_target.is_object() {
+            folder_targets.push(default_target.clone());
+        }
+        if default_target.is_object() && !folder_targets.iter().any(|t| t == &default_target) {
+            folder_targets.insert(0, default_target.clone());
+        }
         let mut items = std::fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Vec<Subscription>>(&b).ok())
@@ -881,6 +921,17 @@ impl SubscriptionStore {
         // Migrate state written before full history existed: rebuild history from recent (newest-first).
         let mut history_cleaned = false;
         for s in &mut items {
+            // 旧版本把“文章中没有可下载的视频”这类跳过记录写进了 last_error，
+            // 导致订阅卡片一直显示「检查失败」；这里清理掉这类历史残留。
+            if !s.last_error.is_empty() {
+                let e = s.last_error.to_string();
+                let stale = e.contains("文章中没有可下载的视频")
+                    || s.history.iter().any(|p| p.status == "skipped" && e.contains(p.title.trim()));
+                if stale && s.error_count == 0 {
+                    s.last_error.clear();
+                    history_cleaned = true;
+                }
+            }
             if s.history.is_empty() && !s.recent.is_empty() {
                 s.history = s.recent.iter().rev().cloned().collect();
             }
@@ -925,6 +976,7 @@ impl SubscriptionStore {
             last_check_finished_at: RwLock::new(0),
             forced_checks: RwLock::new(HashSet::new()),
             style_history: RwLock::new(style_history),
+            folder_targets: RwLock::new(folder_targets),
             items: RwLock::new(items),
         };
         if history_cleaned {
@@ -940,6 +992,109 @@ impl SubscriptionStore {
         self.default_target.read().clone()
     }
 
+    pub fn folder_targets(&self) -> Vec<Value> {
+        let def = self.default_target.read().clone();
+        let list = self.folder_targets.read().clone();
+        let mut out: Vec<Value> = Vec::new();
+        let push = |mut v: Value, is_default: bool, out: &mut Vec<Value>| {
+            let uid = folder_target_uid(&v);
+            if let Some(o) = v.as_object_mut() {
+                o.insert("is_default".into(), json!(is_default));
+                o.insert("folder_target_uid".into(), json!(uid));
+            }
+            out.push(v);
+        };
+        if def.is_object() {
+            push(def.clone(), true, &mut out);
+        }
+        for t in list {
+            if def.is_object() && Self::same_target_entry(&t, &def) {
+                continue;
+            }
+            push(t, false, &mut out);
+        }
+        out
+    }
+
+    fn same_target_entry(a: &Value, b: &Value) -> bool {
+        let aid_a = a.get("account_id").and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))).unwrap_or(0);
+        let aid_b = b.get("account_id").and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))).unwrap_or(0);
+        let pa = a.get("path").and_then(Value::as_str).unwrap_or("").replace('\\', "/").trim_matches('/').to_lowercase();
+        let pb = b.get("path").and_then(Value::as_str).unwrap_or("").replace('\\', "/").trim_matches('/').to_lowercase();
+        aid_a == aid_b && pa == pb
+    }
+
+    pub fn add_folder_target(&self, normalized: Value) -> Vec<Value> {
+        {
+            let mut list = self.folder_targets.write();
+            if !list.iter().any(|t| Self::same_target_entry(t, &normalized)) {
+                let mut v = normalized.clone();
+                if let Some(o) = v.as_object_mut() {
+                    let uid = folder_target_uid(&normalized);
+                    o.insert("folder_target_uid".into(), json!(uid));
+                }
+                list.push(v);
+            }
+        }
+        self.persist_settings();
+        self.folder_targets()
+    }
+
+    pub fn remove_folder_target(&self, spec: &Value) -> Result<Vec<Value>, String> {
+        let is_def = Self::same_target_entry(&self.default_target.read().clone(), spec);
+        if is_def {
+            return Err("这是当前默认订阅文件夹，请先把其它订阅文件夹设为默认后再删除".into());
+        }
+        let mut list = self.folder_targets.write();
+        let before = list.len();
+        list.retain(|t| !Self::same_target_entry(t, spec));
+        if list.len() == before {
+            return Err("订阅文件夹不存在".into());
+        }
+        drop(list);
+        self.persist_settings();
+        Ok(self.folder_targets())
+    }
+
+    /// 删除订阅文件夹后，把引用了它的订阅回退到默认订阅文件夹。
+    pub fn clear_base_target(&self, spec: &Value) -> usize {
+        let mut items = self.items.write();
+        let mut changed = 0usize;
+        for s in items.iter_mut() {
+            if s.base_target.is_object() && Self::same_target_entry(&s.base_target, spec) {
+                s.base_target = Value::Null;
+                changed += 1;
+            }
+        }
+        if changed > 0 {
+            self.save_locked(&items);
+        }
+        changed
+    }
+
+    pub fn set_folder_target_default(&self, spec: Value) {
+        let uid = spec.get("folder_target_uid").and_then(Value::as_str).unwrap_or("").to_string();
+        {
+            let mut list = self.folder_targets.write();
+            let mut found: Option<Value> = None;
+            if let Some(cur) = list.iter().find(|t| {
+                (!uid.is_empty() && t.get("folder_target_uid").and_then(Value::as_str) == Some(uid.as_str()))
+                    || Self::same_target_entry(t, &spec)
+            }) {
+                found = Some(cur.clone());
+            }
+            if let Some(mut v) = found {
+                if v.get("folder_target_uid").and_then(Value::as_str).map(|s| s.is_empty()).unwrap_or(true) {
+                    v["folder_target_uid"] = json!(folder_target_uid(&v));
+                }
+                *self.default_target.write() = v;
+            } else {
+                *self.default_target.write() = spec;
+            }
+        }
+        self.persist_settings();
+    }
+
     pub fn is_default_configured(&self) -> bool {
         self.default_target.read().is_object()
     }
@@ -953,6 +1108,7 @@ impl SubscriptionStore {
             check_interval_secs: json!(*self.check_interval_secs.read()),
             check_gap_secs: json!(*self.check_gap_secs.read()),
             style_history: json!(self.style_history.read().clone()),
+            folder_targets: json!(self.folder_targets.read().clone()),
             updated_at: now_secs(),
         };
         let raw = match serde_json::to_vec(&file) {
@@ -1175,6 +1331,12 @@ impl SubscriptionStore {
             bool_value(raw.get("create_folder")),
         )
         .await?;
+        {
+            let mut list = self.folder_targets.write();
+            if !list.iter().any(|t| Self::same_target_entry(t, &normalized)) {
+                list.push(normalized.clone());
+            }
+        }
         *self.default_target.write() = normalized.clone();
         self.persist_settings();
         Ok(normalized)
@@ -1195,6 +1357,92 @@ impl SubscriptionStore {
 
     pub fn list(&self) -> Vec<Subscription> {
         self.items.read().clone()
+    }
+
+    /// 导出订阅列表与订阅设置，供配置备份使用。
+    pub fn export_backup(&self) -> Value {
+        let settings = SubscriptionSettingsFile {
+            default_target: self.default_target.read().clone(),
+            record_retention: self.record_retention.read().to_value(),
+            no_video_cleanup: self.no_video_cleanup.read().to_value(),
+            max_retries: json!(*self.max_retries.read()),
+            check_interval_secs: json!(*self.check_interval_secs.read()),
+            check_gap_secs: json!(*self.check_gap_secs.read()),
+            style_history: json!(self.style_history.read().clone()),
+            folder_targets: json!(self.folder_targets.read().clone()),
+            updated_at: now_secs(),
+        };
+        json!({"items": self.list(), "settings": settings})
+    }
+
+    /// 从备份恢复订阅列表与订阅设置。
+    pub fn import_backup(&self, data: &Value) -> usize {
+        let items: Vec<Subscription> = data
+            .get("items")
+            .cloned()
+            .and_then(|v| serde_json::from_value::<Vec<Subscription>>(v).ok())
+            .unwrap_or_default();
+        let count = items.len();
+        if let Some(raw_settings) = data.get("settings") {
+            if let Ok(file) =
+                serde_json::from_value::<SubscriptionSettingsFile>(raw_settings.clone())
+            {
+                if file.default_target.is_object() {
+                    *self.default_target.write() = file.default_target;
+                }
+                if file.record_retention.is_object() {
+                    if let Ok(v) = RecordRetention::from_value(&file.record_retention) {
+                        *self.record_retention.write() = v.normalized();
+                    }
+                }
+                if file.no_video_cleanup.is_object() {
+                    if let Ok(v) = NoVideoCleanup::from_value(&file.no_video_cleanup) {
+                        *self.no_video_cleanup.write() = v.normalized();
+                    }
+                }
+                if let Some(n) = parse_i64_value(&file.max_retries)
+                    .filter(|n| (0..=10).contains(n))
+                {
+                    *self.max_retries.write() = n as usize;
+                }
+                if let Some(n) = parse_u64_value(&file.check_interval_secs)
+                    .and_then(|n| normalize_check_interval_secs(n).ok())
+                {
+                    *self.check_interval_secs.write() = n;
+                }
+                if let Some(n) = parse_u64_value(&file.check_gap_secs)
+                    .and_then(|n| normalize_check_gap_secs(n).ok())
+                {
+                    *self.check_gap_secs.write() = n;
+                }
+                if let Some(arr) = file.style_history.as_array() {
+                    let mut out: Vec<String> = Vec::new();
+                    for value in arr {
+                        if let Some(raw) = value.as_str() {
+                            if let Ok(name) = normalize_style_name(raw) {
+                                if !out.contains(&name) {
+                                    out.push(name);
+                                }
+                            }
+                        }
+                    }
+                    *self.style_history.write() = out;
+                }
+                if let Some(arr) = file.folder_targets.as_array() {
+                    let targets: Vec<Value> = arr.iter().filter(|v| v.is_object()).cloned().collect();
+                    if !targets.is_empty() {
+                        *self.folder_targets.write() = targets;
+                    }
+                }
+            }
+        }
+        {
+            let mut guard = self.items.write();
+            *guard = items;
+            self.save_locked(&guard);
+        }
+        self.persist_settings();
+        count
     }
 
     pub fn get(&self, id: &str) -> Option<Subscription> {
@@ -1560,6 +1808,12 @@ impl SubscriptionStore {
             None => String::new(),
         };
         let create_author_folder = bool_value(v.get("create_author_folder"));
+        let base_target = match v.get("base_target") {
+            Some(raw) if raw.is_object() => {
+                normalize_target_spec(st, raw, "订阅文件夹", false).await?
+            }
+            _ => Value::Null,
+        };
 
         let (author_name, raw_posts) = st.crawlers.fetch_all_posts(&crawler, &resolved).await?;
         let posts: Vec<SubPost> = raw_posts.into_iter().map(sub_post_from_crawler).collect();
@@ -1651,6 +1905,7 @@ impl SubscriptionStore {
             folder_name,
             target,
             preferred_target,
+            base_target,
             style_name,
             create_author_folder,
             created_at: now,
@@ -1763,6 +2018,16 @@ impl SubscriptionStore {
             bool_value(v.get("create_author_folder"))
         } else {
             existing.create_author_folder
+        };
+        let base_target = if v.get("base_target").is_some() {
+            let raw_bt = v.get("base_target").cloned().unwrap_or(Value::Null);
+            if raw_bt.is_object() {
+                normalize_target_spec(st, &raw_bt, "订阅文件夹", false).await?
+            } else {
+                Value::Null
+            }
+        } else {
+            existing.base_target.clone()
         };
         let target = if folder_mode == "manual" {
             let t = v.get("target").cloned().unwrap_or_else(|| existing.target.clone());
@@ -1884,6 +2149,7 @@ impl SubscriptionStore {
             s.folder_name = folder_name;
             s.target = target;
             s.preferred_target = preferred_target;
+            s.base_target = base_target;
             s.style_name = style_name;
             s.create_author_folder = create_author_folder;
             s.last_error.clear();
@@ -1897,7 +2163,7 @@ impl SubscriptionStore {
     }
 }
 
-async fn normalize_target_spec(
+pub(crate) async fn normalize_target_spec(
     st: &AppState,
     t: &Value,
     label: &str,
@@ -2156,6 +2422,50 @@ async fn find_existing_author_folder_target(st: &Arc<AppState>, author: &str) ->
     None
 }
 
+#[cfg(test)]
+mod base_target_tests {
+    use super::*;
+
+    #[test]
+    fn base_target_uid_normalizes_account_and_path() {
+        let a = json!({"account_id": -2, "path": "/mswu/Sub/"});
+        let b = json!({"account_id": "-2", "path": "mswu/sub"});
+        let c = json!({"account_id": 7, "path": "mswu/sub"});
+        assert_eq!(folder_target_uid(&a), folder_target_uid(&b));
+        assert_ne!(folder_target_uid(&a), folder_target_uid(&c));
+    }
+
+    #[test]
+    fn subscription_uses_own_base_target_or_default() {
+        let dir = std::env::temp_dir().join(format!("ark-sub-base-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SubscriptionStore::new(dir.to_str().unwrap());
+        store.add_folder_target(json!({"account_id": -2, "account_name": "本地", "path": "mswu/A"}));
+        store.add_folder_target(json!({"account_id": -2, "account_name": "本地", "path": "mswu/B"}));
+        store.set_folder_target_default(json!({"account_id": -2, "account_name": "本地", "path": "mswu/B"}));
+        let targets = store.folder_targets();
+        assert_eq!(targets.len(), 2);
+        assert!(targets.iter().any(|t| t["is_default"] == json!(true) && t["path"] == json!("mswu/B")));
+        assert!(targets.iter().any(|t| t["is_default"] == json!(false) && t["path"] == json!("mswu/A")));
+        assert!(store.remove_folder_target(&json!({"account_id": -2, "path": "mswu/B"})).is_err());
+        let after = store.remove_folder_target(&json!({"account_id": -2, "path": "mswu/A"})).unwrap();
+        assert_eq!(after.len(), 1);
+        drop(store);
+        let reopened = SubscriptionStore::new(dir.to_str().unwrap());
+        assert_eq!(reopened.folder_targets().len(), 1);
+        assert_eq!(reopened.folder_targets()[0]["is_default"], json!(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// 订阅实际使用的“订阅文件夹”：优先订阅自身选择的 base_target，否则回退到默认订阅文件夹。
+fn subscription_base_target_spec(st: &AppState, sub: &Subscription) -> Value {
+    if sub.base_target.is_object() {
+        return sub.base_target.clone();
+    }
+    st.subscriptions.default_target()
+}
+
 async fn resolve_subscription_target(
     st: &Arc<AppState>,
     sub: &Subscription,
@@ -2172,6 +2482,12 @@ async fn resolve_subscription_target(
         }
         return crate::server::resolve_download_target(st, &sub.target).await;
     }
+    let base_target = subscription_base_target_spec(st, sub);
+    let base_ready = if base_target.is_object() {
+        Some(base_target)
+    } else {
+        None
+    };
     let style = sub.style_name.trim();
     if !style.is_empty() {
         let author = if sub.create_author_folder && !author_folder.is_empty() {
@@ -2179,7 +2495,7 @@ async fn resolve_subscription_target(
         } else {
             None
         };
-        return crate::server::ensure_subscription_style_folder(st, style, author).await;
+        return crate::server::ensure_subscription_style_folder_at(st, base_ready.as_ref(), style, author).await;
     }
     if sub.preferred_target.is_object() {
         if sub.create_author_folder && !author_folder.is_empty() {
@@ -2188,10 +2504,15 @@ async fn resolve_subscription_target(
         return crate::server::resolve_download_target(st, &sub.preferred_target).await;
     }
     if sub.create_author_folder && !author_folder.is_empty() {
+        // 订阅文件夹已指定（或默认存在）时，作者文件夹创建/复用在该订阅文件夹下；
+        // 只有在没有可用订阅文件夹时才去全局搜索已有作者文件夹。
+        if base_ready.is_some() {
+            return crate::server::ensure_subscription_style_folder_at(st, base_ready.as_ref(), "", Some(author_folder.as_str())).await;
+        }
         if let Some(target) = find_existing_author_folder_target(st, &author_folder).await {
             return Ok(target);
         }
-        return crate::server::ensure_subscription_style_folder(st, "", Some(author_folder.as_str())).await;
+        return crate::server::ensure_subscription_style_folder_at(st, None, "", Some(author_folder.as_str())).await;
     }
     let mut errors: Vec<String> = Vec::new();
     let groups = crawler.folder_match_groups(&sub.author_name, title);
@@ -2215,11 +2536,10 @@ async fn resolve_subscription_target(
             }
         }
     }
-    let default_target = st.subscriptions.default_target();
-    if default_target.is_object() {
-        return crate::server::resolve_download_target(st, &default_target)
+    if let Some(base) = base_ready.as_ref() {
+        return crate::server::resolve_download_target(st, base)
             .await
-            .map_err(|e| format!("默认订阅下载文件夹不可用: {e}"));
+            .map_err(|e| format!("订阅文件夹不可用: {e}"));
     }
     if sub.auto_create_folder {
         let name = if sub.folder_name.trim().is_empty() {
@@ -2315,16 +2635,18 @@ fn finish_early(st: &Arc<AppState>, sub_id: &str, status: &str, msg: &str) {
             p.status = status.to_string();
             p.error = msg.to_string();
             p.task_snapshot = Value::Null;
-            s.last_error = format!("{}: {}", p.title, msg);
+            if status == "skipped" {
+                // 跳过（如文章中没有可下载视频）不算检查失败，不写入 last_error，
+                // 否则订阅卡片会错误地显示「检查失败」并一直保留红色错误。
+                s.skipped_count += 1;
+            } else {
+                s.last_error = format!("{}: {}", p.title, msg);
+                s.error_count += 1;
+            }
             if let Some(pos) = s.pending.iter().position(|x| x.id == p.id) {
                 s.pending.remove(pos);
             }
             replace_history_post(s, &p);
-            if status == "skipped" {
-                s.skipped_count += 1;
-            } else {
-                s.error_count += 1;
-            }
         }
     });
     st.subscriptions.prune_all();
@@ -2551,6 +2873,7 @@ async fn worker_tick(st: &Arc<AppState>) {
                             raw_new_posts.into_iter().map(sub_post_from_crawler).collect();
                         let _ = st.subscriptions.mutate(&sub.id, |s| {
                             s.last_checked_at = now;
+                            s.last_error.clear();
                             append_new_posts_chronological(s, new_posts);
                         });
                     }
@@ -2654,6 +2977,7 @@ mod tests {
             folder_name: "测试作者".into(),
             target: Value::Null,
             preferred_target: Value::Null,
+            base_target: Value::Null,
             style_name: String::new(),
             create_author_folder: false,
             created_at: 1,
@@ -2701,6 +3025,7 @@ mod tests {
             folder_name: "测试作者".into(),
             target: Value::Null,
             preferred_target: Value::Null,
+            base_target: Value::Null,
             style_name: String::new(),
             create_author_folder: false,
             created_at: 1,

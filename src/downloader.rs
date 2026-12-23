@@ -895,6 +895,142 @@ impl DownloadStore {
         }
     }
 
+    /// 导出下载器任务与设置，供配置备份使用。
+    pub fn export_backup(&self) -> Value {
+        let conn = self.conn.lock();
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT id,url,title,file_name,output_path,status,progress,size,speed,total_duration,error,referer,origin,cookie,user_agent,audio_url,save_dir,target_json,remote_path,retries,author_name,max_retries,created_at,updated_at,started_at,finished_at FROM download_tasks ORDER BY created_at DESC, id DESC LIMIT 5000",
+        ) else {
+            return json!({"tasks": [], "settings": {}});
+        };
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(json!({
+                    "id": r.get::<_, String>(0)?,
+                    "url": r.get::<_, String>(1)?,
+                    "title": r.get::<_, String>(2)?,
+                    "file_name": r.get::<_, String>(3)?,
+                    "output_path": r.get::<_, String>(4)?,
+                    "status": r.get::<_, String>(5)?,
+                    "progress": r.get::<_, f64>(6)?,
+                    "size": r.get::<_, i64>(7)?,
+                    "speed": r.get::<_, i64>(8)?,
+                    "total_duration": r.get::<_, f64>(9)?,
+                    "error": r.get::<_, String>(10)?,
+                    "referer": r.get::<_, String>(11)?,
+                    "origin": r.get::<_, String>(12)?,
+                    "cookie": r.get::<_, String>(13)?,
+                    "user_agent": r.get::<_, String>(14)?,
+                    "audio_url": r.get::<_, String>(15)?,
+                    "save_dir": r.get::<_, String>(16)?,
+                    "target_json": r.get::<_, String>(17)?,
+                    "remote_path": r.get::<_, String>(18)?,
+                    "retries": r.get::<_, i64>(19)?,
+                    "author_name": r.get::<_, String>(20)?,
+                    "max_retries": r.get::<_, i64>(21)?,
+                    "created_at": r.get::<_, i64>(22)?,
+                    "updated_at": r.get::<_, i64>(23)?,
+                    "started_at": r.get::<_, i64>(24)?,
+                    "finished_at": r.get::<_, i64>(25)?,
+                }))
+            })
+            .map(|it| it.flatten().collect::<Vec<Value>>())
+            .unwrap_or_default();
+        json!({
+            "tasks": rows,
+            "settings": {
+                "concurrency": self.concurrency(),
+                "max_retries": self.max_retries(),
+                "record_retention": self.record_retention().to_value(),
+            }
+        })
+    }
+
+    /// 从备份恢复下载器任务与设置；备份里未完成的任务标记为中断，避免恢复后卡在处理中。
+    pub fn import_backup(&self, data: &Value) -> usize {
+        let tasks = data
+            .get("tasks")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let now = chrono::Utc::now().timestamp();
+        let mut inserted = 0usize;
+        {
+            let conn = self.conn.lock();
+            for row in tasks {
+                let id = row.get("id").and_then(Value::as_str).unwrap_or("").trim();
+                if id.is_empty() {
+                    continue;
+                }
+                let mut status = row
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("error")
+                    .to_string();
+                let mut error = row
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if matches!(
+                    status.as_str(),
+                    "queued" | "downloading" | "merging" | "uploading"
+                ) {
+                    status = "error".into();
+                    error = "备份恢复的任务已中断，可手动重试".into();
+                }
+                let res = conn.execute(
+                    "INSERT OR REPLACE INTO download_tasks (id,url,title,file_name,output_path,status,progress,size,speed,total_duration,error,referer,origin,cookie,user_agent,audio_url,save_dir,target_json,remote_path,retries,author_name,max_retries,created_at,updated_at,started_at,finished_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)",
+                    params![
+                        id,
+                        row.get("url").and_then(Value::as_str).unwrap_or(""),
+                        row.get("title").and_then(Value::as_str).unwrap_or(""),
+                        row.get("file_name").and_then(Value::as_str).unwrap_or(""),
+                        row.get("output_path").and_then(Value::as_str).unwrap_or(""),
+                        status,
+                        row.get("progress").and_then(Value::as_f64).unwrap_or(0.0),
+                        row.get("size").and_then(Value::as_i64).unwrap_or(0),
+                        row.get("speed").and_then(Value::as_i64).unwrap_or(0),
+                        row.get("total_duration").and_then(Value::as_f64).unwrap_or(0.0),
+                        error,
+                        row.get("referer").and_then(Value::as_str).unwrap_or(""),
+                        row.get("origin").and_then(Value::as_str).unwrap_or(""),
+                        row.get("cookie").and_then(Value::as_str).unwrap_or(""),
+                        row.get("user_agent").and_then(Value::as_str).unwrap_or(""),
+                        row.get("audio_url").and_then(Value::as_str).unwrap_or(""),
+                        row.get("save_dir").and_then(Value::as_str).unwrap_or(""),
+                        row.get("target_json").and_then(Value::as_str).unwrap_or(""),
+                        row.get("remote_path").and_then(Value::as_str).unwrap_or(""),
+                        row.get("retries").and_then(Value::as_i64).unwrap_or(0),
+                        row.get("author_name").and_then(Value::as_str).unwrap_or(""),
+                        row.get("max_retries").and_then(Value::as_i64).unwrap_or(-1),
+                        row.get("created_at").and_then(Value::as_i64).unwrap_or(now),
+                        row.get("updated_at").and_then(Value::as_i64).unwrap_or(now),
+                        row.get("started_at").and_then(Value::as_i64).unwrap_or(0),
+                        row.get("finished_at").and_then(Value::as_i64).unwrap_or(0),
+                    ],
+                );
+                if res.is_ok() {
+                    inserted += 1;
+                }
+            }
+        }
+        if let Some(s) = data.get("settings") {
+            if let Some(n) = s.get("concurrency").and_then(Value::as_u64) {
+                self.set_concurrency(n as usize);
+            }
+            if let Some(n) = s.get("max_retries").and_then(Value::as_u64) {
+                self.set_max_retries(n as usize);
+            }
+            if let Some(raw) = s.get("record_retention") {
+                if let Ok(retention) = RecordRetention::from_value(raw) {
+                    self.set_record_retention(retention);
+                }
+            }
+        }
+        inserted
+    }
+
     pub fn stats(&self) -> Value {
         let mut out = serde_json::Map::new();
         let mut total = 0i64;
