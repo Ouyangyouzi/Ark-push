@@ -965,6 +965,23 @@ fn validate_manifest(mut m: CrawlerManifest) -> Result<CrawlerManifest, String> 
     m.search.page_url = m.search.page_url.trim().to_string();
     m.search.next_page_regex = m.search.next_page_regex.trim().to_string();
     m.search.item_regex = m.search.item_regex.trim().to_string();
+    // 兼容已安装的旧版海角网爬虫：搜索分页实际是 /search/{keyword}/{page}/，
+    // 旧版误写成 /search/{keyword}/page/{page}/ 且 next_page_regex 匹配不到真实页面，
+    // 会导致只抓到第 1 页、把第 1 页最后一条误当成“第一条”。加载时在内存中自动修正。
+    if m.id == "hjw01" {
+        if m.search.page_url.contains("/search/{keyword}/page/{page}") {
+            m.search.page_url = m
+                .search
+                .page_url
+                .replace("/search/{keyword}/page/{page}", "/search/{keyword}/{page}");
+        }
+        if m.search.next_page_regex == "/page/{next_page}/" {
+            m.search.next_page_regex.clear();
+        }
+        if m.search.page_url.contains("/search/{keyword}/{page}") && m.search.max_pages < 60 {
+            m.search.max_pages = 60;
+        }
+    }
     if m.search.url.is_empty() {
         if !m.search.page_url.is_empty() || !m.search.item_regex.is_empty() {
             return Err(
@@ -3469,6 +3486,26 @@ mod tests {
         assert_eq!(deleted["deleted"], true);
         assert!(store.get("demo_site").is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_hjw_search_paging_is_migrated_on_load() {
+        let mut v: Value = serde_json::from_str(&sample_custom()).unwrap();
+        v["id"] = json!("hjw01");
+        v["search"] = json!({
+            "site": "https://www.hjw01.com",
+            "url": "{origin}/search/{keyword}/",
+            "page_url": "{origin}/search/{keyword}/page/{page}/",
+            "page_start": 2,
+            "max_pages": 10,
+            "new_max_pages": 5,
+            "next_page_regex": "/page/{next_page}/",
+            "item_regex": ""
+        });
+        let m = parse_manifest_content(&v.to_string()).unwrap();
+        assert_eq!(m.search.page_url, "{origin}/search/{keyword}/{page}/");
+        assert_eq!(m.search.next_page_regex, "");
+        assert_eq!(m.search.max_pages, 60);
     }
 
     #[test]
