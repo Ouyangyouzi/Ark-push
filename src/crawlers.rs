@@ -922,13 +922,23 @@ impl CrawlerEntry {
     }
 
     pub fn folder_match_groups(&self, author_name: &str, title: &str) -> Vec<Vec<String>> {
-        let mut groups = Vec::new();
+        // 自动匹配文件夹始终以作者名为第一优先级：即使爬虫规则里标题规则排在前面，
+        // 也把 author 规则产出的关键词组提到最前面，找不到作者名文件夹时再按标题规则匹配。
+        let mut author_groups: Vec<Vec<String>> = Vec::new();
+        let mut other_groups: Vec<Vec<String>> = Vec::new();
         for rule in &self.manifest.folder_match.rules {
             let keywords = folder_rule_keywords(rule, author_name, title);
-            if !keywords.is_empty() {
-                groups.push(keywords);
+            if keywords.is_empty() {
+                continue;
+            }
+            if rule.kind.trim().eq_ignore_ascii_case("author") {
+                author_groups.push(keywords);
+            } else {
+                other_groups.push(keywords);
             }
         }
+        let mut groups = author_groups;
+        groups.extend(other_groups);
         groups
     }
 
@@ -1384,6 +1394,52 @@ impl CrawlerStore {
             "guide_version": 1,
             "builtin_id": BUILTIN_CRAWLER_ID,
         })
+    }
+
+    /// 导出自定义爬虫（内置爬虫随程序自带，不导出）。
+    pub fn export_backup(&self) -> Vec<Value> {
+        let reg = self.state.read();
+        reg.entries
+            .iter()
+            .filter(|e| !e.builtin)
+            .map(|e| json!({"file": e.source_file, "content": e.raw}))
+            .collect()
+    }
+
+    /// 从备份恢复自定义爬虫，整体替换当前自定义爬虫文件。
+    pub fn import_backup(&self, rows: &[Value]) -> usize {
+        let existing: Vec<String> = {
+            let reg = self.state.read();
+            reg.entries
+                .iter()
+                .filter(|e| !e.builtin)
+                .map(|e| e.source_file.clone())
+                .collect()
+        };
+        for file in existing {
+            if !file.is_empty() {
+                let _ = std::fs::remove_file(self.dir.join(&file));
+            }
+        }
+        let mut count = 0usize;
+        for row in rows {
+            let content = row.get("content").and_then(Value::as_str).unwrap_or("");
+            if content.trim().is_empty() {
+                continue;
+            }
+            let Ok(manifest) = parse_manifest_content(content, false) else {
+                continue;
+            };
+            if manifest.id == BUILTIN_CRAWLER_ID {
+                continue;
+            }
+            let file_name = format!("{}.crawler.json", manifest.id);
+            if self.persist_manifest(&manifest, &file_name).is_ok() {
+                count += 1;
+            }
+        }
+        self.reload();
+        count
     }
 
     pub fn list(&self) -> Vec<CrawlerEntry> {
@@ -2274,11 +2330,11 @@ mod tests {
         assert!(!entry.allows_mode("other"));
         assert_eq!(entry.modes_text(), "只追新作品（resume） / 补全历史（full）");
 
-        // title_regex rule splits actors; author rule is fallback group.
+        // 自动匹配始终以作者名第一优先级：author 组在前，title_regex 组在后。
         let groups = entry.folder_match_groups("演员甲", "[演员乙/演员丙] 某标题");
         assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0], vec!["演员乙".to_string(), "演员丙".to_string()]);
-        assert_eq!(groups[1], vec!["演员甲".to_string()]);
+        assert_eq!(groups[0], vec!["演员甲".to_string()]);
+        assert_eq!(groups[1], vec!["演员乙".to_string(), "演员丙".to_string()]);
 
         let html = r##"
             <h1>作者&辛</h1>

@@ -99,6 +99,32 @@ impl Pan115Store {
         *self.auth.write() = Some(auth.clone());
     }
 
+    /// 导出 115 网页 Cookie / OAuth 登录凭据，供配置备份使用。
+    pub fn export_backup(&self) -> Value {
+        self.auth
+            .read()
+            .as_ref()
+            .and_then(|a| serde_json::to_value(a).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    /// 从备份恢复 115 登录凭据。
+    pub fn import_backup(&self, value: &Value) -> bool {
+        if !value.is_object() {
+            return false;
+        }
+        let Ok(auth) = serde_json::from_value::<Pan115Auth>(value.clone()) else {
+            return false;
+        };
+        if auth.access_token.is_empty() && auth.refresh_token.is_empty() {
+            return false;
+        }
+        self.save_auth(&auth);
+        *self.profile_cache.write() = None;
+        *self.offline_cache.write() = None;
+        true
+    }
+
     pub fn status(&self) -> Value {
         let auth = self.auth.read().clone().unwrap_or_default();
         json!({
