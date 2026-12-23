@@ -226,6 +226,38 @@ impl ShareStore {
         removed
     }
 
+    /// 导出全部分享记录（含 token、提取码、有效期、下载次数），供配置备份使用。
+    pub fn export_all(&self) -> Vec<Value> {
+        self.list()
+            .into_iter()
+            .filter_map(|rec| serde_json::to_value(rec).ok())
+            .collect()
+    }
+
+    /// 用备份中的分享记录整体替换当前记录。
+    pub fn import_all(&self, rows: &[Value]) -> usize {
+        let mut next: HashMap<String, ShareRecord> = HashMap::new();
+        for row in rows {
+            let Ok(mut rec) = serde_json::from_value::<ShareRecord>(row.clone()) else {
+                continue;
+            };
+            if rec.id.trim().is_empty() {
+                rec.id = format!("s_{}", random_token(8));
+            }
+            if rec.token.trim().is_empty() {
+                rec.token = random_token(18);
+            }
+            if rec.created_at <= 0 {
+                rec.created_at = now_ts();
+            }
+            next.insert(rec.id.clone(), rec);
+        }
+        let count = next.len();
+        *self.map.write() = next;
+        self.save();
+        count
+    }
+
     /// Reserve one download atomically. On success the record's download_count is
     /// already incremented; if serving the file fails callers can roll it back via
     /// `release_download`.
