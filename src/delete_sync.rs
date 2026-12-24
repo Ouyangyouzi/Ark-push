@@ -17,12 +17,8 @@ use crate::strm_tasks::parse_play_target;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-const POLL_INTERVAL: Duration = Duration::from_secs(5);
-/// 每隔多少轮强制完整重扫一次目录（忽略目录 mtime 缓存），
-/// 防止部分文件系统 mtime 精度低导致漏掉删除事件。
-const FULL_SCAN_EVERY_TICKS: u64 = 12;
 const LOCAL_ACCOUNT_ID: i64 = -2;
 const SKIP_DIRS: &[&str] = &[".git", "@eaDir", "#recycle", "$RECYCLE.BIN", "node_modules"];
 
@@ -248,25 +244,62 @@ fn delete_sync_enabled(st: &AppState) -> bool {
     })
 }
 
+fn env_u64(key: &str, default: u64, min: u64, max: u64) -> u64 {
+    std::env::var(key)
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(default)
+        .clamp(min, max)
+}
+
 pub fn spawn(st: Arc<AppState>) {
+    let root = PathBuf::from(st.cfg.strm_root.trim());
+    if root.as_os_str().is_empty() {
+        return;
+    }
+    // 网络文件系统（SMB/NFS/FUSE）上的目录 mtime 缓存不可靠，递归轮询代价极高；
+    // 默认关闭监听，避免空闲时持续产生大量 NAS 请求。
+    if let Some((mp, fs)) = crate::util::network_mount_for_path(&root) {
+        if !crate::util::env_truthy("STRM_WATCH_NETWORK") {
+            tracing::warn!(
+                "STRM 目录监听已停用：STRM_ROOT={} 位于网络文件系统 {}（{}）。为避免频繁扫描 NAS，默认不再后台递归轮询；如确需启用请设置 STRM_WATCH_NETWORK=1",
+                root.display(),
+                fs,
+                mp.display()
+            );
+            return;
+        }
+        tracing::warn!(
+            "STRM 目录监听运行在网络文件系统上：{}（{}），已按 STRM_WATCH_INTERVAL_SEC 限速",
+            mp.display(),
+            fs
+        );
+    }
+    let interval_secs = env_u64("STRM_WATCH_INTERVAL_SEC", 60, 10, 3600);
+    let full_secs = env_u64("STRM_WATCH_FULL_INTERVAL_SEC", 3600, 60, 86400);
+    tracing::info!("STRM 目录监听间隔：普通 {interval_secs}s / 完整 {full_secs}s");
     tokio::spawn(async move {
         let state = Arc::new(parking_lot::Mutex::new(SyncState::default()));
-        let mut tick: u64 = 0;
+        let mut last_full: Option<Instant> = None;
+        let mut tick = tokio::time::interval(Duration::from_secs(interval_secs));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tick.tick().await;
         loop {
-            tokio::time::sleep(POLL_INTERVAL).await;
-            tick = tick.wrapping_add(1);
-            // STRM 目录监听始终运行：即使没有开启“删除网盘源文件”联动，
-            // 也要在 Emby/媒体库删除 STRM 时立即清理容器内对应的匹配缓存。
-            let root = PathBuf::from(st.cfg.strm_root.trim());
-            if root.as_os_str().is_empty() || !root.is_dir() {
+            tick.tick().await;
+            if !root.is_dir() {
                 continue;
             }
-            let force = tick % FULL_SCAN_EVERY_TICKS == 0;
+            // 没有任何匹配缓存且未开启删除联动时，目录监听没有实际工作，直接跳过。
+            if !st.match_cache.has_records() && !delete_sync_enabled(&st) {
+                continue;
+            }
+            let force = last_full.map_or(true, |at| at.elapsed() >= Duration::from_secs(full_secs));
+            let root_scan = root.clone();
             let st_scan = st.clone();
             let state_scan = state.clone();
             let removed = match tokio::task::spawn_blocking(move || {
                 let mut guard = state_scan.lock();
-                let new_dirs = scan_dirs(&root, &guard.dirs, force);
+                let new_dirs = scan_dirs(&root_scan, &guard.dirs, force);
                 let current = flatten(&new_dirs);
                 let removed = diff_removed_entries(&guard.prev, &current, |path| {
                     st_scan.strm.take_self_deleted(path)
@@ -283,6 +316,9 @@ pub fn spawn(st: Arc<AppState>) {
                     continue;
                 }
             };
+            if force {
+                last_full = Some(Instant::now());
+            }
             let can_delete_cloud = delete_sync_enabled(&st);
             for (strm_path, target) in removed {
                 let file_aid = if target.account_id <= 0 {

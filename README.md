@@ -89,7 +89,9 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 全部环境变量见 **[.env.example](./.env.example)**。网盘账号凭据保存在容器 `/state`，由内置引擎自动加载和刷新。
 
-常用项：`HTTP_PORT`、`STATE_DIR`、`STRM_ROOT`、`ARK_EMBEDDED_ENGINE`、`LINK_ENABLED`、`SYNC_INTERVAL_MIN`、`LINK_INTERVAL_MIN`、`OFFLINE_TIMEOUT_MIN`、`NETCACHE_TTL_SEC`、`NETCACHE_SYNC_INTERVAL_SEC`、`LOG_LEVEL`、`TZ`。布尔值支持 `1`/`true`/`on`/`yes`/`y`。
+常用项：`HTTP_PORT`、`STATE_DIR`、`STRM_ROOT`、`ARK_EMBEDDED_ENGINE`、`LINK_ENABLED`、`SYNC_INTERVAL_MIN`、`LINK_INTERVAL_MIN`、`OFFLINE_TIMEOUT_MIN`、`NETCACHE_TTL_SEC`、`NETCACHE_SYNC_INTERVAL_SEC`、`STRM_WATCH_NETWORK`、`STRM_WATCH_INTERVAL_SEC`、`STRM_WATCH_FULL_INTERVAL_SEC`、`ALLOW_NETWORK_FS_SCAN`、`LOG_LEVEL`、`TZ`。布尔值支持 `1`/`true`/`on`/`yes`/`y`。
+
+> NAS 保护：当 `STRM_ROOT` 或本地存储根目录位于 SMB / NFS / FUSE 等网络文件系统时，Ark-push 默认关闭后台递归目录监听，并跳过高开销的全盘递归匹配扫描（仍支持目录浏览、直链播放、下载和按已知目录直接读取）。如确实需要恢复网络盘递归扫描，可设置 `STRM_WATCH_NETWORK=1` 或 `ALLOW_NETWORK_FS_SCAN=1`，并通过 `STRM_WATCH_INTERVAL_SEC` / `STRM_WATCH_FULL_INTERVAL_SEC` 控制频率。
 
 数据全部在 `/state`（`state.json`、`pending.db`、`search_fts.db`、`netcache.db`、`creds/`）。目录缓存与搜索索引为派生数据，可删除后由后台自动重建；`state.json` 与 `pending.db` 建议备份。
 

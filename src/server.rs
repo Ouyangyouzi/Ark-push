@@ -993,6 +993,23 @@ fn local_actor_label(st: &AppState) -> String {
         .unwrap_or_else(|| "本地硬盘".to_string())
 }
 
+fn local_recursive_scan_blocked(path: &FsPath) -> bool {
+    if crate::util::network_fs_scan_allowed() {
+        return false;
+    }
+    if crate::util::path_touches_network_fs(path) {
+        static WARN_ONCE: std::sync::Once = std::sync::Once::new();
+        WARN_ONCE.call_once(|| {
+            tracing::warn!(
+                "检测到本地存储位于网络文件系统（SMB/NFS/FUSE），已跳过自动递归扫描以保护 NAS；如需启用请设置 ALLOW_NETWORK_FS_SCAN=1"
+            );
+        });
+        true
+    } else {
+        false
+    }
+}
+
 /// 在本地硬盘的指定范围目录下扫描演员文件夹（返回相对于本地存储根目录的路径）。
 fn local_actor_scan_paths(
     st: &AppState,
@@ -1030,6 +1047,9 @@ fn local_actor_scan_paths(
                     }
                 }
             }
+        }
+        if local_recursive_scan_blocked(&start) {
+            continue;
         }
         let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
             std::collections::VecDeque::new();
@@ -5884,7 +5904,7 @@ fn local_search_items(st: &AppState, keyword: &str) -> Vec<Value> {
                 "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
             }));
         }
-        if out.len() < 200 {
+        if out.len() < 200 && !local_recursive_scan_blocked(&root) {
             let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
                 std::collections::VecDeque::new();
             queue.push_back((root.clone(), String::new(), 0));
@@ -15453,6 +15473,9 @@ fn build_local_pool_folders(st: &AppState, root: &str) -> Vec<PoolFolder> {
         }
     }
     let mut seen: HashSet<String> = HashSet::new();
+    if local_recursive_scan_blocked(&start) {
+        return out;
+    }
     let mut stack: Vec<(PathBuf, String, usize)> = vec![(start, root_norm.clone(), 0)];
     while let Some((dir, rel, depth)) = stack.pop() {
         if out.len() >= 20_000 {

@@ -194,6 +194,91 @@ pub fn safe_join(root: &Path, rel: &str) -> Option<PathBuf> {
     if out.starts_with(root) { Some(out) } else { None }
 }
 
+pub fn env_truthy(key: &str) -> bool {
+    std::env::var(key)
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes" | "y"))
+        .unwrap_or(false)
+}
+
+pub fn fstype_is_network(fstype: &str) -> bool {
+    let f = fstype.trim().to_ascii_lowercase();
+    f.starts_with("cifs")
+        || f.starts_with("smb")
+        || f.starts_with("nfs")
+        || (f.starts_with("fuse") && f != "fuseblk")
+        || matches!(
+            f.as_str(),
+            "davfs" | "davfs2" | "sshfs" | "9p" | "ceph" | "glusterfs" | "afs" | "beegfs"
+        )
+}
+
+fn unescape_mount_path(raw: &str) -> String {
+    raw.replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\012", "\n")
+        .replace("\\134", "\\")
+}
+
+fn parse_proc_mounts(raw: &str) -> Vec<(PathBuf, String)> {
+    raw.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let _dev = parts.next()?;
+            let mount_point = parts.next()?;
+            let fstype = parts.next()?.to_ascii_lowercase();
+            Some((PathBuf::from(unescape_mount_path(mount_point)), fstype))
+        })
+        .collect()
+}
+
+fn find_network_mount_for_path(
+    abs: &Path,
+    mounts: &[(PathBuf, String)],
+) -> Option<(PathBuf, String)> {
+    let mut own: Option<(usize, PathBuf, String)> = None;
+    let mut descendant: Option<(PathBuf, String)> = None;
+    for (mount_point, fstype) in mounts {
+        if !fstype_is_network(fstype) {
+            continue;
+        }
+        let mp = fs::canonicalize(mount_point).unwrap_or_else(|_| mount_point.clone());
+        if abs == mp || abs.starts_with(&mp) {
+            let len = mp.as_os_str().len();
+            if own.as_ref().map_or(true, |(best, _, _)| len > *best) {
+                own = Some((len, mp, fstype.clone()));
+            }
+        } else if mp.starts_with(abs) && descendant.is_none() {
+            descendant = Some((mp, fstype.clone()));
+        }
+    }
+    own.map(|(_, p, f)| (p, f)).or(descendant)
+}
+
+/// 判断路径自身或路径下的子挂载是否位于 SMB / NFS / FUSE 等网络文件系统。
+pub fn network_mount_for_path(path: &Path) -> Option<(PathBuf, String)> {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("/"))
+            .join(path)
+    };
+    let abs = fs::canonicalize(&abs).unwrap_or(abs);
+    let raw = fs::read_to_string("/proc/self/mounts")
+        .or_else(|_| fs::read_to_string("/proc/mounts"))
+        .ok()?;
+    let mounts = parse_proc_mounts(&raw);
+    find_network_mount_for_path(&abs, &mounts)
+}
+
+pub fn path_touches_network_fs(path: &Path) -> bool {
+    network_mount_for_path(path).is_some()
+}
+
+pub fn network_fs_scan_allowed() -> bool {
+    env_truthy("ALLOW_NETWORK_FS_SCAN")
+}
+
 pub fn content_type_for(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or("").to_lowercase().as_str() {
         "html" => "text/html; charset=utf-8",
@@ -205,5 +290,44 @@ pub fn content_type_for(path: &str) -> &'static str {
         "svg" => "image/svg+xml",
         "ico" => "image/x-icon",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_network_filesystem_types() {
+        for f in ["cifs", "smb3", "nfs", "nfs4", "fuse.sshfs", "davfs", "9p"] {
+            assert!(fstype_is_network(f), "{f} should be network fs");
+        }
+        for f in ["ext4", "xfs", "btrfs", "overlay", "tmpfs", "zfs"] {
+            assert!(!fstype_is_network(f), "{f} should be local fs");
+        }
+    }
+
+    #[test]
+    fn detects_network_mount_covering_path_or_child_mount() {
+        let mounts = vec![
+            (PathBuf::from("/"), "overlay".to_string()),
+            (PathBuf::from("/app/strm"), "cifs".to_string()),
+            (PathBuf::from("/mnt/nas/media"), "nfs4".to_string()),
+        ];
+        let own = find_network_mount_for_path(Path::new("/app/strm/actor"), &mounts).unwrap();
+        assert_eq!(own.0, PathBuf::from("/app/strm"));
+        assert_eq!(own.1, "cifs");
+        let child = find_network_mount_for_path(Path::new("/mnt/nas"), &mounts).unwrap();
+        assert_eq!(child.0, PathBuf::from("/mnt/nas/media"));
+        assert_eq!(child.1, "nfs4");
+        assert!(find_network_mount_for_path(Path::new("/srv/local/strm"), &mounts).is_none());
+    }
+
+    #[test]
+    fn parses_escaped_mount_points() {
+        let mounts = parse_proc_mounts("//nas/share /mnt/my\\040nas cifs rw 0 0\n/dev/sda1 / ext4 rw 0 0\n");
+        assert_eq!(mounts.len(), 2);
+        assert_eq!(mounts[0].0, PathBuf::from("/mnt/my nas"));
+        assert_eq!(mounts[0].1, "cifs");
     }
 }

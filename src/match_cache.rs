@@ -399,6 +399,10 @@ impl MatchCacheStore {
         self.map.read().values().cloned().collect()
     }
 
+    pub fn has_records(&self) -> bool {
+        !self.map.read().is_empty()
+    }
+
     pub fn clear_owner(&self, owner: &str) -> usize {
         self.remove_where(|rec| rec.owner == owner)
     }
