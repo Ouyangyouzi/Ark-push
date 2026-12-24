@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,6 +28,14 @@ const ANDROID_UA: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/5
 const TOKEN_LIFETIME_SECS: i64 = 2 * 60 * 60;
 const REFRESH_ADVANCE_SECS: i64 = 15 * 60;
 const PROFILE_TTL_SECS: i64 = 5 * 60;
+/// 与存储引擎的「智能主动认证刷新」共用同一个开关。
+pub const AUTH_REFRESH_SETTING: &str = "auth_active_refresh_enabled";
+const DEFAULT_COOKIE_CHECK_INTERVAL_SECS: i64 = 6 * 60 * 60;
+const MIN_COOKIE_CHECK_INTERVAL_SECS: i64 = 30 * 60;
+const MAX_COOKIE_CHECK_INTERVAL_SECS: i64 = 7 * 24 * 60 * 60;
+const AUTH_VERIFIED_SAVE_GAP_SECS: i64 = 15 * 60;
+const AUTH_RETRY_BASE_SECS: i64 = 60;
+const AUTH_RETRY_MAX_SECS: i64 = 60 * 60;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Pan115Error {
@@ -60,6 +69,20 @@ pub struct Pan115Auth {
     pub user_id: String,
     #[serde(default)]
     pub nickname: String,
+    /// 最近一次确认凭据有效的时间（扫码/粘贴登录、后台巡检或成功请求）。
+    #[serde(default)]
+    pub last_verified_at: i64,
+    /// 最近一次真正发出刷新请求的时间；用于失败退避，避免连续打刷新接口。
+    #[serde(default)]
+    pub last_refresh_at: i64,
+    #[serde(default)]
+    pub last_auth_attempt_at: i64,
+    #[serde(default)]
+    pub refresh_failures: u32,
+    #[serde(default)]
+    pub auth_expired: bool,
+    #[serde(default)]
+    pub last_auth_error: String,
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +111,7 @@ pub struct Pan115Store {
     offline_cache: Arc<RwLock<Option<(i64, Value)>>>,
     refresh_lock: Arc<tokio::sync::Mutex<()>>,
     qr_sessions: Arc<Mutex<HashMap<String, Pan115QrSession>>>,
+    last_activity_at: Arc<AtomicI64>,
 }
 
 impl Pan115Store {
@@ -106,8 +130,17 @@ impl Pan115Store {
             offline_cache: Arc::new(RwLock::new(None)),
             refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
             qr_sessions: Arc::new(Mutex::new(HashMap::new())),
+            last_activity_at: Arc::new(AtomicI64::new(0)),
         };
-        *store.auth.write() = store.load_auth();
+        let loaded = store.load_auth();
+        if let Some(activity) = loaded
+            .as_ref()
+            .map(|a| a.last_verified_at.max(a.updated_at))
+            .filter(|t| *t > 0)
+        {
+            store.last_activity_at.store(activity, Ordering::Relaxed);
+        }
+        *store.auth.write() = loaded;
         store
     }
 
@@ -116,7 +149,13 @@ impl Pan115Store {
     }
 
     fn load_auth(&self) -> Option<Pan115Auth> {
-        read_json(&self.auth_path()).and_then(|v| serde_json::from_value(v).ok())
+        read_json(&self.auth_path()).and_then(|v| {
+            let mut auth: Pan115Auth = serde_json::from_value(v).ok()?;
+            if auth.last_verified_at == 0 {
+                auth.last_verified_at = auth.updated_at;
+            }
+            Some(auth)
+        })
     }
 
     fn save_auth(&self, auth: &Pan115Auth) {
@@ -128,6 +167,82 @@ impl Pan115Store {
             let _ = atomic_write(&path, &raw, Some(0o600));
         }
         *self.auth.write() = Some(auth.clone());
+    }
+
+    fn mutate_auth<F: FnOnce(&mut Pan115Auth) -> bool>(&self, update: F) {
+        let next = {
+            let mut guard = self.auth.write();
+            match guard.as_mut() {
+                Some(auth) => {
+                    if update(auth) {
+                        Some(auth.clone())
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            }
+        };
+        if let Some(auth) = next {
+            self.save_auth(&auth);
+        }
+    }
+
+    fn note_activity(&self) {
+        self.last_activity_at.store(now(), Ordering::Relaxed);
+    }
+
+    /// 成功请求/主动校验后更新保活元数据；普通成功请求最多每 15 分钟落盘一次。
+    fn note_auth_success(&self, cookie: Option<&str>, refreshed: bool) {
+        let now_ts = now();
+        self.last_activity_at.store(now_ts, Ordering::Relaxed);
+        let cookie = cookie.map(|c| c.trim().to_string());
+        self.mutate_auth(|auth| {
+            if let Some(cookie) = cookie.as_deref() {
+                if auth.cookie.trim() != cookie {
+                    return false;
+                }
+            }
+            let stale = now_ts.saturating_sub(auth.last_verified_at) >= AUTH_VERIFIED_SAVE_GAP_SECS;
+            let dirty = refreshed
+                || auth.auth_expired
+                || !auth.last_auth_error.is_empty()
+                || auth.refresh_failures > 0
+                || stale;
+            if !dirty {
+                return false;
+            }
+            auth.last_verified_at = now_ts;
+            auth.auth_expired = false;
+            auth.last_auth_error.clear();
+            auth.refresh_failures = 0;
+            if refreshed {
+                auth.last_refresh_at = now_ts;
+            }
+            true
+        });
+    }
+
+    fn note_auth_attempt(&self) {
+        let now_ts = now();
+        self.mutate_auth(|auth| {
+            auth.last_auth_attempt_at = now_ts;
+            true
+        });
+    }
+
+    fn note_auth_failure(&self, message: &str, expired: bool) {
+        let text: String = message.chars().take(260).collect();
+        let now_ts = now();
+        self.mutate_auth(|auth| {
+            auth.last_auth_attempt_at = now_ts;
+            auth.refresh_failures = auth.refresh_failures.saturating_add(1).min(16);
+            auth.last_auth_error = text.clone();
+            if expired {
+                auth.auth_expired = true;
+            }
+            true
+        });
     }
 
     /// 导出 115 网页 Cookie / OAuth 登录凭据，供配置备份使用。
@@ -144,12 +259,17 @@ impl Pan115Store {
         if !value.is_object() {
             return false;
         }
-        let Ok(auth) = serde_json::from_value::<Pan115Auth>(value.clone()) else {
+        let Ok(mut auth) = serde_json::from_value::<Pan115Auth>(value.clone()) else {
             return false;
         };
         if auth.access_token.is_empty() && auth.refresh_token.is_empty() && auth.cookie.is_empty() {
             return false;
         }
+        if auth.last_verified_at == 0 {
+            auth.last_verified_at = auth.updated_at;
+        }
+        self.last_activity_at
+            .store(auth.last_verified_at, Ordering::Relaxed);
         self.save_auth(&auth);
         *self.profile_cache.write() = None;
         *self.offline_cache.write() = None;
@@ -167,6 +287,13 @@ impl Pan115Store {
         } else {
             "none"
         };
+        let now_ts = now();
+        let next_check_sec = if mode == "cookie" && !auth.auth_expired {
+            let last_ok = auth.last_verified_at.max(self.last_activity_at.load(Ordering::Relaxed));
+            Some((last_ok + cookie_check_interval_secs() - now_ts).max(0))
+        } else {
+            None
+        };
         json!({
             "ok": true,
             "connected": has_cookie || has_token,
@@ -177,9 +304,29 @@ impl Pan115Store {
             "nickname": auth.nickname,
             "has_refresh_token": !auth.refresh_token.is_empty(),
             "expires_at": auth.expires_at,
-            "expires_in": (auth.expires_at - now()).max(0),
+            "expires_in": (auth.expires_at - now_ts).max(0),
             "updated_at": auth.updated_at,
+            "auth_active_refresh": self.active_refresh_enabled(),
+            "auth_expired": auth.auth_expired,
+            "last_verified_at": auth.last_verified_at,
+            "last_refresh_at": auth.last_refresh_at,
+            "last_activity_at": self.last_activity_at.load(Ordering::Relaxed),
+            "last_auth_error": auth.last_auth_error,
+            "refresh_failures": auth.refresh_failures,
+            "cookie_check_interval_sec": cookie_check_interval_secs(),
+            "next_check_in_sec": next_check_sec,
         })
+    }
+
+    pub fn active_refresh_enabled(&self) -> bool {
+        self.state
+            .get_bool(AUTH_REFRESH_SETTING, Some(true))
+            .unwrap_or(true)
+    }
+
+    pub fn set_active_refresh_enabled(&self, enabled: bool) {
+        self.state
+            .set_setting(AUTH_REFRESH_SETTING, Value::Bool(enabled));
     }
 
     pub fn is_connected(&self) -> bool {
@@ -190,14 +337,14 @@ impl Pan115Store {
             .unwrap_or(false)
     }
 
-    fn auth_cookie(&self) -> Option<(String, String)> {
+    fn auth_cookie(&self) -> Option<(String, &'static str)> {
         let auth = self.auth.read();
         let a = auth.as_ref()?;
         let cookie = a.cookie.trim();
         if cookie.is_empty() {
             return None;
         }
-        Some((cookie.to_string(), a.app.clone()))
+        Some((cookie.to_string(), app_user_agent(&a.app)))
     }
 
     pub async fn profile(&self, force: bool) -> Pan115Result<Value> {
@@ -208,8 +355,8 @@ impl Pan115Store {
                 }
             }
         }
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            let profile = self.cookie_profile(&cookie).await?;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            let profile = self.cookie_profile(&cookie, ua).await?;
             *self.profile_cache.write() = Some((now(), profile.clone()));
             return Ok(profile);
         }
@@ -254,13 +401,21 @@ impl Pan115Store {
         } else {
             refresh_token.to_string()
         };
+        let now_ts = now();
         let auth = Pan115Auth {
             access_token: access_token.to_string(),
             refresh_token: refresh,
-            expires_at: now() + TOKEN_LIFETIME_SECS,
-            updated_at: now(),
+            expires_at: now_ts + TOKEN_LIFETIME_SECS,
+            updated_at: now_ts,
+            last_verified_at: now_ts,
+            last_refresh_at: now_ts,
+            last_auth_attempt_at: now_ts,
+            refresh_failures: 0,
+            auth_expired: false,
+            last_auth_error: String::new(),
             ..old
         };
+        self.last_activity_at.store(now_ts, Ordering::Relaxed);
         *self.profile_cache.write() = None;
         self.save_auth(&auth);
         self.state
@@ -292,12 +447,20 @@ impl Pan115Store {
         if let Some(form) = form {
             req = req.form(form);
         }
+        crate::cloud_guard::wait_slot().await;
         let resp = req
             .send()
             .await
             .map_err(|e| Pan115Error::Message(format!("115 扫码服务连接失败: {e}")))?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
+        if crate::cloud_guard::risk_signal(status.as_u16(), &text) {
+            crate::cloud_guard::report_risk("115 qr api").await;
+            return Err(Pan115Error::Message(format!(
+                "115 扫码接口触发访问保护/风控: {}",
+                truncate(&text, 220)
+            )));
+        }
         let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if !status.is_success() {
             return Err(Pan115Error::Message(format!(
@@ -319,6 +482,7 @@ impl Pan115Store {
         let uid_enc = urlencoding::encode(uid);
         for path in ["/api/1.0/web/1.0/qrcode", "/api/1.0/mac/1.0/qrcode"] {
             let url = format!("{}{}?uid={}", qrcode_base(), path, uid_enc);
+            crate::cloud_guard::wait_slot().await;
             let resp = self
                 .http
                 .get(&url)
@@ -457,7 +621,7 @@ impl Pan115Store {
                 let data = resp.get("data").cloned().unwrap_or(Value::Null);
                 let cookie_raw = cookie_from_qr_data(&data);
                 let cookie = normalize_cookie(&cookie_raw).map_err(Pan115Error::Message)?;
-                let profile = self.cookie_profile(&cookie).await?;
+                let profile = self.cookie_profile(&cookie, ua).await?;
                 self.save_cookie_auth(&cookie, &session.app, &profile)?;
                 self.qr_sessions.lock().remove(session_id);
                 Ok(json!({
@@ -479,7 +643,8 @@ impl Pan115Store {
     pub async fn login_cookie(&self, raw_cookie: &str, app: &str) -> Pan115Result<Value> {
         let cookie = normalize_cookie(raw_cookie).map_err(Pan115Error::Message)?;
         let app = normalize_qr_app(app).unwrap_or_else(|_| "web".to_string());
-        let profile = self.cookie_profile(&cookie).await?;
+        let ua = app_user_agent(&app);
+        let profile = self.cookie_profile(&cookie, ua).await?;
         self.save_cookie_auth(&cookie, &app, &profile)?;
         Ok(json!({
             "ok": true,
@@ -490,24 +655,32 @@ impl Pan115Store {
     }
 
     fn save_cookie_auth(&self, cookie: &str, app: &str, profile: &Value) -> Pan115Result<()> {
+        let now_ts = now();
         let auth = Pan115Auth {
             access_token: String::new(),
             refresh_token: String::new(),
             expires_at: 0,
-            updated_at: now(),
+            updated_at: now_ts,
             cookie: cookie.trim().to_string(),
             app: app.trim().to_string(),
             user_id: first_str(profile, &["user_id"]),
             nickname: first_str(profile, &["nickname"]),
+            last_verified_at: now_ts,
+            last_refresh_at: 0,
+            last_auth_attempt_at: 0,
+            refresh_failures: 0,
+            auth_expired: false,
+            last_auth_error: String::new(),
         };
-        *self.profile_cache.write() = Some((now(), profile.clone()));
+        self.last_activity_at.store(now_ts, Ordering::Relaxed);
+        *self.profile_cache.write() = Some((now_ts, profile.clone()));
         self.save_auth(&auth);
         self.state
             .set_setting("storage_driver", Value::String("115".into()));
         Ok(())
     }
 
-    async fn cookie_profile(&self, cookie: &str) -> Pan115Result<Value> {
+    async fn cookie_profile(&self, cookie: &str, ua: &str) -> Pan115Result<Value> {
         let info = self
             .web_json(
                 Method::GET,
@@ -516,7 +689,7 @@ impl Pan115Store {
                 &[("ct", "json".to_string())],
                 None,
                 cookie,
-                DEFAULT_UA,
+                ua,
             )
             .await?;
         let space = self
@@ -527,7 +700,7 @@ impl Pan115Store {
                 &[("count_space_nums", "1".to_string())],
                 None,
                 cookie,
-                DEFAULT_UA,
+                ua,
             )
             .await
             .unwrap_or(Value::Null);
@@ -558,6 +731,7 @@ impl Pan115Store {
             .header(COOKIE, cookie)
             .header(USER_AGENT, ua)
             .header(REFERER, "https://115.com/")
+            .header(ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9,en;q=0.8")
             .header(ACCEPT, "application/json, text/plain, */*")
             .header("X-Requested-With", "XMLHttpRequest");
         if let Some(form) = form {
@@ -575,6 +749,13 @@ impl Pan115Store {
             .map_err(|e| Pan115Error::Message(format!("115 网页接口请求失败: {e}")))?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
+        if crate::cloud_guard::risk_signal(status.as_u16(), &text) {
+            crate::cloud_guard::report_risk("115 web api").await;
+            return Err(Pan115Error::Message(format!(
+                "115 触发访问保护/风控，已全局降速冷却: {}",
+                truncate(&text, 240)
+            )));
+        }
         let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if !status.is_success() {
             return Err(Pan115Error::Message(format!(
@@ -615,14 +796,23 @@ impl Pan115Store {
                 || status.as_u16() == 401
                 || status.as_u16() == 403;
             if auth_like {
-                return Err(Pan115Error::Auth(format!("115 登录已失效，请重新登录：{msg}")));
+                let message = format!("115 登录已失效，请重新登录：{msg}");
+                if self
+                    .auth_cookie()
+                    .map(|(current, _)| current == cookie)
+                    .unwrap_or(false)
+                {
+                    self.note_auth_failure(&message, true);
+                }
+                return Err(Pan115Error::Auth(message));
             }
             return Err(Pan115Error::Message(format!("115 网页接口错误: {msg}")));
         }
+        self.note_auth_success(Some(cookie), false);
         Ok(payload)
     }
 
-    async fn list_files_cookie(&self, cookie: &str, parent_id: &str) -> Pan115Result<Vec<Value>> {
+    async fn list_files_cookie(&self, cookie: &str, ua: &str, parent_id: &str) -> Pan115Result<Vec<Value>> {
         let cid = normalize_id(parent_id);
         let mut out = Vec::new();
         let mut offset = 0usize;
@@ -650,7 +840,7 @@ impl Pan115Store {
                     ],
                     None,
                     cookie,
-                    DEFAULT_UA,
+                    ua,
                 )
                 .await?;
             let items = payload
@@ -680,7 +870,7 @@ impl Pan115Store {
         Ok(out)
     }
 
-    async fn get_file_info_cookie(&self, cookie: &str, file_id: &str) -> Pan115Result<Value> {
+    async fn get_file_info_cookie(&self, cookie: &str, ua: &str, file_id: &str) -> Pan115Result<Value> {
         let payload = self
             .web_json(
                 Method::GET,
@@ -689,7 +879,7 @@ impl Pan115Store {
                 &[("file_id", normalize_id(file_id))],
                 None,
                 cookie,
-                DEFAULT_UA,
+                ua,
             )
             .await?;
         let raw = payload
@@ -705,6 +895,7 @@ impl Pan115Store {
     async fn create_folder_cookie(
         &self,
         cookie: &str,
+        ua: &str,
         parent_id: &str,
         name: &str,
     ) -> Pan115Result<Value> {
@@ -719,7 +910,7 @@ impl Pan115Store {
                     ("cname".into(), name.to_string()),
                 ]),
                 cookie,
-                DEFAULT_UA,
+                ua,
             )
             .await?;
         let data = payload.get("data").cloned().unwrap_or(payload);
@@ -730,10 +921,11 @@ impl Pan115Store {
     async fn download_url_cookie(
         &self,
         cookie: &str,
+        api_ua: &str,
         file_id: &str,
         ua: &str,
     ) -> Pan115Result<Pan115Download> {
-        let info = self.get_file_info_cookie(cookie, file_id).await?;
+        let info = self.get_file_info_cookie(cookie, api_ua, file_id).await?;
         let pick_code = first_str(&info, &["pick_code", "pickcode", "pc", "code"]);
         if pick_code.is_empty() {
             return Err(Pan115Error::Message(format!(
@@ -820,6 +1012,7 @@ impl Pan115Store {
     async fn offline_add_cookie(
         &self,
         cookie: &str,
+        ua: &str,
         urls: &[String],
         parent_id: &str,
     ) -> Pan115Result<Value> {
@@ -854,7 +1047,7 @@ impl Pan115Store {
                 &[("ac", "add_task_urls".to_string())],
                 Some(vec![("data".into(), encoded)]),
                 cookie,
-                DEFAULT_UA,
+                ua,
             )
             .await?;
         let data = payload.get("data").cloned().unwrap_or(Value::Null);
@@ -872,7 +1065,7 @@ impl Pan115Store {
         Ok(decoded)
     }
 
-    async fn offline_tasks_cookie(&self, cookie: &str) -> Pan115Result<Value> {
+    async fn offline_tasks_cookie(&self, cookie: &str, ua: &str) -> Pan115Result<Value> {
         let mut all_tasks = Vec::new();
         let mut page = 1usize;
         loop {
@@ -888,7 +1081,7 @@ impl Pan115Store {
                     ],
                     None,
                     cookie,
-                    DEFAULT_UA,
+                    ua,
                 )
                 .await?;
             let tasks = payload
@@ -907,7 +1100,7 @@ impl Pan115Store {
         Ok(json!({"tasks": all_tasks}))
     }
 
-    async fn offline_delete_cookie(&self, cookie: &str, info_hash: &str) -> Pan115Result<()> {
+    async fn offline_delete_cookie(&self, cookie: &str, ua: &str, info_hash: &str) -> Pan115Result<()> {
         self.invalidate_offline_cache();
         self.web_json(
             Method::POST,
@@ -922,13 +1115,13 @@ impl Pan115Store {
                 ("flag".into(), "0".into()),
             ]),
             cookie,
-            DEFAULT_UA,
+            ua,
         )
         .await?;
         Ok(())
     }
 
-    async fn rename_cookie(&self, cookie: &str, file_id: &str, new_name: &str) -> Pan115Result<()> {
+    async fn rename_cookie(&self, cookie: &str, ua: &str, file_id: &str, new_name: &str) -> Pan115Result<()> {
         let id = normalize_id(file_id);
         let name = new_name.trim().to_string();
         self.web_json(
@@ -942,7 +1135,7 @@ impl Pan115Store {
                 (format!("files_new_name[{id}]"), name),
             ]),
             cookie,
-            DEFAULT_UA,
+            ua,
         )
         .await?;
         Ok(())
@@ -951,6 +1144,7 @@ impl Pan115Store {
     async fn move_files_cookie(
         &self,
         cookie: &str,
+        ua: &str,
         ids: &[String],
         target_parent: &str,
     ) -> Pan115Result<()> {
@@ -968,7 +1162,7 @@ impl Pan115Store {
             &[],
             Some(form),
             cookie,
-            DEFAULT_UA,
+            ua,
         )
         .await?;
         Ok(())
@@ -977,6 +1171,7 @@ impl Pan115Store {
     async fn copy_files_cookie(
         &self,
         cookie: &str,
+        ua: &str,
         ids: &[String],
         target_parent: &str,
     ) -> Pan115Result<()> {
@@ -994,13 +1189,13 @@ impl Pan115Store {
             &[],
             Some(form),
             cookie,
-            DEFAULT_UA,
+            ua,
         )
         .await?;
         Ok(())
     }
 
-    async fn delete_files_cookie(&self, cookie: &str, ids: &[String]) -> Pan115Result<()> {
+    async fn delete_files_cookie(&self, cookie: &str, ua: &str, ids: &[String]) -> Pan115Result<()> {
         if ids.is_empty() {
             return Ok(());
         }
@@ -1016,7 +1211,7 @@ impl Pan115Store {
             &[],
             Some(form),
             cookie,
-            DEFAULT_UA,
+            ua,
         )
         .await?;
         Ok(())
@@ -1025,6 +1220,7 @@ impl Pan115Store {
     async fn recycle_items_cookie(
         &self,
         cookie: &str,
+        ua: &str,
         limit: usize,
         offset: usize,
     ) -> Pan115Result<Value> {
@@ -1040,7 +1236,7 @@ impl Pan115Store {
                 ],
                 None,
                 cookie,
-                DEFAULT_UA,
+                ua,
             )
             .await?;
         let data = payload.get("data").cloned().unwrap_or(Value::Null);
@@ -1087,15 +1283,34 @@ impl Pan115Store {
         let Some(auth) = self.auth.read().clone() else {
             return Err(Pan115Error::NotLoggedIn);
         };
+        let now_ts = now();
         if !auth.access_token.is_empty()
-            && auth.expires_at > now() + REFRESH_ADVANCE_SECS
+            && !auth.auth_expired
+            && auth.expires_at > now_ts + REFRESH_ADVANCE_SECS
         {
             return Ok(auth.access_token);
         }
         let refresh_token = auth.refresh_token.trim().to_string();
         if refresh_token.is_empty() {
-            return Err(Pan115Error::Auth("缺少 refresh_token，请重新授权".into()));
+            let message = "缺少 refresh_token，请重新授权".to_string();
+            if !auth.access_token.is_empty() {
+                self.note_auth_failure(&message, true);
+            }
+            return Err(Pan115Error::Auth(message));
         }
+        if auth.refresh_failures > 0 && auth.last_auth_attempt_at > 0 {
+            let wait = auth_retry_delay_secs(auth.refresh_failures);
+            let elapsed = now_ts.saturating_sub(auth.last_auth_attempt_at);
+            if elapsed < wait {
+                return Err(Pan115Error::Auth(format!(
+                    "115 刷新处于退避冷却，{} 秒后重试：{}",
+                    wait - elapsed,
+                    auth.last_auth_error
+                )));
+            }
+        }
+        self.note_auth_attempt();
+        crate::cloud_guard::wait_slot().await;
         let resp = self
             .http
             .post(refresh_url())
@@ -1103,9 +1318,19 @@ impl Pan115Store {
             .form(&[("refresh_token", refresh_token.as_str())])
             .send()
             .await
-            .map_err(|e| Pan115Error::Message(format!("115 刷新请求失败: {e}")))?;
+            .map_err(|e| {
+                let msg = format!("115 刷新请求失败: {e}");
+                self.note_auth_failure(&msg, false);
+                Pan115Error::Message(msg)
+            })?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
+        if crate::cloud_guard::risk_signal(status.as_u16(), &text) {
+            crate::cloud_guard::report_risk("115 refresh token").await;
+            let msg = format!("115 刷新触发访问保护/风控: {}", truncate(&text, 220));
+            self.note_auth_failure(&msg, false);
+            return Err(Pan115Error::Message(msg));
+        }
         let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if !status.is_success() || !api_ok(&payload) {
             let msg = payload
@@ -1113,18 +1338,37 @@ impl Pan115Store {
                 .or_else(|| payload.get("msg"))
                 .and_then(Value::as_str)
                 .unwrap_or(&text);
-            return Err(Pan115Error::Auth(format!(
+            let lowered = msg.to_ascii_lowercase();
+            let expired = matches!(status.as_u16(), 400 | 401 | 403)
+                || msg.contains("过期")
+                || msg.contains("失效")
+                || msg.contains("无效")
+                || msg.contains("重新授权")
+                || msg.contains("登录")
+                || lowered.contains("expired")
+                || lowered.contains("invalid")
+                || lowered.contains("revoked");
+            let message = format!(
                 "115 刷新失败 HTTP {}: {}",
                 status.as_u16(),
                 truncate(msg, 300)
-            )));
+            );
+            self.note_auth_failure(&message, expired);
+            return Err(if expired {
+                Pan115Error::Auth(message)
+            } else {
+                Pan115Error::Message(message)
+            });
         }
         let data = payload.get("data").cloned().unwrap_or(payload);
         let access = first_str(&data, &["access_token", "accessToken"]);
         let next_refresh = first_str(&data, &["refresh_token", "refreshToken"]);
         if access.is_empty() {
-            return Err(Pan115Error::Auth("115 刷新响应缺少 access_token".into()));
+            let message = "115 刷新响应缺少 access_token".to_string();
+            self.note_auth_failure(&message, true);
+            return Err(Pan115Error::Auth(message));
         }
+        let now_ts = now();
         let next = Pan115Auth {
             access_token: access,
             refresh_token: if next_refresh.is_empty() {
@@ -1132,13 +1376,20 @@ impl Pan115Store {
             } else {
                 next_refresh
             },
-            expires_at: now() + TOKEN_LIFETIME_SECS,
-            updated_at: now(),
+            expires_at: now_ts + TOKEN_LIFETIME_SECS,
+            updated_at: now_ts,
             cookie: auth.cookie.clone(),
             app: auth.app.clone(),
             user_id: auth.user_id.clone(),
             nickname: auth.nickname.clone(),
+            last_verified_at: now_ts,
+            last_refresh_at: now_ts,
+            last_auth_attempt_at: now_ts,
+            refresh_failures: 0,
+            auth_expired: false,
+            last_auth_error: String::new(),
         };
+        self.last_activity_at.store(now_ts, Ordering::Relaxed);
         self.save_auth(&next);
         Ok(next.access_token)
     }
@@ -1182,6 +1433,13 @@ impl Pan115Store {
                 .map_err(|e| Pan115Error::Message(format!("115 请求失败: {e}")))?;
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
+            if crate::cloud_guard::risk_signal(status.as_u16(), &text) {
+                crate::cloud_guard::report_risk("115 open api").await;
+                return Err(Pan115Error::Message(format!(
+                    "115 触发访问保护/风控，已全局降速冷却: {}",
+                    truncate(&text, 240)
+                )));
+            }
             let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
             let auth_error = is_auth_error(status.as_u16(), &payload);
             if auth_error && !retried {
@@ -1217,13 +1475,14 @@ impl Pan115Store {
             if let Some(slot) = out {
                 *slot = data.clone();
             }
+            self.note_activity();
             return Ok(data);
         }
     }
 
     pub async fn list_files(&self, parent_id: &str) -> Pan115Result<Vec<Value>> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            return self.list_files_cookie(&cookie, parent_id).await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            return self.list_files_cookie(&cookie, ua, parent_id).await;
         }
         let cid = normalize_id(parent_id);
         let mut out = Vec::new();
@@ -1276,8 +1535,8 @@ impl Pan115Store {
     }
 
     pub async fn get_file_info(&self, file_id: &str) -> Pan115Result<Value> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            return self.get_file_info_cookie(&cookie, file_id).await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            return self.get_file_info_cookie(&cookie, ua, file_id).await;
         }
         let mut data = Value::Null;
         self.api_call(
@@ -1406,8 +1665,8 @@ impl Pan115Store {
     }
 
     pub async fn download_url(&self, file_id: &str, ua: &str) -> Pan115Result<Pan115Download> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            return self.download_url_cookie(&cookie, file_id, ua).await;
+        if let Some((cookie, auth_ua)) = self.auth_cookie() {
+            return self.download_url_cookie(&cookie, auth_ua, file_id, ua).await;
         }
         let info = self.get_file_info(file_id).await?;
         let pick_code = first_str(&info, &["pick_code", "pickcode", "pc", "code"]);
@@ -1443,8 +1702,8 @@ impl Pan115Store {
     }
 
     pub async fn create_folder(&self, parent_id: &str, name: &str) -> Pan115Result<Value> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            return self.create_folder_cookie(&cookie, parent_id, name).await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            return self.create_folder_cookie(&cookie, ua, parent_id, name).await;
         }
         let name = name.trim();
         if name.is_empty() {
@@ -1468,8 +1727,8 @@ impl Pan115Store {
     }
 
     pub async fn rename(&self, file_id: &str, new_name: &str) -> Pan115Result<()> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            return self.rename_cookie(&cookie, file_id, new_name).await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            return self.rename_cookie(&cookie, ua, file_id, new_name).await;
         }
         self.api_call(
             Method::POST,
@@ -1487,8 +1746,8 @@ impl Pan115Store {
     }
 
     pub async fn move_files(&self, ids: &[String], target_parent: &str) -> Pan115Result<()> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            return self.move_files_cookie(&cookie, ids, target_parent).await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            return self.move_files_cookie(&cookie, ua, ids, target_parent).await;
         }
         if ids.is_empty() {
             return Ok(());
@@ -1509,8 +1768,8 @@ impl Pan115Store {
     }
 
     pub async fn copy_files(&self, ids: &[String], target_parent: &str) -> Pan115Result<()> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            return self.copy_files_cookie(&cookie, ids, target_parent).await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            return self.copy_files_cookie(&cookie, ua, ids, target_parent).await;
         }
         if ids.is_empty() {
             return Ok(());
@@ -1532,8 +1791,8 @@ impl Pan115Store {
     }
 
     pub async fn delete_files(&self, ids: &[String]) -> Pan115Result<()> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            return self.delete_files_cookie(&cookie, ids).await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            return self.delete_files_cookie(&cookie, ua, ids).await;
         }
         if ids.is_empty() {
             return Ok(());
@@ -1555,8 +1814,8 @@ impl Pan115Store {
     }
 
     pub async fn offline_add(&self, urls: &[String], parent_id: &str) -> Pan115Result<Value> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            return self.offline_add_cookie(&cookie, urls, parent_id).await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            return self.offline_add_cookie(&cookie, ua, urls, parent_id).await;
         }
         self.invalidate_offline_cache();
         let urls: Vec<&str> = urls.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
@@ -1580,8 +1839,8 @@ impl Pan115Store {
     }
 
     pub async fn offline_tasks(&self) -> Pan115Result<Value> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            return self.offline_tasks_cookie(&cookie).await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            return self.offline_tasks_cookie(&cookie, ua).await;
         }
         let mut all_tasks = Vec::new();
         let mut page = 1usize;
@@ -1637,8 +1896,8 @@ impl Pan115Store {
     }
 
     pub async fn offline_delete(&self, info_hash: &str) -> Pan115Result<()> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            return self.offline_delete_cookie(&cookie, info_hash).await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            return self.offline_delete_cookie(&cookie, ua, info_hash).await;
         }
         self.invalidate_offline_cache();
         self.api_call(
@@ -1657,8 +1916,8 @@ impl Pan115Store {
     }
 
     pub async fn recycle_items(&self, limit: usize, offset: usize) -> Pan115Result<Value> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
-            return self.recycle_items_cookie(&cookie, limit, offset).await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            return self.recycle_items_cookie(&cookie, ua, limit, offset).await;
         }
         let data = self
             .api_call(
@@ -1720,7 +1979,7 @@ impl Pan115Store {
     }
 
     pub async fn recycle_delete(&self, tids: &[String]) -> Pan115Result<()> {
-        if let Some((cookie, _app)) = self.auth_cookie() {
+        if let Some((cookie, ua)) = self.auth_cookie() {
             let mut form: Vec<(String, String)> = tids
                 .iter()
                 .enumerate()
@@ -1734,7 +1993,7 @@ impl Pan115Store {
                 &[],
                 Some(form),
                 &cookie,
-                DEFAULT_UA,
+                ua,
             )
             .await?;
             return Ok(());
@@ -1753,6 +2012,98 @@ impl Pan115Store {
         )
         .await?;
         Ok(())
+    }
+
+    async fn cookie_verify(&self, cookie: &str, ua: &str) -> Pan115Result<Value> {
+        self.web_json(
+            Method::GET,
+            WEB_API_BASE,
+            "/user/info",
+            &[("ct", "json".into())],
+            None,
+            cookie,
+            ua,
+        )
+        .await
+    }
+
+    /// 智能主动认证刷新：与「存储引擎 → 智能主动认证刷新」开关绑定。
+    /// - Cookie 模式：空闲时按低频校验，成功续期元数据，失效标红，不刷接口；
+    /// - OAuth 模式：到期前 15 分钟预刷新，失败按指数退避，避免连续打刷新接口。
+    pub async fn proactive_tick(&self) -> Value {
+        if !self.active_refresh_enabled() {
+            return json!({"action": "disabled"});
+        }
+        let Some(auth) = self.auth.read().clone() else {
+            return json!({"action": "none"});
+        };
+        let now_ts = now();
+        if !auth.cookie.trim().is_empty() {
+            if auth.auth_expired {
+                return json!({"action": "skipped", "reason": "expired"});
+            }
+            let last_ok = auth
+                .last_verified_at
+                .max(self.last_activity_at.load(Ordering::Relaxed));
+            let interval = cookie_check_interval_secs();
+            let recently_failed = auth.refresh_failures > 0 && auth.last_auth_attempt_at > 0;
+            let due = if recently_failed {
+                now_ts
+                    >= auth
+                        .last_auth_attempt_at
+                        .saturating_add(auth_retry_delay_secs(auth.refresh_failures))
+            } else {
+                now_ts.saturating_sub(last_ok) >= interval
+            };
+            if !due {
+                return json!({"action": "skipped", "reason": "fresh"});
+            }
+            self.note_auth_attempt();
+            let ua = app_user_agent(&auth.app);
+            return match self.cookie_verify(&auth.cookie, ua).await {
+                Ok(_) => {
+                    self.note_auth_success(Some(&auth.cookie), false);
+                    tracing::info!("115 原生 Cookie 后台主动校验通过");
+                    json!({"action": "verified"})
+                }
+                Err(Pan115Error::Auth(msg)) => {
+                    tracing::warn!(error = %msg, "115 原生 Cookie 后台校验已失效，需要重新扫码");
+                    json!({"action": "expired", "error": msg})
+                }
+                Err(Pan115Error::NotLoggedIn) => json!({"action": "none"}),
+                Err(Pan115Error::Message(msg)) => {
+                    self.note_auth_failure(&msg, false);
+                    tracing::warn!(error = %msg, "115 原生 Cookie 后台校验失败，稍后重试");
+                    json!({"action": "retry", "error": msg})
+                }
+            };
+        }
+        if !auth.access_token.is_empty() || !auth.refresh_token.is_empty() {
+            let needs_refresh = auth.auth_expired
+                || (auth.expires_at > 0 && auth.expires_at - now_ts <= REFRESH_ADVANCE_SECS);
+            if !needs_refresh {
+                return json!({"action": "skipped", "reason": "fresh"});
+            }
+            if auth.refresh_token.trim().is_empty() {
+                return json!({"action": "skipped", "reason": "no_refresh_token"});
+            }
+            if auth.refresh_failures > 0 && auth.last_auth_attempt_at > 0 {
+                let wait = auth_retry_delay_secs(auth.refresh_failures);
+                if now_ts < auth.last_auth_attempt_at.saturating_add(wait) {
+                    return json!({"action": "skipped", "reason": "backoff"});
+                }
+            }
+            return match self.refresh().await {
+                Ok(_) => {
+                    tracing::info!("115 原生 OAuth token 后台主动刷新成功");
+                    json!({"action": "refreshed"})
+                }
+                Err(Pan115Error::Auth(msg)) => json!({"action": "failed", "error": msg}),
+                Err(Pan115Error::Message(msg)) => json!({"action": "retry", "error": msg}),
+                Err(Pan115Error::NotLoggedIn) => json!({"action": "none"}),
+            };
+        }
+        json!({"action": "none"})
     }
 
     pub async fn start_oauth(&self) -> Pan115Result<Value> {
@@ -1820,6 +2171,38 @@ impl Pan115Store {
         }
         Ok(json!({"status": status, "data": data, "raw": payload}))
     }
+}
+
+fn auth_retry_delay_secs(failures: u32) -> i64 {
+    let exp = failures.clamp(1, 6);
+    AUTH_RETRY_BASE_SECS
+        .saturating_mul(1i64 << exp)
+        .min(AUTH_RETRY_MAX_SECS)
+}
+
+fn cookie_check_interval_secs() -> i64 {
+    std::env::var("PAN115_COOKIE_CHECK_INTERVAL_SEC")
+        .ok()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(DEFAULT_COOKIE_CHECK_INTERVAL_SECS)
+        .clamp(MIN_COOKIE_CHECK_INTERVAL_SECS, MAX_COOKIE_CHECK_INTERVAL_SECS)
+}
+
+/// 后台认证保活调度：每 30 秒检查一次是否到期，实际请求受全局限速与指数退避约束。
+pub fn spawn_auth_refresh(store: Arc<Pan115Store>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(30));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            let result = store.proactive_tick().await;
+            let action = result.get("action").and_then(Value::as_str).unwrap_or("");
+            if matches!(action, "verified" | "refreshed" | "expired" | "failed" | "retry") {
+                tracing::debug!(%action, "115 主动认证刷新调度");
+            }
+        }
+    });
 }
 
 fn now() -> i64 {
@@ -1891,7 +2274,8 @@ fn qr_app_label(app: &str) -> &'static str {
     }
 }
 
-fn qr_user_agent(app: &str) -> &'static str {
+fn app_user_agent(app: &str) -> &'static str {
+    let app = app.trim().to_ascii_lowercase();
     if app.contains("ipad") {
         IPAD_UA
     } else if app.contains("android") {
@@ -1899,6 +2283,10 @@ fn qr_user_agent(app: &str) -> &'static str {
     } else {
         DEFAULT_UA
     }
+}
+
+fn qr_user_agent(app: &str) -> &'static str {
+    app_user_agent(app)
 }
 
 fn cookie_profile_from_parts(info: &Value, space: &Value, cookie: &str) -> Value {
@@ -2378,6 +2766,75 @@ mod cookie_tests {
         assert_eq!(profile["user_id"], "42");
         assert_eq!(profile["used_bytes"], 100);
         assert_eq!(profile["total_bytes"], 1000);
+    }
+
+    #[test]
+    fn device_user_agent_matches_qr_app() {
+        assert_eq!(app_user_agent("115ipad"), IPAD_UA);
+        assert_eq!(app_user_agent("115android"), ANDROID_UA);
+        assert_eq!(app_user_agent("web"), DEFAULT_UA);
+        assert_eq!(app_user_agent(""), DEFAULT_UA);
+        assert_eq!(app_user_agent("IPAD"), IPAD_UA);
+    }
+
+    #[test]
+    fn auth_metadata_defaults_for_old_credentials() {
+        let auth: Pan115Auth = serde_json::from_value(json!({
+            "cookie": "UID=1; CID=2; SEID=3; KID=4",
+            "app": "115ipad",
+            "updated_at": 123
+        }))
+        .unwrap();
+        assert_eq!(auth.last_verified_at, 0);
+        assert_eq!(auth.last_refresh_at, 0);
+        assert!(!auth.auth_expired);
+        assert!(auth.last_auth_error.is_empty());
+        assert_eq!(auth.refresh_failures, 0);
+    }
+
+    #[test]
+    fn auth_refresh_backoff_is_exponential_and_capped() {
+        assert_eq!(auth_retry_delay_secs(1), 120);
+        assert_eq!(auth_retry_delay_secs(2), 240);
+        assert_eq!(auth_retry_delay_secs(3), 480);
+        assert_eq!(auth_retry_delay_secs(6), 3600);
+        assert_eq!(auth_retry_delay_secs(16), 3600);
+    }
+
+    #[test]
+    fn active_refresh_setting_is_bound_and_persisted() {
+        let dir = std::env::temp_dir().join(format!(
+            "ark-pan115-auth-test-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let state = Arc::new(StateStore::new(dir.to_str().unwrap()));
+        let store = Pan115Store::new(state.clone());
+        assert!(store.active_refresh_enabled());
+        store.set_active_refresh_enabled(false);
+        assert!(!store.active_refresh_enabled());
+        assert_eq!(store.status()["auth_active_refresh"], json!(false));
+        let reopened = Pan115Store::new(state);
+        assert!(!reopened.active_refresh_enabled());
+        reopened.set_active_refresh_enabled(true);
+        assert!(reopened.active_refresh_enabled());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn proactive_tick_respects_binding_toggle() {
+        let dir = std::env::temp_dir().join(format!(
+            "ark-pan115-tick-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let state = Arc::new(StateStore::new(dir.to_str().unwrap()));
+        let store = Pan115Store::new(state);
+        store.set_active_refresh_enabled(false);
+        assert_eq!(store.proactive_tick().await["action"], "disabled");
+        store.set_active_refresh_enabled(true);
+        assert_eq!(store.proactive_tick().await["action"], "none");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
