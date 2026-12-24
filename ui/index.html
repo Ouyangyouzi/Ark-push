@@ -22288,9 +22288,7 @@ const NAS_DRIVERS = {
       { name: "password", label: "密码（可选）", type: "password", placeholder: "保存后不会回显" },
       { name: "domain", label: "域（可选）", placeholder: "WORKGROUP" },
       { name: "version", label: "SMB 协议版本", type: "select", default: "auto", options: [
-        { value: "auto", label: "自动" },
-        { value: "1.0", label: "SMB 1.0 (NT1)" },
-        { value: "2.0", label: "SMB 2.0" },
+        { value: "auto", label: "自动（推荐 SMB 3.1.1）" },
         { value: "2.1", label: "SMB 2.1" },
         { value: "3.0", label: "SMB 3.0" },
         { value: "3.0.2", label: "SMB 3.0.2" },
@@ -22310,7 +22308,7 @@ const NAS_DRIVERS = {
       { name: "server", label: "服务器地址", required: true, placeholder: "192.168.1.100 或 nas.local" },
       { name: "export_path", label: "导出目录", required: true, placeholder: "测试连接后从列表选择，或手动填写 /volume1/media" },
       { name: "version", label: "NFS 协议版本", type: "select", default: "auto", options: [
-        { value: "auto", label: "自动（优先 NFSv3）" },
+        { value: "auto", label: "自动（推荐 NFSv3）" },
         { value: "3", label: "NFSv3" },
         { value: "4", label: "NFSv4 / 4.0" },
         { value: "4.1", label: "NFSv4.1" },
