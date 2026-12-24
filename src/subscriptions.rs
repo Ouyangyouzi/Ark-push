@@ -520,6 +520,9 @@ pub struct Subscription {
     /// 续接订阅：是否检查已下载作品并从下一篇未下载作品继续（开启时覆盖跳过历史）。
     #[serde(default)]
     pub resume_check_downloaded: bool,
+    /// 续接订阅：补齐漏下作品（检查下载记录与保存文件夹已有文件，只下载之前漏下的作品并持续追更）。
+    #[serde(default)]
+    pub resume_fill_missing: bool,
     #[serde(default)]
     pub enabled: bool,
     /// "auto" = title-prefix folder matching using current match scope;
@@ -678,6 +681,7 @@ impl Subscription {
             "mode": self.mode,
             "resume_skip_history": self.resume_skip_history,
             "resume_check_downloaded": self.resume_check_downloaded,
+            "resume_fill_missing": self.resume_fill_missing,
             "enabled": self.enabled,
             "status": status,
             "folder_mode": self.folder_mode,
@@ -2493,8 +2497,10 @@ impl SubscriptionStore {
                 crawler.modes_text()
             ));
         }
-        let resume_check_downloaded = bool_value(v.get("resume_check_downloaded"));
-        let resume_skip_history = if resume_check_downloaded {
+        let resume_fill_missing = bool_value(v.get("resume_fill_missing"));
+        let resume_check_downloaded = bool_value(v.get("resume_check_downloaded")) && !resume_fill_missing;
+        let resume_check_any = resume_check_downloaded || resume_fill_missing;
+        let resume_skip_history = if resume_check_any {
             false
         } else if v.get("resume_skip_history").is_some() {
             bool_value(v.get("resume_skip_history"))
@@ -2608,12 +2614,12 @@ impl SubscriptionStore {
         let now = now_secs();
         let seen_ids: Vec<String> = posts.iter().map(|p| p.id.clone()).collect();
         let downloads: Vec<Value> =
-            if mode == "resume" && resume_check_downloaded && !resume_skip_history {
+            if mode == "resume" && resume_check_any && !resume_skip_history {
                 st.downloader.list()
             } else {
                 Vec::new()
             };
-        let marks = if mode == "resume" && resume_check_downloaded && !resume_skip_history {
+        let marks = if mode == "resume" && resume_check_any && !resume_skip_history {
             collect_downloaded_marks_with_files(
                 st,
                 folder_mode,
@@ -2632,7 +2638,7 @@ impl SubscriptionStore {
             &posts,
             mode,
             resume_skip_history,
-            resume_check_downloaded,
+            resume_check_any,
             &author_name,
             &marks,
         );
@@ -2649,6 +2655,7 @@ impl SubscriptionStore {
             mode: mode.to_string(),
             resume_skip_history,
             resume_check_downloaded,
+            resume_fill_missing,
             enabled: false,
             folder_mode: folder_mode.to_string(),
             auto_create_folder,
@@ -2731,17 +2738,26 @@ impl SubscriptionStore {
                 crawler.modes_text()
             ));
         }
-        let resume_check_downloaded = if v.get("resume_check_downloaded").is_some() {
+        let resume_fill_missing = if v.get("resume_fill_missing").is_some() {
+            bool_value(v.get("resume_fill_missing"))
+        } else {
+            existing.resume_fill_missing
+        };
+        let mut resume_check_downloaded = if v.get("resume_check_downloaded").is_some() {
             bool_value(v.get("resume_check_downloaded"))
         } else {
             existing.resume_check_downloaded
         };
+        if resume_fill_missing {
+            resume_check_downloaded = false;
+        }
+        let resume_check_any = resume_check_downloaded || resume_fill_missing;
         let mut resume_skip_history = if v.get("resume_skip_history").is_some() {
             bool_value(v.get("resume_skip_history"))
         } else {
             existing.resume_skip_history
         };
-        if resume_check_downloaded {
+        if resume_check_any {
             resume_skip_history = false;
         }
         let folder_mode = match v
@@ -2858,14 +2874,15 @@ impl SubscriptionStore {
         let mut backfill: Vec<SubPost> = Vec::new();
         let mut extra_seen_ids: Vec<String> = Vec::new();
         let mut downloaded_marks: Vec<DownloadedMark> = Vec::new();
-        let check_downloaded = mode == "resume" && resume_check_downloaded;
+        let check_downloaded = mode == "resume" && resume_check_any;
         let should_backfill = if mode == "full" {
             existing.mode != "full"
         } else if mode == "resume" && !resume_skip_history {
             existing.mode != "resume"
                 || existing.resume_skip_history
                 || existing.resume_check_downloaded != resume_check_downloaded
-                || resume_check_downloaded
+                || existing.resume_fill_missing != resume_fill_missing
+                || resume_check_any
         } else {
             false
         };
@@ -2923,6 +2940,7 @@ impl SubscriptionStore {
             s.mode = mode.clone();
             s.resume_skip_history = if s.mode == "resume" { resume_skip_history } else { true };
             s.resume_check_downloaded = if s.mode == "resume" { resume_check_downloaded } else { false };
+            s.resume_fill_missing = if s.mode == "resume" { resume_fill_missing } else { false };
             if check_downloaded {
                 prune_downloaded_pending(
                     &mut s.pending,
@@ -3666,7 +3684,9 @@ async fn worker_tick(st: &Arc<AppState>) {
                         let mut new_posts: Vec<SubPost> =
                             raw_new_posts.into_iter().map(sub_post_from_crawler).collect();
                         let mut skipped_ids: Vec<String> = Vec::new();
-                        if !new_posts.is_empty() && sub.resume_check_downloaded {
+                        let check_new_posts =
+                            sub.mode == "resume" && (sub.resume_check_downloaded || sub.resume_fill_missing);
+                        if !new_posts.is_empty() && check_new_posts {
                             let downloads = st.downloader.list();
                             let marks = collect_downloaded_marks_with_files(
                                 st,
@@ -3787,6 +3807,7 @@ mod tests {
             mode: "full".into(),
             resume_skip_history: true,
             resume_check_downloaded: false,
+            resume_fill_missing: false,
             enabled: true,
             folder_mode: "auto".into(),
             auto_create_folder: false,
@@ -3838,6 +3859,7 @@ mod tests {
             mode: "full".into(),
             resume_skip_history: true,
             resume_check_downloaded: false,
+            resume_fill_missing: false,
             enabled,
             folder_mode: "auto".into(),
             auto_create_folder: false,
