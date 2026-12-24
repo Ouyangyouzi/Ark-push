@@ -286,13 +286,13 @@ pub fn normalize_version(protocol: &str, raw: &str) -> Result<String, String> {
     match protocol {
         "smb" => match v.as_str() {
             "auto" => Ok("auto".into()),
-            "1" | "1.0" | "nt1" => Ok("1.0".into()),
-            "2" | "2.0" | "smb2_02" => Ok("2.0".into()),
+            // SMB 仅支持 2.1 及以上；旧配置中的 1.0 / 2.0 自动升级到最低支持的 2.1
+            "1" | "1.0" | "nt1" | "2" | "2.0" | "smb2_02" => Ok("2.1".into()),
             "2.1" | "smb2_10" => Ok("2.1".into()),
             "3" | "3.0" | "smb3_00" => Ok("3.0".into()),
             "3.0.2" | "smb3_02" => Ok("3.0.2".into()),
             "3.1" | "3.1.1" | "smb3_11" => Ok("3.1.1".into()),
-            _ => Err(format!("不支持的 SMB 协议版本：{raw}")),
+            _ => Err(format!("不支持的 SMB 协议版本：{raw}（仅支持 2.1 及以上）")),
         },
         "nfs" => match v.as_str() {
             "auto" => Ok("auto".into()),
@@ -308,8 +308,6 @@ pub fn normalize_version(protocol: &str, raw: &str) -> Result<String, String> {
 
 fn smbclient_protocol(version: &str) -> Option<&'static str> {
     match normalize_version("smb", version).ok().as_deref() {
-        Some("1.0") => Some("NT1"),
-        Some("2.0") => Some("SMB2_02"),
         Some("2.1") => Some("SMB2_10"),
         Some("3.0") => Some("SMB3_00"),
         Some("3.0.2") => Some("SMB3_02"),
@@ -1080,6 +1078,8 @@ mod tests {
         assert_eq!(normalize_version("smb", "auto").unwrap(), "auto");
         assert_eq!(normalize_version("smb", "2.1").unwrap(), "2.1");
         assert_eq!(normalize_version("smb", "3.1.1").unwrap(), "3.1.1");
+        assert_eq!(normalize_version("smb", "1.0").unwrap(), "2.1");
+        assert_eq!(normalize_version("smb", "2.0").unwrap(), "2.1");
         assert!(normalize_version("smb", "4.0").unwrap_err().contains("SMB"));
         assert_eq!(normalize_version("nfs", "4.0").unwrap(), "4");
         assert_eq!(normalize_version("nfs", "4.2").unwrap(), "4.2");
