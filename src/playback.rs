@@ -58,7 +58,7 @@ impl PlaybackService {
             let range = request_range(headers);
             let link = match self.native_link(file_id, ua).await {
                 Ok(link) => link,
-                Err(e) => return error_response(StatusCode::BAD_GATEWAY, e),
+                Err(e) => return error_response(StatusCode::BAD_GATEWAY, e.to_string()),
             };
             if self.mode() == "redirect" {
                 return redirect_response(&link.url);
@@ -76,6 +76,32 @@ impl PlaybackService {
             .await
     }
 
+    /// 强制本机代理模式：用于浏览器无法直接播放、需要按 Range 同源拉流的 TS 等格式。
+    pub async fn serve_proxy(
+        &self,
+        account_id: i64,
+        file_id: &str,
+        file_name: &str,
+        headers: &HeaderMap,
+        method: Method,
+    ) -> Response {
+        let ua = request_user_agent(headers);
+        if self.use_native_for(account_id) {
+            let range = request_range(headers);
+            let link = match self.native_link(file_id, ua).await {
+                Ok(link) => link,
+                Err(e) => return error_response(StatusCode::BAD_GATEWAY, e.to_string()),
+            };
+            return self.proxy_native(&link.url, ua, &range, method).await;
+        }
+        let client = match self.pool.client_for(&Value::Null).await {
+            Ok(c) => c,
+            Err(e) => return error_response(StatusCode::BAD_GATEWAY, e.to_string()),
+        };
+        self.serve_with_client_proxy(client, account_id, file_id, file_name, headers, method)
+            .await
+    }
+
     /// 下载模式：始终以附件形式返回，强制浏览器保存为文件而不是在线打开。
     pub async fn serve_download(
         &self,
@@ -90,7 +116,7 @@ impl PlaybackService {
             let range = request_range(headers);
             let link = match self.native_link(file_id, ua).await {
                 Ok(link) => link,
-                Err(e) => return error_response(StatusCode::BAD_GATEWAY, e),
+                Err(e) => return error_response(StatusCode::BAD_GATEWAY, e.to_string()),
             };
             return proxy_download_url(&link.url, ua, &range, method, file_name).await;
         }
@@ -98,8 +124,17 @@ impl PlaybackService {
             Ok(c) => c,
             Err(e) => return error_response(StatusCode::BAD_GATEWAY, e.to_string()),
         };
-        self.serve_with_client_opts(client, account_id, file_id, file_name, headers, method, true)
-            .await
+        self.serve_with_client_opts(
+            client,
+            account_id,
+            file_id,
+            file_name,
+            headers,
+            method,
+            true,
+            false,
+        )
+        .await
     }
 
     pub fn invalidate_account(&self, account_id: i64) {
@@ -155,8 +190,17 @@ impl PlaybackService {
         headers: &HeaderMap,
         method: Method,
     ) -> Response {
-        self.serve_with_client_opts(client, account_id, file_id, file_name, headers, method, false)
-            .await
+        self.serve_with_client_opts(
+            client,
+            account_id,
+            file_id,
+            file_name,
+            headers,
+            method,
+            false,
+            false,
+        )
+        .await
     }
 
     pub async fn serve_with_client_download(
@@ -168,8 +212,40 @@ impl PlaybackService {
         headers: &HeaderMap,
         method: Method,
     ) -> Response {
-        self.serve_with_client_opts(client, account_id, file_id, file_name, headers, method, true)
-            .await
+        self.serve_with_client_opts(
+            client,
+            account_id,
+            file_id,
+            file_name,
+            headers,
+            method,
+            true,
+            false,
+        )
+        .await
+    }
+
+    /// 强制本机代理模式：用于浏览器无法直接播放、需要按 Range 同源拉流的 TS 等格式。
+    pub async fn serve_with_client_proxy(
+        &self,
+        client: Arc<LitePanClient>,
+        account_id: i64,
+        file_id: &str,
+        file_name: &str,
+        headers: &HeaderMap,
+        method: Method,
+    ) -> Response {
+        self.serve_with_client_opts(
+            client,
+            account_id,
+            file_id,
+            file_name,
+            headers,
+            method,
+            false,
+            true,
+        )
+        .await
     }
 
     async fn serve_with_client_opts(
@@ -181,10 +257,11 @@ impl PlaybackService {
         headers: &HeaderMap,
         method: Method,
         download: bool,
+        force_proxy: bool,
     ) -> Response {
         let ua = request_user_agent(headers);
         let range = request_range(headers);
-        if !download {
+        if !download && !force_proxy {
             if let Some(location) = self.cached_redirect(account_id, file_id, ua) {
                 return redirect_response(&location);
             }
@@ -204,6 +281,9 @@ impl PlaybackService {
             {
                 if download {
                     return proxy_download_url(location, ua, &range, method, file_name).await;
+                }
+                if force_proxy {
+                    return proxy_inline_url(location, ua, &range, method, file_name).await;
                 }
                 self.remember_redirect(account_id, file_id, ua, location.to_string());
                 return redirect_response(location);
@@ -478,6 +558,79 @@ async fn proxy_download_url(
         .unwrap_or_else(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
+async fn proxy_inline_url(
+    url: &str,
+    ua: &str,
+    range: &str,
+    method: Method,
+    file_name: &str,
+) -> Response {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(6 * 3600))
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    let mut req = client.request(method.clone(), url);
+    if !ua.trim().is_empty() {
+        req = req.header(reqwest::header::USER_AGENT, ua);
+    }
+    req = req
+        .header(reqwest::header::REFERER, "https://115.com/")
+        .header(reqwest::header::ACCEPT, "*/*")
+        .header(reqwest::header::ACCEPT_ENCODING, "identity");
+    if !range.is_empty() && method != Method::HEAD {
+        req = req.header(reqwest::header::RANGE, range);
+    }
+    let upstream = match req.send().await {
+        Ok(r) => r,
+        Err(e) => return error_response(StatusCode::BAD_GATEWAY, e.to_string()),
+    };
+    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
+    let mut builder = Response::builder().status(status);
+    let mut content_type = String::from(
+        upstream
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+    );
+    if (content_type.is_empty() || content_type.starts_with("application/octet-stream"))
+        && !file_name.is_empty()
+    {
+        if let Some(mime) = mime_guess::from_path(file_name).first_raw() {
+            content_type = String::from(mime);
+        }
+    }
+    if !content_type.is_empty() {
+        builder = builder.header(header::CONTENT_TYPE, content_type);
+    }
+    for key in [
+        header::CONTENT_LENGTH,
+        header::CONTENT_RANGE,
+        header::ACCEPT_RANGES,
+        header::ETAG,
+        header::LAST_MODIFIED,
+    ] {
+        if let Some(v) = upstream.headers().get(&key) {
+            if let Ok(s) = v.to_str() {
+                builder = builder.header(key, s);
+            }
+        }
+    }
+    builder = builder.header(header::CONTENT_DISPOSITION, "inline");
+    if method == Method::HEAD {
+        return builder
+            .body(Body::empty())
+            .unwrap_or_else(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
+    }
+    let stream = upstream
+        .bytes_stream()
+        .map(|r| r.map_err(|e| std::io::Error::other(e)));
+    builder
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
 fn redirect_response(url: &str) -> Response {
     match HeaderValue::from_str(url) {
         Ok(location) => Response::builder()
@@ -632,6 +785,141 @@ mod tests {
         assert!(
             request.to_lowercase().contains("user-agent: vlc/3.0"),
             "{request}"
+        );
+
+        let _ = std::fs::remove_dir_all(&state_dir);
+    }
+
+    #[tokio::test]
+    async fn serve_with_client_proxy_streams_redirect_target_with_range() {
+        use super::{LitePanClient, PlaybackService};
+        use crate::config::Config;
+        use crate::litepan::LitePanPool;
+        use crate::pan115::Pan115Store;
+        use crate::state::StateStore;
+        use axum::body::to_bytes;
+        use axum::http::header::{self, HeaderMap, HeaderValue};
+        use axum::http::{Method, StatusCode};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let cdn_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let cdn_addr = cdn_listener.local_addr().unwrap();
+        let cdn = tokio::spawn(async move {
+            let (mut stream, _) = cdn_listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                let n = stream.read(&mut chunk).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp2t\r\nContent-Length: 4\r\nContent-Range: bytes 2-5/10\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n2345",
+                )
+                .await;
+            let _ = stream.shutdown().await;
+            String::from_utf8_lossy(&buf).to_string()
+        });
+
+        let lp_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let lp_addr = lp_listener.local_addr().unwrap();
+        let location = format!("http://{cdn_addr}/video.ts?sign=abc");
+        let lp = tokio::spawn(async move {
+            let (mut stream, _) = lp_listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                let n = stream.read(&mut chunk).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let reply = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(reply.as_bytes()).await;
+            let _ = stream.shutdown().await;
+            String::from_utf8_lossy(&buf).to_string()
+        });
+
+        let state_dir =
+            std::env::temp_dir().join(format!("ark-playback-proxy-test-{}", std::process::id()));
+        std::env::set_var("STATE_DIR", &state_dir);
+        let state = Arc::new(StateStore::new(state_dir.to_str().unwrap()));
+        let cfg = Config::from_env().unwrap();
+        let service = PlaybackService::new(
+            Arc::new(Pan115Store::new(state.clone())),
+            Arc::new(LitePanPool::new(cfg, state)),
+        );
+        let client = Arc::new(
+            LitePanClient::new(
+                &format!("http://{lp_addr}"),
+                "tester",
+                "secret",
+                state_dir.to_str().unwrap(),
+                true,
+            )
+            .unwrap(),
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(header::USER_AGENT, HeaderValue::from_static("Mozilla/5.0 TS"));
+        headers.insert(header::RANGE, HeaderValue::from_static("bytes=2-5"));
+
+        let response = service
+            .serve_with_client_proxy(
+                client,
+                42,
+                "file-42",
+                "测试视频.ts",
+                &headers,
+                Method::GET,
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("video/mp2t")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_DISPOSITION)
+                .and_then(|value| value.to_str().ok()),
+            Some("inline")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok()),
+            Some("bytes 2-5/10")
+        );
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(&body[..], b"2345");
+
+        let cdn_request = cdn.await.unwrap();
+        assert!(
+            cdn_request.to_lowercase().contains("range: bytes=2-5"),
+            "{cdn_request}"
+        );
+        let lp_request = lp.await.unwrap();
+        assert!(
+            lp_request.to_lowercase().contains("user-agent: mozilla/5.0 ts"),
+            "{lp_request}"
         );
         let _ = std::fs::remove_dir_all(&state_dir);
     }

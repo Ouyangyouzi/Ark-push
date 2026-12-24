@@ -11628,19 +11628,132 @@ function renderPlayerSide(){
   const onEl = list.querySelector(".player-side-item.on");
   if (onEl && onEl.scrollIntoView){ try { onEl.scrollIntoView({ block: "nearest" }); } catch(e){} }
 }
-function openPlayer(url, title, item, accountId){
+let mpegtsPlayer = null, mpegtsLibPromise = null, playerLoadSeq = 0;
+function loadMpegtsLib(){
+  if (window.mpegts) return Promise.resolve(window.mpegts);
+  if (mpegtsLibPromise) return mpegtsLibPromise;
+  mpegtsLibPromise = new Promise((resolve, reject) => {
+    const sc = document.createElement("script");
+    sc.src = "/mpegts.js";
+    sc.onload = () => window.mpegts ? resolve(window.mpegts) : reject(new Error("mpegts.js 加载失败"));
+    sc.onerror = () => { mpegtsLibPromise = null; reject(new Error("mpegts.js 加载失败")); };
+    document.head.appendChild(sc);
+  });
+  return mpegtsLibPromise;
+}
+function destroyMpegtsPlayer(){
+  const p = mpegtsPlayer;
+  mpegtsPlayer = null;
+  if (!p) return;
+  try { p.pause(); } catch(e){}
+  try { p.unload(); } catch(e){}
+  try { p.detachMediaElement(); } catch(e){}
+  try { p.destroy(); } catch(e){}
+}
+function isTsPlayback(title, item, url){
+  const names = [title, item && item.name];
+  try{
+    const u = new URL(String(url || ""), location.href);
+    if (/\.(ts|m2ts|mts)$/i.test(u.pathname)) names.push(u.pathname);
+    ["n", "name", "file_name", "path"].forEach(k => {
+      const v = u.searchParams.get(k);
+      if (v) names.push(v);
+    });
+  }catch(e){}
+  return names.some(v => /\.(ts|m2ts|mts)\s*$/i.test(String(v || "").split(/[?#]/)[0].trim()));
+}
+function prepareMpegtsUrl(url){
+  const raw = String(url || "");
+  try{
+    const u = new URL(raw, location.href);
+    if (u.pathname.startsWith("/api/strm/play/") || u.pathname === "/api/play/stream"){
+      if (!u.searchParams.has("proxy")) u.searchParams.set("proxy", "1");
+    }
+    return u.href;
+  }catch(e){ return raw; }
+}
+async function openPlayer(url, title, item, accountId){
   playerItem = item || null;
   playerAccount = Number(accountId || 0);
   $("playerTitle").textContent = title || "";
   const v = $("playerVideo");
+  const seq = ++playerLoadSeq;
+  destroyMpegtsPlayer();
+  v.pause();
+  v.removeAttribute("src");
+  try { v.load(); } catch(e){}
   applyPlayerAudioDefaults(v);
-  v.src = url;
   $("playerOv").classList.remove("hidden");
   const lb = $("btnPlayerLoc"); if (lb) lb.classList.toggle("hidden", !playerItem);
   renderPlayerSide();
-  v.play().catch(() => {});
+  if (!isTsPlayback(title, item, url)){
+    v.src = url;
+    v.play().catch(() => {});
+    return;
+  }
+  let lib;
+  try {
+    lib = await loadMpegtsLib();
+  } catch(err) {
+    if (seq === playerLoadSeq){
+      toast("TS 播放器加载失败：" + ((err && err.message) || "未知错误"), true);
+      v.src = url;
+      v.play().catch(() => {});
+    }
+    return;
+  }
+  if (seq !== playerLoadSeq || $("playerOv").classList.contains("hidden")) return;
+  if (!lib || !lib.isSupported || !lib.isSupported()){
+    toast("当前浏览器不支持 MSE，无法直接播放 TS 视频", true);
+    v.src = url;
+    v.play().catch(() => {});
+    return;
+  }
+  let errorShown = false;
+  try {
+    const p = lib.createPlayer({
+      type: "mpegts",
+      isLive: false,
+      url: prepareMpegtsUrl(url),
+      cors: true
+    }, {
+      enableWorker: true,
+      enableStashBuffer: false,
+      stashInitialSize: 128,
+      lazyLoad: false,
+      seekType: "range",
+      autoCleanupSourceBuffer: true
+    });
+    mpegtsPlayer = p;
+    p.on(lib.Events.ERROR, (type, detail, info) => {
+      if (mpegtsPlayer !== p){
+        return;
+      }
+      console.warn("TS player error", type, detail, info);
+      const errTypes = lib.ErrorTypes || {};
+      const fatal = type === errTypes.NETWORK_ERROR || type === errTypes.MEDIA_ERROR || detail === "FormatUnsupported";
+      if (fatal && !errorShown){
+        errorShown = true;
+        const raw = info && (info.msg || info.reason);
+        const detailText = raw ? String(raw) : String(detail || "格式或网络异常");
+        toast("TS 视频播放失败：" + detailText, true);
+      }
+    });
+    p.attachMediaElement(v);
+    p.load();
+    const pr = p.play();
+    if (pr && pr.catch) pr.catch(() => { try { v.play().catch(() => {}); } catch(e){} });
+  } catch(err) {
+    if (seq !== playerLoadSeq) return;
+    destroyMpegtsPlayer();
+    toast("TS 播放器初始化失败：" + ((err && err.message) || err), true);
+    v.src = url;
+    v.play().catch(() => {});
+  }
 }
 function closePlayer(){
+  playerLoadSeq++;
+  destroyMpegtsPlayer();
   const v = $("playerVideo");
   v.pause(); v.removeAttribute("src"); v.load();
   $("playerOv").classList.add("hidden");
