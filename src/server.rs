@@ -1429,6 +1429,8 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/litepan/create-file", post(lp_create_file))
         .route("/api/litepan/read-text", post(lp_read_text))
         .route("/api/litepan/save-text", post(lp_save_text))
+        .route("/api/litepan/read-file", post(lp_read_file))
+        .route("/api/litepan/save-file", post(lp_save_file))
         .route("/api/litepan/upload", post(lp_upload).layer(DefaultBodyLimit::disable()))
         .route("/api/litepan/upload/tasks", get(lp_upload_tasks))
         .route("/api/upload/records", get(upload_records_list))
@@ -8736,6 +8738,7 @@ async fn lp_create_file(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResu
 }
 
 const TEXT_PREVIEW_MAX_BYTES: usize = 2 * 1024 * 1024;
+const FILE_PREVIEW_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 async fn read_local_prefix(path: &FsPath, limit: usize) -> Result<Vec<u8>, String> {
     let file = tokio::fs::File::open(path)
@@ -8759,7 +8762,7 @@ async fn fetch_remote_prefix(url: &str, ua: &str, limit: usize) -> Result<Vec<u8
         .map_err(|e| format!("初始化下载客户端失败: {e}"))?;
     let mut req = client
         .get(url)
-        .header(header::RANGE, format!("bytes=0-{}", limit))
+        .header(header::RANGE, format!("bytes=0-{limit}"))
         .header(header::REFERER, "https://115.com/")
         .header(header::ACCEPT, "*/*");
     if !ua.trim().is_empty() {
@@ -8786,6 +8789,54 @@ async fn fetch_remote_prefix(url: &str, ua: &str, limit: usize) -> Result<Vec<u8
     Ok(out)
 }
 
+fn preview_can_edit(st: &AppState, account_id: i64, native: bool) -> bool {
+    if account_id == LOCAL_ACCOUNT_ID {
+        return true;
+    }
+    if native {
+        return st.pan115.can_upload();
+    }
+    account_id != 0
+}
+
+async fn read_account_prefix(
+    st: &Arc<AppState>,
+    v: &Value,
+    account_id: i64,
+    file_id: &str,
+    name: &str,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
+    if account_id == LOCAL_ACCOUNT_ID {
+        let path = local_relative_path(st, file_id)?;
+        let meta = tokio::fs::metadata(&path)
+            .await
+            .map_err(|e| format!("文件不存在: {e}"))?;
+        if !meta.is_file() {
+            return Err("不是文件".into());
+        }
+        return read_local_prefix(&path, limit).await;
+    }
+    if native_active_for(st, account_id) {
+        let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+        let link = st
+            .pan115
+            .download_url(file_id, ua)
+            .await
+            .map_err(|e| e.to_string())?;
+        return fetch_remote_prefix(&link.url, ua, limit).await;
+    }
+    let client = st
+        .pool
+        .client_for(v)
+        .await
+        .map_err(|e| e.to_string())?;
+    client
+        .download_file(account_id, file_id, name, limit + 1)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 async fn lp_read_text(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let account_id = json_i64(&v, "account_id", 0);
@@ -8796,37 +8847,10 @@ async fn lp_read_text(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult
     }
     let limit = TEXT_PREVIEW_MAX_BYTES;
     let native = native_active_for(&st, account_id);
-    let can_edit = account_id == LOCAL_ACCOUNT_ID || (!native && account_id != 0);
-    let raw = if account_id == LOCAL_ACCOUNT_ID {
-        let path = local_relative_path(&st, &file_id).map_err(bad)?;
-        let meta = tokio::fs::metadata(&path)
-            .await
-            .map_err(|e| bad(format!("文件不存在: {e}")))?;
-        if !meta.is_file() {
-            return Err(bad("不是文件"));
-        }
-        read_local_prefix(&path, limit).await.map_err(bad)?
-    } else if native {
-        let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
-        let link = st
-            .pan115
-            .download_url(&file_id, ua)
-            .await
-            .map_err(|e| bad(e.to_string()))?;
-        fetch_remote_prefix(&link.url, ua, limit)
-            .await
-            .map_err(bad)?
-    } else {
-        let client = st
-            .pool
-            .client_for(&v)
-            .await
-            .map_err(|e| bad(e.to_string()))?;
-        client
-            .download_file(account_id, &file_id, &name, limit + 1)
-            .await
-            .map_err(|e| bad(e.to_string()))?
-    };
+    let can_edit = preview_can_edit(&st, account_id, native);
+    let raw = read_account_prefix(&st, &v, account_id, &file_id, &name, limit)
+        .await
+        .map_err(bad)?;
     let truncated = raw.len() > limit;
     let bytes = if truncated { &raw[..limit] } else { &raw[..] };
     Ok(ok(json!({
@@ -8837,86 +8861,156 @@ async fn lp_read_text(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult
         "limit": limit,
         "can_edit": can_edit && !truncated,
         "editable": can_edit && !truncated,
+        "writable_native": native && can_edit,
         "encoding_hint": if truncated { "binary_or_large" } else { "text" },
         "base64": base64::engine::general_purpose::STANDARD.encode(bytes),
     })))
 }
 
-async fn lp_save_text(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn lp_read_file(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let account_id = json_i64(&v, "account_id", 0);
     let file_id = json_str(&v, "file_id");
     let name = json_str(&v, "name");
-    let parent_id = json_str(&v, "parent_id");
-    let content = v
-        .get("content")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let bytes = content.as_bytes();
-    if bytes.len() > TEXT_PREVIEW_MAX_BYTES {
-        return Err(bad("文本超过 2MB，暂不支持在线保存"));
-    }
     if file_id.is_empty() {
         return Err(bad("缺少 file_id"));
     }
+    let limit = json_i64(&v, "limit", FILE_PREVIEW_MAX_BYTES as i64)
+        .clamp(1024, (FILE_PREVIEW_MAX_BYTES * 3 / 2) as i64) as usize;
+    let native = native_active_for(&st, account_id);
+    let can_edit = preview_can_edit(&st, account_id, native);
+    let raw = read_account_prefix(&st, &v, account_id, &file_id, &name, limit)
+        .await
+        .map_err(bad)?;
+    let truncated = raw.len() > limit;
+    let bytes = if truncated { &raw[..limit] } else { &raw[..] };
+    Ok(ok(json!({
+        "ok": true,
+        "name": name,
+        "size": bytes.len(),
+        "truncated": truncated,
+        "limit": limit,
+        "can_edit": can_edit && !truncated,
+        "editable": can_edit && !truncated,
+        "writable_native": native && can_edit,
+        "base64": base64::engine::general_purpose::STANDARD.encode(bytes),
+    })))
+}
+
+/// 统一把字节写回任意存储账号：本地直接原子写盘；原生 115 上传替换；LitePan 网盘账号覆盖上传。
+async fn save_account_bytes(
+    st: &Arc<AppState>,
+    v: &Value,
+    bytes: Vec<u8>,
+) -> Result<Value, String> {
+    let account_id = json_i64(v, "account_id", 0);
+    let file_id = json_str(v, "file_id");
+    let name = json_str(v, "name");
+    let parent_id = json_str(v, "parent_id");
+    let dir_path = json_str(v, "path");
+    if file_id.is_empty() {
+        return Err("缺少 file_id".into());
+    }
+    if bytes.len() > FILE_PREVIEW_MAX_BYTES {
+        return Err("文件超过 16MB，暂不支持在线保存".into());
+    }
     if account_id == LOCAL_ACCOUNT_ID {
-        let path = local_relative_path(&st, &file_id).map_err(bad)?;
+        let path = local_relative_path(st, &file_id)?;
         let meta = tokio::fs::metadata(&path)
             .await
-            .map_err(|e| bad(format!("文件不存在: {e}")))?;
+            .map_err(|e| format!("文件不存在: {e}"))?;
         if !meta.is_file() {
-            return Err(bad("不是文件"));
+            return Err("不是文件".into());
         }
         let path2 = path.clone();
-        let data = bytes.to_vec();
+        let data = bytes.clone();
         tokio::task::spawn_blocking(move || {
             crate::util::atomic_write(&path2, &data, None)
                 .map_err(|e| format!("保存失败: {e}"))
         })
         .await
-        .map_err(|e| bad(format!("保存任务失败: {e}")))?
-        .map_err(bad)?;
+        .map_err(|e| format!("保存任务失败: {e}"))??;
         st.actor_paths.clear_account(LOCAL_ACCOUNT_ID);
         st.dir_cache.clear();
-        invalidate_m3u8_cache_for_account(&st, LOCAL_ACCOUNT_ID);
-        clear_cloud_actor_records_for_account(&st, LOCAL_ACCOUNT_ID);
-        wake_netcache(&st);
-        return Ok(ok(json!({
+        invalidate_m3u8_cache_for_account(st, LOCAL_ACCOUNT_ID);
+        clear_cloud_actor_records_for_account(st, LOCAL_ACCOUNT_ID);
+        wake_netcache(st);
+        return Ok(json!({
             "ok": true,
             "size": bytes.len(),
             "native_local": true,
-        })));
+        }));
     }
-    if native_active_for(&st, account_id) {
-        return Err(bad("原生 115 直连暂不支持在线编辑保存，请使用本地存储或 LitePan 网盘账号"));
+    if native_active_for(st, account_id) {
+        let res = st
+            .pan115
+            .replace_file_content(&file_id, &parent_id, &dir_path, &name, &bytes)
+            .await
+            .map_err(|e| format!("保存失败: {e}"))?;
+        invalidate_actor_caches_for_payload(st, &json!({"account_id": account_id}));
+        invalidate_m3u8_cache_for_account(st, account_id);
+        clear_cloud_actor_records_for_account(st, account_id);
+        wake_netcache(st);
+        return Ok(json!({
+            "ok": true,
+            "size": bytes.len(),
+            "native": true,
+            "result": res,
+        }));
     }
     if name.is_empty() {
-        return Err(bad("缺少文件名"));
+        return Err("缺少文件名".into());
     }
     let client = st
         .pool
-        .client_for(&v)
+        .client_for(v)
         .await
-        .map_err(|e| bad(e.to_string()))?;
+        .map_err(|e| e.to_string())?;
     let target_dir = if !parent_id.trim().is_empty() {
         parent_id.trim().to_string()
     } else {
-        json_str(&v, "path")
+        dir_path
     };
     let res = client
-        .upload_file(account_id, &target_dir, &name, bytes.to_vec())
+        .upload_file(account_id, &target_dir, &name, bytes.clone())
         .await
-        .map_err(|e| bad(format!("保存失败: {e}")))?;
-    invalidate_actor_caches_for_payload(&st, &json!({"account_id": account_id}));
+        .map_err(|e| format!("保存失败: {e}"))?;
+    invalidate_actor_caches_for_payload(st, &json!({"account_id": account_id}));
     st.fileindex
         .invalidate_dir_by_file_id(account_id, target_dir.trim_matches('/'));
-    wake_netcache(&st);
-    Ok(ok(json!({
+    wake_netcache(st);
+    Ok(json!({
         "ok": true,
         "size": bytes.len(),
         "result": res,
-    })))
+    }))
+}
+
+async fn lp_save_text(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let content = v.get("content").and_then(Value::as_str).unwrap_or("");
+    let bytes = content.as_bytes().to_vec();
+    if bytes.len() > TEXT_PREVIEW_MAX_BYTES {
+        return Err(bad("文本超过 2MB，暂不支持在线保存"));
+    }
+    let res = save_account_bytes(&st, &v, bytes).await.map_err(bad)?;
+    Ok(ok(res))
+}
+
+async fn lp_save_file(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let raw = json_str(&v, "base64");
+    if raw.is_empty() {
+        return Err(bad("缺少 base64 内容"));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(raw.trim().as_bytes())
+        .map_err(|e| bad(format!("内容解码失败: {e}")))?;
+    if bytes.len() > FILE_PREVIEW_MAX_BYTES {
+        return Err(bad("文件超过 16MB，暂不支持在线保存"));
+    }
+    let res = save_account_bytes(&st, &v, bytes).await.map_err(bad)?;
+    Ok(ok(res))
 }
 
 fn string_array(v: &Value, key: &str) -> Vec<String> {
