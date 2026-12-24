@@ -4771,13 +4771,95 @@ async fn storage_account_refresh_auth(
     Ok(ok(json!({"ok": true, "data": data})))
 }
 
+fn parse_setting_bool(v: &Value) -> Option<bool> {
+    if let Some(b) = v.as_bool() {
+        return Some(b);
+    }
+    match v.as_str()?.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "on" | "yes" => Some(true),
+        "false" | "0" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn auth_refresh_item(enabled: bool) -> Value {
+    json!({
+        "key": crate::pan115::AUTH_REFRESH_SETTING,
+        "value": if enabled { "true" } else { "false" },
+        "default": "true",
+    })
+}
+
+fn api_error_text(e: &ApiError) -> String {
+    e.body
+        .get("error")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{:?}", e))
+}
+
 async fn storage_settings(State(st): State<Arc<AppState>>) -> ApiResult {
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(Method::GET, "/api/admin/settings", None, None)
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
+    let local_explicit = !st
+        .state
+        .get_setting(crate::pan115::AUTH_REFRESH_SETTING, Value::Null)
+        .is_null();
+    let mut local_enabled = st.pan115.active_refresh_enabled();
+    let mut warning: Option<String> = None;
+    let remote: Result<Value, String> = match storage_client(&st).await {
+        Ok(client) => client
+            .request(Method::GET, "/api/admin/settings", None, None)
+            .await
+            .map_err(|e| e.to_string()),
+        Err(e) => Err(api_error_text(&e)),
+    };
+    let mut data = match remote {
+        Ok(mut data) => {
+            if let Some(items) = data.get_mut("items").and_then(Value::as_array_mut) {
+                if let Some(pos) = items.iter().position(|it| {
+                    it.get("key").and_then(Value::as_str)
+                        == Some(crate::pan115::AUTH_REFRESH_SETTING)
+                }) {
+                    if !local_explicit {
+                        if let Some(remote_enabled) =
+                            parse_setting_bool(items[pos].get("value").unwrap_or(&Value::Null))
+                        {
+                            if remote_enabled != local_enabled {
+                                st.pan115.set_active_refresh_enabled(remote_enabled);
+                                local_enabled = remote_enabled;
+                            }
+                        }
+                    }
+                    let item = auth_refresh_item(local_enabled);
+                    items[pos]["value"] = item["value"].clone();
+                    items[pos]["default"] = item["default"].clone();
+                } else {
+                    items.insert(0, auth_refresh_item(local_enabled));
+                }
+            } else if let Some(obj) = data.as_object_mut() {
+                obj.insert("items".into(), json!([auth_refresh_item(local_enabled)]));
+            } else {
+                data = json!({"items": [auth_refresh_item(local_enabled)]});
+            }
+            data
+        }
+        Err(e) => {
+            warning = Some(format!(
+                "多平台存储引擎设置暂不可用，已回退 115 原生认证保活设置：{e}"
+            ));
+            json!({"items": [auth_refresh_item(local_enabled)], "engine_available": false})
+        }
+    };
+    if warning.is_some() {
+        if let Some(obj) = data.as_object_mut() {
+            obj.insert("engine_available".into(), json!(false));
+        }
+    }
+    Ok(ok(json!({
+        "ok": true,
+        "data": data,
+        "warning": warning,
+        "native115": st.pan115.status(),
+    })))
 }
 
 async fn storage_settings_update(
@@ -4785,12 +4867,44 @@ async fn storage_settings_update(
     body: Bytes,
 ) -> ApiResult {
     let v = parse_body(&body)?;
-    let client = storage_client(&st).await?;
-    let data = client
+    let mut local_toggle: Option<bool> = None;
+    if let Some(raw) = v.get(crate::pan115::AUTH_REFRESH_SETTING) {
+        let enabled = parse_setting_bool(raw)
+            .ok_or_else(|| bad("auth_active_refresh_enabled 需为 true/false"))?;
+        st.pan115.set_active_refresh_enabled(enabled);
+        local_toggle = Some(enabled);
+    }
+    let client = match storage_client(&st).await {
+        Ok(client) => client,
+        Err(e) => {
+            if local_toggle.is_some() {
+                return Ok(ok(json!({
+                    "ok": true,
+                    "data": {"items": [auth_refresh_item(local_toggle.unwrap_or(true))], "engine_available": false},
+                    "warning": format!("已保存 115 原生认证保活设置；多平台存储引擎不可用，其余引擎设置未保存：{}", api_error_text(&e)),
+                    "native115": st.pan115.status(),
+                })));
+            }
+            return Err(bad(format!("多平台存储引擎不可用：{}", api_error_text(&e))));
+        }
+    };
+    match client
         .request(Method::PUT, "/api/admin/settings", None, Some(v))
         .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
+    {
+        Ok(data) => Ok(ok(json!({
+            "ok": true,
+            "data": data,
+            "native115": st.pan115.status(),
+        }))),
+        Err(e) if local_toggle.is_some() => Ok(ok(json!({
+            "ok": true,
+            "data": {"items": [auth_refresh_item(local_toggle.unwrap_or(true))], "engine_available": false},
+            "warning": format!("已保存 115 原生认证保活设置；多平台存储引擎设置保存失败：{e}"),
+            "native115": st.pan115.status(),
+        }))),
+        Err(e) => Err(bad(format!("保存存储引擎设置失败：{e}"))),
+    }
 }
 
 async fn storage_overview(State(st): State<Arc<AppState>>) -> ApiResult {

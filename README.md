@@ -93,6 +93,8 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 > NAS 保护：当 `STRM_ROOT` 或本地存储根目录位于 SMB / NFS / FUSE 等网络文件系统时，Ark-push 默认关闭后台递归目录监听，并跳过高开销的全盘递归匹配扫描（仍支持目录浏览、直链播放、下载和按已知目录直接读取）。如确实需要恢复网络盘递归扫描，可设置 `STRM_WATCH_NETWORK=1` 或 `ALLOW_NETWORK_FS_SCAN=1`，并通过 `STRM_WATCH_INTERVAL_SEC` / `STRM_WATCH_FULL_INTERVAL_SEC` 控制频率。
 
+> 云盘防风控与认证保活：所有云盘 API 共用全局限速（`CLOUD_API_MIN_INTERVAL_MS`，默认 2000ms 叠加随机抖动）；遇到 429/限流/风控提示会进入全局指数冷却。115 原生 Cookie/扫码登录使用与登录端一致的设备 UA，并与「存储引擎 → 智能主动认证刷新」开关绑定：OAuth token 到期前 15 分钟预刷新，失败按指数退避；Cookie 模式仅在空闲时按 `PAN115_COOKIE_CHECK_INTERVAL_SEC`（默认 6 小时）低频校验，失效后标记并暂停后台请求，不会高频刷接口。任务繁忙或同一账号多工具共用时建议关闭主动刷新。
+
 数据全部在 `/state`（`state.json`、`pending.db`、`search_fts.db`、`netcache.db`、`creds/`）。目录缓存与搜索索引为派生数据，可删除后由后台自动重建；`state.json` 与 `pending.db` 建议备份。
 
 ## CLI
