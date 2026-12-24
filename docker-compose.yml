@@ -14,6 +14,7 @@ services:
     # 不需要再写 ports 映射；Web 里改反代端口后直接监听宿主机。
     # 注意：Windows / macOS 的 Docker Desktop 不支持 host 模式，Linux/NAS 可用。
     network_mode: host
+    # 镜像已包含 cifs-utils / nfs-common / smbclient，可在页面测试连接扫描 SMB 共享或 NFS 导出目录并选择读写/只读挂载。
     # 如需在页面中使用「NAS 挂载（SMB / NFS）」，容器需要挂载权限（二选一）：
     # 1) 取消下面一行开启特权模式（推荐仅在内网 NAS 场景使用）
     # privileged: true

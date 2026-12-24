@@ -1359,8 +1359,10 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/local/status", get(local_status))
         .route("/api/local/config", post(local_config_save).delete(local_config_delete))
         .route("/api/nas/mounts", get(nas_mounts_list).post(nas_mount_save))
+        .route("/api/nas/scan", post(nas_scan))
         .route("/api/nas/mounts/{id}/mount", post(nas_mount_mount))
         .route("/api/nas/mounts/{id}/unmount", post(nas_mount_unmount))
+        .route("/api/nas/mounts/{id}/access", post(nas_mount_access))
         .route("/api/nas/mounts/{id}", delete(nas_mount_delete))
         .route("/api/local/file", get(local_file))
         .route("/api/favorites", get(favorites_get).post(favorites_post))
@@ -14163,6 +14165,12 @@ fn nas_find_input<'a>(mounts: &'a [crate::nas::NasMount], id: &str) -> Option<cr
     mounts.iter().find(|m| m.id == id).cloned()
 }
 
+async fn nas_scan(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let result = crate::nas::scan_nas(&st.state, &v).await.map_err(bad)?;
+    Ok(ok(result))
+}
+
 async fn nas_mount_save(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let id = json_str(&v, "id");
@@ -14171,13 +14179,66 @@ async fn nas_mount_save(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResu
     } else {
         nas_find_input(&crate::nas::load_mounts(&st.state), id.trim())
     };
+    let old = existing.clone();
     let mount = crate::nas::upsert_from_input(&st.state, &v, existing).map_err(bad)?;
-    let (mounted, error) = match crate::nas::mount_one(&st.state, &mount).await {
-        Ok(()) => (true, String::new()),
-        Err(err) => (false, err),
+    let mut unmount_err = String::new();
+    if let Some(old_mount) = old.as_ref() {
+        if crate::nas::is_mounted(&old_mount.mount_path)
+            && crate::nas::needs_remount(old_mount, &mount)
+        {
+            if let Err(err) = crate::nas::unmount_one(&st.state, old_mount).await {
+                unmount_err = err;
+            }
+        }
+    }
+    let (mounted, error) = if !unmount_err.is_empty() {
+        (crate::nas::is_mounted(&mount.mount_path), unmount_err)
+    } else {
+        match crate::nas::mount_one(&st.state, &mount).await {
+            Ok(()) => (true, String::new()),
+            Err(err) => (false, err),
+        }
     };
     crate::nas::set_mount_error(&st.state, &mount.id, &error);
     let item = nas_find_input(&crate::nas::load_mounts(&st.state), &mount.id)
+        .map(|m| m.public_json())
+        .unwrap_or(Value::Null);
+    Ok(ok(json!({
+        "ok": true,
+        "item": item,
+        "mounted": mounted,
+        "error": error,
+    })))
+}
+
+async fn nas_mount_access(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    let read_only = v
+        .get("read_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let old = nas_find_input(&crate::nas::load_mounts(&st.state), &id)
+        .ok_or_else(|| bad("NAS 挂载不存在"))?;
+    let updated = crate::nas::update_read_only(&st.state, &id, read_only)
+        .ok_or_else(|| bad("NAS 挂载不存在"))?;
+    let was_mounted = crate::nas::is_mounted(&old.mount_path);
+    let (mounted, error) = if was_mounted {
+        match crate::nas::unmount_one(&st.state, &old).await {
+            Ok(()) => match crate::nas::mount_one(&st.state, &updated).await {
+                Ok(()) => (true, String::new()),
+                Err(err) => (false, err),
+            },
+            Err(err) => (true, err),
+        }
+    } else {
+        (false, String::new())
+    };
+    crate::nas::set_mount_error(&st.state, &id, &error);
+    let item = nas_find_input(&crate::nas::load_mounts(&st.state), &id)
         .map(|m| m.public_json())
         .unwrap_or(Value::Null);
     Ok(ok(json!({
