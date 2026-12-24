@@ -17,6 +17,7 @@ mod media_info;
 mod media_proxy;
 mod nas;
 mod organize;
+mod p115crypto;
 mod pan115;
 mod pending;
 mod playback;

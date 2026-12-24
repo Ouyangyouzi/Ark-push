@@ -1480,6 +1480,434 @@ impl Pan115Store {
         }
     }
 
+    /// 当前原生 115 账号是否支持上传/覆盖写回（需要网页 Cookie 模式）。
+    pub fn can_upload(&self) -> bool {
+        self.auth_cookie().is_some()
+    }
+
+    /// 获取 115 网页端上传信息（user_id + userkey）。
+    async fn upload_info_cookie(&self, cookie: &str, ua: &str) -> Pan115Result<(String, String)> {
+        let payload = self
+            .web_json(
+                Method::GET,
+                WEB_API_BASE,
+                "/files/uploadinfo",
+                &[("app_id", "0".to_string())],
+                None,
+                cookie,
+                ua,
+            )
+            .await?;
+        let data = payload.get("data").unwrap_or(&payload);
+        let mut userkey = first_str(&payload, &["userkey", "user_key"]);
+        if userkey.is_empty() {
+            userkey = first_str(data, &["userkey", "user_key"]);
+        }
+        let mut userid = first_str(&payload, &["user_id", "userid"]);
+        if userid.is_empty() {
+            userid = first_str(data, &["user_id", "userid"]);
+        }
+        if userkey.is_empty() {
+            return Err(Pan115Error::Message(format!(
+                "115 上传信息缺少 userkey: {}",
+                truncate(&payload.to_string(), 200)
+            )));
+        }
+        if userid.is_empty() {
+            userid = cookie_user_id(cookie).unwrap_or_default();
+        }
+        if userid.is_empty() {
+            return Err(Pan115Error::Message("115 上传信息缺少 user_id".into()));
+        }
+        Ok((userid, userkey))
+    }
+
+    /// 调用 115 上传初始化接口（加密 payload；返回解密后的 JSON）。
+    #[allow(clippy::too_many_arguments)]
+    async fn initupload_cookie(
+        &self,
+        cookie: &str,
+        userid: &str,
+        userkey: &str,
+        fileid: &str,
+        filename: &str,
+        filesize: u64,
+        target: &str,
+        sign_key: &str,
+        sign_val: &str,
+    ) -> Pan115Result<Value> {
+        let t = now();
+        let built = crate::p115crypto::build_upload_init(
+            userid, userkey, fileid, filename, filesize, target, sign_key, sign_val, t,
+        );
+        let url = format!(
+            "https://uplb.115.com/4.0/initupload.php?k_ec={}",
+            urlencoding::encode(&built.k_ec)
+        );
+        crate::cloud_guard::wait_slot().await;
+        let resp = self
+            .http
+            .post(&url)
+            .header(COOKIE, cookie)
+            .header(USER_AGENT, crate::p115crypto::UPLOAD_UA)
+            .header(REFERER, "https://115.com/")
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .timeout(Duration::from_secs(90))
+            .body(built.body)
+            .send()
+            .await
+            .map_err(|e| Pan115Error::Message(format!("115 上传初始化请求失败: {e}")))?;
+        let status = resp.status();
+        let raw = resp
+            .bytes()
+            .await
+            .map_err(|e| Pan115Error::Message(format!("读取 115 上传初始化响应失败: {e}")))?;
+        if !status.is_success() {
+            return Err(Pan115Error::Message(format!(
+                "115 上传初始化 HTTP {}: {}",
+                status.as_u16(),
+                truncate(&String::from_utf8_lossy(&raw), 240)
+            )));
+        }
+        let text = String::from_utf8_lossy(&raw);
+        let payload: Value = if text.trim_start().starts_with('{') {
+            serde_json::from_str(&text).unwrap_or(Value::Null)
+        } else {
+            let plain = crate::p115crypto::decrypt_upload_response(&raw)
+                .map_err(|e| Pan115Error::Message(format!("115 上传响应解密失败: {e}")))?;
+            let text2 = String::from_utf8_lossy(&plain);
+            serde_json::from_str(&text2).map_err(|e| {
+                Pan115Error::Message(format!(
+                    "115 上传响应解析失败: {e}: {}",
+                    truncate(&text2, 200)
+                ))
+            })?
+        };
+        if payload.is_null() {
+            return Err(Pan115Error::Message("115 上传初始化返回为空".into()));
+        }
+        let state_ok = payload
+            .get("state")
+            .map(|v| truthy(Some(v)))
+            .unwrap_or(true);
+        if !state_ok {
+            let msg = first_str(&payload, &["message", "msg", "error", "error_msg", "errmsg"]);
+            let err = if msg.is_empty() {
+                truncate(&payload.to_string(), 240)
+            } else {
+                msg
+            };
+            return Err(Pan115Error::Message(format!(
+                "115 上传初始化失败: {err}"
+            )));
+        }
+        Ok(payload)
+    }
+
+    /// 获取 115 上传 OSS 端点与 token 接口地址。
+    async fn upload_endpoints(&self, cookie: &str) -> (String, String) {
+        let mut endpoint = "http://oss-cn-shenzhen.aliyuncs.com".to_string();
+        let mut token_url = "https://uplb.115.com/3.0/gettoken.php".to_string();
+        crate::cloud_guard::wait_slot().await;
+        if let Ok(resp) = self
+            .http
+            .get("https://uplb.115.com/3.0/getuploadinfo.php")
+            .header(COOKIE, cookie)
+            .header(USER_AGENT, crate::p115crypto::UPLOAD_UA)
+            .header(REFERER, "https://115.com/")
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+        {
+            if let Ok(payload) = resp.json::<Value>().await {
+                let data = payload.get("data").unwrap_or(&payload);
+                let ep = first_str(data, &["endpoint"]);
+                if ep.starts_with("http") {
+                    endpoint = ep;
+                }
+                let tu = first_str(data, &["gettokenurl", "gettoken_url"]);
+                if tu.starts_with("http") {
+                    token_url = tu;
+                } else if tu.starts_with('/') {
+                    token_url = format!("https://uplb.115.com{tu}");
+                }
+            }
+        }
+        (endpoint, token_url)
+    }
+
+    /// 获取 115 上传用的阿里云 OSS 临时凭证。
+    async fn upload_oss_token_cookie(&self, cookie: &str, token_url: &str) -> Pan115Result<Value> {
+        crate::cloud_guard::wait_slot().await;
+        let resp = self
+            .http
+            .get(token_url)
+            .header(COOKIE, cookie)
+            .header(USER_AGENT, crate::p115crypto::UPLOAD_UA)
+            .header(REFERER, "https://115.com/")
+            .timeout(Duration::from_secs(45))
+            .send()
+            .await
+            .map_err(|e| Pan115Error::Message(format!("115 上传凭证请求失败: {e}")))?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(Pan115Error::Message(format!(
+                "115 上传凭证 HTTP {}: {}",
+                status.as_u16(),
+                truncate(&text, 200)
+            )));
+        }
+        let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        if payload.is_null() {
+            return Err(Pan115Error::Message(format!(
+                "115 上传凭证返回异常: {}",
+                truncate(&text, 200)
+            )));
+        }
+        if payload.get("state").map(|v| truthy(Some(v))) == Some(false) {
+            let msg = first_str(&payload, &["message", "msg", "error", "error_msg"]);
+            return Err(Pan115Error::Message(format!(
+                "115 上传凭证失败: {}",
+                if msg.is_empty() { truncate(&text, 200) } else { msg }
+            )));
+        }
+        let data = payload
+            .get("data")
+            .filter(|v| v.is_object())
+            .cloned()
+            .unwrap_or(payload);
+        if first_str(&data, &["AccessKeyId"]).is_empty()
+            || first_str(&data, &["SecurityToken"]).is_empty()
+        {
+            return Err(Pan115Error::Message(format!(
+                "115 上传凭证缺少字段: {}",
+                truncate(&data.to_string(), 200)
+            )));
+        }
+        Ok(data)
+    }
+
+    /// 上传一个文件到指定目录（Cookie 模式，流程：uploadinfo → initupload(加密) → OSS PUT(callback)）。
+    async fn upload_new_file_cookie(
+        &self,
+        cookie: &str,
+        ua: &str,
+        parent_id: &str,
+        name: &str,
+        data: &[u8],
+    ) -> Pan115Result<Value> {
+        let (userid, userkey) = self.upload_info_cookie(cookie, ua).await?;
+        let target = format!("U_1_{}", normalize_id(parent_id));
+        let fileid = crate::p115crypto::sha1_hex_upper(data);
+        let filesize = data.len() as u64;
+        let mut sign_key = String::new();
+        let mut sign_val = String::new();
+        let mut payload = self
+            .initupload_cookie(
+                cookie, &userid, &userkey, &fileid, name, filesize, &target, &sign_key, &sign_val,
+            )
+            .await?;
+        let mut status = initupload_status(&payload);
+        if status == 7 {
+            sign_key = first_str(&payload, &["sign_key"]);
+            let check = first_str(&payload, &["sign_check"]);
+            let parsed = parse_sign_check(&check);
+            if let Some((start, end)) = parsed {
+                let end = (end as usize + 1).min(data.len());
+                let start = (start as usize).min(end);
+                sign_val = crate::p115crypto::sha1_hex_upper(&data[start..end]);
+                payload = self
+                    .initupload_cookie(
+                        cookie, &userid, &userkey, &fileid, name, filesize, &target, &sign_key,
+                        &sign_val,
+                    )
+                    .await?;
+                status = initupload_status(&payload);
+            }
+        }
+        if status == 2 {
+            // 秒传：文件已存在于云端，后续由列目录找到并改名/覆盖
+            return Ok(payload);
+        }
+        if status != 1 {
+            let msg = first_str(&payload, &["message", "msg", "error", "error_msg"]);
+            return Err(Pan115Error::Message(format!(
+                "115 上传初始化失败(status={status}): {}",
+                if msg.is_empty() {
+                    truncate(&payload.to_string(), 240)
+                } else {
+                    msg
+                }
+            )));
+        }
+        let bucket = {
+            let b = first_str(&payload, &["bucket"]);
+            if b.is_empty() { "fhnfile".to_string() } else { b }
+        };
+        let object = first_str(&payload, &["object"]);
+        if object.is_empty() {
+            return Err(Pan115Error::Message("115 上传初始化未返回 object".into()));
+        }
+        let callback = payload.get("callback").cloned().unwrap_or(Value::Null);
+        let cb_str = callback_value_str(callback.get("callback"));
+        let cb_var_str = callback_value_str(callback.get("callback_var"));
+        if cb_str.is_empty() {
+            return Err(Pan115Error::Message("115 上传初始化未返回 callback".into()));
+        }
+        let (endpoint, token_url) = self.upload_endpoints(cookie).await;
+        let token = self.upload_oss_token_cookie(cookie, &token_url).await?;
+        let oss_url = oss_object_url(&endpoint, &bucket, &object).map_err(Pan115Error::Message)?;
+        let date = chrono::Utc::now()
+            .format("%a, %d %b %Y %H:%M:%S GMT")
+            .to_string();
+        let cb_b64 = crate::p115crypto::b64_encode(cb_str.as_bytes());
+        let cb_var_b64 = crate::p115crypto::b64_encode(cb_var_str.as_bytes());
+        let ak_id = first_str(&token, &["AccessKeyId"]);
+        let ak_secret = first_str(&token, &["AccessKeySecret"]);
+        let sec_token = first_str(&token, &["SecurityToken"]);
+        let auth = crate::p115crypto::oss_put_authorization(
+            &ak_id,
+            &ak_secret,
+            &date,
+            &cb_b64,
+            &cb_var_b64,
+            &sec_token,
+            &bucket,
+            &object,
+        );
+        crate::cloud_guard::wait_slot().await;
+        let resp = self
+            .http
+            .put(&oss_url)
+            .header(USER_AGENT, crate::p115crypto::UPLOAD_UA)
+            .header("x-oss-security-token", &sec_token)
+            .header("x-oss-callback", &cb_b64)
+            .header("x-oss-callback-var", &cb_var_b64)
+            .header("Date", &date)
+            .header("Authorization", &auth)
+            .timeout(Duration::from_secs(180))
+            .body(data.to_vec())
+            .send()
+            .await
+            .map_err(|e| Pan115Error::Message(format!("115 文件上传(OSS)请求失败: {e}")))?;
+        let st = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !st.is_success() {
+            return Err(Pan115Error::Message(format!(
+                "115 文件上传(OSS) HTTP {}: {}",
+                st.as_u16(),
+                truncate(&text, 260)
+            )));
+        }
+        let trimmed = text.trim();
+        if trimmed.starts_with('{') {
+            let parsed: Value = serde_json::from_str(trimmed).unwrap_or(Value::Null);
+            if parsed.get("state").map(|v| truthy(Some(v))) == Some(false) {
+                let msg = first_str(&parsed, &["message", "msg", "error", "error_msg"]);
+                return Err(Pan115Error::Message(format!(
+                    "115 文件上传回调失败: {}",
+                    if msg.is_empty() { truncate(trimmed, 260) } else { msg }
+                )));
+            }
+        } else if trimmed.starts_with('<') {
+            return Err(Pan115Error::Message(format!(
+                "115 文件上传(OSS)返回错误: {}",
+                truncate(trimmed, 260)
+            )));
+        }
+        Ok(payload)
+    }
+
+    /// 覆盖写回原生 115 文件：上传新内容为临时文件 → 删除原文件 → 临时文件改名回原名。
+    pub async fn replace_file_content(
+        &self,
+        file_id: &str,
+        parent_id: &str,
+        dir_path: &str,
+        name: &str,
+        data: &[u8],
+    ) -> Pan115Result<Value> {
+        let Some((cookie, ua)) = self.auth_cookie() else {
+            return Err(Pan115Error::Message(
+                "原生 115 当前为开放接口令牌登录，暂不支持在线写入；请使用 115 网页 Cookie 登录，或本地存储 / LitePan 网盘账号".into(),
+            ));
+        };
+        if name.trim().is_empty() {
+            return Err(Pan115Error::Message("缺少文件名".into()));
+        }
+        if data.len() > 32 * 1024 * 1024 {
+            return Err(Pan115Error::Message("文件超过 32MB，暂不支持在线写回".into()));
+        }
+        let mut pid = normalize_id(parent_id);
+        if pid.is_empty() && !dir_path.trim().is_empty() {
+            let found = self
+                .resolve_dir(dir_path.trim().trim_matches('/'), false)
+                .await?;
+            pid = found
+                .get("parent_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+        }
+        if pid.is_empty() {
+            pid = "0".to_string();
+        }
+        let ts = now();
+        let dot = name.rfind('.');
+        let (base, ext) = match dot {
+            Some(i) if i > 0 => (&name[..i], &name[i..]),
+            _ => (name, ""),
+        };
+        let tmp_name = format!("{base}.arkedit{ts}{ext}");
+        self.upload_new_file_cookie(&cookie, &ua, &pid, &tmp_name, data)
+            .await?;
+        // 上传完成后列目录找到新文件 ID（秒传/回调行为差异时都靠目录结果确认）
+        let mut tmp_id = String::new();
+        for attempt in 0..8u32 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(700)).await;
+            }
+            if let Ok(items) = self.list_files_cookie(&cookie, &ua, &pid).await {
+                if let Some(it) = items.iter().find(|it| {
+                    !truthy(it.get("is_dir"))
+                        && it.get("name").and_then(Value::as_str) == Some(tmp_name.as_str())
+                }) {
+                    tmp_id = it
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    if !tmp_id.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        if tmp_id.is_empty() {
+            return Err(Pan115Error::Message(
+                "115 上传后未在目录中找到新文件，已中止（原文件未改动）".into(),
+            ));
+        }
+        // 删除原文件（进回收站，可恢复）
+        self.delete_files_cookie(&cookie, &ua, &[file_id.to_string()])
+            .await?;
+        // 新文件改名回原名
+        if let Err(e) = self.rename_cookie(&cookie, &ua, &tmp_id, name).await {
+            return Err(Pan115Error::Message(format!(
+                "115 新文件已上传但重命名失败（新文件 ID {tmp_id}，原名 {name}，请到网盘手动改回）：{e}"
+            )));
+        }
+        Ok(json!({
+            "ok": true,
+            "file_id": tmp_id,
+            "name": name,
+            "size": data.len(),
+            "replaced": file_id,
+            "mode": "cookie",
+        }))
+    }
+
     pub async fn list_files(&self, parent_id: &str) -> Pan115Result<Vec<Value>> {
         if let Some((cookie, ua)) = self.auth_cookie() {
             return self.list_files_cookie(&cookie, ua, parent_id).await;
@@ -2688,6 +3116,78 @@ fn find_http_url(v: &Value) -> Option<String> {
 
 fn truncate(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
+}
+
+fn cookie_user_id(cookie: &str) -> Option<String> {
+    for part in cookie.split(';') {
+        let p = part.trim();
+        let rest = p
+            .strip_prefix("UID=")
+            .or_else(|| p.strip_prefix("uid="))
+            .or_else(|| p.strip_prefix("Uid="));
+        if let Some(rest) = rest {
+            let v = rest.trim();
+            if !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()) {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn initupload_status(payload: &Value) -> i64 {
+    fn get(v: &Value) -> Option<i64> {
+        v.get("status").and_then(|s| {
+            s.as_i64()
+                .or_else(|| s.as_str().and_then(|x| x.trim().parse::<i64>().ok()))
+        })
+    }
+    if let Some(s) = get(payload) {
+        return s;
+    }
+    if let Some(s) = payload.get("data").and_then(get) {
+        return s;
+    }
+    -1
+}
+
+fn parse_sign_check(raw: &str) -> Option<(u64, u64)> {
+    let mut parts = raw.trim().split('-');
+    let a = parts.next()?.trim().parse::<u64>().ok()?;
+    let b = parts.next()?.trim().parse::<u64>().ok()?;
+    if a <= b {
+        Some((a, b))
+    } else {
+        Some((b, a))
+    }
+}
+
+fn callback_value_str(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => serde_json::to_string(other).unwrap_or_default(),
+    }
+}
+
+fn oss_object_url(endpoint: &str, bucket: &str, object: &str) -> Result<String, String> {
+    let ep = endpoint.trim();
+    let default_ep = "http://oss-cn-shenzhen.aliyuncs.com";
+    let url = url::Url::parse(if ep.is_empty() { default_ep } else { ep })
+        .map_err(|e| format!("115 上传端点非法: {e}"))?;
+    let scheme = url.scheme();
+    let host = url.host_str().unwrap_or("oss-cn-shenzhen.aliyuncs.com");
+    let base = if host.ends_with(".115.com") {
+        format!("{scheme}://{host}/")
+    } else {
+        let h = if host.contains('.') {
+            host.to_string()
+        } else {
+            format!("{host}.aliyuncs.com")
+        };
+        format!("{scheme}://{bucket}.{h}/")
+    };
+    Ok(format!("{base}{}", object.trim_start_matches('/')))
 }
 
 #[cfg(test)]

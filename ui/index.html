@@ -1509,6 +1509,13 @@
   .file-preview-body{flex:1;min-height:0;padding:14px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto;background:var(--glass-2)}
   .file-preview-body.image-mode{align-items:center;justify-content:center;overflow:auto;background:rgba(0,0,0,.18)}
   .file-preview-img{max-width:100%;max-height:100%;object-fit:contain;border-radius:10px;background:rgba(0,0,0,.18);box-shadow:var(--shadow-lg)}
+  .file-preview-body.image-editing{align-items:stretch;justify-content:flex-start;overflow:hidden;background:rgba(0,0,0,.18)}
+  .file-preview-img-wrap{display:flex;flex-direction:column;gap:10px;flex:1;min-height:0;width:100%;align-items:center}
+  .file-preview-img-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center;flex:0 0 auto}
+  .file-preview-img-tools .btn{padding:5px 9px;font-size:11.5px}
+  .file-preview-img-info{font-size:11.5px;color:var(--muted);white-space:nowrap}
+  .file-preview-img-stage{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;overflow:auto}
+  .file-preview-img-stage .file-preview-img{max-width:100%;max-height:100%}
   .file-preview-notice{font-size:11.5px;line-height:1.55;color:var(--muted);padding:7px 10px;border:1px solid var(--line-soft);border-radius:9px;background:var(--glass);flex:0 0 auto}
   .file-preview-notice.warn{color:#fbbf24;border-color:rgba(251,191,36,.35);background:rgba(251,191,36,.08)}
   .file-preview-text{flex:1;min-height:240px;width:100%;resize:none;border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--glass);color:var(--text);font:13px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;outline:none;tab-size:4;white-space:pre-wrap;word-break:break-word;overflow:auto}
@@ -11405,7 +11412,8 @@ function renderPropsPanel(){
     + '<div class="browse-props-tags">' + tags.join("") + '</div>'
     + '<dl class="browse-props-grid">' + rows.map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>').join("") + '</dl>'
     + '<div class="browse-props-actions">'
-      + '<button class="btn sm" type="button" data-props-act="open">' + fileOpenActionLabel(it) + '</button>'
+      + (filePlayableItem(it) ? '<button class="btn sm primary" type="button" data-props-act="play">▶ 播放</button>' : '')
+      + ((filePreviewKind(it) || !filePlayableItem(it)) ? '<button class="btn sm" type="button" data-props-act="open">' + fileOpenActionLabel(it) + '</button>' : '')
       + '<button class="btn sm" type="button" data-props-act="rename">重命名</button>'
       + '<button class="btn sm" type="button" data-props-act="share">分享</button>'
       + (!it.is_dir ? '<button class="btn sm" type="button" data-props-act="download">下载</button>' : '')
@@ -11617,9 +11625,18 @@ function fileOpenActionLabel(it){
   if (filePreviewKind(it)) return "查看";
   return isPlayable(it.name) ? "播放" : "打开";
 }
+function filePlayableItem(it){
+  return !!(it && !it.is_dir && isPlayable(it.name));
+}
+const IMAGE_EDIT_EXTS = ["jpg","jpeg","png","webp"];
+const IMAGE_MIME = {jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",gif:"image/gif",webp:"image/webp",bmp:"image/bmp",svg:"image/svg+xml",avif:"image/avif",ico:"image/x-icon"};
+function imageMimeOf(name){
+  return IMAGE_MIME[fileExtOf(name)] || "application/octet-stream";
+}
 const filePreview = {
   open:false, seq:0, item:null, accountId:0, mode:"", editable:false,
-  dirty:false, original:"", saving:false, truncated:false, url:"", path:""
+  dirty:false, original:"", saving:false, truncated:false, url:"", path:"",
+  objectUrl:"", imgState:null, imgEditable:false, imgDirty:false
 };
 function filePreviewId(it){
   if (!it) return "";
@@ -11654,7 +11671,7 @@ function setPreviewStatus(text, dirty){
 function updatePreviewSaveState(){
   const btn = $("btnPreviewSave");
   if (!btn) return;
-  const show = filePreview.open && filePreview.mode === "text" && filePreview.editable;
+  const show = filePreview.open && ((filePreview.mode === "text" && filePreview.editable) || (filePreview.mode === "image" && filePreview.imgEditable));
   btn.classList.toggle("hidden", !show);
   btn.disabled = !!filePreview.saving;
   btn.textContent = filePreview.saving ? "保存中…" : "保存 (Ctrl+S)";
@@ -11671,10 +11688,12 @@ function resetPreviewBody(){
 }
 function closeFilePreview(force){
   if (!filePreview.open) return;
-  if (!force && filePreview.dirty && filePreview.editable && !filePreview.saving){
+  const textDirty = filePreview.mode === "text" && filePreview.dirty && filePreview.editable;
+  const imgDirty = filePreview.mode === "image" && filePreview.imgDirty && filePreview.imgEditable;
+  if (!force && (textDirty || imgDirty) && !filePreview.saving){
     showConfirmDialog({
       title: "关闭文件预览？",
-      message: "当前文本有未保存的修改，关闭后修改会丢失。",
+      message: textDirty ? "当前文本有未保存的修改，关闭后修改会丢失。" : "当前图片有未保存的修改，关闭后修改会丢失。",
       okText: "放弃修改并关闭",
       cancelText: "继续编辑",
       danger: true
@@ -11682,12 +11701,17 @@ function closeFilePreview(force){
     return;
   }
   filePreview.seq++;
+  if (filePreview.objectUrl){ try { URL.revokeObjectURL(filePreview.objectUrl); } catch(e){} }
   filePreview.open = false;
   filePreview.dirty = false;
   filePreview.saving = false;
   filePreview.editable = false;
   filePreview.item = null;
   filePreview.url = "";
+  filePreview.objectUrl = "";
+  filePreview.imgState = null;
+  filePreview.imgEditable = false;
+  filePreview.imgDirty = false;
   $("filePreviewOv").classList.remove("show");
   resetPreviewBody();
   setPreviewStatus("");
@@ -11700,38 +11724,151 @@ function openPreviewError(seq, message){
   body.innerHTML = '<div class="file-preview-error">读取失败：' + esc(message || "未知错误") + '</div>';
   setPreviewStatus("读取失败");
 }
+function drawPreviewImageCanvas(){
+  const st = filePreview.imgState;
+  const canvas = $("filePreviewCanvas");
+  if (!st || !canvas) return;
+  const src = st.img;
+  const swap = (st.rot % 180) !== 0;
+  const w = Math.max(1, swap ? src.naturalHeight : src.naturalWidth);
+  const h = Math.max(1, swap ? src.naturalWidth : src.naturalHeight);
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  ctx.save();
+  ctx.translate(w / 2, h / 2);
+  ctx.rotate(st.rot * Math.PI / 180);
+  ctx.scale(st.flipH ? -1 : 1, st.flipV ? -1 : 1);
+  ctx.drawImage(src, -src.naturalWidth / 2, -src.naturalHeight / 2);
+  ctx.restore();
+  const changed = st.rot !== 0 || !!st.flipH || !!st.flipV;
+  filePreview.imgDirty = changed;
+  const info = $("filePreviewImgInfo");
+  if (info) info.textContent = w + "×" + h + (changed ? " · 已修改" : "");
+  if (!filePreview.saving) setPreviewStatus(changed ? "图片已修改（未保存）" : "未修改", changed);
+  updatePreviewSaveState();
+}
+function bindPreviewImageTools(seq){
+  const tools = document.querySelector(".file-preview-img-tools");
+  if (!tools) return;
+  tools.addEventListener("click", e => {
+    const btn = e.target.closest("[data-img-act]");
+    if (!btn || seq !== filePreview.seq) return;
+    const st = filePreview.imgState;
+    if (!st) return;
+    const act = btn.dataset.imgAct;
+    if (act === "rotateL") st.rot = (st.rot + 270) % 360;
+    else if (act === "rotateR") st.rot = (st.rot + 90) % 360;
+    else if (act === "flipH") st.flipH = !st.flipH;
+    else if (act === "flipV") st.flipV = !st.flipV;
+    else if (act === "reset"){ st.rot = 0; st.flipH = false; st.flipV = false; }
+    drawPreviewImageCanvas();
+  });
+}
 async function loadPreviewImage(seq, it, accountId){
   try{
-    const d = await api("/api/litepan/open", Object.assign({}, creds(), {
-      account_id: Number(accountId || 0),
+    const ext = fileExtOf(it.name);
+    const acc = Number(accountId || 0);
+    const resp = await api("/api/litepan/read-file", Object.assign({}, creds(), {
+      account_id: acc,
       file_id: filePreviewId(it),
-      name: it.name || ""
+      name: it.name || "",
+      limit: 16 * 1024 * 1024
     }));
     if (seq !== filePreview.seq || !filePreview.open) return;
-    if (!d.ok) throw new Error(d.error || "无法打开图片");
-    filePreview.url = d.url || "";
+    if (!resp.ok) throw new Error(resp.error || "无法读取图片");
+    const truncated = !!resp.truncated;
+    let canEdit = !truncated && resp.can_edit !== false && resp.editable !== false && IMAGE_EDIT_EXTS.includes(ext);
+    let objectUrl = "";
+    let imgSrc = "";
+    let notice = "";
+    if (truncated){
+      const open = await api("/api/litepan/open", Object.assign({}, creds(), {
+        account_id: acc, file_id: filePreviewId(it), name: it.name || ""
+      }));
+      if (seq !== filePreview.seq || !filePreview.open) return;
+      if (!open.ok) throw new Error(open.error || "无法打开图片");
+      imgSrc = open.url || "";
+      notice = "图片超过 16MB，仅支持查看原图，暂不支持在线编辑。";
+    } else {
+      const bytes = base64ToBytes(resp.base64);
+      objectUrl = URL.createObjectURL(new Blob([bytes], { type: imageMimeOf(it.name) }));
+      imgSrc = objectUrl;
+      if (!IMAGE_EDIT_EXTS.includes(ext)) notice = "该图片格式（" + ext.toUpperCase() + "）暂不支持在线编辑，仅支持查看。";
+      else if (!canEdit) notice = "当前存储账号暂不支持在线编辑保存，仅支持查看图片。";
+    }
+    filePreview.objectUrl = objectUrl;
+    filePreview.url = imgSrc;
     const body = $("filePreviewBody");
-    body.className = "modal-body file-preview-body image-mode";
+    body.className = "modal-body file-preview-body" + (canEdit ? " image-editing" : " image-mode");
     body.innerHTML = "";
+    if (notice){
+      const nEl = document.createElement("div");
+      nEl.className = "file-preview-notice" + (canEdit || truncated ? "" : " warn");
+      nEl.textContent = notice;
+      body.appendChild(nEl);
+    }
+    const wrap = document.createElement("div");
+    wrap.className = "file-preview-img-wrap";
+    if (canEdit){
+      const tools = document.createElement("div");
+      tools.className = "file-preview-img-tools";
+      tools.innerHTML = '<button class="btn sm" type="button" data-img-act="rotateL" title="向左旋转 90°">⟲ 左转</button>'
+        + '<button class="btn sm" type="button" data-img-act="rotateR" title="向右旋转 90°">⟳ 右转</button>'
+        + '<button class="btn sm" type="button" data-img-act="flipH" title="水平翻转">↔ 水平翻转</button>'
+        + '<button class="btn sm" type="button" data-img-act="flipV" title="垂直翻转">↕ 垂直翻转</button>'
+        + '<button class="btn sm ghost" type="button" data-img-act="reset" title="恢复原始方向">重置</button>'
+        + '<span class="sub file-preview-img-info" id="filePreviewImgInfo"></span>';
+      wrap.appendChild(tools);
+    }
+    const stage = document.createElement("div");
+    stage.className = "file-preview-img-stage";
+    wrap.appendChild(stage);
+    body.appendChild(wrap);
     const img = document.createElement("img");
     img.className = "file-preview-img";
     img.alt = it.name || "图片预览";
     img.decoding = "async";
     img.onload = () => {
-      if (seq !== filePreview.seq) return;
-      setPreviewStatus("图片" + (img.naturalWidth ? " · " + img.naturalWidth + "×" + img.naturalHeight : ""));
+      if (seq !== filePreview.seq || !filePreview.open) return;
+      const w = img.naturalWidth, h = img.naturalHeight;
+      if (canEdit){
+        filePreview.imgState = { img, rot:0, flipH:false, flipV:false, width:w, height:h };
+        filePreview.imgEditable = true;
+        filePreview.imgDirty = false;
+        const canvas = document.createElement("canvas");
+        canvas.id = "filePreviewCanvas";
+        canvas.className = "file-preview-img";
+        stage.innerHTML = "";
+        stage.appendChild(canvas);
+        const hint0 = $("filePreviewHint");
+        if (hint0) hint0.textContent = "图片编辑 · 保存后覆盖原文件";
+        drawPreviewImageCanvas();
+        if (!notice){
+          const tip = document.createElement("div");
+          tip.className = "file-preview-notice";
+          tip.textContent = "可旋转或翻转图片，点击「保存」或按 Ctrl+S 写回原文件。";
+          body.insertBefore(tip, wrap);
+        }
+      } else {
+        stage.appendChild(img);
+        setPreviewStatus("图片" + (w ? " · " + w + "×" + h : ""));
+        const hint0 = $("filePreviewHint");
+        if (hint0) hint0.textContent = "图片预览";
+      }
+      const openBtn = $("btnPreviewOpen");
+      openBtn.classList.remove("hidden");
+      openBtn.title = "在新标签页打开原图";
+      bindPreviewImageTools(seq);
+      updatePreviewSaveState();
     };
     img.onerror = () => {
-      if (seq !== filePreview.seq) return;
+      if (seq !== filePreview.seq || !filePreview.open) return;
       body.className = "modal-body file-preview-body";
       body.innerHTML = '<div class="file-preview-error">图片加载失败</div>';
       setPreviewStatus("加载失败");
     };
-    img.src = filePreview.url;
-    body.appendChild(img);
-    const openBtn = $("btnPreviewOpen");
-    openBtn.classList.remove("hidden");
-    openBtn.title = "在新标签页打开原图";
+    img.src = imgSrc;
     setPreviewStatus("图片加载中…");
   }catch(err){
     openPreviewError(seq, err && err.message);
@@ -11788,6 +11925,7 @@ function openFilePreview(it, accountId){
   if (!it || it.is_dir) return;
   const mode = filePreviewKind(it);
   if (!mode) return;
+  if (filePreview.objectUrl){ try { URL.revokeObjectURL(filePreview.objectUrl); } catch(e){} }
   const acc = Number(accountId != null ? accountId : (it.account_id != null ? it.account_id : browse.accountId)) || 0;
   const seq = ++filePreview.seq;
   filePreview.open = true;
@@ -11800,6 +11938,10 @@ function openFilePreview(it, accountId){
   filePreview.saving = false;
   filePreview.truncated = false;
   filePreview.url = "";
+  filePreview.objectUrl = "";
+  filePreview.imgState = null;
+  filePreview.imgEditable = false;
+  filePreview.imgDirty = false;
   filePreview.path = filePreviewPath(it);
   $("filePreviewTitle").textContent = it.name || "文件预览";
   $("filePreviewTitle").title = filePreview.path || it.name || "";
@@ -11834,8 +11976,8 @@ async function savePreviewText(){
       account_id: filePreview.accountId,
       file_id: filePreviewId(it),
       name: it.name || "",
-      parent_id: it._filterParentId != null ? it._filterParentId : (browse.parentId || ""),
-      path: filePreview.path || currentPath() || "",
+      parent_id: it._filterParentId != null ? it._filterParentId : (it.parent_id != null ? it.parent_id : (browse.parentId || "")),
+      path: filePreviewDirPath(it),
       content: content
     }));
     if (!d.ok) throw new Error(d.error || "保存失败");
@@ -11861,6 +12003,95 @@ async function savePreviewText(){
     filePreview.dirty = !!(ta.value !== filePreview.original);
     updatePreviewSaveState();
     setPreviewStatus(filePreview.dirty ? "已修改（未保存）" : "未修改", filePreview.dirty);
+    toast("保存失败：" + ((err && err.message) || err), true);
+  }
+}
+function filePreviewDirPath(it){
+  const p = filePreviewPath(it);
+  const name = String((it && it.name) || "");
+  if (name && p.endsWith("/" + name)) return p.slice(0, p.length - name.length - 1);
+  if (name && p === name) return "";
+  const i = p.lastIndexOf("/");
+  return i >= 0 ? p.slice(0, i) : "";
+}
+async function savePreviewImage(){
+  if (!filePreview.open || filePreview.mode !== "image" || !filePreview.imgEditable || filePreview.saving) return;
+  const st = filePreview.imgState;
+  const it = filePreview.item;
+  const canvas = $("filePreviewCanvas");
+  if (!st || !it || !canvas) return;
+  const seq = filePreview.seq;
+  const ext = fileExtOf(it.name);
+  const mime = imageMimeOf(it.name);
+  const quality = (ext === "jpg" || ext === "jpeg" || ext === "webp") ? 0.92 : undefined;
+  filePreview.saving = true;
+  updatePreviewSaveState();
+  setPreviewStatus("保存中…", true);
+  try{
+    const blob = await new Promise((resolve, reject) => {
+      try {
+        canvas.toBlob(b => { if (b) resolve(b); else reject(new Error("图片编码失败")); }, mime, quality);
+      } catch(e){ reject(e); }
+    });
+    if (blob.size > 16 * 1024 * 1024) throw new Error("图片超过 16MB，无法保存");
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    const b64 = btoa(bin);
+    const d = await api("/api/litepan/save-file", Object.assign({}, creds(), {
+      account_id: filePreview.accountId,
+      file_id: filePreviewId(it),
+      name: it.name || "",
+      parent_id: it._filterParentId != null ? it._filterParentId : (it.parent_id != null ? it.parent_id : (browse.parentId || "")),
+      path: filePreviewDirPath(it),
+      base64: b64
+    }));
+    if (!d.ok) throw new Error(d.error || "保存失败");
+    if (seq !== filePreview.seq || !filePreview.open){
+      filePreview.saving = false;
+      return;
+    }
+    const blobUrl = URL.createObjectURL(new Blob([buf], { type: mime }));
+    const newImg = new Image();
+    try{
+      await new Promise((resolve, reject) => {
+        newImg.onload = resolve;
+        newImg.onerror = () => reject(new Error("刷新预览失败"));
+        newImg.src = blobUrl;
+      });
+    }catch(e){
+      URL.revokeObjectURL(blobUrl);
+      throw e;
+    }
+    if (seq !== filePreview.seq || !filePreview.open){ URL.revokeObjectURL(blobUrl); return; }
+    const oldUrl = filePreview.objectUrl;
+    filePreview.objectUrl = blobUrl;
+    filePreview.imgState = { img: newImg, rot:0, flipH:false, flipV:false, width: newImg.naturalWidth, height: newImg.naturalHeight };
+    filePreview.imgEditable = true;
+    filePreview.imgDirty = false;
+    filePreview.saving = false;
+    if (oldUrl){ try { URL.revokeObjectURL(oldUrl); } catch(e){} }
+    drawPreviewImageCanvas();
+    setPreviewStatus("已保存");
+    toast("已保存：" + (it.name || ""));
+    if (String(browse.accountId) === String(filePreview.accountId)){
+      const accId = filePreview.accountId;
+      const parentId = browse.parentId;
+      const path = currentPath();
+      const stack = browse.stack.slice();
+      loadDir(parentId, path, stack, false, true).then(() => {
+        if (!filePreview.open || filePreview.accountId !== accId) return;
+        const found = (browse.items || []).find(x => !x.is_dir && String(x.name) === String(filePreview.item && filePreview.item.name));
+        if (found) filePreview.item = found;
+      }).catch(() => {});
+    }
+  }catch(err){
+    if (seq === filePreview.seq){
+      filePreview.saving = false;
+      filePreview.imgDirty = true;
+      updatePreviewSaveState();
+      setPreviewStatus("图片已修改（未保存）", true);
+    }
     toast("保存失败：" + ((err && err.message) || err), true);
   }
 }
@@ -12547,24 +12778,39 @@ $("btnPlayerLoc") && $("btnPlayerLoc").addEventListener("click", () => {
 $("playerOv").addEventListener("mousedown", e => { if (e.target === $("playerOv")) closePlayer(); });
 $("btnPreviewClose").addEventListener("click", () => closeFilePreview(false));
 $("filePreviewOv").addEventListener("mousedown", e => { if (e.target === $("filePreviewOv")) closeFilePreview(false); });
-$("btnPreviewSave").addEventListener("click", savePreviewText);
+$("btnPreviewSave").addEventListener("click", () => {
+  if (filePreview.mode === "image") savePreviewImage();
+  else savePreviewText();
+});
 $("btnPreviewPlay").addEventListener("click", () => {
   const it = filePreview.item, acc = filePreview.accountId;
   if (!it) return;
   closeFilePreview(true);
   playItem(it, acc);
 });
-$("btnPreviewOpen").addEventListener("click", () => {
-  if (filePreview.url) window.open(filePreview.url, "_blank", "noopener");
+$("btnPreviewOpen").addEventListener("click", async () => {
+  const it = filePreview.item;
+  if (!it) return;
+  try {
+    if (filePreview.mode === "image"){
+      const d = await api("/api/litepan/open", Object.assign({}, creds(), {
+        account_id: filePreview.accountId, file_id: filePreviewId(it), name: it.name || ""
+      }));
+      if (d.ok && d.url){ window.open(d.url, "_blank", "noopener"); return; }
+      throw new Error(d.error || "无法打开");
+    }
+    if (filePreview.url) window.open(filePreview.url, "_blank", "noopener");
+  } catch(err){ toast("打开失败：" + ((err && err.message) || err), true); }
 });
 document.addEventListener("keydown", e => {
   if (!filePreview.open) return;
   if (e.key === "Escape" && !$("confirmOv").classList.contains("show")){
     e.preventDefault();
     closeFilePreview(false);
-  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && filePreview.mode === "text" && filePreview.editable){
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && ((filePreview.mode === "text" && filePreview.editable) || (filePreview.mode === "image" && filePreview.imgEditable))){
     e.preventDefault();
-    savePreviewText();
+    if (filePreview.mode === "image") savePreviewImage();
+    else savePreviewText();
   }
 });
 /* ---------- 重命名 / 删除(供行按钮与右键菜单共用) ---------- */
@@ -13193,7 +13439,11 @@ function openCtx(x, y, item, blank){
       }
       if (item.is_dir || String(item.name).toLowerCase().endsWith(".strm"))
         push("poster", "image", "生成海报", item.is_dir ? "扫描该目录(含子目录)全部 strm" : "为这个 strm 生成");
-      if (!item.is_dir) push("openfile", isPlayable(item.name) ? "play" : "file", fileOpenActionLabel(item), filePreviewKind(item) ? "在悬浮窗查看" : (isPlayable(item.name) ? "解析直链播放" : "新标签查看"));
+      if (!item.is_dir){
+        if (isPlayable(item.name)) push("play", "play", "播放", "解析直链播放");
+        if (filePreviewKind(item)) push("openfile", "file", "查看", "在悬浮窗查看");
+        else if (!isPlayable(item.name)) push("openfile", "file", "打开", "新标签查看");
+      }
       rows.push('<div class="ctx-sep"></div>');
     } else {
       push("none", "info", "已选 " + browse.sel.size + " 项", "操作将作用于全部选中项");
@@ -13317,7 +13567,10 @@ function renderSearchResults(){
     const k = fileKind(it.name, it.is_dir);
     const acts = it.is_dir
       ? '<button class="btn sm" data-sr-enter="' + i + '">进入</button>'
-      : '<button class="btn sm" data-sr-open="' + i + '">' + fileOpenActionLabel(it) + '</button>'
+      : (filePlayableItem(it)
+          ? '<button class="btn sm primary" data-sr-play="' + i + '">▶ 播放</button>'
+            + (filePreviewKind(it) ? '<button class="btn sm" data-sr-open="' + i + '">查看</button>' : '')
+          : '<button class="btn sm" data-sr-open="' + i + '">' + fileOpenActionLabel(it) + '</button>')
         + (it.local_strm ? '' : '<button class="btn sm" data-sr-loc="' + i + '">所在目录</button>');
     return '<div class="li" style="grid-template-columns:44px 1fr 120px 190px">'
       + '<div><i class="ico k-' + k + '" title="' + esc(it.name) + '">' + ICO_HTML[k] + '</i></div>'
@@ -13345,6 +13598,7 @@ function renderSearchResults(){
   });
   $("searchRows").querySelectorAll("[data-sr-enter]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srEnter)]; if (it) openPath(it.account_id, it.path); }));
   $("searchRows").querySelectorAll("[data-sr-open]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srOpen)]; if (it) openFile(it, it.account_id); }));
+  $("searchRows").querySelectorAll("[data-sr-play]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srPlay)]; if (it) playItem(it, it.account_id); }));
   $("searchRows").querySelectorAll("[data-sr-loc]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srLoc)]; if (it) openContainingFolder(it, it.account_id); }));
 }
 async function browseSearch(scope, explicitKw){
@@ -14301,6 +14555,7 @@ $("browsePropsBody").addEventListener("click", e => {
   const it = selected[0];
   if (!it) return;
   const act = btn.dataset.propsAct;
+  if (act === "play"){ playItem(it, Number(browse.accountId) || 0); return; }
   if (act === "open"){
     if (it.is_dir){
       if (filterActive() && it._fullPath) openPath(Number(browse.accountId), it._fullPath);
