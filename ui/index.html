@@ -612,6 +612,15 @@
   .storage-auth-box .row{margin:0}
   .storage-qr{display:flex;align-items:center;gap:12px;margin-top:9px}
   .storage-qr img{width:132px;height:132px;object-fit:contain;border-radius:8px;background:#fff;padding:5px}
+  .pan115-login-tabs{display:inline-flex;gap:4px;padding:3px;border:1px solid var(--line-soft);border-radius:10px;background:var(--glass-2);margin-bottom:13px}
+  .pan115-tab{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;font-weight:650;padding:6px 14px;border-radius:8px;cursor:pointer}
+  .pan115-tab.on{color:var(--chip-on-text);background:var(--chip-on-bg);box-shadow:inset 0 0 0 1px var(--chip-on-line)}
+  .pan115-app-row{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:11px}
+  .pan115-app-btn{border:1px solid var(--line-soft);background:var(--glass-2);color:var(--muted);font:inherit;font-size:12px;font-weight:650;padding:6px 13px;border-radius:999px;cursor:pointer}
+  .pan115-app-btn:hover{border-color:var(--chip-on-line);color:var(--text)}
+  .pan115-app-btn.on{border-color:var(--chip-on-line);background:var(--chip-on-bg);color:var(--chip-on-text)}
+  #pan115CookieInput{width:100%;min-height:96px;resize:vertical;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--glass-2);color:var(--text);font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;outline:none}
+  #pan115CookieInput:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
   .storage-form-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px}
   .storage-form-fields .field{margin:0}
   .storage-form-fields .full{grid-column:1/-1}
@@ -5960,6 +5969,21 @@
             <div class="sub" style="margin-bottom:12px">选择登录方式或网盘驱动</div>
             <div class="driver-grid" id="storageDriverGrid"></div>
           </div>
+          <div id="nasMountStep" class="hidden">
+            <div class="sub" style="margin-bottom:12px">选择 NAS 挂载协议</div>
+            <div class="driver-grid">
+              <button class="driver-card" type="button" data-nas-type="smb">
+                <span class="drv-logo">🗄️</span><span style="min-width:0"><span class="drv-name">SMB 挂载</span>
+                <span class="drv-sub">SMB2 / SMB3 共享文件夹</span></span>
+              </button>
+              <button class="driver-card" type="button" data-nas-type="nfs">
+                <span class="drv-logo">📁</span><span style="min-width:0"><span class="drv-name">NFS 挂载</span>
+                <span class="drv-sub">NFSv3 / NFSv4 导出目录</span></span>
+              </button>
+            </div>
+            <div class="hint" id="nasMountHint" style="margin-top:12px">挂载需要容器具备挂载权限（compose 中启用 privileged: true 或添加 CAP_SYS_ADMIN），挂载后会出现在「本地硬盘」的 /mnt/nas 目录下。</div>
+            <div class="row" style="margin-top:12px"><button class="btn sm" id="nasMountBack" type="button">返回</button></div>
+          </div>
           <div id="storageFormStep" class="hidden">
             <div class="field">
               <label>账号名称</label>
@@ -5984,6 +6008,54 @@
           <button class="btn" id="storageAcctBack" type="button">上一步</button>
           <button class="btn" id="storageAcctCancel" type="button">取消</button>
           <button class="btn primary" id="storageAcctSave" type="button">保存账号</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 115 原生 Cookie / 扫码登录弹窗 -->
+    <div class="modal-ov" id="pan115LoginOv">
+      <div class="modal-card" style="width:min(560px,96vw)">
+        <div class="modal-head">
+          <b>115 网页 Cookie 登录</b>
+          <button class="modal-x" id="pan115LoginClose" type="button" title="关闭">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="pan115-login-tabs" role="tablist">
+            <button type="button" class="pan115-tab on" data-pan115-tab="qr" role="tab" aria-selected="true">扫码登录</button>
+            <button type="button" class="pan115-tab" data-pan115-tab="cookie" role="tab" aria-selected="false">粘贴 Cookie</button>
+          </div>
+          <div id="pan115QrPane">
+            <div class="sub" style="margin-bottom:7px">扫码登录时选择 115 识别的设备类型：</div>
+            <div class="pan115-app-row" id="pan115AppRow">
+              <button type="button" class="pan115-app-btn on" data-pan115-app="115ipad">iPad 端</button>
+              <button type="button" class="pan115-app-btn" data-pan115-app="115android">Android 端</button>
+              <button type="button" class="pan115-app-btn" data-pan115-app="web">网页端</button>
+            </div>
+            <div class="storage-qr" id="pan115QrBox">
+              <img id="pan115QrImg" alt="115 登录二维码">
+              <div style="min-width:0;flex:1">
+                <div class="sub" id="pan115QrMsg">正在获取二维码…</div>
+                <div class="hint" id="pan115QrHint" style="margin-top:6px"></div>
+              </div>
+            </div>
+            <div class="row" style="margin-top:10px">
+              <button class="btn sm primary" id="btnPan115QrRefresh" type="button">刷新二维码</button>
+            </div>
+          </div>
+          <div id="pan115CookiePane" class="hidden">
+            <div class="field">
+              <label>115 Cookie（UID / CID / SEID / KID）</label>
+              <textarea id="pan115CookieInput" rows="4" autocomplete="off" spellcheck="false" placeholder="UID=...; CID=...; SEID=...; KID=..."></textarea>
+              <div class="hint">从已登录的 115 网页或客户端复制 Cookie，至少需要 UID 以及 CID/SEID，KID 建议一并保留。</div>
+            </div>
+            <div class="row" style="margin-top:10px">
+              <button class="btn sm primary" id="btnPan115CookieSave" type="button">验证并保存 Cookie</button>
+            </div>
+          </div>
+          <div class="hint" id="pan115LoginMsg" style="margin-top:10px"></div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" id="pan115LoginCancel" type="button">关闭</button>
         </div>
       </div>
     </div>
@@ -22169,7 +22241,44 @@ let storageOauthSeq = 0;
 let storageOauthTimer = null;
 let storageQrSeq = 0;
 let storageQrTimer = null;
-const STORAGE_CRED_FIELDS = ["access_token", "refresh_token", "cookie", "token_expires", "cookie_expires"];
+let nasMountsCache = [];
+let nasCapability = {};
+let storageEditingNas = null;
+const STORAGE_CRED_FIELDS = ["access_token", "refresh_token", "cookie", "token_expires", "cookie_expires", "password"];
+const NAS_DRIVERS = {
+  nas_smb: {
+    name: "nas_smb", display_name: "SMB 挂载", nasProtocol: "smb",
+    description: "通过 SMB/CIFS 挂载 NAS 共享文件夹；挂载目录默认位于 /mnt/nas 下。",
+    fields: [
+      { name: "server", label: "服务器地址", required: true, placeholder: "192.168.1.100 或 nas.local" },
+      { name: "share", label: "共享名称", required: true, placeholder: "例如 media" },
+      { name: "subpath", label: "共享内子目录（可选）", placeholder: "例如 movies" },
+      { name: "username", label: "用户名（可选）", placeholder: "留空则尝试来宾访问" },
+      { name: "password", label: "密码（可选）", type: "password", placeholder: "保存后不会回显" },
+      { name: "domain", label: "域（可选）", placeholder: "WORKGROUP" },
+      { name: "version", label: "SMB 协议版本", type: "select", default: "auto", options: [
+        { value: "auto", label: "自动" }, { value: "2.0", label: "SMB 2.0" }, { value: "3.0", label: "SMB 3.0" }
+      ] },
+      { name: "mount_path", label: "挂载目录（可选）", placeholder: "留空自动使用 /mnt/nas/名称" },
+      { name: "read_only", label: "只读挂载", type: "bool", default: "false" },
+      { name: "auto_mount", label: "容器启动时自动挂载", type: "bool", default: "true" }
+    ]
+  },
+  nas_nfs: {
+    name: "nas_nfs", display_name: "NFS 挂载", nasProtocol: "nfs",
+    description: "通过 NFS 挂载 NAS 导出目录；挂载目录默认位于 /mnt/nas 下。",
+    fields: [
+      { name: "server", label: "服务器地址", required: true, placeholder: "192.168.1.100 或 nas.local" },
+      { name: "export_path", label: "导出路径", required: true, placeholder: "例如 /volume1/media" },
+      { name: "version", label: "NFS 协议版本", type: "select", default: "auto", options: [
+        { value: "auto", label: "自动（优先 NFSv3）" }, { value: "3", label: "NFSv3" }, { value: "4", label: "NFSv4" }
+      ] },
+      { name: "mount_path", label: "挂载目录（可选）", placeholder: "留空自动使用 /mnt/nas/名称" },
+      { name: "read_only", label: "只读挂载", type: "bool", default: "false" },
+      { name: "auto_mount", label: "容器启动时自动挂载", type: "bool", default: "true" }
+    ]
+  }
+};
 const STORAGE_FALLBACK_DRIVERS = [
   { name: "115_open", display_name: "115 网盘 Open", card_tags: ["OAuth", "302"], description: "115 开放平台" },
   { name: "123_open", display_name: "123 云盘 Open", card_tags: ["OAuth", "302"], description: "123 开放平台" },
@@ -22189,7 +22298,7 @@ const STORAGE_FALLBACK_DRIVERS = [
 ];
 
 function storageDriverOf(type){
-  return storageDriversCache.find(d => d.name === type) || null;
+  return storageDriversCache.find(d => d.name === type) || NAS_DRIVERS[type] || null;
 }
 function storageAccountOf(id){
   const key = String(id);
@@ -22205,6 +22314,35 @@ function storageIs115Account(a){
 function storageIsLocalAccount(a){
   const driver = String((a && (a.driver_type || a.driver)) || "").toLowerCase();
   return driver === "localfs" || driver === "local" || driver === "localup";
+}
+function storageIsNasAccount(a){
+  return !!(a && (a.native_nas || String(a.driver_type || "").startsWith("nas_")));
+}
+function storageMergeNas(accounts, mounts){
+  const rows = Array.isArray(accounts) ? accounts.slice() : [];
+  const list = Array.isArray(mounts) ? mounts : [];
+  list.forEach(m => {
+    rows.push({
+      id: "nas:" + m.id,
+      name: m.name || (m.protocol === "nfs" ? "NFS 挂载" : "SMB 挂载"),
+      driver_type: m.protocol === "nfs" ? "nas_nfs" : "nas_smb",
+      native_nas: true,
+      nas: m,
+      is_active: true,
+      is_default: false,
+      auth_status: m.mounted ? "active" : (m.last_error ? "failed" : "failed"),
+      auth_last_error: m.last_error || "",
+      config: {
+        root_path: m.mount_path || "", protocol: m.protocol || "",
+        server: m.server || "", share: m.share || "", subpath: m.subpath || "",
+        export_path: m.export_path || "", username: m.username || "",
+        has_password: !!m.has_password, domain: m.domain || "",
+        version: m.version || "auto", read_only: !!m.read_only,
+        mount_path: m.mount_path || "", auto_mount: m.auto_mount !== false
+      }
+    });
+  });
+  return { accounts: rows, mergedNas: list.length };
 }
 function storageAccountConfig(a){
   if (a && a.config && typeof a.config === "object") return a.config;
@@ -22232,6 +22370,8 @@ function storageMergeNative115(accounts, pan115, nativeProfile){
     expires_in: pan115.expires_in || 0,
     config: '{"download_mode":"redirect"}',
     native: true,
+    native_app: pan115.app || "",
+    native_mode: pan115.mode || "cookie",
     merged_litepan_115: 0,
     profile_nickname: profile.nickname || "",
     profile_vip: profile.vip || "",
@@ -22263,6 +22403,7 @@ function storageDriverEmoji(name){
     "115_open": "☁️", "123_open": "💠", "baidu_open": "🐾", "quark": "⚡",
     "onedrive": "☁️", "openlist": "📂", "webdav": "🗄️", "local": "💾",
     "localfs": "💾", "localup": "📤", "guangya": "📺", "189_cloud": "☁️",
+    "nas_smb": "🗄️", "nas_nfs": "📁", "nas": "🖧",
     "139_cloud": "📱", "tianyi": "☁️", "yidong": "📱", "aliyundrive": "☁️"
   };
   return map[name] || "☁️";
@@ -22289,6 +22430,11 @@ function storageFmtBytes(n){
   return (x >= 10 || i === 0 ? x.toFixed(0) : x.toFixed(1)) + " " + u[i];
 }
 function storageAuthBadge(a){
+  if (a && a.native_nas){
+    const m = a.nas || {};
+    const why = m.last_error ? ' title="' + esc(m.last_error) + '"' : "";
+    return m.mounted ? '<span class="sa-badge ok">已挂载</span>' : '<span class="sa-badge warn"' + why + '>未挂载</span>';
+  }
   const st = String(a.auth_status || "").trim().toLowerCase();
   if (a.native === true && a.native_connected === false) return '<span class="sa-badge err">未登录</span>';
   if (!a.is_active) return '<span class="sa-badge">已禁用</span>';
@@ -22306,24 +22452,28 @@ async function loadStorageAccounts(){
   list.innerHTML = '<div class="sa-empty">读取中…</div>';
   if (hint) hint.textContent = "";
   try{
-    const [dr, ac, pan115, nativeProfile, s, lp, localStatus] = await Promise.all([
+    const [dr, ac, pan115, nativeProfile, s, lp, localStatus, nasStatus] = await Promise.all([
       api("/api/storage/drivers").catch(e => ({ __error: e.message || String(e) })),
       api("/api/storage/accounts").catch(() => null),
       api("/api/pan115/status").catch(() => ({})),
       api("/api/pan115/profile").catch(() => ({})),
       api("/api/settings").catch(() => ({})),
       api("/api/litepan/status").catch(() => ({})),
-      api("/api/local/status").catch(() => ({}))
+      api("/api/local/status").catch(() => ({})),
+      api("/api/nas/mounts").catch(() => ({}))
     ]);
     const remoteDrivers = Array.isArray(dr && dr.data) ? dr.data : [];
     storageDriversCache = remoteDrivers.length ? remoteDrivers : STORAGE_FALLBACK_DRIVERS;
     storageDriversError = remoteDrivers.length
       ? ""
       : "内置驱动列表正在初始化；可直接选择下方驱动登录，本地存储和 115 网页 Cookie 始终可用。";
+    nasMountsCache = Array.isArray(nasStatus && nasStatus.mounts) ? nasStatus.mounts : [];
+    nasCapability = (nasStatus && nasStatus.capability) || {};
     const nativeMerged = storageMergeNative115(Array.isArray(ac && ac.data) ? ac.data : [], pan115, nativeProfile);
-    const mergedAccounts = storageMergeLocal(nativeMerged.accounts, localStatus);
+    const localMerged = storageMergeLocal(nativeMerged.accounts, localStatus);
+    const nasMerged = storageMergeNas(localMerged.accounts, nasMountsCache);
     const nativeReady = nativeProfileReady(nativeProfile);
-    storageAccountsCache = mergedAccounts.accounts;
+    storageAccountsCache = nasMerged.accounts;
     storageSettingsCache = s || {};
     storageEngineStatus = lp || {};
     const engineCard = $("engineSettingsCard");
@@ -22334,7 +22484,8 @@ async function loadStorageAccounts(){
       + storageAccountsCache.length + " 个"
       + (nativeReady ? " · 115 网页 Cookie 已在线" : "")
       + (nativeMerged.merged115 ? " · 已合并 " + nativeMerged.merged115 + " 个 LitePan 115 账号" : "")
-      + (mergedAccounts.mergedLocal ? " · 本地存储已启用" : "");
+      + (localMerged.mergedLocal ? " · 本地存储已启用" : "")
+      + (nasMerged.mergedNas ? " · NAS 挂载 " + nasMerged.mergedNas + " 个" : "");
   }catch(e){
     storageDriversError = e.message || String(e);
     list.innerHTML = '<div class="sa-empty">读取失败：' + esc(e.message) + '</div>';
@@ -22426,13 +22577,26 @@ function renderStorageAccounts(){
     const local = storageIsLocalAccount(a);
     const localCfg = local ? storageAccountConfig(a) : {};
     const localPath = String(localCfg.root_path || localCfg.path || "").trim();
+    const nas = storageIsNasAccount(a);
+    const nasInfo = nas ? (a.nas || {}) : {};
+    const nasMounted = !!nasInfo.mounted;
+    const nasSource = String(nasInfo.source || ((nasInfo.protocol === "nfs")
+      ? (nasInfo.server + ":" + nasInfo.export_path)
+      : ("//" + nasInfo.server + "/" + nasInfo.share))).trim();
+    const nasPath = String(nasInfo.mount_path || localCfg.root_path || "").trim();
     const capacity = total > 0
       ? '<div class="sa-capacity ' + level + '" data-sa-pct="' + pct + '" data-sa-level="' + level + '" title="已用 ' + pct + '%">'
         + (pct > 0 ? '<div class="sa-water" style="height:' + pct + '%"></div>' : "")
         + '<div class="sa-water-label"><b>' + pct + '%</b><span>已用</span></div></div>'
       : '<div class="sa-capacity empty" data-sa-pct="0" data-sa-level="empty" title="暂无容量信息">'
         + '<div class="sa-water-label"><b>—</b><span>容量未知</span></div></div>';
-    const usage = local
+    const usage = nas
+      ? '<div class="sa-local-box">'
+        + '<div class="sa-local-path"><span>🖧</span><code title="' + esc(nasPath || "未设置") + '">' + esc(nasPath || "未设置挂载目录") + '</code></div>'
+        + '<div class="sa-local-hint">' + (nasMounted
+          ? ("已挂载 · " + esc(nasSource))
+          : ("未挂载 · " + esc(nasSource) + (nasInfo.last_error ? (" · " + esc(nasInfo.last_error)) : ""))) + '</div></div>'
+      : local
       ? '<div class="sa-local-box">'
         + '<div class="sa-local-path"><span>📁</span><code title="' + esc(localPath || "未设置") + '">' + esc(localPath || "未设置根目录") + '</code></div>'
         + '<div class="sa-local-hint">容器内本地目录 · 不统计网盘容量</div></div>'
@@ -22446,17 +22610,33 @@ function renderStorageAccounts(){
         + '</div></div>';
     const nativeConnected = native && (a.native_connected !== false)
       && (a.auth_status === "active" || a.connected === true);
-    const meta = native
-      ? ["115 网页 Cookie 登录", merged115 ? "已合并 " + merged115 + " 个 LitePan 115 账号" : ""].filter(Boolean).join(" · ")
+    const nativeApp = String(a.native_app || "");
+    const nativeAppLabel = nativeApp === "115ipad" ? "iPad 端" : (nativeApp === "115android" ? "Android 端" : (nativeApp === "web" ? "网页端" : ""));
+    const meta = nas
+      ? [(nasInfo.protocol === "nfs" ? "NFS 挂载" : "SMB 挂载"), nasMounted ? "已挂载" : "未挂载", nasSource].filter(Boolean).join(" · ")
+      : native
+      ? ["115 网页 Cookie 登录", nativeAppLabel, merged115 ? "已合并 " + merged115 + " 个 LitePan 115 账号" : ""].filter(Boolean).join(" · ")
       : [driverLabel, local ? "容器本地目录" : nickname].filter(Boolean).join(" · ");
     const nativeStatus = native
       ? '<div class="sa-meta" id="native115Status" style="color:' + (nativeConnected ? "var(--ok)" : "var(--err)") + '">'
         + (nativeConnected ? "115 已连接" : "115 未登录") + '</div>'
       : "";
     const id = esc(a.id);
-    const actions = native
+    const nasId = nas ? String(nasInfo.id || String(a.id).replace(/^nas:/, "")) : "";
+    const actions = nas
+      ? (nasMounted
+          ? '<button class="btn sm primary" data-sa-nas-open="' + id + '" title="在本地硬盘中打开挂载目录">打开</button>'
+          : '')
+        + '<button class="btn sm" data-sa-edit="' + id + '" title="编辑 NAS 挂载">编辑</button>'
+        + '<details class="sa-more"><summary title="更多操作">⋯</summary><div class="sa-menu">'
+        + (nasMounted
+          ? '<button data-sa-nas-unmount="' + esc(nasId) + '" type="button">卸载挂载</button>'
+          : '<button data-sa-nas-mount="' + esc(nasId) + '" type="button">立即挂载</button>')
+        + '<button class="danger" data-sa-nas-del="' + esc(nasId) + '" type="button">删除挂载</button>'
+        + '</div></details>'
+      : native
       ? '<button class="btn sm" data-sa-open="' + id + '" title="打开这个网盘">打开</button>'
-        + '<button class="btn sm primary" data-sa-native-login="1" title="打开 115 OAuth 授权">'
+        + '<button class="btn sm primary" data-sa-native-login="1" title="115 原生 Cookie / 扫码登录">'
         + (nativeConnected ? "重新登录" : "Cookie 登录") + '</button>'
         + '<details class="sa-more"><summary title="更多操作">⋯</summary><div class="sa-menu">'
         + '<button data-sa-native-refresh="1" type="button">刷新信息</button>'
@@ -22476,9 +22656,9 @@ function renderStorageAccounts(){
         + '<button data-sa-toggle="' + id + '" type="button">' + (a.is_active ? "禁用账号" : "启用账号") + '</button>'
         + '<button class="danger" data-sa-del="' + id + '" type="button">删除账号</button>'
         + '</div></details>';
-    return '<div class="storage-account-card' + (local ? ' sa-local-card' : '') + '" data-sa-card="' + id + '"'
+    return '<div class="storage-account-card' + (local ? ' sa-local-card' : '') + (nas ? ' sa-nas-card' : '') + '" data-sa-card="' + id + '"'
       + ' data-sa-driver="' + esc(a.driver_type || "") + '"'
-      + (native ? ' data-sa-native="1"' : '') + '>'
+      + (native ? ' data-sa-native="1"' : '') + (nas ? ' data-sa-nas="' + esc(nasId) + '"' : '') + '>'
       + '<div class="sa-head">' + storageDriverVisual(driver, "sa-logo")
       + '<div style="min-width:0;flex:1"><div class="sa-name">' + esc(a.name)
       + (a.is_default ? ' <span class="sa-badge ok">默认</span>' : '')
@@ -22509,8 +22689,65 @@ $("storageAccountList").addEventListener("click", async e => {
     toast("多平台存储引擎状态已刷新");
     return;
   }
+  const nasOpen = e.target.closest("[data-sa-nas-open]");
+  if (nasOpen){
+    const account = storageAccountOf(nasOpen.dataset.saNasOpen);
+    const localAcc = storageAccountsCache.find(storageIsLocalAccount);
+    if (!account || !localAcc){
+      toast("请先添加本地存储账号（根目录指向 /mnt），再打开 NAS 挂载目录", true);
+      return;
+    }
+    const mountPath = String((account.nas && account.nas.mount_path) || "").trim();
+    const root = String(storageAccountConfig(localAcc).root_path || "").trim().replace(/\/+$/, "");
+    let rel = mountPath;
+    if (root && (mountPath === root || mountPath.startsWith(root + "/"))){
+      rel = mountPath.slice(root.length).replace(/^\/+/, "");
+    } else {
+      toast("挂载目录 " + mountPath + " 不在本地存储根目录 " + root + " 下，请在本地硬盘中手动进入", true);
+      return;
+    }
+    browse.accountId = String(localAcc.id);
+    settings.accountId = String(localAcc.id);
+    saveSettings();
+    $("accountSel").innerHTML = "";
+    switchView("browse");
+    if (rel) setTimeout(() => { openPath(String(localAcc.id), rel); }, 500);
+    return;
+  }
+  const nasMountNow = e.target.closest("[data-sa-nas-mount]");
+  if (nasMountNow){
+    const id = nasMountNow.dataset.saNasMount;
+    try{
+      const r = await api("/api/nas/mounts/" + encodeURIComponent(id) + "/mount", {});
+      if (r && r.error) toast("挂载失败：" + r.error, true);
+      else toast("NAS 已挂载");
+      loadStorageAccounts();
+    }catch(err){ toast("挂载失败：" + err.message, true); loadStorageAccounts(); }
+    return;
+  }
+  const nasUnmountNow = e.target.closest("[data-sa-nas-unmount]");
+  if (nasUnmountNow){
+    const id = nasUnmountNow.dataset.saNasUnmount;
+    try{
+      await api("/api/nas/mounts/" + encodeURIComponent(id) + "/unmount", {});
+      toast("NAS 已卸载");
+      loadStorageAccounts();
+    }catch(err){ toast("卸载失败：" + err.message, true); loadStorageAccounts(); }
+    return;
+  }
+  const nasDelNow = e.target.closest("[data-sa-nas-del]");
+  if (nasDelNow){
+    const id = nasDelNow.dataset.saNasDel;
+    if (!confirm("确定删除这个 NAS 挂载配置？已挂载的共享会先尝试卸载，不会删除 NAS 上的文件。")) return;
+    try{
+      await apiDelete("/api/nas/mounts/" + encodeURIComponent(id));
+      toast("NAS 挂载配置已删除");
+      loadStorageAccounts();
+    }catch(err){ toast("删除失败：" + err.message, true); }
+    return;
+  }
   if (e.target.closest("[data-sa-native-login]")){
-    await start115Login();
+    openPan115Login();
     return;
   }
   if (e.target.closest("[data-sa-native-refresh]")){
@@ -22525,7 +22762,11 @@ $("storageAccountList").addEventListener("click", async e => {
   const edit = e.target.closest("[data-sa-edit]");
   if (edit){
     const account = storageAccountOf(edit.dataset.saEdit);
-    if (account) openStorageAcct(account);
+    if (account && account.native_nas){
+      openNasForm(account.nas);
+    } else if (account){
+      openStorageAcct(account);
+    }
     return;
   }
   const refresh = e.target.closest("[data-sa-refresh]");
@@ -22588,13 +22829,16 @@ function storageStopAuthTimers(){
 function closeStorageAcct(){
   storageStopAuthTimers();
   storageAddViaEngine = false;
+  storageEditingNas = null;
   storagePendingDriver = null;
   $("storageAcctOv").classList.remove("show");
   $("storageQrBox").classList.add("hidden");
   $("storageAuthBox").classList.add("hidden");
+  $("nasMountStep")?.classList.add("hidden");
 }
 function storageShowDriverStep(){
   $("storageDriverStep").classList.remove("hidden");
+  $("nasMountStep").classList.add("hidden");
   $("storageFormStep").classList.add("hidden");
   $("storageAcctBack").style.display = "none";
   $("storageAcctSave").style.display = "none";
@@ -22603,10 +22847,14 @@ function storageShowDriverStep(){
 function storageRenderDriverGrid(){
   const grid = $("storageDriverGrid");
   const drivers = storageDriversCache.filter(d => !d.internal_experimental);
-  const special =
+  const nasCard =
+    '<button class="driver-card" type="button" data-special="nas_mount">'
+      + '<span class="drv-logo">🖧</span><span style="min-width:0"><span class="drv-name">NAS 挂载</span>'
+      + '<span class="drv-sub">SMB / NFS 网络共享</span></span></button>';
+  const special = nasCard +
     '<button class="driver-card" type="button" data-special="native115">'
       + '<span class="drv-logo">☁️</span><span style="min-width:0"><span class="drv-name">115 网页 Cookie</span>'
-      + '<span class="drv-sub">Cookie 登录</span></span></button>';
+      + '<span class="drv-sub">原生 Cookie / 扫码登录</span></span></button>';
   const driverCards = drivers.map(d => {
     const sub = (d.card_tags || []).slice(0, 2).join(" · ") || d.description || d.auth_label || "";
     return '<button class="driver-card" type="button" data-driver="' + esc(d.name) + '">'
@@ -22617,7 +22865,7 @@ function storageRenderDriverGrid(){
   const detail = storageDriversError ? ('<div class="hint" style="grid-column:1/-1;margin-top:8px">' + esc(storageDriversError) + '</div>') : "";
   const empty = drivers.length ? "" :
     '<div class="sa-empty" style="grid-column:1/-1">'
-      + "驱动列表读取失败或为空；本地存储与 115 网页 Cookie 仍可直接使用。"
+      + "驱动列表读取失败或为空；本地存储、NAS 挂载与 115 网页 Cookie 仍可直接使用。"
       + (storageEngineStatus.connected ? '<div class="row" style="margin-top:10px"><button class="btn sm primary" type="button" data-storage-retry-drivers="1">重新读取驱动</button></div>' : "")
       + '</div>';
   grid.innerHTML = driverCards + special + empty + detail;
@@ -22634,7 +22882,7 @@ function storageFieldValue(field, config){
       return String(field.defaults[String(parent)]);
     }
   }
-  if (field.type === "bool") return false;
+  if (field.type === "bool") return field.default === true || String(field.default).toLowerCase() === "true";
   return field.default == null ? "" : String(field.default);
 }
 function storageFieldEl(name){
@@ -22660,20 +22908,20 @@ function storageRenderFields(){
         + (value === true ? " checked" : "") + '><span>启用</span></label>';
     } else if (f.type === "number"){
       control = '<input type="number" data-stf="' + esc(f.name) + '" value="' + esc(value) + '" placeholder="'
-        + esc(f.default || "") + '">';
+        + esc(f.placeholder || f.default || "") + '">';
     } else if (f.type === "password"){
       control = '<input type="password" data-stf="' + esc(f.name) + '" value="' + esc(value)
-        + '" autocomplete="new-password" placeholder="' + esc(f.default || "") + '">';
+        + '" autocomplete="new-password" placeholder="' + esc(f.placeholder || f.default || "") + '">';
     } else if (f.type === "local_dir"){
       control = '<div class="input-btn"><input type="text" data-stf="' + esc(f.name) + '" value="' + esc(value) + '" placeholder="点击浏览选择容器内目录">'
         + '<button class="btn sm primary" type="button" data-local-dir-browse="' + esc(f.name) + '">浏览</button></div>';
     } else {
       control = '<input type="text" data-stf="' + esc(f.name) + '" value="' + esc(value) + '" placeholder="'
-        + esc(f.type === "local_dir" ? "服务器上的绝对路径" : (f.default || "")) + '">';
+        + esc(f.type === "local_dir" ? "服务器上的绝对路径" : (f.placeholder || f.default || "")) + '">';
     }
     return '<div class="field' + full + '"><label>' + esc(f.label || f.name)
       + (f.required ? ' <span style="color:var(--err)">*</span>' : '') + '</label>' + control
-      + (f.type === "password" && storageEditingAccount && STORAGE_CRED_FIELDS.includes(f.name)
+      + (f.type === "password" && (storageEditingAccount || storageEditingNas) && STORAGE_CRED_FIELDS.includes(f.name)
         ? '<div class="hint">不修改时保持原值</div>' : '')
       + (f.type === "local_dir" ? '<div class="hint">选择容器内已挂载的目录；路径必须能在 Ark 容器里访问。</div>' : '')
       + '</div>';
@@ -22683,12 +22931,13 @@ function storageShowForm(){
   const driver = storageCurrentDriver;
   if (!driver) return;
   $("storageQrBox").classList.add("hidden");
+  $("nasMountStep").classList.add("hidden");
   storageRenderFields();
   $("storageDriverStep").classList.add("hidden");
   $("storageFormStep").classList.remove("hidden");
   $("storageAcctTitle").textContent = (storageEditingAccount
     ? "编辑存储账号"
-    : "添加存储账号")
+    : (storageEditingNas ? "编辑 NAS 挂载" : "添加存储账号"))
     + " · " + (driver.display_name || driver.name);
   $("storageAcctBack").style.display = storageEditingAccount ? "none" : "";
   $("storageAcctSave").style.display = "";
@@ -22707,6 +22956,7 @@ async function openStorageAcct(account, viaEngine){
     await loadStorageAccounts();
   }
   storageEditingAccount = account || null;
+  storageEditingNas = null;
   storageAddViaEngine = !account && viaEngine === true;
   storagePendingDriver = null;
   storageCurrentDriver = account ? storageDriverOf(account.driver_type) : null;
@@ -22742,6 +22992,31 @@ async function openStorageAcct(account, viaEngine){
     storageRenderDriverGrid();
   }
 }
+function openNasForm(mount){
+  const protocol = mount && mount.protocol === "nfs" ? "nfs" : "smb";
+  storageEditingAccount = null;
+  storageEditingNas = mount ? String(mount.id || "") : null;
+  storageAddViaEngine = false;
+  storagePendingDriver = null;
+  storageCurrentDriver = NAS_DRIVERS[protocol === "nfs" ? "nas_nfs" : "nas_smb"];
+  storageBaseConfig = mount ? {
+    server: mount.server || "",
+    share: mount.share || "",
+    subpath: mount.subpath || "",
+    export_path: mount.export_path || "",
+    username: mount.username || "",
+    domain: mount.domain || "",
+    version: mount.version || "auto",
+    read_only: !!mount.read_only,
+    mount_path: mount.mount_path || "",
+    auto_mount: mount.auto_mount !== false
+  } : {};
+  $("storageAcctName").value = mount ? (mount.name || "") : "";
+  $("storageQrBox").classList.add("hidden");
+  $("storageAuthBox").classList.add("hidden");
+  $("storageAcctOv").classList.add("show");
+  storageShowForm();
+}
 $("btnStorageAdd").addEventListener("click", async () => {
   await loadStorageAccounts();
   openStorageAcct(null);
@@ -22765,7 +23040,23 @@ $("storageDriverGrid").addEventListener("click", async e => {
   if (special){
     if (special.dataset.special === "native115"){
       closeStorageAcct();
-      await start115Login();
+      openPan115Login();
+      return;
+    }
+    if (special.dataset.special === "nas_mount"){
+      $("storageDriverStep").classList.add("hidden");
+      $("storageFormStep").classList.add("hidden");
+      $("nasMountStep").classList.remove("hidden");
+      $("storageAcctTitle").textContent = "添加存储账号 · NAS 挂载";
+      $("storageAcctBack").style.display = "none";
+      $("storageAcctSave").style.display = "none";
+      const hint = $("nasMountHint");
+      if (hint && nasCapability && nasCapability.hint){
+        hint.textContent = nasCapability.can_mount === false
+          ? ("挂载提示：" + nasCapability.hint + "。仍然可以先保存 NAS 配置，稍后在有权限的容器中挂载。")
+          : "容器已具备挂载权限；挂载后会出现在「本地硬盘」的 /mnt/nas 目录下。";
+      }
+      return;
     }
     return;
   }
@@ -22777,6 +23068,24 @@ $("storageDriverGrid").addEventListener("click", async e => {
   storageCurrentDriver = driver;
   storageBaseConfig = {};
   storageShowForm();
+});
+$("nasMountStep").addEventListener("click", e => {
+  const card = e.target.closest("[data-nas-type]");
+  if (card){
+    const protocol = card.dataset.nasType === "nfs" ? "nfs" : "smb";
+    storageEditingAccount = null;
+    storageEditingNas = null;
+    storageCurrentDriver = NAS_DRIVERS[protocol === "nfs" ? "nas_nfs" : "nas_smb"];
+    storageBaseConfig = {};
+    storageShowForm();
+    return;
+  }
+  if (e.target.closest("#nasMountBack")){
+    $("nasMountStep").classList.add("hidden");
+    $("storageDriverStep").classList.remove("hidden");
+    $("storageAcctTitle").textContent = "添加存储账号";
+    storageRenderDriverGrid();
+  }
 });
 $("storageFields").addEventListener("change", e => {
   const el = e.target.closest("[data-stf]");
@@ -23036,6 +23345,23 @@ $("storageAcctSave").addEventListener("click", async () => {
   btn.disabled = true;
   try{
     const cfg = JSON.parse(storageBuildConfig());
+    if (driver.name === "nas_smb" || driver.name === "nas_nfs"){
+      const body = Object.assign({
+        protocol: driver.nasProtocol || (driver.name === "nas_nfs" ? "nfs" : "smb"),
+        name: $("storageAcctName").value.trim()
+      }, cfg);
+      if (storageEditingNas) body.id = storageEditingNas;
+      const res = await api("/api/nas/mounts", body);
+      if (res && res.error){
+        toast("NAS 配置已保存，但挂载失败：" + res.error, true);
+      } else {
+        toast((storageEditingNas ? "NAS 挂载已更新" : "NAS 挂载成功"));
+      }
+      closeStorageAcct();
+      $("accountSel").innerHTML = "";
+      loadStorageAccounts();
+      return;
+    }
     if (driver.name === "localfs"){
       await api("/api/local/config", {
         name: $("storageAcctName").value.trim(),
@@ -23131,42 +23457,141 @@ async function clear115Credentials(){
     loadCleanupScope();
   }catch(e){ toast("清除失败:" + e.message, true); }
 }
-async function start115Login(){
-  try{
-    const r = await api("/api/pan115/oauth/start", {});
-    const d = r.data || {};
-    const msg = $("nativeOauthMsg");
-    if (msg) msg.textContent = "等待浏览器授权…";
-    toast("请在弹出的页面完成 115 OAuth 授权");
-    const popup = window.open(d.oauth_url, "_blank");
-    if (!popup) toast("弹窗被拦截，请允许弹窗后重试", true);
-    clearInterval(nativeOauthTimer);
-    let count = 0;
-    nativeOauthTimer = setInterval(async () => {
-      try{
-        count++;
-        const s = await api("/api/pan115/oauth/status/" + d.session_id);
-        const status = (s.data && s.data.status) || "waiting";
-        if (msg) msg.textContent = "授权状态：" + status + " (" + count + ")";
-        if (status === "success"){
-          clearInterval(nativeOauthTimer);
-          await api("/api/pan115/oauth/confirm/" + d.session_id, {});
-          if (msg) msg.textContent = "115 授权成功";
-          toast("115 授权成功");
-          $("accountSel").innerHTML = "";
-          loadNativeSettings();
-          loadStorageAccounts();
-          loadCleanupScope();
-        } else if (status === "error"){
-          clearInterval(nativeOauthTimer);
-          if (msg) msg.textContent = "115 授权失败";
-        }
-      }catch(e){
-        if (msg) msg.textContent = "查询失败:" + e.message;
-      }
-    }, 2500);
-  }catch(e){ toast("登录失败:" + e.message, true); }
+let pan115LoginApp = "115ipad";
+let pan115QrSessionId = "";
+let pan115QrSeq = 0;
+let pan115QrTimer = null;
+function pan115StopLoginPoll(){
+  pan115QrSeq++;
+  clearTimeout(pan115QrTimer);
+  pan115QrTimer = null;
 }
+function pan115SetTab(tab){
+  const target = tab === "cookie" ? "cookie" : "qr";
+  document.querySelectorAll("#pan115LoginOv [data-pan115-tab]").forEach(b => {
+    const on = b.dataset.pan115Tab === target;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  $("pan115QrPane").classList.toggle("hidden", target !== "qr");
+  $("pan115CookiePane").classList.toggle("hidden", target !== "cookie");
+}
+function pan115SetApp(app){
+  pan115LoginApp = app || "115ipad";
+  document.querySelectorAll("#pan115LoginOv [data-pan115-app]").forEach(b => {
+    b.classList.toggle("on", b.dataset.pan115App === pan115LoginApp);
+  });
+}
+function openPan115Login(){
+  pan115StopLoginPoll();
+  pan115SetApp(pan115LoginApp || "115ipad");
+  pan115SetTab("qr");
+  $("pan115CookieInput").value = "";
+  $("pan115LoginMsg").textContent = "";
+  $("pan115QrMsg").textContent = "正在获取二维码…";
+  $("pan115QrHint").textContent = "";
+  $("pan115QrImg").removeAttribute("src");
+  $("pan115LoginOv").classList.add("show");
+  pan115StartQr();
+}
+function closePan115Login(){
+  pan115StopLoginPoll();
+  $("pan115LoginOv").classList.remove("show");
+}
+function pan115AfterLogin(okMsg){
+  toast(okMsg || "115 登录成功");
+  $("pan115LoginMsg").textContent = okMsg || "115 登录成功";
+  $("accountSel").innerHTML = "";
+  loadNativeSettings();
+  loadStorageAccounts();
+  loadCleanupScope();
+  setTimeout(closePan115Login, 450);
+}
+async function pan115StartQr(){
+  pan115StopLoginPoll();
+  const seq = ++pan115QrSeq;
+  const btn = $("btnPan115QrRefresh");
+  if (btn){ btn.disabled = true; btn.textContent = "正在获取二维码…"; }
+  $("pan115QrImg").removeAttribute("src");
+  $("pan115QrMsg").textContent = "正在获取二维码…";
+  $("pan115QrHint").textContent = "";
+  try{
+    const d = await api("/api/pan115/qr/start", { app: pan115LoginApp });
+    if (seq !== pan115QrSeq) return;
+    pan115QrSessionId = String(d.session_id || "");
+    const raw = String(d.qr_image_base64 || "");
+    if (raw) $("pan115QrImg").src = raw.startsWith("data:") ? raw : ("data:image/png;base64," + raw);
+    $("pan115QrMsg").textContent = d.hint || "请使用 115 网盘 App 扫码登录";
+    $("pan115QrHint").textContent = "当前识别设备：" + (d.app_label || pan115LoginApp) + " · 扫码后请在 115 App 中确认登录";
+    if (btn){ btn.disabled = false; btn.textContent = "刷新二维码"; }
+    const tick = async () => {
+      if (seq !== pan115QrSeq) return;
+      try{
+        const r = await api("/api/pan115/qr/poll", { session_id: pan115QrSessionId });
+        if (seq !== pan115QrSeq) return;
+        if (r.status === "success"){
+          pan115QrSeq++;
+          $("pan115QrMsg").textContent = r.message || "扫码登录成功";
+          pan115AfterLogin("115 扫码登录成功" + (r.app_label ? "（" + r.app_label + "）" : ""));
+          return;
+        }
+        if (r.status === "expired"){
+          if (btn){ btn.disabled = false; btn.textContent = "重新获取二维码"; }
+          $("pan115QrMsg").textContent = r.message || "二维码已过期，请重新获取";
+          return;
+        }
+        $("pan115QrMsg").textContent = r.message || "等待扫码…";
+        pan115QrTimer = setTimeout(tick, r.status === "scanned" ? 1500 : 2000);
+      }catch(err){
+        if (seq !== pan115QrSeq) return;
+        $("pan115QrMsg").textContent = "查询扫码状态失败，重试中… " + err.message;
+        pan115QrTimer = setTimeout(tick, 3000);
+      }
+    };
+    pan115QrTimer = setTimeout(tick, 1200);
+  }catch(e){
+    if (seq !== pan115QrSeq) return;
+    if (btn){ btn.disabled = false; btn.textContent = "重新获取二维码"; }
+    $("pan115QrMsg").textContent = "获取二维码失败：" + e.message;
+  }
+}
+async function pan115SaveCookie(){
+  const raw = String($("pan115CookieInput").value || "").trim();
+  if (!raw){ toast("请粘贴 115 Cookie", true); $("pan115CookieInput").focus(); return; }
+  const btn = $("btnPan115CookieSave");
+  if (btn){ btn.disabled = true; btn.textContent = "验证中…"; }
+  $("pan115LoginMsg").textContent = "正在验证 Cookie…";
+  try{
+    const r = await api("/api/pan115/cookie", { cookie: raw, app: pan115LoginApp });
+    const nickname = (r.profile && r.profile.nickname) || "";
+    pan115AfterLogin("115 Cookie 登录成功" + (nickname ? "：" + nickname : ""));
+  }catch(e){
+    $("pan115LoginMsg").textContent = "Cookie 验证失败：" + e.message;
+    toast("Cookie 验证失败：" + e.message, true);
+  }finally{
+    if (btn){ btn.disabled = false; btn.textContent = "验证并保存 Cookie"; }
+  }
+}
+$("pan115LoginClose")?.addEventListener("click", closePan115Login);
+$("pan115LoginCancel")?.addEventListener("click", closePan115Login);
+$("pan115LoginOv")?.addEventListener("click", e => {
+  if (e.target === $("pan115LoginOv")) closePan115Login();
+});
+document.querySelectorAll("#pan115LoginOv [data-pan115-tab]").forEach(b => {
+  b.addEventListener("click", () => {
+    pan115SetTab(b.dataset.pan115Tab);
+    if (b.dataset.pan115Tab === "qr" && !pan115QrSessionId) pan115StartQr();
+  });
+});
+document.querySelectorAll("#pan115LoginOv [data-pan115-app]").forEach(b => {
+  b.addEventListener("click", () => {
+    pan115SetApp(b.dataset.pan115App);
+    if ($("pan115LoginOv").classList.contains("show")) pan115StartQr();
+  });
+});
+$("btnPan115QrRefresh")?.addEventListener("click", pan115StartQr);
+$("btnPan115CookieSave")?.addEventListener("click", pan115SaveCookie);
+async function start115Login(){ openPan115Login(); }
 
 (async function init(){
   decorateSettings();

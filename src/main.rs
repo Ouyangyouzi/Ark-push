@@ -15,6 +15,7 @@ mod litepan;
 mod match_cache;
 mod media_info;
 mod media_proxy;
+mod nas;
 mod organize;
 mod pan115;
 mod pending;
@@ -207,6 +208,10 @@ async fn cmd_serve(cfg: Config) -> anyhow::Result<()> {
     st.downloader.resume_after_restart();
     st.subscriptions.recover_after_restart();
     subscriptions::spawn_worker(st.clone());
+    let nas_state = st.clone();
+    tokio::spawn(async move {
+        nas::auto_mount_all(&nas_state.state).await;
+    });
     let app = server::build_router(st.clone());
     let addr = format!("0.0.0.0:{}", cfg.http_port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;

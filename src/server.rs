@@ -1358,6 +1358,10 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/fs/list", get(fs_list))
         .route("/api/local/status", get(local_status))
         .route("/api/local/config", post(local_config_save).delete(local_config_delete))
+        .route("/api/nas/mounts", get(nas_mounts_list).post(nas_mount_save))
+        .route("/api/nas/mounts/{id}/mount", post(nas_mount_mount))
+        .route("/api/nas/mounts/{id}/unmount", post(nas_mount_unmount))
+        .route("/api/nas/mounts/{id}", delete(nas_mount_delete))
         .route("/api/local/file", get(local_file))
         .route("/api/favorites", get(favorites_get).post(favorites_post))
         .route("/api/backup/export", post(backup_export))
@@ -1418,6 +1422,9 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/pan115/oauth/start", post(pan115_oauth_start))
         .route("/api/pan115/oauth/status/{session_id}", get(pan115_oauth_status))
         .route("/api/pan115/oauth/confirm/{session_id}", post(pan115_oauth_confirm))
+        .route("/api/pan115/qr/start", post(pan115_qr_start))
+        .route("/api/pan115/qr/poll", post(pan115_qr_poll))
+        .route("/api/pan115/cookie", post(pan115_cookie_login))
         .route("/api/pan115/list", post(pan115_list))
         .route("/api/pan115/resolve", post(pan115_resolve))
         .route("/api/pan115/offline", post(pan115_offline))
@@ -8817,6 +8824,46 @@ async fn pan115_clear(State(st): State<Arc<AppState>>) -> Response {
     ok(json!({"ok": true, "status": st.pan115.status()}))
 }
 
+async fn pan115_qr_start(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let app = json_str(&v, "app");
+    let data = st
+        .pan115
+        .start_qr_login(&app)
+        .await
+        .map_err(|e| bad(e.to_string()))?;
+    Ok(ok(data))
+}
+
+async fn pan115_qr_poll(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let session_id = json_str(&v, "session_id");
+    if session_id.is_empty() {
+        return Err(bad("缺少 session_id"));
+    }
+    let data = st
+        .pan115
+        .poll_qr_login(&session_id)
+        .await
+        .map_err(|e| bad(e.to_string()))?;
+    Ok(ok(data))
+}
+
+async fn pan115_cookie_login(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let cookie = json_str(&v, "cookie");
+    let app = json_str(&v, "app");
+    if cookie.trim().is_empty() {
+        return Err(bad("请填写 115 Cookie"));
+    }
+    let data = st
+        .pan115
+        .login_cookie(&cookie, &app)
+        .await
+        .map_err(|e| bad(e.to_string()))?;
+    Ok(ok(data))
+}
+
 async fn pan115_oauth_start(State(st): State<Arc<AppState>>) -> ApiResult {
     let data = st
         .pan115
@@ -14095,6 +14142,95 @@ async fn local_config_save(State(st): State<Arc<AppState>>, body: Bytes) -> ApiR
 async fn local_config_delete(State(st): State<Arc<AppState>>) -> Response {
     st.state.set_setting("local_account", Value::Null);
     ok(json!({"ok": true, "deleted": true}))
+}
+
+fn nas_public_list(st: &AppState) -> Vec<Value> {
+    crate::nas::load_mounts(&st.state)
+        .iter()
+        .map(|m| m.public_json())
+        .collect()
+}
+
+async fn nas_mounts_list(State(st): State<Arc<AppState>>) -> Response {
+    ok(json!({
+        "ok": true,
+        "mounts": nas_public_list(&st),
+        "capability": crate::nas::capability(),
+    }))
+}
+
+fn nas_find_input<'a>(mounts: &'a [crate::nas::NasMount], id: &str) -> Option<crate::nas::NasMount> {
+    mounts.iter().find(|m| m.id == id).cloned()
+}
+
+async fn nas_mount_save(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let id = json_str(&v, "id");
+    let existing = if id.trim().is_empty() {
+        None
+    } else {
+        nas_find_input(&crate::nas::load_mounts(&st.state), id.trim())
+    };
+    let mount = crate::nas::upsert_from_input(&st.state, &v, existing).map_err(bad)?;
+    let (mounted, error) = match crate::nas::mount_one(&st.state, &mount).await {
+        Ok(()) => (true, String::new()),
+        Err(err) => (false, err),
+    };
+    crate::nas::set_mount_error(&st.state, &mount.id, &error);
+    let item = nas_find_input(&crate::nas::load_mounts(&st.state), &mount.id)
+        .map(|m| m.public_json())
+        .unwrap_or(Value::Null);
+    Ok(ok(json!({
+        "ok": true,
+        "item": item,
+        "mounted": mounted,
+        "error": error,
+    })))
+}
+
+async fn nas_mount_mount(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let mount = nas_find_input(&crate::nas::load_mounts(&st.state), &id)
+        .ok_or_else(|| bad("NAS 挂载不存在"))?;
+    let (mounted, error) = match crate::nas::mount_one(&st.state, &mount).await {
+        Ok(()) => (true, String::new()),
+        Err(err) => (false, err),
+    };
+    crate::nas::set_mount_error(&st.state, &id, &error);
+    let item = nas_find_input(&crate::nas::load_mounts(&st.state), &id)
+        .map(|m| m.public_json())
+        .unwrap_or(Value::Null);
+    Ok(ok(json!({"ok": true, "item": item, "mounted": mounted, "error": error})))
+}
+
+async fn nas_mount_unmount(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let mount = nas_find_input(&crate::nas::load_mounts(&st.state), &id)
+        .ok_or_else(|| bad("NAS 挂载不存在"))?;
+    if let Err(err) = crate::nas::unmount_one(&st.state, &mount).await {
+        crate::nas::set_mount_error(&st.state, &id, &err);
+        return Err(bad(err));
+    }
+    crate::nas::set_mount_error(&st.state, &id, "");
+    let item = nas_find_input(&crate::nas::load_mounts(&st.state), &id)
+        .map(|m| m.public_json())
+        .unwrap_or(Value::Null);
+    Ok(ok(json!({"ok": true, "item": item, "mounted": false})))
+}
+
+async fn nas_mount_delete(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let mount = nas_find_input(&crate::nas::load_mounts(&st.state), &id)
+        .ok_or_else(|| bad("NAS 挂载不存在"))?;
+    let _ = crate::nas::unmount_one(&st.state, &mount).await;
+    let removed = crate::nas::remove_mount(&st.state, &id);
+    Ok(ok(json!({"ok": true, "deleted": removed, "id": id})))
 }
 
 fn local_list_directory(st: &AppState, rel: &str) -> Result<Value, String> {

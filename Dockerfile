@@ -38,7 +38,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM debian:bookworm-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl fuse3 tzdata wget \
+ && apt-get install -y --no-install-recommends ca-certificates curl fuse3 tzdata wget cifs-utils nfs-common \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 # UI 先复制：以后只改 Rust 代码时，这一层内容不变，可被 Docker/GHCR 直接复用。
