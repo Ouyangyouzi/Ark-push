@@ -928,6 +928,11 @@ async fn handle_playback_info(
                 .unwrap_or("")
                 .to_string();
             remember_source(st, &id, &item_id, &url);
+            // 浏览器不能直接解码 MPEG-TS：不要强行改成直连 302，保留 Emby 原始
+            // 转码/HLS 播放信息，让 Emby 自行转封装成浏览器可播放的 HLS。
+            if is_ts_source_url(&url) {
+                continue;
+            }
             let direct_id = if item_id.is_empty() {
                 strip_ms(&id).to_string()
             } else {
@@ -1039,6 +1044,11 @@ async fn handle_stream(
     let Some(url) = url else {
         return proxy_upstream(st, method, path, query, headers, Bytes::new()).await;
     };
+    // Emby 对 TS 等 STRM 源做 HLS 转码时会请求 master.m3u8；
+    // 不要把播放列表请求重定向到原始 TS 文件，交给 Emby 上游正常返回 HLS。
+    if is_hls_request_path(path) && !is_hls_source_url(&url) {
+        return proxy_upstream(st, method, path, query, headers, Bytes::new()).await;
+    }
     if matches_client_keywords(headers, &st.cfg.direct_clients) {
         return strm_descriptor(&url);
     }
@@ -1518,6 +1528,63 @@ fn looks_like_strm_source(raw: &str) -> bool {
     is_strm_path(raw) || is_strm_play_url(raw)
 }
 
+fn media_name_looks_like(name: &str, exts: &[&str]) -> bool {
+    let clean = name
+        .trim()
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    exts.iter().any(|ext| clean.ends_with(ext))
+}
+
+fn parse_media_url(url: &str) -> Option<url::Url> {
+    url::Url::parse(url).ok().or_else(|| {
+        let raw = url.trim();
+        if raw.starts_with('/') {
+            url::Url::parse(&format!("http://local{raw}")).ok()
+        } else {
+            None
+        }
+    })
+}
+
+fn url_source_names(url: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    if let Some(parsed) = parse_media_url(url) {
+        if let Some(last) = parsed.path_segments().and_then(|segments| segments.last()) {
+            names.push(last.to_string());
+        }
+        for (key, value) in parsed.query_pairs() {
+            let key = key.to_ascii_lowercase();
+            if matches!(key.as_str(), "n" | "name" | "file_name" | "path") {
+                names.push(value.into_owned());
+            }
+        }
+    }
+    names
+}
+
+/// 判断 STRM 指向的源媒体是否为 MPEG-TS（浏览器无法直接解码，需要 Emby 转封装/HLS）。
+fn is_ts_source_url(url: &str) -> bool {
+    const TS_EXTS: &[&str] = &[".ts", ".m2ts", ".mts"];
+    let names = url_source_names(url);
+    names.iter().any(|name| media_name_looks_like(name, TS_EXTS))
+        || (names.is_empty() && media_name_looks_like(url, TS_EXTS))
+}
+
+fn is_hls_source_url(url: &str) -> bool {
+    const HLS_EXTS: &[&str] = &[".m3u8", ".m3u"];
+    let names = url_source_names(url);
+    names.iter().any(|name| media_name_looks_like(name, HLS_EXTS))
+        || (names.is_empty() && media_name_looks_like(url, HLS_EXTS))
+}
+
+fn is_hls_request_path(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    p.contains("/master.m3u8") || p.ends_with(".m3u8") || p.contains("/hls")
+}
+
 fn emby_api_path(kind: ProxyKind, path: &str) -> String {
     if matches!(kind, ProxyKind::Fnos) {
         let trimmed = path.trim_start_matches('/');
@@ -1896,4 +1963,29 @@ mod tests {
         assert_eq!(request_client_name(&headers), "");
         assert!(!matches_client_keywords(&headers, "Infuse"));
     }
+    #[test]
+    fn detects_ts_strm_sources_and_hls_requests() {
+        assert!(is_ts_source_url(
+            "https://ark.example/api/strm/play/1/abc?t=tok&n=%E6%B5%8B%E8%AF%95%E8%A7%86%E9%A2%91.ts"
+        ));
+        assert!(is_ts_source_url("https://cdn.example/video.m2ts?sign=1"));
+        assert!(is_ts_source_url("https://cdn.example/video.mts"));
+        assert!(is_ts_source_url(
+            "/api/strm/play/1/abc?t=tok&n=video.ts"
+        ));
+        assert!(!is_ts_source_url(
+            "https://ark.example/api/strm/play/1/abc?t=tok&n=movie.mp4"
+        ));
+        assert!(!is_ts_source_url(
+            "https://ark.example/api/strm/play/1/abc?t=tok&n=movie.mkv"
+        ));
+        assert!(is_hls_request_path("/videos/123/master.m3u8"));
+        assert!(is_hls_request_path("/videos/123/hls1/main/0.ts"));
+        assert!(!is_hls_request_path("/videos/123/stream"));
+        assert!(is_hls_source_url("https://cdn.example/live/index.m3u8?token=1"));
+        assert!(!is_hls_source_url(
+            "https://ark.example/api/strm/play/1/abc?t=tok&n=video.ts"
+        ));
+    }
+
 }
