@@ -1338,6 +1338,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/userscript/latest.user.js", get(userscript_latest))
         .route("/plugins/sdk.js", get(plugin_sdk))
         .route("/hls.js", get(hls_script))
+        .route("/mpegts.js", get(mpegts_script))
         .route("/api/auth/login", post(auth_login))
         .route("/api/auth/logout", post(auth_logout))
         .route("/api/auth/session", get(auth_session))
@@ -2316,6 +2317,19 @@ async fn hls_script(State(st): State<Arc<AppState>>) -> Response {
             resp
         }
         Err(e) => ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("HLS 播放器缺失:{e}")).into_response(),
+    }
+}
+
+async fn mpegts_script(State(st): State<Arc<AppState>>) -> Response {
+    let path = FsPath::new(&st.cfg.ui_dir).join("mpegts.min.js");
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => {
+            let mut resp = (StatusCode::OK, Body::from(bytes)).into_response();
+            resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/javascript; charset=utf-8"));
+            resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400"));
+            resp
+        }
+        Err(e) => ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("TS 播放器缺失:{e}")).into_response(),
     }
 }
 
@@ -8746,6 +8760,10 @@ async fn play_stream(
         .get("download")
         .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
         .unwrap_or(false);
+    let force_proxy = q
+        .get("proxy")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+        .unwrap_or(false);
     if file_id.is_empty() {
         return ApiError::new(StatusCode::BAD_REQUEST, "缺少 file_id").into_response();
     }
@@ -8754,6 +8772,12 @@ async fn play_stream(
             return st
                 .playback
                 .serve_download(account_id, &file_id, &file_name, &headers, method)
+                .await;
+        }
+        if force_proxy {
+            return st
+                .playback
+                .serve_proxy(account_id, &file_id, &file_name, &headers, method)
                 .await;
         }
         return st
@@ -8774,6 +8798,12 @@ async fn play_stream(
         return st
             .playback
             .serve_with_client_download(client, account_id, &file_id, &file_name, &headers, method)
+            .await;
+    }
+    if force_proxy {
+        return st
+            .playback
+            .serve_with_client_proxy(client, account_id, &file_id, &file_name, &headers, method)
             .await;
     }
     st.playback
@@ -9537,6 +9567,16 @@ async fn strm_play(
     }
     if file_id.is_empty() {
         return ApiError::new(StatusCode::BAD_REQUEST, "缺少 file_id").into_response();
+    }
+    let force_proxy = q
+        .get("proxy")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+        .unwrap_or(false);
+    if force_proxy {
+        return st
+            .playback
+            .serve_proxy(account_id, &file_id, &file_name, &headers, method)
+            .await;
     }
     st.playback
         .serve(account_id, &file_id, &file_name, &headers, method)
