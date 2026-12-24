@@ -4502,18 +4502,19 @@
           <div class="svc-head">
             <div style="flex:1;min-width:0">
               <h3>多平台引擎保活设置</h3>
-              <div class="desc" style="margin-left:39px">控制内置多平台存储引擎的授权保活、日志和账号卡片显示。网盘账号直接在「存储账号 → 添加账号」中登录，无需单独配置引擎地址。</div>
+              <div class="desc" style="margin-left:39px">控制内置多平台存储引擎与 115 原生 Cookie/扫码登录的授权保活、日志和账号卡片显示。网盘账号直接在「存储账号 → 添加账号」中登录，无需单独配置引擎地址。</div>
             </div>
             <button class="btn sm" id="btnEngineRefresh" type="button">刷新</button>
           </div>
           <div class="row" style="margin:8px 0 14px;align-items:center;gap:14px">
             <div style="min-width:0;flex:1">
               <b>智能主动认证刷新</b>
-              <span class="help-tip" tabindex="0" data-tip="程序根据各网盘过期时间提前刷新 token，减少访问时遇到认证过期的概率。NAS / Docker / 服务器 24 小时常驻建议开启；同一账号还在其他挂载工具或脚本里使用时建议关闭，避免多个程序争抢 refresh_token，尤其是 115 网盘。">?</span>
-              <div class="hint">后台按 token 有效期预刷新；24 小时常驻建议开启，多程序共用同一账号时建议关闭。</div>
+              <span class="help-tip" tabindex="0" data-tip="同时绑定内置存储引擎账号与 115 原生 Cookie/扫码登录：按 token 有效期提前刷新；115 Cookie 仅在空闲时低频校验并标记失效，不重复扫码、不刷接口。所有云盘请求共用全局限速，遇到 429/风控提示会自动指数冷却。NAS / Docker / 服务器 24 小时常驻建议开启；同一账号还在其他挂载工具或脚本里使用时建议关闭，避免多个程序争抢 refresh_token，尤其是 115 网盘。">?</span>
+              <div class="hint">后台按 token 有效期预刷新，并低频保活 115 原生 Cookie；24 小时常驻建议开启，多程序共用同一账号时建议关闭。</div>
             </div>
             <label class="switch on" id="engAuthRefresh" title="智能主动认证刷新"></label>
           </div>
+          <div class="hint" id="engNativeRefreshHint" style="margin:-6px 0 12px">115 原生 Cookie / 扫码登录与上方开关绑定。</div>
           <div class="inline-2">
             <div class="field">
               <label>日志级别</label>
@@ -22051,9 +22052,16 @@ async function loadNativeSettings(){
     }
     currentStorageDriver = native115Online ? "115" : "litepan";
     const statusEl = $("native115Status");
-    if (statusEl) statusEl.textContent = native115Online
-      ? ("115 已连接（剩余约 " + Math.round((p.expires_in || 0) / 60) + " 分钟）")
-      : "115 未登录";
+    if (statusEl) {
+      if (!native115Online) {
+        statusEl.textContent = "115 未登录";
+      } else if (p.mode === "cookie") {
+        const flags = [p.auth_expired ? "已失效，请重新扫码" : "Cookie 有效", p.auth_active_refresh === false ? "主动保活关闭" : "主动保活开启"].filter(Boolean).join(" · ");
+        statusEl.textContent = "115 已连接（" + flags + "）";
+      } else {
+        statusEl.textContent = "115 已连接（剩余约 " + Math.round((p.expires_in || 0) / 60) + " 分钟）";
+      }
+    }
     const state = $("nativeConnState");
     if (state){
       state.className = "conn-state " + (native115Online ? "ok" : "err");
@@ -22533,6 +22541,34 @@ async function loadStorageAccounts(){
     if (hint) hint.textContent = "账号引擎读取失败；115 网页 Cookie 与本地存储仍可在「存储账号」中添加。";
   }
 }
+function renderEngineNativeRefreshHint(status){
+  const el = $("engNativeRefreshHint");
+  if (!el) return;
+  if (!status || !status.connected) {
+    el.textContent = "115 原生 Cookie / 扫码登录：未登录；登录后与上方开关共用，不会额外高频请求。";
+    return;
+  }
+  const enabled = !(status.auth_active_refresh === false || status.auth_active_refresh === "false");
+  const modeLabel = status.mode === "cookie" ? "115 原生 Cookie" : "115 原生 OAuth";
+  if (!enabled) {
+    el.textContent = modeLabel + "：主动保活已随上方开关关闭（仍按需刷新/校验）。";
+    return;
+  }
+  if (status.auth_expired) {
+    el.textContent = modeLabel + "：" + (status.last_auth_error || "登录已失效，请重新扫码登录") + "；后台暂停请求，重新登录后恢复。";
+    return;
+  }
+  if (status.mode === "cookie") {
+    const hours = Math.max(1, Math.round(Number(status.cookie_check_interval_sec || 21600) / 3600));
+    const last = Number(status.last_verified_at || 0);
+    const lastText = last > 0 ? "，上次校验 " + new Date(last * 1000).toLocaleString("zh-CN", { hour12: false }) : "";
+    const activity = Number(status.last_activity_at || 0);
+    const idleText = activity > 0 ? "，最近请求 " + new Date(activity * 1000).toLocaleString("zh-CN", { hour12: false }) : "";
+    el.textContent = "已绑定：" + modeLabel + " 空闲时每 " + hours + " 小时最多校验 1 次" + lastText + idleText + "；失效后会提示重新扫码。";
+    return;
+  }
+  el.textContent = "已绑定：" + modeLabel + " 在 token 到期前 15 分钟自动预刷新，失败按指数退避，不连续打刷新接口。";
+}
 let engineSettingsCache = {};
 async function loadEngineSettings(){
   try{
@@ -22552,19 +22588,17 @@ async function loadEngineSettings(){
     $("engLogLevel").value = valueOf("log_level") || "info";
     $("engLogRetention").value = valueOf("log_retention_days") || "30";
     $("engOauthUrl").value = valueOf("oauth_server_url") || "";
-    $("engineHint").textContent = "已读取存储引擎设置";
+    renderEngineNativeRefreshHint(d.native115);
+    $("engineHint").textContent = d.warning || "已读取存储引擎设置";
   }catch(e){
     $("engAuthRefresh").classList.add("on");
     $("engShowProfile").classList.add("on");
     $("engShowMembership").classList.add("on");
+    renderEngineNativeRefreshHint(null);
     $("engineHint").textContent = "正在使用内置多平台存储引擎；智能主动认证刷新与账号信息显示保持默认开启";
   }
 }
 async function saveEngineSettings(){
-  if (!storageEngineStatus.connected){
-    $("engineHint").textContent = "存储引擎暂不可用；115 网页 Cookie / 本地存储不受影响。";
-    return;
-  }
   const days = Number($("engLogRetention").value || 30);
   if (!Number.isInteger(days) || days < 1 || days > 365){
     toast("日志保留天数必须是 1-365 的整数", true);
@@ -22582,9 +22616,10 @@ async function saveEngineSettings(){
     account_show_membership: $("engShowMembership").classList.contains("on") ? "true" : "false"
   };
   try{
-    await apiPut("/api/storage/settings", payload);
-    toast("多平台引擎设置已保存");
+    const r = await apiPut("/api/storage/settings", payload);
+    toast(r && r.warning ? r.warning : "多平台引擎设置已保存", !!(r && r.warning));
     await loadEngineSettings();
+    if (r && r.warning) $("engineHint").textContent = r.warning;
     loadStorageAccounts();
   }catch(e){
     $("engineHint").textContent = "保存失败：" + e.message;

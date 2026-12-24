@@ -201,6 +201,7 @@ async fn cmd_serve(cfg: Config) -> anyhow::Result<()> {
     st.strm.clone().spawn_scheduler();
     st.media_proxy.clone().spawn_all();
     delete_sync::spawn(st.clone());
+    pan115::spawn_auth_refresh(st.pan115.clone());
     server::spawn_netcache_sync(st.clone());
     server::spawn_match_cache_worker(st.clone());
     server::spawn_cache_watch_worker(st.clone());
