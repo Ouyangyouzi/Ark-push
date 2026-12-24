@@ -1500,6 +1500,25 @@
   .proxy-ws-hint{font-size:11.5px;color:var(--muted-2);margin-top:-2px}
   .proxy-ws-tip{padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--glass);
     color:var(--muted);font-size:11.5px;line-height:1.55}
+.file-preview-ov{z-index:88}
+  .file-preview-card{width:min(1000px,95vw);height:min(86vh,880px);max-height:94vh}
+  .file-preview-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .file-preview-head-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;flex:0 0 auto}
+  .file-preview-status{font-size:11.5px;color:var(--muted);white-space:nowrap}
+  .file-preview-status.dirty{color:var(--accent);font-weight:650}
+  .file-preview-body{flex:1;min-height:0;padding:14px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto;background:var(--glass-2)}
+  .file-preview-body.image-mode{align-items:center;justify-content:center;overflow:auto;background:rgba(0,0,0,.18)}
+  .file-preview-img{max-width:100%;max-height:100%;object-fit:contain;border-radius:10px;background:rgba(0,0,0,.18);box-shadow:var(--shadow-lg)}
+  .file-preview-notice{font-size:11.5px;line-height:1.55;color:var(--muted);padding:7px 10px;border:1px solid var(--line-soft);border-radius:9px;background:var(--glass);flex:0 0 auto}
+  .file-preview-notice.warn{color:#fbbf24;border-color:rgba(251,191,36,.35);background:rgba(251,191,36,.08)}
+  .file-preview-text{flex:1;min-height:240px;width:100%;resize:none;border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--glass);color:var(--text);font:13px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;outline:none;tab-size:4;white-space:pre-wrap;word-break:break-word;overflow:auto}
+  .file-preview-text:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+  .file-preview-text[readonly]{opacity:.92}
+  .file-preview-loading,.file-preview-error{display:flex;align-items:center;justify-content:center;flex:1;min-height:180px;color:var(--muted);font-size:13px;text-align:center;padding:20px}
+  .file-preview-error{color:var(--err)}
+  .file-preview-foot{justify-content:space-between;align-items:center;gap:8px;padding:10px 18px}
+  .file-preview-foot .sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  @media(max-width:720px){.file-preview-card{width:96vw!important;height:90vh}.file-preview-head-actions{gap:5px}.file-preview-head-actions .btn{padding:5px 8px;font-size:11px}.file-preview-status{width:100%;text-align:right}}
   .modal-ov{position:fixed;inset:0;z-index:85;background:rgba(3,5,10,.55);backdrop-filter:blur(5px);
     display:none;align-items:center;justify-content:center;padding:18px}
   .modal-ov.show{display:flex}
@@ -6178,6 +6197,27 @@
 
 <!-- 存储管理右键菜单 -->
 <div class="pop" id="ctxMenu"></div>
+
+<!-- 文件预览 / 文本编辑悬浮窗 -->
+<div class="modal-ov file-preview-ov" id="filePreviewOv" role="dialog" aria-modal="true" aria-labelledby="filePreviewTitle">
+  <div class="modal-card file-preview-card">
+    <div class="modal-head">
+      <b id="filePreviewTitle" class="file-preview-title"></b>
+      <div class="file-preview-head-actions">
+        <span id="filePreviewStatus" class="file-preview-status"></span>
+        <button class="btn sm ghost hidden" id="btnPreviewPlay" type="button" title="播放该 STRM/视频">▶ 播放</button>
+        <button class="btn sm ghost hidden" id="btnPreviewOpen" type="button">新标签打开</button>
+        <button class="btn sm primary hidden" id="btnPreviewSave" type="button">保存 (Ctrl+S)</button>
+        <button class="modal-x" id="btnPreviewClose" type="button" aria-label="关闭">✕</button>
+      </div>
+    </div>
+    <div class="modal-body file-preview-body" id="filePreviewBody"></div>
+    <div class="modal-foot file-preview-foot">
+      <span class="sub" id="filePreviewMeta"></span>
+      <span class="sub" id="filePreviewHint" style="flex:0 0 auto;text-align:right"></span>
+    </div>
+  </div>
+</div>
 
 <!-- 通用二次确认弹窗 -->
 <div class="modal-ov" id="confirmOv" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
@@ -10905,7 +10945,7 @@ function fileKind(name, isDir){
   const ext = String(name).split(".").pop().toLowerCase();
   if (ext === "strm") return "strm";
   if (VIDEO_EXTS.includes(ext)) return "video";
-  if (["jpg","jpeg","png","gif","webp","bmp","svg"].includes(ext)) return "image";
+  if (["jpg","jpeg","png","gif","webp","bmp","svg","avif","ico"].includes(ext)) return "image";
   if (["mp3","flac","wav","m4a","aac","ogg","opus"].includes(ext)) return "audio";
   if (["srt","ass","ssa","sub","sup","vtt"].includes(ext)) return "sub";
   if (["zip","rar","7z","tar","gz","bz2","xz"].includes(ext)) return "archive";
@@ -11365,7 +11405,7 @@ function renderPropsPanel(){
     + '<div class="browse-props-tags">' + tags.join("") + '</div>'
     + '<dl class="browse-props-grid">' + rows.map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>').join("") + '</dl>'
     + '<div class="browse-props-actions">'
-      + '<button class="btn sm" type="button" data-props-act="open">' + (it.is_dir ? "打开" : (isPlayable(it.name) ? "播放" : "打开")) + '</button>'
+      + '<button class="btn sm" type="button" data-props-act="open">' + fileOpenActionLabel(it) + '</button>'
       + '<button class="btn sm" type="button" data-props-act="rename">重命名</button>'
       + '<button class="btn sm" type="button" data-props-act="share">分享</button>'
       + (!it.is_dir ? '<button class="btn sm" type="button" data-props-act="download">下载</button>' : '')
@@ -11556,10 +11596,280 @@ async function playItem(it, accountId){
     openPlayer(d.url, d.name, it, accountId);
   } catch(err){ toast("播放失败:" + err.message, true); }
 }
-/* 打开任意文件:视频/strm 走播放器;图片/文本/其他走 /api/litepan/open,新标签按真实类型内联打开 */
+/* ---------- 存储池文件预览 / 文本编辑悬浮窗 ---------- */
+const FILE_PREVIEW_TEXT_EXTS = ["strm","txt","nfo","md","markdown","json","xml","csv","tsv","log","ini","conf","cfg","yaml","yml","srt","ass","ssa","vtt","lrc","m3u","m3u8","url","html","htm","css","js"];
+const FILE_PREVIEW_IMAGE_EXTS = ["jpg","jpeg","png","gif","webp","bmp","svg","avif","ico"];
+function fileExtOf(name){
+  const base = String(name || "").split(/[\\/]/).pop() || "";
+  const i = base.lastIndexOf(".");
+  return i >= 0 ? base.slice(i + 1).toLowerCase() : "";
+}
+function filePreviewKind(it){
+  if (!it || it.is_dir) return null;
+  const ext = fileExtOf(it.name);
+  if (FILE_PREVIEW_TEXT_EXTS.includes(ext)) return "text";
+  if (FILE_PREVIEW_IMAGE_EXTS.includes(ext)) return "image";
+  return null;
+}
+function fileOpenActionLabel(it){
+  if (!it) return "打开";
+  if (it.is_dir) return "打开";
+  if (filePreviewKind(it)) return "查看";
+  return isPlayable(it.name) ? "播放" : "打开";
+}
+const filePreview = {
+  open:false, seq:0, item:null, accountId:0, mode:"", editable:false,
+  dirty:false, original:"", saving:false, truncated:false, url:"", path:""
+};
+function filePreviewId(it){
+  if (!it) return "";
+  return String(it.id != null ? it.id : (it.file_id != null ? it.file_id : (it.path || it.name || "")));
+}
+function filePreviewPath(it){
+  if (!it) return "";
+  const p = String(it.path || "");
+  if (p && !p.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(p)) return p;
+  const base = currentPath();
+  return base ? (base + "/" + (it.name || "")) : (it.name || "");
+}
+function base64ToBytes(b64){
+  const bin = atob(String(b64 || ""));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function decodePreviewText(bytes){
+  try { return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes), encoding: "UTF-8" }; }
+  catch(e){}
+  try { return { text: new TextDecoder("gb18030").decode(bytes), encoding: "GB18030" }; }
+  catch(e){}
+  return { text: new TextDecoder("utf-8").decode(bytes), encoding: "UTF-8" };
+}
+function setPreviewStatus(text, dirty){
+  const el = $("filePreviewStatus");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("dirty", !!dirty);
+}
+function updatePreviewSaveState(){
+  const btn = $("btnPreviewSave");
+  if (!btn) return;
+  const show = filePreview.open && filePreview.mode === "text" && filePreview.editable;
+  btn.classList.toggle("hidden", !show);
+  btn.disabled = !!filePreview.saving;
+  btn.textContent = filePreview.saving ? "保存中…" : "保存 (Ctrl+S)";
+}
+function resetPreviewBody(){
+  const body = $("filePreviewBody");
+  if (body){
+    body.className = "modal-body file-preview-body";
+    body.innerHTML = "";
+  }
+  $("btnPreviewPlay").classList.add("hidden");
+  $("btnPreviewOpen").classList.add("hidden");
+  updatePreviewSaveState();
+}
+function closeFilePreview(force){
+  if (!filePreview.open) return;
+  if (!force && filePreview.dirty && filePreview.editable && !filePreview.saving){
+    showConfirmDialog({
+      title: "关闭文件预览？",
+      message: "当前文本有未保存的修改，关闭后修改会丢失。",
+      okText: "放弃修改并关闭",
+      cancelText: "继续编辑",
+      danger: true
+    }).then(ok => { if (ok) closeFilePreview(true); });
+    return;
+  }
+  filePreview.seq++;
+  filePreview.open = false;
+  filePreview.dirty = false;
+  filePreview.saving = false;
+  filePreview.editable = false;
+  filePreview.item = null;
+  filePreview.url = "";
+  $("filePreviewOv").classList.remove("show");
+  resetPreviewBody();
+  setPreviewStatus("");
+  const hint = $("filePreviewHint"); if (hint) hint.textContent = "";
+}
+function openPreviewError(seq, message){
+  if (seq !== filePreview.seq || !filePreview.open) return;
+  const body = $("filePreviewBody");
+  body.className = "modal-body file-preview-body";
+  body.innerHTML = '<div class="file-preview-error">读取失败：' + esc(message || "未知错误") + '</div>';
+  setPreviewStatus("读取失败");
+}
+async function loadPreviewImage(seq, it, accountId){
+  try{
+    const d = await api("/api/litepan/open", Object.assign({}, creds(), {
+      account_id: Number(accountId || 0),
+      file_id: filePreviewId(it),
+      name: it.name || ""
+    }));
+    if (seq !== filePreview.seq || !filePreview.open) return;
+    if (!d.ok) throw new Error(d.error || "无法打开图片");
+    filePreview.url = d.url || "";
+    const body = $("filePreviewBody");
+    body.className = "modal-body file-preview-body image-mode";
+    body.innerHTML = "";
+    const img = document.createElement("img");
+    img.className = "file-preview-img";
+    img.alt = it.name || "图片预览";
+    img.decoding = "async";
+    img.onload = () => {
+      if (seq !== filePreview.seq) return;
+      setPreviewStatus("图片" + (img.naturalWidth ? " · " + img.naturalWidth + "×" + img.naturalHeight : ""));
+    };
+    img.onerror = () => {
+      if (seq !== filePreview.seq) return;
+      body.className = "modal-body file-preview-body";
+      body.innerHTML = '<div class="file-preview-error">图片加载失败</div>';
+      setPreviewStatus("加载失败");
+    };
+    img.src = filePreview.url;
+    body.appendChild(img);
+    const openBtn = $("btnPreviewOpen");
+    openBtn.classList.remove("hidden");
+    openBtn.title = "在新标签页打开原图";
+    setPreviewStatus("图片加载中…");
+  }catch(err){
+    openPreviewError(seq, err && err.message);
+  }
+}
+async function loadPreviewText(seq, it, accountId){
+  try{
+    const d = await api("/api/litepan/read-text", Object.assign({}, creds(), {
+      account_id: Number(accountId || 0),
+      file_id: filePreviewId(it),
+      name: it.name || "",
+      path: filePreviewPath(it)
+    }));
+    if (seq !== filePreview.seq || !filePreview.open) return;
+    if (!d.ok) throw new Error(d.error || "无法读取文本");
+    const decoded = decodePreviewText(base64ToBytes(d.base64));
+    const truncated = !!d.truncated;
+    const editable = !truncated && d.can_edit !== false && d.editable !== false;
+    filePreview.original = decoded.text;
+    filePreview.truncated = truncated;
+    filePreview.editable = editable;
+    filePreview.dirty = false;
+    const ext = fileExtOf(it.name);
+    const body = $("filePreviewBody");
+    body.className = "modal-body file-preview-body";
+    const notices = [];
+    if (truncated) notices.push('文件较大，仅显示前 ' + fmtSize(Number(d.limit) || 2 * 1024 * 1024) + '，已禁用编辑与保存。');
+    else if (!editable) notices.push("当前存储账号暂不支持在线编辑保存，你可以查看并复制文本内容。");
+    else if (ext === "strm") notices.push("STRM 内为播放直链，可直接修改并保存；保存后重新播放生效。");
+    else notices.push("文本内容可直接编辑，点击「保存」或按 Ctrl+S 写回原文件。");
+    const parts = notices.map(t => '<div class="file-preview-notice' + (!editable && !truncated ? ' warn' : '') + '">' + esc(t) + '</div>');
+    parts.push('<textarea id="filePreviewText" class="file-preview-text" spellcheck="false" autocomplete="off" autocapitalize="off"' + (editable ? "" : " readonly") + '></textarea>');
+    body.innerHTML = parts.join("");
+    const ta = $("filePreviewText");
+    ta.value = decoded.text;
+    ta.addEventListener("input", () => {
+      if (!filePreview.open || filePreview.mode !== "text" || !filePreview.editable) return;
+      filePreview.dirty = ta.value !== filePreview.original;
+      setPreviewStatus(filePreview.dirty ? "已修改（未保存）" : "未修改", filePreview.dirty);
+    });
+    updatePreviewSaveState();
+    setPreviewStatus(editable ? "未修改" : (truncated ? "已截断" : "只读"));
+    const hint = $("filePreviewHint");
+    if (hint) hint.textContent = "编码：" + decoded.encoding + (editable ? " · 编辑后保存为 UTF-8" : "");
+    if (isPlayable(it.name)){
+      const playBtn = $("btnPreviewPlay");
+      playBtn.classList.remove("hidden");
+    }
+  }catch(err){
+    openPreviewError(seq, err && err.message);
+  }
+}
+function openFilePreview(it, accountId){
+  if (!it || it.is_dir) return;
+  const mode = filePreviewKind(it);
+  if (!mode) return;
+  const acc = Number(accountId != null ? accountId : (it.account_id != null ? it.account_id : browse.accountId)) || 0;
+  const seq = ++filePreview.seq;
+  filePreview.open = true;
+  filePreview.item = it;
+  filePreview.accountId = acc;
+  filePreview.mode = mode;
+  filePreview.editable = false;
+  filePreview.dirty = false;
+  filePreview.original = "";
+  filePreview.saving = false;
+  filePreview.truncated = false;
+  filePreview.url = "";
+  filePreview.path = filePreviewPath(it);
+  $("filePreviewTitle").textContent = it.name || "文件预览";
+  $("filePreviewTitle").title = filePreview.path || it.name || "";
+  $("filePreviewMeta").textContent = (filePreview.path || "") + (!it.is_dir && it.size ? " · " + fmtSize(it.size) : "");
+  const hint = $("filePreviewHint"); if (hint) hint.textContent = "";
+  $("btnPreviewPlay").classList.add("hidden");
+  $("btnPreviewOpen").classList.add("hidden");
+  updatePreviewSaveState();
+  setPreviewStatus("加载中…");
+  const body = $("filePreviewBody");
+  body.className = "modal-body file-preview-body" + (mode === "image" ? " image-mode" : "");
+  body.innerHTML = '<div class="file-preview-loading">正在读取文件…</div>';
+  $("filePreviewOv").classList.add("show");
+  if (mode === "image") loadPreviewImage(seq, it, acc);
+  else loadPreviewText(seq, it, acc);
+}
+async function savePreviewText(){
+  if (!filePreview.open || filePreview.mode !== "text" || !filePreview.editable || filePreview.saving) return;
+  const ta = $("filePreviewText");
+  const it = filePreview.item;
+  if (!ta || !it) return;
+  const content = ta.value;
+  if (new Blob([content]).size > 2 * 1024 * 1024){
+    toast("文本超过 2MB，暂不支持在线保存", true);
+    return;
+  }
+  filePreview.saving = true;
+  updatePreviewSaveState();
+  setPreviewStatus("保存中…", true);
+  try{
+    const d = await api("/api/litepan/save-text", Object.assign({}, creds(), {
+      account_id: filePreview.accountId,
+      file_id: filePreviewId(it),
+      name: it.name || "",
+      parent_id: it._filterParentId != null ? it._filterParentId : (browse.parentId || ""),
+      path: filePreview.path || currentPath() || "",
+      content: content
+    }));
+    if (!d.ok) throw new Error(d.error || "保存失败");
+    filePreview.original = content;
+    filePreview.dirty = false;
+    filePreview.saving = false;
+    updatePreviewSaveState();
+    setPreviewStatus("已保存");
+    toast("已保存：" + (it.name || ""));
+    if (String(browse.accountId) === String(filePreview.accountId)){
+      const accId = filePreview.accountId;
+      const parentId = browse.parentId;
+      const path = currentPath();
+      const stack = browse.stack.slice();
+      loadDir(parentId, path, stack, false, true).then(() => {
+        if (!filePreview.open || filePreview.accountId !== accId) return;
+        const found = (browse.items || []).find(x => !x.is_dir && String(x.name) === String(filePreview.item && filePreview.item.name));
+        if (found) filePreview.item = found;
+      }).catch(() => {});
+    }
+  }catch(err){
+    filePreview.saving = false;
+    filePreview.dirty = !!(ta.value !== filePreview.original);
+    updatePreviewSaveState();
+    setPreviewStatus(filePreview.dirty ? "已修改（未保存）" : "未修改", filePreview.dirty);
+    toast("保存失败：" + ((err && err.message) || err), true);
+  }
+}
+/* 打开任意文件:TS/视频走播放器;STRM/文本/图片在悬浮窗查看(文本可直接编辑);其他按真实类型新标签打开 */
 async function openFile(it, accountId){
   if (!it) return;
   if (!hasCreds()){ toast("先在「存储账号」里添加网盘账号，或登录 115 网页 Cookie", true); return; }
+  const previewKind = filePreviewKind(it);
+  if (previewKind){ openFilePreview(it, accountId); return; }
   if (isPlayable(it.name)){ return playItem(it, accountId); }
   try {
     toast("正在打开文件…");
@@ -11629,6 +11939,9 @@ function renderPlayerSide(){
   if (onEl && onEl.scrollIntoView){ try { onEl.scrollIntoView({ block: "nearest" }); } catch(e){} }
 }
 let mpegtsPlayer = null, mpegtsLibPromise = null, playerLoadSeq = 0;
+let tsSeekCtl = null;
+const tsMetaCache = new Map();
+const TS_PROBE_BYTES = 1024 * 1024;
 function loadMpegtsLib(){
   if (window.mpegts) return Promise.resolve(window.mpegts);
   if (mpegtsLibPromise) return mpegtsLibPromise;
@@ -11641,7 +11954,23 @@ function loadMpegtsLib(){
   });
   return mpegtsLibPromise;
 }
+function tsClearTimers(ctl){
+  if (!ctl) return;
+  (ctl.timers || []).forEach(id => { try { clearTimeout(id); } catch(e){} });
+  ctl.timers = [];
+  (ctl.scanAborts || []).forEach(ac => { try { ac.abort(); } catch(e){} });
+  ctl.scanAborts = [];
+}
 function destroyMpegtsPlayer(){
+  const ctl = tsSeekCtl;
+  tsSeekCtl = null;
+  if (ctl){
+    ctl.seekSeq = (ctl.seekSeq || 0) + 1;
+    tsClearTimers(ctl);
+    try {
+      if (ctl.sh && ctl.originalUnbuffered) ctl.sh._on_unbuffered_seek = ctl.originalUnbuffered;
+    } catch(e){}
+  }
   const p = mpegtsPlayer;
   mpegtsPlayer = null;
   if (!p) return;
@@ -11671,6 +12000,438 @@ function prepareMpegtsUrl(url){
     }
     return u.href;
   }catch(e){ return raw; }
+}
+/* ---------- MPEG-TS 元数据 / 随机定位（解决大 TS 进度条时长 NaN 与无法拖动） ---------- */
+async function tsFetchRange(url, start, end, aborts){
+  const want = Math.max(1, end - start + 1);
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++){
+    if (attempt) await new Promise(r => setTimeout(r, 360 * attempt));
+    const ac = new AbortController();
+    if (aborts) aborts.push(ac);
+    const timer = setTimeout(() => { try { ac.abort(); } catch(e){} }, 60000);
+    try{
+      const resp = await fetch(url, {
+        headers: { Range: "bytes=" + start + "-" + end },
+        cache: "no-store",
+        credentials: "same-origin",
+        signal: ac.signal
+      });
+      if (resp.status === 206){
+        const cr = resp.headers.get("content-range") || "";
+        const m = /bytes\s+\d+-\d+\/(\d+)/i.exec(cr);
+        const total = m ? Number(m[1]) : 0;
+        const buf = new Uint8Array(await resp.arrayBuffer());
+        clearTimeout(timer);
+        return { buf: buf.length > want ? buf.subarray(0, want) : buf, total };
+      }
+      if (resp.status === 200 && start === 0){
+        const cl = Number(resp.headers.get("content-length") || 0);
+        const total = cl > 0 ? cl : 0;
+        let buf;
+        if (resp.body && resp.body.getReader){
+          const reader = resp.body.getReader();
+          const chunks = [];
+          let got = 0;
+          while (got < want){
+            const r = await reader.read();
+            if (r.done) break;
+            const part = r.value || new Uint8Array(0);
+            const take = Math.min(part.length, want - got);
+            if (take > 0){ chunks.push(part.subarray(0, take)); got += take; }
+          }
+          try { await reader.cancel(); } catch(e){}
+          buf = new Uint8Array(got);
+          let o = 0;
+          for (const c of chunks){ buf.set(c.subarray(0, Math.min(c.length, got - o)), o); o += c.length; }
+        } else {
+          const full = new Uint8Array(await resp.arrayBuffer());
+          buf = full.length > want ? full.subarray(0, want) : full;
+        }
+        clearTimeout(timer);
+        return { buf, total: total || buf.length };
+      }
+      try { await resp.body?.cancel(); } catch(e){}
+      lastErr = new Error("HTTP " + resp.status);
+      if (![403, 408, 425, 429, 500, 502, 503, 504].includes(resp.status)) break;
+    } catch(err){
+      lastErr = err;
+      if (err && err.name === "AbortError" && aborts && aborts.some(x => x === ac)) throw err;
+    } finally {
+      clearTimeout(timer);
+      if (aborts){ const i = aborts.indexOf(ac); if (i >= 0) aborts.splice(i, 1); }
+    }
+  }
+  throw lastErr || new Error("请求 Range 失败");
+}
+function tsDetectPacket(buf){
+  for (const ps of [188, 192, 204]){
+    const lim = Math.min(buf.length - 2 * ps, ps * 2 + 8);
+    for (let i = 0; i <= lim; i++){
+      if (buf[i] === 0x47 && buf[i + ps] === 0x47 && buf[i + 2 * ps] === 0x47){
+        return { psize: ps, firstSync: i };
+      }
+    }
+  }
+  return null;
+}
+function tsReadPts(b, p, withDts){
+  const pts = ((b[p] >> 1) & 7) * 1073741824 + b[p + 1] * 4194304
+    + ((b[p + 2] >> 1) & 0x7f) * 32768 + b[p + 3] * 128 + ((b[p + 4] >> 1) & 0x7f);
+  let dts = pts;
+  if (withDts){
+    const q = p + 5;
+    dts = ((b[q] >> 1) & 7) * 1073741824 + b[q + 1] * 4194304
+      + ((b[q + 2] >> 1) & 0x7f) * 32768 + b[q + 3] * 128 + ((b[q + 4] >> 1) & 0x7f);
+  }
+  return { pts, dts };
+}
+function tsNalFlags(data){
+  let avcIdr = false, avcSpsPps = false, hevcIdr = false, hevcSps = false;
+  const n = data.length;
+  for (let i = 0; i + 4 < n; i++){
+    if (data[i] !== 0 || data[i + 1] !== 0) continue;
+    let sl = 0;
+    if (data[i + 2] === 1) sl = 3;
+    else if (data[i + 2] === 0 && data[i + 3] === 1) sl = 4;
+    if (!sl) continue;
+    const hdr = data[i + sl];
+    if (hdr === undefined) break;
+    if (hdr === 0x67 || hdr === 0x27 || hdr === 0x47 || hdr === 0x07 ||
+        hdr === 0x68 || hdr === 0x28 || hdr === 0x48 || hdr === 0x08) avcSpsPps = true;
+    if ((hdr & 0x80) === 0 && (hdr & 0x1f) === 5) avcIdr = true;
+    if ((hdr === 0x40 || hdr === 0x42 || hdr === 0x44) && data[i + sl + 1] === 0x01) hevcSps = true;
+    if (hdr === 0x26 || hdr === 0x28 || hdr === 0x2a) hevcIdr = true;
+    i += sl - 1;
+  }
+  return { avcIdr, avcSpsPps, hevcIdr, hevcSps };
+}
+function tsParseWindow(buf, baseAbs){
+  const det = tsDetectPacket(buf);
+  if (!det) return null;
+  const psize = det.psize;
+  const pes = [];
+  let cur = null;
+  for (let off = det.firstSync; off + psize <= buf.length; ){
+    if (buf[off] !== 0x47){
+      let found = -1;
+      const lim = Math.min(buf.length - psize * 2, off + psize * 4);
+      for (let j = off + 1; j < lim; j++){
+        if (buf[j] === 0x47 && buf[j + psize] === 0x47 && buf[j + 2 * psize] === 0x47){ found = j; break; }
+      }
+      if (found < 0) break;
+      off = found;
+      continue;
+    }
+    const b1 = buf[off + 1], b2 = buf[off + 2], b3 = buf[off + 3];
+    const pusi = (b1 >> 6) & 1;
+    const pid = ((b1 & 0x1f) << 8) | b2;
+    const afc = (b3 >> 4) & 3;
+    let p = off + 4;
+    if (afc === 2 || afc === 3){
+      const alen = buf[p];
+      p += 1 + alen;
+    }
+    if ((afc === 1 || afc === 3) && p < off + psize){
+      const end = off + psize;
+      if (pusi){
+        cur = null;
+        if (p + 9 <= end && buf[p] === 0 && buf[p + 1] === 0 && buf[p + 2] === 1){
+          const sid = buf[p + 3];
+          if (sid >= 0xc0 && sid <= 0xef){
+            const flags = buf[p + 7];
+            let pts = null, dts = null;
+            if (flags & 0x80){
+              const v = tsReadPts(buf, p + 9, !!(flags & 0x40));
+              pts = v.pts; dts = v.dts;
+            }
+            const hlen = 9 + buf[p + 8];
+            const isVideo = sid >= 0xe0;
+            cur = {
+              pid, sid, isVideo,
+              abs: baseAbs + (psize === 192 ? Math.max(0, off - 4) : off),
+              pts, dts, chunks: isVideo ? [] : null, hasIdr: false
+            };
+            if (isVideo && p + hlen < end) cur.chunks.push(buf.subarray(p + hlen, end));
+            pes.push(cur);
+          }
+        }
+      } else if (cur && pid === cur.pid && cur.isVideo && cur.chunks){
+        cur.chunks.push(buf.subarray(p, end));
+      }
+    }
+    off += psize;
+  }
+  let avcVotes = 0, hevcVotes = 0;
+  for (const pe of pes){
+    if (!pe.isVideo || !pe.chunks || !pe.chunks.length) continue;
+    let total = 0;
+    for (const c of pe.chunks) total += c.length;
+    const data = new Uint8Array(total);
+    let o = 0;
+    for (const c of pe.chunks){ data.set(c, o); o += c.length; }
+    const fl = tsNalFlags(data);
+    pe.fl = fl;
+    pe.chunks = null;
+    if (fl.avcSpsPps || fl.avcIdr) avcVotes++;
+    if (fl.hevcSps || fl.hevcIdr) hevcVotes++;
+  }
+  const codec = hevcVotes > avcVotes && hevcVotes > 0 ? "hevc" : "h264";
+  for (const pe of pes){
+    if (!pe.isVideo) continue;
+    const fl = pe.fl || {};
+    pe.hasIdr = codec === "hevc" ? !!fl.hevcIdr : !!fl.avcIdr;
+    delete pe.fl;
+  }
+  return { psize, codec, pes };
+}
+function tsPtsStats(scan){
+  let min = Infinity, max = -Infinity;
+  if (!scan) return { min, max };
+  for (const pe of scan.pes){
+    if (pe.pts == null) continue;
+    if (pe.pts < min) min = pe.pts;
+    if (pe.pts > max) max = pe.pts;
+  }
+  return { min, max };
+}
+function tsVideoPesTime(pe, meta){
+  const pts = pe.pts != null ? pe.pts : pe.dts;
+  if (pts == null) return null;
+  return Math.max(0, (pts - meta.basePts) / 90000);
+}
+function getTsMeta(url){
+  if (tsMetaCache.has(url)) return tsMetaCache.get(url);
+  const promise = (async () => {
+    const head = await tsFetchRange(url, 0, TS_PROBE_BYTES - 1, null);
+    const total = head.total;
+    if (!total || total < 188 * 3) throw new Error("无法获取 TS 文件大小");
+    const hScan = tsParseWindow(head.buf, 0);
+    if (!hScan) throw new Error("不是有效的 MPEG-TS 流");
+    const basePts = tsPtsStats(hScan).min;
+    let maxPts = tsPtsStats(hScan).max;
+    if (!Number.isFinite(basePts) || !Number.isFinite(maxPts)) throw new Error("未能解析 TS 时间戳");
+    if (total > TS_PROBE_BYTES + 16){
+      try{
+        const start = Math.max(0, Math.floor((total - TS_PROBE_BYTES) / hScan.psize) * hScan.psize);
+        const tail = await tsFetchRange(url, start, total - 1, null);
+        const tScan = tsParseWindow(tail.buf, start);
+        const st = tsPtsStats(tScan);
+        if (Number.isFinite(st.max) && st.max > maxPts) maxPts = st.max;
+      }catch(e){}
+    }
+    const duration = (maxPts - basePts) / 90000 + 0.04;
+    if (!Number.isFinite(duration) || duration < 1) throw new Error("TS 时长解析失败");
+    return { url, total, basePts, duration, psize: hScan.psize };
+  })();
+  tsMetaCache.set(url, promise);
+  promise.catch(() => { if (tsMetaCache.get(url) === promise) tsMetaCache.delete(url); });
+  while (tsMetaCache.size > 16){
+    const first = tsMetaCache.keys().next().value;
+    tsMetaCache.delete(first);
+  }
+  return promise;
+}
+async function tsFindKeyframe(meta, targetSec, aborts){
+  const bytesPerSec = meta.total / Math.max(1, meta.duration);
+  const target = Math.max(0, Math.min(meta.duration - 0.25, targetSec));
+  let est = Math.max(0, Math.min(meta.total - meta.psize, Math.round(meta.total * (target / meta.duration) / meta.psize) * meta.psize));
+  let center = est;
+  for (let it = 0; it < 4; it++){
+    const span = Math.min(256 * 1024, meta.total - 1);
+    const st = Math.max(0, Math.min(meta.total - span - 1, Math.floor((est - span / 2) / meta.psize) * meta.psize));
+    if (st < 0 || !Number.isFinite(st)) break;
+    const en = Math.min(meta.total - 1, st + span - 1);
+    let scan = null;
+    try{
+      const r = await tsFetchRange(meta.url, st, en, aborts);
+      scan = tsParseWindow(r.buf, st);
+    }catch(e){
+      if (e && e.name === "AbortError") throw e;
+      break;
+    }
+    if (!scan) break;
+    const stt = tsPtsStats(scan);
+    if (!Number.isFinite(stt.min) || !Number.isFinite(stt.max)) break;
+    const relMin = (stt.min - meta.basePts) / 90000;
+    const relMax = (stt.max - meta.basePts) / 90000;
+    if (target >= relMin - 0.6 && target <= relMax + 0.6){
+      const frac = Math.max(0, Math.min(1, (target - relMin) / Math.max(0.001, relMax - relMin)));
+      center = Math.max(0, Math.min(meta.total - 1, Math.floor((st + frac * (en - st)) / meta.psize) * meta.psize));
+      break;
+    }
+    const mid = (relMin + relMax) / 2;
+    est = Math.max(0, Math.min(meta.total - meta.psize, Math.round((est + (target - mid) * bytesPerSec) / meta.psize) * meta.psize));
+    center = est;
+  }
+  const spanBytes = Math.max(2 * 1024 * 1024, Math.min(24 * 1024 * 1024, Math.round(bytesPerSec * 16)));
+  const idrs = [];
+  const fallbackPes = [];
+  const addWindow = async (start, end) => {
+    start = Math.max(0, Math.min(meta.total - 1, Math.floor(start / meta.psize) * meta.psize));
+    end = Math.max(start + meta.psize - 1, Math.min(meta.total - 1, end));
+    if (end - start < meta.psize) return;
+    const r = await tsFetchRange(meta.url, start, end, aborts);
+    const scan = tsParseWindow(r.buf, start);
+    if (!scan) return;
+    for (const pe of scan.pes){
+      if (!pe.isVideo || pe.pts == null) continue;
+      const rel = tsVideoPesTime(pe, meta);
+      if (rel == null) continue;
+      fallbackPes.push({ abs: pe.abs, relSec: rel });
+      if (pe.hasIdr) idrs.push({ abs: pe.abs, relSec: rel });
+    }
+  };
+  const winStart = Math.max(0, center - Math.round(spanBytes * 0.82));
+  const winEnd = Math.min(meta.total - 1, winStart + spanBytes - 1);
+  await addWindow(winStart, winEnd);
+  if (!idrs.length && winStart > 0){
+    await addWindow(Math.max(0, winStart - spanBytes), winStart - 1);
+  }
+  if (!idrs.length && winEnd < meta.total - 1){
+    await addWindow(winEnd + 1, Math.min(meta.total - 1, winEnd + spanBytes));
+  }
+  const pickFrom = (list) => {
+    if (!list.length) return null;
+    let before = null, after = null;
+    for (const p of list){
+      if (p.relSec <= target + 0.15){ if (!before || p.relSec > before.relSec) before = p; }
+      else if (!after || p.relSec < after.relSec) after = p;
+    }
+    return before || after;
+  };
+  let pick = pickFrom(idrs) || pickFrom(fallbackPes);
+  if (!pick) throw new Error("未找到可定位的 TS 画面");
+  const relSec = Math.max(0, Math.min(meta.duration, pick.relSec));
+  return { abs: pick.abs, relSec, mseMs: Math.round(relSec * 1000) };
+}
+function tsResetDemuxer(d){
+  if (!d) return;
+  try { if (d.resetMediaInfo) d.resetMediaInfo(); } catch(e){}
+  try{
+    d.audio_last_sample_pts_ = undefined;
+    d.aac_last_incomplete_data_ = null;
+    d.last_pcr_base_ = NaN;
+    d.timestamp_offset_ = 0;
+    d.pes_slice_queues_ = {};
+    d.section_slice_queues_ = {};
+    d.loas_previous_frame = null;
+    if (d.video_track_){ d.video_track_.samples = []; d.video_track_.length = 0; }
+    if (d.audio_track_){ d.audio_track_.samples = []; d.audio_track_.length = 0; }
+    d.video_metadata_changed_ = false;
+    d.audio_metadata_changed_ = false;
+  }catch(e){}
+}
+function tsApplyMseDuration(ctl, deadline){
+  if (tsSeekCtl !== ctl || mpegtsPlayer !== ctl.player) return;
+  deadline = deadline || (Date.now() + 15000);
+  const mc = ctl.eng && ctl.eng._mse_controller;
+  const ms = mc && mc._mediaSource;
+  if (ms){
+    const cur = ms.duration;
+    if (Number.isFinite(cur) && Math.abs(cur - ctl.meta.duration) < 0.5) return;
+    try{
+      ms.duration = ctl.meta.duration;
+      if (Number.isFinite(ms.duration)) return;
+    }catch(e){}
+  }
+  if (Date.now() > deadline) return;
+  const id = setTimeout(() => {
+    const idx = (ctl.timers || []).indexOf(id); if (idx >= 0) ctl.timers.splice(idx, 1);
+    tsApplyMseDuration(ctl, deadline);
+  }, 80);
+  (ctl.timers = ctl.timers || []).push(id);
+}
+function tsApplyExactSeek(ctl, token, targetSec, kf, deadline){
+  if (tsSeekCtl !== ctl || mpegtsPlayer !== ctl.player || token !== ctl.seekSeq) return;
+  if (Math.abs(targetSec - kf.relSec) <= 0.35) return;
+  deadline = deadline || (Date.now() + 5000);
+  const v = $("playerVideo");
+  if (!v) return;
+  try{
+    const ranges = v.buffered;
+    for (let i = 0; i < ranges.length; i++){
+      const s = ranges.start(i), e = ranges.end(i);
+      if (targetSec >= s + 0.2 && targetSec <= e - 0.2){
+        if (!v.seeking){
+          try { v.currentTime = targetSec; } catch(e){}
+        }
+        return;
+      }
+    }
+  }catch(e){}
+  if (Date.now() > deadline) return;
+  const id = setTimeout(() => {
+    const idx = (ctl.timers || []).indexOf(id); if (idx >= 0) ctl.timers.splice(idx, 1);
+    tsApplyExactSeek(ctl, token, targetSec, kf, deadline);
+  }, 120);
+  (ctl.timers = ctl.timers || []).push(id);
+}
+function tsHandleUnbufferedSeek(ctl, ms){
+  if (tsSeekCtl !== ctl || mpegtsPlayer !== ctl.player) return;
+  const token = ++ctl.seekSeq;
+  (ctl.scanAborts || []).forEach(ac => { try { ac.abort(); } catch(e){} });
+  ctl.scanAborts = [];
+  const targetSec = Math.max(0, Math.min(ctl.meta.duration - 0.2, ms / 1000));
+  try { if (ctl.controller._disableStatisticsReporter) ctl.controller._disableStatisticsReporter(); } catch(e){}
+  try { if (ctl.eng._mse_controller && ctl.eng._mse_controller.flush) ctl.eng._mse_controller.flush(); } catch(e){}
+  try {
+    const io = ctl.controller._ioctl;
+    if (io){ try { io.destroy(); } catch(e){} ctl.controller._ioctl = null; }
+  }catch(e){}
+  tsResetDemuxer(ctl.controller._demuxer);
+  const aborts = [];
+  ctl.scanAborts = aborts;
+  const delay = setTimeout(() => {
+    const idx = (ctl.timers || []).indexOf(delay); if (idx >= 0) ctl.timers.splice(idx, 1);
+    tsFindKeyframe(ctl.meta, targetSec, aborts).then(kf => {
+      if (tsSeekCtl !== ctl || mpegtsPlayer !== ctl.player || token !== ctl.seekSeq) return;
+      const c = ctl.controller;
+      try {
+        if (c._remuxer){
+          c._remuxer.seek(kf.mseMs);
+          if (c._remuxer.insertDiscontinuity) c._remuxer.insertDiscontinuity();
+        }
+      }catch(e){}
+      try {
+        c._loadSegment(c._currentSegmentIndex || 0, kf.abs);
+      }catch(err){
+        console.warn("TS seek loadSegment failed", err);
+        toast("TS 拖动定位失败：" + ((err && err.message) || err), true);
+        return;
+      }
+      try { if (c._enableStatisticsReporter) c._enableStatisticsReporter(); } catch(e){}
+      c._pendingResolveSeekPoint = kf.mseMs;
+      if (aborts.length && ctl.scanAborts === aborts) ctl.scanAborts = [];
+      tsApplyExactSeek(ctl, token, targetSec, kf);
+    }).catch(err => {
+      if (token !== ctl.seekSeq || tsSeekCtl !== ctl) return;
+      if (err && err.name === "AbortError") return;
+      console.warn("TS seek failed", err);
+      toast("TS 拖动定位失败：" + ((err && err.message) || err), true);
+    });
+  }, 220);
+  (ctl.timers = ctl.timers || []).push(delay);
+}
+function tsInstallSeekControl(p, meta, seq, attempt){
+  attempt = attempt || 0;
+  if (mpegtsPlayer !== p || seq !== playerLoadSeq || $("playerOv").classList.contains("hidden")) return;
+  const eng = p._player_engine;
+  const tr = eng && eng._transmuxer;
+  const controller = tr && (tr._controller || tr);
+  const sh = eng && eng._seeking_handler;
+  if (!eng || !controller || !sh || !controller._remuxer){
+    if (attempt < 40) setTimeout(() => tsInstallSeekControl(p, meta, seq, attempt + 1), 75);
+    return;
+  }
+  const ctl = {
+    player: p, eng, controller, sh, meta, seq,
+    seekSeq: 0, scanAborts: [], timers: [],
+    originalUnbuffered: sh._on_unbuffered_seek || null
+  };
+  tsSeekCtl = ctl;
+  sh._on_unbuffered_seek = function(ms){ tsHandleUnbufferedSeek(ctl, ms); };
+  tsApplyMseDuration(ctl);
 }
 async function openPlayer(url, title, item, accountId){
   playerItem = item || null;
@@ -11709,15 +12470,20 @@ async function openPlayer(url, title, item, accountId){
     v.play().catch(() => {});
     return;
   }
+  const playUrl = prepareMpegtsUrl(url);
+  let meta = null;
+  try {
+    meta = await getTsMeta(playUrl);
+  } catch(err) {
+    console.warn("TS 元数据探测失败，使用兼容模式播放", err);
+  }
+  if (seq !== playerLoadSeq || $("playerOv").classList.contains("hidden")) return;
+  const ds = { type: "mpegts", isLive: false, url: playUrl, cors: true };
+  if (meta){ ds.duration = meta.duration; ds.filesize = meta.total; }
   let errorShown = false;
   try {
-    const p = lib.createPlayer({
-      type: "mpegts",
-      isLive: false,
-      url: prepareMpegtsUrl(url),
-      cors: true
-    }, {
-      enableWorker: true,
+    const p = lib.createPlayer(ds, {
+      enableWorker: false,
       enableStashBuffer: false,
       stashInitialSize: 128,
       lazyLoad: false,
@@ -11743,6 +12509,7 @@ async function openPlayer(url, title, item, accountId){
     p.load();
     const pr = p.play();
     if (pr && pr.catch) pr.catch(() => { try { v.play().catch(() => {}); } catch(e){} });
+    if (meta) tsInstallSeekControl(p, meta, seq, 0);
   } catch(err) {
     if (seq !== playerLoadSeq) return;
     destroyMpegtsPlayer();
@@ -11778,6 +12545,28 @@ $("btnPlayerLoc") && $("btnPlayerLoc").addEventListener("click", () => {
   openContainingFolder(it, playerAccount);
 });
 $("playerOv").addEventListener("mousedown", e => { if (e.target === $("playerOv")) closePlayer(); });
+$("btnPreviewClose").addEventListener("click", () => closeFilePreview(false));
+$("filePreviewOv").addEventListener("mousedown", e => { if (e.target === $("filePreviewOv")) closeFilePreview(false); });
+$("btnPreviewSave").addEventListener("click", savePreviewText);
+$("btnPreviewPlay").addEventListener("click", () => {
+  const it = filePreview.item, acc = filePreview.accountId;
+  if (!it) return;
+  closeFilePreview(true);
+  playItem(it, acc);
+});
+$("btnPreviewOpen").addEventListener("click", () => {
+  if (filePreview.url) window.open(filePreview.url, "_blank", "noopener");
+});
+document.addEventListener("keydown", e => {
+  if (!filePreview.open) return;
+  if (e.key === "Escape" && !$("confirmOv").classList.contains("show")){
+    e.preventDefault();
+    closeFilePreview(false);
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && filePreview.mode === "text" && filePreview.editable){
+    e.preventDefault();
+    savePreviewText();
+  }
+});
 /* ---------- 重命名 / 删除(供行按钮与右键菜单共用) ---------- */
 function renameItem(it){
   browse.editing = { id: String(it.id), name: it.name, parentId: it._filterParentId != null ? it._filterParentId : browse.parentId };
@@ -12404,7 +13193,7 @@ function openCtx(x, y, item, blank){
       }
       if (item.is_dir || String(item.name).toLowerCase().endsWith(".strm"))
         push("poster", "image", "生成海报", item.is_dir ? "扫描该目录(含子目录)全部 strm" : "为这个 strm 生成");
-      if (!item.is_dir) push("openfile", isPlayable(item.name) ? "play" : "file", isPlayable(item.name) ? "播放" : "打开", isPlayable(item.name) ? "解析直链播放" : "新标签查看");
+      if (!item.is_dir) push("openfile", isPlayable(item.name) ? "play" : "file", fileOpenActionLabel(item), filePreviewKind(item) ? "在悬浮窗查看" : (isPlayable(item.name) ? "解析直链播放" : "新标签查看"));
       rows.push('<div class="ctx-sep"></div>');
     } else {
       push("none", "info", "已选 " + browse.sel.size + " 项", "操作将作用于全部选中项");
@@ -12528,7 +13317,7 @@ function renderSearchResults(){
     const k = fileKind(it.name, it.is_dir);
     const acts = it.is_dir
       ? '<button class="btn sm" data-sr-enter="' + i + '">进入</button>'
-      : '<button class="btn sm" data-sr-open="' + i + '">' + (isPlayable(it.name) ? "播放" : "打开") + '</button>'
+      : '<button class="btn sm" data-sr-open="' + i + '">' + fileOpenActionLabel(it) + '</button>'
         + (it.local_strm ? '' : '<button class="btn sm" data-sr-loc="' + i + '">所在目录</button>');
     return '<div class="li" style="grid-template-columns:44px 1fr 120px 190px">'
       + '<div><i class="ico k-' + k + '" title="' + esc(it.name) + '">' + ICO_HTML[k] + '</i></div>'
