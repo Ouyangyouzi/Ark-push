@@ -1,19 +1,29 @@
+use base64::Engine as _;
+use num_bigint::BigUint;
+use rand::Rng;
 use crate::state::StateStore;
 use crate::util::{atomic_write, read_json};
-use parking_lot::RwLock;
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, USER_AGENT};
+use parking_lot::{Mutex, RwLock};
+use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_TYPE, COOKIE, REFERER, USER_AGENT};
 use reqwest::{Client, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 const API_BASE: &str = "https://proapi.115.com";
+const WEB_API_BASE: &str = "https://webapi.115.com";
+const QRCODE_API_BASE: &str = "https://qrcodeapi.115.com";
+const PASSPORT_API_BASE: &str = "https://passportapi.115.com";
+const LIXIAN_BASE: &str = "https://lixian.115.com";
 const REFRESH_URL: &str = "https://passportapi.115.com/open/refreshToken";
 const OAUTH_BASE: &str = "https://oauth.litepan.top";
 const DEFAULT_UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+const IPAD_UA: &str = "Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1";
+const ANDROID_UA: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
 const TOKEN_LIFETIME_SECS: i64 = 2 * 60 * 60;
 const REFRESH_ADVANCE_SECS: i64 = 15 * 60;
 const PROFILE_TTL_SECS: i64 = 5 * 60;
@@ -40,6 +50,25 @@ pub struct Pan115Auth {
     pub expires_at: i64,
     #[serde(default)]
     pub updated_at: i64,
+    /// 真实网页/客户端 Cookie（UID/CID/SEID/KID）。
+    #[serde(default)]
+    pub cookie: String,
+    /// 扫码绑定的客户端类型，例如 115ipad / 115android / web。
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    pub user_id: String,
+    #[serde(default)]
+    pub nickname: String,
+}
+
+#[derive(Debug, Clone)]
+struct Pan115QrSession {
+    uid: String,
+    time: String,
+    sign: String,
+    app: String,
+    created_at: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +87,7 @@ pub struct Pan115Store {
     profile_cache: Arc<RwLock<Option<(i64, Value)>>>,
     offline_cache: Arc<RwLock<Option<(i64, Value)>>>,
     refresh_lock: Arc<tokio::sync::Mutex<()>>,
+    qr_sessions: Arc<Mutex<HashMap<String, Pan115QrSession>>>,
 }
 
 impl Pan115Store {
@@ -75,6 +105,7 @@ impl Pan115Store {
             profile_cache: Arc::new(RwLock::new(None)),
             offline_cache: Arc::new(RwLock::new(None)),
             refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
+            qr_sessions: Arc::new(Mutex::new(HashMap::new())),
         };
         *store.auth.write() = store.load_auth();
         store
@@ -116,7 +147,7 @@ impl Pan115Store {
         let Ok(auth) = serde_json::from_value::<Pan115Auth>(value.clone()) else {
             return false;
         };
-        if auth.access_token.is_empty() && auth.refresh_token.is_empty() {
+        if auth.access_token.is_empty() && auth.refresh_token.is_empty() && auth.cookie.is_empty() {
             return false;
         }
         self.save_auth(&auth);
@@ -127,9 +158,23 @@ impl Pan115Store {
 
     pub fn status(&self) -> Value {
         let auth = self.auth.read().clone().unwrap_or_default();
+        let has_cookie = !auth.cookie.trim().is_empty();
+        let has_token = !auth.access_token.is_empty();
+        let mode = if has_cookie {
+            "cookie"
+        } else if has_token {
+            "oauth"
+        } else {
+            "none"
+        };
         json!({
             "ok": true,
-            "connected": !auth.access_token.is_empty(),
+            "connected": has_cookie || has_token,
+            "mode": mode,
+            "has_cookie": has_cookie,
+            "app": auth.app,
+            "user_id": auth.user_id,
+            "nickname": auth.nickname,
             "has_refresh_token": !auth.refresh_token.is_empty(),
             "expires_at": auth.expires_at,
             "expires_in": (auth.expires_at - now()).max(0),
@@ -141,8 +186,18 @@ impl Pan115Store {
         self.auth
             .read()
             .as_ref()
-            .map(|a| !a.access_token.is_empty())
+            .map(|a| !a.cookie.trim().is_empty() || !a.access_token.is_empty())
             .unwrap_or(false)
+    }
+
+    fn auth_cookie(&self) -> Option<(String, String)> {
+        let auth = self.auth.read();
+        let a = auth.as_ref()?;
+        let cookie = a.cookie.trim();
+        if cookie.is_empty() {
+            return None;
+        }
+        Some((cookie.to_string(), a.app.clone()))
     }
 
     pub async fn profile(&self, force: bool) -> Pan115Result<Value> {
@@ -152,6 +207,11 @@ impl Pan115Store {
                     return Ok(value);
                 }
             }
+        }
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            let profile = self.cookie_profile(&cookie).await?;
+            *self.profile_cache.write() = Some((now(), profile.clone()));
+            return Ok(profile);
         }
         let data = self
             .api_call(
@@ -199,6 +259,7 @@ impl Pan115Store {
             refresh_token: refresh,
             expires_at: now() + TOKEN_LIFETIME_SECS,
             updated_at: now(),
+            ..old
         };
         *self.profile_cache.write() = None;
         self.save_auth(&auth);
@@ -211,6 +272,801 @@ impl Pan115Store {
         let _ = std::fs::remove_file(self.auth_path());
         *self.auth.write() = None;
         *self.profile_cache.write() = None;
+        *self.offline_cache.write() = None;
+        self.qr_sessions.lock().clear();
+    }
+
+    async fn qr_request_json(
+        &self,
+        method: Method,
+        url: &str,
+        form: Option<&[(&str, String)]>,
+        ua: &str,
+    ) -> Pan115Result<Value> {
+        let mut req = self
+            .http
+            .request(method, url)
+            .header(USER_AGENT, ua)
+            .header(REFERER, "https://115.com/")
+            .header(ACCEPT, "application/json, text/plain, */*");
+        if let Some(form) = form {
+            req = req.form(form);
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| Pan115Error::Message(format!("115 扫码服务连接失败: {e}")))?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(Pan115Error::Message(format!(
+                "115 扫码服务 HTTP {}: {}",
+                status.as_u16(),
+                truncate(&text, 300)
+            )));
+        }
+        if payload.is_null() {
+            return Err(Pan115Error::Message(format!(
+                "115 扫码服务返回异常: {}",
+                truncate(&text, 300)
+            )));
+        }
+        Ok(payload)
+    }
+
+    async fn fetch_qr_image(&self, uid: &str, ua: &str) -> Vec<u8> {
+        let uid_enc = urlencoding::encode(uid);
+        for path in ["/api/1.0/web/1.0/qrcode", "/api/1.0/mac/1.0/qrcode"] {
+            let url = format!("{}{}?uid={}", qrcode_base(), path, uid_enc);
+            let resp = self
+                .http
+                .get(&url)
+                .header(USER_AGENT, ua)
+                .header(REFERER, "https://115.com/")
+                .send()
+                .await;
+            if let Ok(resp) = resp {
+                if resp.status().is_success() {
+                    if let Ok(bytes) = resp.bytes().await {
+                        if !bytes.is_empty() {
+                            return bytes.to_vec();
+                        }
+                    }
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    pub async fn start_qr_login(&self, app: &str) -> Pan115Result<Value> {
+        let app = normalize_qr_app(app)?;
+        let ua = qr_user_agent(&app);
+        let token_url = format!("{}/api/1.0/web/1.0/token/", qrcode_base());
+        let payload = self.qr_request_json(Method::GET, &token_url, None, ua).await?;
+        let data = payload.get("data").cloned().unwrap_or(Value::Null);
+        let uid = first_str(&data, &["uid"]);
+        if uid.is_empty() {
+            let msg = first_str(&payload, &["message", "error", "msg"]);
+            return Err(Pan115Error::Message(format!(
+                "115 未返回扫码 token{}",
+                if msg.is_empty() { String::new() } else { format!("：{msg}") }
+            )));
+        }
+        let time = first_str(&data, &["time"]);
+        let sign = first_str(&data, &["sign"]);
+        let image = self.fetch_qr_image(&uid, ua).await;
+        let image_b64 = base64::engine::general_purpose::STANDARD.encode(image);
+        let session_id = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
+        {
+            let mut sessions = self.qr_sessions.lock();
+            sessions.retain(|_, s| now() - s.created_at < 600);
+            if sessions.len() >= 16 {
+                return Err(Pan115Error::Message("扫码会话过多，请稍后再试".into()));
+            }
+            sessions.insert(
+                session_id.clone(),
+                Pan115QrSession {
+                    uid: uid.clone(),
+                    time,
+                    sign,
+                    app: app.clone(),
+                    created_at: now(),
+                },
+            );
+        }
+        let app_label = qr_app_label(&app);
+        Ok(json!({
+            "ok": true,
+            "session_id": session_id,
+            "app": app,
+            "app_label": app_label,
+            "uid": uid,
+            "qrcode_content": format!("https://115.com/scan/dg-{uid}"),
+            "qr_image_base64": image_b64,
+            "hint": format!("请使用 115 网盘 App 扫码登录（识别为 {app_label}）"),
+        }))
+    }
+
+    pub async fn poll_qr_login(&self, session_id: &str) -> Pan115Result<Value> {
+        let session = {
+            let mut sessions = self.qr_sessions.lock();
+            match sessions.get(session_id).cloned() {
+                Some(s) if now() - s.created_at < 300 => s,
+                Some(_) => {
+                    sessions.remove(session_id);
+                    return Ok(json!({"status": "expired", "message": "二维码已过期，请重新获取"}));
+                }
+                None => {
+                    return Err(Pan115Error::Message("扫码会话不存在或已过期，请重新获取二维码".into()))
+                }
+            }
+        };
+        let ua = qr_user_agent(&session.app);
+        let status_url = format!(
+            "{}/get/status/?uid={}&time={}&sign={}&_={}",
+            qrcode_base(),
+            urlencoding::encode(&session.uid),
+            urlencoding::encode(&session.time),
+            urlencoding::encode(&session.sign),
+            chrono::Utc::now().timestamp_millis()
+        );
+        let payload = self
+            .qr_request_json(Method::GET, &status_url, None, ua)
+            .await?;
+        let status = payload
+            .get("data")
+            .and_then(|d| d.get("status"))
+            .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+            .unwrap_or(0);
+        match status {
+            0 => Ok(json!({"status": "waiting", "message": "等待扫码…"})),
+            1 => Ok(json!({
+                "status": "scanned",
+                "message": format!("已扫码，请在 115 App 中确认登录（{}）", qr_app_label(&session.app))
+            })),
+            -1 | -2 => {
+                self.qr_sessions.lock().remove(session_id);
+                Ok(json!({"status": "expired", "message": "二维码已过期或已取消，请重新获取"}))
+            }
+            2 => {
+                let exchange_url = format!(
+                    "{}/app/1.0/{}/1.0/login/qrcode/",
+                    passport_base(),
+                    session.app
+                );
+                let resp = self
+                    .qr_request_json(
+                        Method::POST,
+                        &exchange_url,
+                        Some(&[("account", session.uid.clone())]),
+                        ua,
+                    )
+                    .await?;
+                let state_ok = resp
+                    .get("state")
+                    .map(|v| truthy(Some(v)))
+                    .unwrap_or_else(|| api_ok(&resp));
+                if !state_ok {
+                    let msg = first_str(&resp, &["message", "error", "msg"]);
+                    return Err(Pan115Error::Message(format!(
+                        "115 扫码登录确认失败{}",
+                        if msg.is_empty() { String::new() } else { format!("：{msg}") }
+                    )));
+                }
+                let data = resp.get("data").cloned().unwrap_or(Value::Null);
+                let cookie_raw = cookie_from_qr_data(&data);
+                let cookie = normalize_cookie(&cookie_raw).map_err(Pan115Error::Message)?;
+                let profile = self.cookie_profile(&cookie).await?;
+                self.save_cookie_auth(&cookie, &session.app, &profile)?;
+                self.qr_sessions.lock().remove(session_id);
+                Ok(json!({
+                    "status": "success",
+                    "app": session.app,
+                    "app_label": qr_app_label(&session.app),
+                    "message": format!("扫码登录成功（{}）", qr_app_label(&session.app)),
+                    "profile": profile,
+                    "status_info": self.status(),
+                }))
+            }
+            other => Ok(json!({
+                "status": "waiting",
+                "message": format!("等待扫码… (状态 {other})")
+            })),
+        }
+    }
+
+    pub async fn login_cookie(&self, raw_cookie: &str, app: &str) -> Pan115Result<Value> {
+        let cookie = normalize_cookie(raw_cookie).map_err(Pan115Error::Message)?;
+        let app = normalize_qr_app(app).unwrap_or_else(|_| "web".to_string());
+        let profile = self.cookie_profile(&cookie).await?;
+        self.save_cookie_auth(&cookie, &app, &profile)?;
+        Ok(json!({
+            "ok": true,
+            "app": app,
+            "profile": profile,
+            "status": self.status(),
+        }))
+    }
+
+    fn save_cookie_auth(&self, cookie: &str, app: &str, profile: &Value) -> Pan115Result<()> {
+        let auth = Pan115Auth {
+            access_token: String::new(),
+            refresh_token: String::new(),
+            expires_at: 0,
+            updated_at: now(),
+            cookie: cookie.trim().to_string(),
+            app: app.trim().to_string(),
+            user_id: first_str(profile, &["user_id"]),
+            nickname: first_str(profile, &["nickname"]),
+        };
+        *self.profile_cache.write() = Some((now(), profile.clone()));
+        self.save_auth(&auth);
+        self.state
+            .set_setting("storage_driver", Value::String("115".into()));
+        Ok(())
+    }
+
+    async fn cookie_profile(&self, cookie: &str) -> Pan115Result<Value> {
+        let info = self
+            .web_json(
+                Method::GET,
+                WEB_API_BASE,
+                "/user/info",
+                &[("ct", "json".to_string())],
+                None,
+                cookie,
+                DEFAULT_UA,
+            )
+            .await?;
+        let space = self
+            .web_json(
+                Method::GET,
+                WEB_API_BASE,
+                "/files/index_info",
+                &[("count_space_nums", "1".to_string())],
+                None,
+                cookie,
+                DEFAULT_UA,
+            )
+            .await
+            .unwrap_or(Value::Null);
+        Ok(cookie_profile_from_parts(&info, &space, cookie))
+    }
+
+    async fn web_json(
+        &self,
+        method: Method,
+        base: &str,
+        path: &str,
+        query: &[(&str, String)],
+        form: Option<Vec<(String, String)>>,
+        cookie: &str,
+        ua: &str,
+    ) -> Pan115Result<Value> {
+        let mut url = format!("{}{}", base.trim_end_matches('/'), path);
+        if !query.is_empty() {
+            let qs = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())))
+                .finish();
+            url.push('?');
+            url.push_str(&qs);
+        }
+        let mut req = self
+            .http
+            .request(method, &url)
+            .header(COOKIE, cookie)
+            .header(USER_AGENT, ua)
+            .header(REFERER, "https://115.com/")
+            .header(ACCEPT, "application/json, text/plain, */*")
+            .header("X-Requested-With", "XMLHttpRequest");
+        if let Some(form) = form {
+            let body = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(form.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                .finish();
+            req = req
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+                .body(body);
+        }
+        crate::cloud_guard::wait_slot().await;
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| Pan115Error::Message(format!("115 网页接口请求失败: {e}")))?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        let payload: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(Pan115Error::Message(format!(
+                "115 网页接口 HTTP {}: {}",
+                status.as_u16(),
+                truncate(&text, 300)
+            )));
+        }
+        if payload.is_null() {
+            return Err(Pan115Error::Message(format!(
+                "115 网页接口返回异常: {}",
+                truncate(&text, 300)
+            )));
+        }
+        let state_ok = payload
+            .get("state")
+            .map(|v| truthy(Some(v)))
+            .unwrap_or(true);
+        let code = payload
+            .get("errno")
+            .or_else(|| payload.get("errNo"))
+            .or_else(|| payload.get("code"))
+            .and_then(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            })
+            .unwrap_or(0);
+        if !state_ok || (code != 0 && code != 200) {
+            let msg = first_str(&payload, &["error", "error_msg", "message", "msg"]);
+            let msg = if msg.is_empty() {
+                truncate(&text, 300)
+            } else {
+                msg
+            };
+            let auth_like = matches!(code, 99 | 401 | 40140125 | 40140126)
+                || msg.contains("登录")
+                || msg.contains("未授权")
+                || status.as_u16() == 401
+                || status.as_u16() == 403;
+            if auth_like {
+                return Err(Pan115Error::Auth(format!("115 登录已失效，请重新登录：{msg}")));
+            }
+            return Err(Pan115Error::Message(format!("115 网页接口错误: {msg}")));
+        }
+        Ok(payload)
+    }
+
+    async fn list_files_cookie(&self, cookie: &str, parent_id: &str) -> Pan115Result<Vec<Value>> {
+        let cid = normalize_id(parent_id);
+        let mut out = Vec::new();
+        let mut offset = 0usize;
+        let mut total = 0i64;
+        for page in 0..60 {
+            let limit = if page == 0 { 300usize } else { 800usize };
+            let payload = self
+                .web_json(
+                    Method::GET,
+                    WEB_API_BASE,
+                    "/files",
+                    &[
+                        ("aid", "1".to_string()),
+                        ("cid", cid.clone()),
+                        ("show_dir", "1".to_string()),
+                        ("format", "json".to_string()),
+                        ("o", "user_ptime".to_string()),
+                        ("asc", "1".to_string()),
+                        ("natsort", "0".to_string()),
+                        ("fc_mix", "0".to_string()),
+                        ("snap", "0".to_string()),
+                        ("record_open_time", "1".to_string()),
+                        ("offset", offset.to_string()),
+                        ("limit", limit.to_string()),
+                    ],
+                    None,
+                    cookie,
+                    DEFAULT_UA,
+                )
+                .await?;
+            let items = payload
+                .get("data")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if page == 0 {
+                total = first_i64(&payload, &["count", "total"]);
+            }
+            if page > 0 && total > 0 && offset as i64 >= total {
+                break;
+            }
+            if items.is_empty() {
+                break;
+            }
+            for it in &items {
+                if let Some(n) = normalize_item(it) {
+                    out.push(n);
+                }
+            }
+            offset += items.len();
+            if items.len() < 300 && total <= 0 {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    async fn get_file_info_cookie(&self, cookie: &str, file_id: &str) -> Pan115Result<Value> {
+        let payload = self
+            .web_json(
+                Method::GET,
+                WEB_API_BASE,
+                "/files/get_info",
+                &[("file_id", normalize_id(file_id))],
+                None,
+                cookie,
+                DEFAULT_UA,
+            )
+            .await?;
+        let raw = payload
+            .get("data")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .cloned()
+            .or_else(|| payload.get("data").cloned())
+            .unwrap_or(Value::Null);
+        normalize_item(&raw).ok_or_else(|| Pan115Error::Message("115 文件信息为空".into()))
+    }
+
+    async fn create_folder_cookie(
+        &self,
+        cookie: &str,
+        parent_id: &str,
+        name: &str,
+    ) -> Pan115Result<Value> {
+        let payload = self
+            .web_json(
+                Method::POST,
+                WEB_API_BASE,
+                "/files/add",
+                &[],
+                Some(vec![
+                    ("pid".into(), normalize_id(parent_id)),
+                    ("cname".into(), name.to_string()),
+                ]),
+                cookie,
+                DEFAULT_UA,
+            )
+            .await?;
+        let data = payload.get("data").cloned().unwrap_or(payload);
+        let id = first_str(&data, &["file_id", "cid", "id"]);
+        Ok(json!({"id": id, "name": name, "is_dir": true}))
+    }
+
+    async fn download_url_cookie(
+        &self,
+        cookie: &str,
+        file_id: &str,
+        ua: &str,
+    ) -> Pan115Result<Pan115Download> {
+        let info = self.get_file_info_cookie(cookie, file_id).await?;
+        let pick_code = first_str(&info, &["pick_code", "pickcode", "pc", "code"]);
+        if pick_code.is_empty() {
+            return Err(Pan115Error::Message(format!(
+                "115 文件 {} 缺少 pick_code",
+                file_id
+            )));
+        }
+        let ua = if ua.trim().is_empty() { DEFAULT_UA } else { ua.trim() };
+        let key = gen_key_115();
+        let plain = serde_json::to_vec(&json!({"pickcode": pick_code}))
+            .map_err(|e| Pan115Error::Message(format!("115 下载请求编码失败: {e}")))?;
+        let encoded = encode_115(&plain, &key);
+        let payload = self
+            .web_json(
+                Method::POST,
+                api_base().as_str(),
+                "/app/chrome/downurl",
+                &[("t", now().to_string())],
+                Some(vec![("data".into(), encoded)]),
+                cookie,
+                ua,
+            )
+            .await?;
+        let encrypted = payload
+            .get("data")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if encrypted.is_empty() {
+            return Err(Pan115Error::Message("115 未返回下载数据".into()));
+        }
+        let decoded = decode_115(encrypted, &key)
+            .map_err(|e| Pan115Error::Message(format!("115 下载数据解密失败: {e}")))?;
+        let data: Value = serde_json::from_slice(&decoded)
+            .map_err(|e| Pan115Error::Message(format!("115 下载数据解析失败: {e}")))?;
+        let mut chosen: Option<Value> = None;
+        if let Some(map) = data.as_object() {
+            for value in map.values() {
+                if let Some(obj) = value.as_object() {
+                    if first_i64(value, &["file_size", "size"]) > 0 {
+                        chosen = Some(Value::Object(obj.clone()));
+                        break;
+                    }
+                }
+            }
+            if chosen.is_none() {
+                chosen = map.values().next().cloned();
+            }
+        }
+        let obj = chosen.ok_or_else(|| Pan115Error::Message("115 未返回下载直链".into()))?;
+        let url = obj
+            .get("url")
+            .and_then(|u| {
+                if u.is_string() {
+                    Some(u.as_str().unwrap_or("").trim().to_string())
+                } else {
+                    u.get("url")
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().to_string())
+                }
+            })
+            .filter(|s| !s.is_empty())
+            .or_else(|| find_http_url(&obj))
+            .ok_or_else(|| Pan115Error::Message("115 未返回下载直链".into()))?;
+        let size = first_i64(&obj, &["file_size", "size"])
+            .max(first_i64(&info, &["size", "size_byte", "fs", "s"]))
+            .max(0);
+        let name = {
+            let n = first_str(&obj, &["file_name", "name"]);
+            if n.is_empty() {
+                first_str(&info, &["name", "file_name", "fn"])
+            } else {
+                n
+            }
+        };
+        Ok(Pan115Download {
+            url,
+            size,
+            name,
+            expires_at: now() + 5 * 60,
+        })
+    }
+
+    async fn offline_add_cookie(
+        &self,
+        cookie: &str,
+        urls: &[String],
+        parent_id: &str,
+    ) -> Pan115Result<Value> {
+        self.invalidate_offline_cache();
+        let uid = cookie_value(cookie, "UID");
+        let mut fields: Vec<(String, String)> = urls
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| !u.trim().is_empty())
+            .map(|(i, u)| (format!("url[{i}]"), u.trim().to_string()))
+            .collect();
+        if fields.is_empty() {
+            return Err(Pan115Error::Message("离线链接不能为空".into()));
+        }
+        fields.push(("ac".into(), "add_task_urls".into()));
+        fields.push(("wp_path_id".into(), normalize_id(parent_id)));
+        fields.push(("app_ver".into(), "27.0.5.7".into()));
+        fields.push(("uid".into(), uid));
+        let mut obj = serde_json::Map::new();
+        for (k, v) in &fields {
+            obj.insert(k.clone(), Value::String(v.clone()));
+        }
+        let plain = serde_json::to_vec(&Value::Object(obj))
+            .map_err(|e| Pan115Error::Message(format!("离线任务参数编码失败: {e}")))?;
+        let key = gen_key_115();
+        let encoded = encode_115(&plain, &key);
+        let payload = self
+            .web_json(
+                Method::POST,
+                LIXIAN_BASE,
+                "/lixianssp/",
+                &[("ac", "add_task_urls".to_string())],
+                Some(vec![("data".into(), encoded)]),
+                cookie,
+                DEFAULT_UA,
+            )
+            .await?;
+        let data = payload.get("data").cloned().unwrap_or(Value::Null);
+        let decoded = if let Some(raw) = data.as_str() {
+            decode_115(raw, &key)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .unwrap_or(Value::Null)
+        } else {
+            data
+        };
+        if let Some(arr) = decoded.get("result").and_then(Value::as_array) {
+            return Ok(Value::Array(arr.clone()));
+        }
+        Ok(decoded)
+    }
+
+    async fn offline_tasks_cookie(&self, cookie: &str) -> Pan115Result<Value> {
+        let mut all_tasks = Vec::new();
+        let mut page = 1usize;
+        loop {
+            let payload = self
+                .web_json(
+                    Method::POST,
+                    LIXIAN_BASE,
+                    "/lixian/",
+                    &[
+                        ("ct", "lixian".to_string()),
+                        ("ac", "task_lists".to_string()),
+                        ("page", page.to_string()),
+                    ],
+                    None,
+                    cookie,
+                    DEFAULT_UA,
+                )
+                .await?;
+            let tasks = payload
+                .get("tasks")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let page_count = first_i64(&payload, &["page_count"]).max(1);
+            let task_count = tasks.len();
+            all_tasks.extend(tasks);
+            if task_count == 0 || page as i64 >= page_count || page >= 100 {
+                break;
+            }
+            page += 1;
+        }
+        Ok(json!({"tasks": all_tasks}))
+    }
+
+    async fn offline_delete_cookie(&self, cookie: &str, info_hash: &str) -> Pan115Result<()> {
+        self.invalidate_offline_cache();
+        self.web_json(
+            Method::POST,
+            LIXIAN_BASE,
+            "/lixian/",
+            &[
+                ("ct", "lixian".to_string()),
+                ("ac", "task_del".to_string()),
+            ],
+            Some(vec![
+                ("hash".into(), info_hash.trim().to_string()),
+                ("flag".into(), "0".into()),
+            ]),
+            cookie,
+            DEFAULT_UA,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn rename_cookie(&self, cookie: &str, file_id: &str, new_name: &str) -> Pan115Result<()> {
+        let id = normalize_id(file_id);
+        let name = new_name.trim().to_string();
+        self.web_json(
+            Method::POST,
+            WEB_API_BASE,
+            "/files/batch_rename",
+            &[],
+            Some(vec![
+                ("fid".into(), id.clone()),
+                ("file_name".into(), name.clone()),
+                (format!("files_new_name[{id}]"), name),
+            ]),
+            cookie,
+            DEFAULT_UA,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn move_files_cookie(
+        &self,
+        cookie: &str,
+        ids: &[String],
+        target_parent: &str,
+    ) -> Pan115Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut form = vec![("pid".to_string(), normalize_id(target_parent))];
+        for (i, id) in ids.iter().enumerate() {
+            form.push((format!("fid[{i}]"), normalize_id(id)));
+        }
+        self.web_json(
+            Method::POST,
+            WEB_API_BASE,
+            "/files/move",
+            &[],
+            Some(form),
+            cookie,
+            DEFAULT_UA,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn copy_files_cookie(
+        &self,
+        cookie: &str,
+        ids: &[String],
+        target_parent: &str,
+    ) -> Pan115Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut form = vec![("pid".to_string(), normalize_id(target_parent))];
+        for (i, id) in ids.iter().enumerate() {
+            form.push((format!("fid[{i}]"), normalize_id(id)));
+        }
+        self.web_json(
+            Method::POST,
+            WEB_API_BASE,
+            "/files/copy",
+            &[],
+            Some(form),
+            cookie,
+            DEFAULT_UA,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn delete_files_cookie(&self, cookie: &str, ids: &[String]) -> Pan115Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let form: Vec<(String, String)> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (format!("fid[{i}]"), normalize_id(id)))
+            .collect();
+        self.web_json(
+            Method::POST,
+            WEB_API_BASE,
+            "/rb/delete",
+            &[],
+            Some(form),
+            cookie,
+            DEFAULT_UA,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn recycle_items_cookie(
+        &self,
+        cookie: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Pan115Result<Value> {
+        let payload = self
+            .web_json(
+                Method::GET,
+                WEB_API_BASE,
+                "/rb",
+                &[
+                    ("aid", "7".to_string()),
+                    ("limit", limit.clamp(1, 200).to_string()),
+                    ("offset", offset.to_string()),
+                ],
+                None,
+                cookie,
+                DEFAULT_UA,
+            )
+            .await?;
+        let data = payload.get("data").cloned().unwrap_or(Value::Null);
+        let object = data.as_object().cloned().unwrap_or_default();
+        let count = first_i64(&payload, &["count"]).max(first_i64(&data, &["count"]));
+        let mut items = Vec::new();
+        for (key, value) in object {
+            if matches!(key.as_str(), "count" | "offset" | "limit" | "rb_pass") {
+                continue;
+            }
+            let Some(file) = value.as_object() else {
+                continue;
+            };
+            let tid = first_str(&value, &["id", "tid"]);
+            let tid = if tid.is_empty() { key.clone() } else { tid };
+            let name = first_str(&value, &["file_name", "name", "n"]);
+            let deleted_at = first_i64(&value, &["delete_time", "dtime"]);
+            let size = first_i64(&value, &["size", "file_size", "s"]);
+            items.push(json!({
+                "tid": tid,
+                "name": name,
+                "deleted_at": deleted_at,
+                "size": size.max(0),
+            }));
+        }
+        Ok(json!({"count": count, "offset": offset, "items": items}))
     }
 
     async fn ensure_token(&self) -> Pan115Result<String> {
@@ -278,6 +1134,10 @@ impl Pan115Store {
             },
             expires_at: now() + TOKEN_LIFETIME_SECS,
             updated_at: now(),
+            cookie: auth.cookie.clone(),
+            app: auth.app.clone(),
+            user_id: auth.user_id.clone(),
+            nickname: auth.nickname.clone(),
         };
         self.save_auth(&next);
         Ok(next.access_token)
@@ -362,6 +1222,9 @@ impl Pan115Store {
     }
 
     pub async fn list_files(&self, parent_id: &str) -> Pan115Result<Vec<Value>> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            return self.list_files_cookie(&cookie, parent_id).await;
+        }
         let cid = normalize_id(parent_id);
         let mut out = Vec::new();
         let mut offset = 0usize;
@@ -413,6 +1276,9 @@ impl Pan115Store {
     }
 
     pub async fn get_file_info(&self, file_id: &str) -> Pan115Result<Value> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            return self.get_file_info_cookie(&cookie, file_id).await;
+        }
         let mut data = Value::Null;
         self.api_call(
             Method::GET,
@@ -540,6 +1406,9 @@ impl Pan115Store {
     }
 
     pub async fn download_url(&self, file_id: &str, ua: &str) -> Pan115Result<Pan115Download> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            return self.download_url_cookie(&cookie, file_id, ua).await;
+        }
         let info = self.get_file_info(file_id).await?;
         let pick_code = first_str(&info, &["pick_code", "pickcode", "pc", "code"]);
         if pick_code.is_empty() {
@@ -574,6 +1443,9 @@ impl Pan115Store {
     }
 
     pub async fn create_folder(&self, parent_id: &str, name: &str) -> Pan115Result<Value> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            return self.create_folder_cookie(&cookie, parent_id, name).await;
+        }
         let name = name.trim();
         if name.is_empty() {
             return Err(Pan115Error::Message("文件夹名称不能为空".into()));
@@ -596,6 +1468,9 @@ impl Pan115Store {
     }
 
     pub async fn rename(&self, file_id: &str, new_name: &str) -> Pan115Result<()> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            return self.rename_cookie(&cookie, file_id, new_name).await;
+        }
         self.api_call(
             Method::POST,
             "/open/ufile/update",
@@ -612,6 +1487,9 @@ impl Pan115Store {
     }
 
     pub async fn move_files(&self, ids: &[String], target_parent: &str) -> Pan115Result<()> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            return self.move_files_cookie(&cookie, ids, target_parent).await;
+        }
         if ids.is_empty() {
             return Ok(());
         }
@@ -631,6 +1509,9 @@ impl Pan115Store {
     }
 
     pub async fn copy_files(&self, ids: &[String], target_parent: &str) -> Pan115Result<()> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            return self.copy_files_cookie(&cookie, ids, target_parent).await;
+        }
         if ids.is_empty() {
             return Ok(());
         }
@@ -651,6 +1532,9 @@ impl Pan115Store {
     }
 
     pub async fn delete_files(&self, ids: &[String]) -> Pan115Result<()> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            return self.delete_files_cookie(&cookie, ids).await;
+        }
         if ids.is_empty() {
             return Ok(());
         }
@@ -671,6 +1555,9 @@ impl Pan115Store {
     }
 
     pub async fn offline_add(&self, urls: &[String], parent_id: &str) -> Pan115Result<Value> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            return self.offline_add_cookie(&cookie, urls, parent_id).await;
+        }
         self.invalidate_offline_cache();
         let urls: Vec<&str> = urls.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
         if urls.is_empty() {
@@ -693,6 +1580,9 @@ impl Pan115Store {
     }
 
     pub async fn offline_tasks(&self) -> Pan115Result<Value> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            return self.offline_tasks_cookie(&cookie).await;
+        }
         let mut all_tasks = Vec::new();
         let mut page = 1usize;
         loop {
@@ -747,6 +1637,9 @@ impl Pan115Store {
     }
 
     pub async fn offline_delete(&self, info_hash: &str) -> Pan115Result<()> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            return self.offline_delete_cookie(&cookie, info_hash).await;
+        }
         self.invalidate_offline_cache();
         self.api_call(
             Method::POST,
@@ -764,6 +1657,9 @@ impl Pan115Store {
     }
 
     pub async fn recycle_items(&self, limit: usize, offset: usize) -> Pan115Result<Value> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            return self.recycle_items_cookie(&cookie, limit, offset).await;
+        }
         let data = self
             .api_call(
                 Method::GET,
@@ -824,6 +1720,25 @@ impl Pan115Store {
     }
 
     pub async fn recycle_delete(&self, tids: &[String]) -> Pan115Result<()> {
+        if let Some((cookie, _app)) = self.auth_cookie() {
+            let mut form: Vec<(String, String)> = tids
+                .iter()
+                .enumerate()
+                .map(|(i, tid)| (format!("tid[{i}]"), tid.trim().to_string()))
+                .collect();
+            form.push(("ignore_warn".into(), "1".into()));
+            self.web_json(
+                Method::POST,
+                WEB_API_BASE,
+                "/rb/delete",
+                &[],
+                Some(form),
+                &cookie,
+                DEFAULT_UA,
+            )
+            .await?;
+            return Ok(());
+        }
         let clean: Vec<&str> = tids.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
         if clean.is_empty() {
             return Ok(());
@@ -928,6 +1843,341 @@ fn oauth_base() -> String {
         .unwrap_or_else(|_| OAUTH_BASE.to_string())
         .trim_end_matches('/')
         .to_string()
+}
+
+fn qrcode_base() -> String {
+    std::env::var("PAN115_QRCODE_BASE")
+        .unwrap_or_else(|_| QRCODE_API_BASE.to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn passport_base() -> String {
+    std::env::var("PAN115_PASSPORT_BASE")
+        .unwrap_or_else(|_| PASSPORT_API_BASE.to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn normalize_qr_app(raw: &str) -> Pan115Result<String> {
+    let value = raw.trim().to_ascii_lowercase();
+    let app = match value.as_str() {
+        "" | "ipad" | "115ipad" | "ios_ipad" => "115ipad",
+        "android" | "115android" => "115android",
+        "ios" | "115ios" => "115ios",
+        "web" | "browser" => "web",
+        "tv" => "tv",
+        "wechatmini" => "wechatmini",
+        "alipaymini" => "alipaymini",
+        _ => {
+            return Err(Pan115Error::Message(format!(
+                "不支持的 115 扫码端类型：{raw}"
+            )))
+        }
+    };
+    Ok(app.to_string())
+}
+
+fn qr_app_label(app: &str) -> &'static str {
+    match app {
+        "115ipad" | "ios_ipad" | "ipad" => "iPad 端",
+        "115android" | "android" => "Android 端",
+        "115ios" | "ios" => "iOS 端",
+        "web" => "网页端",
+        "tv" => "TV 端",
+        "wechatmini" => "微信小程序",
+        "alipaymini" => "支付宝小程序",
+        _ => "115 客户端",
+    }
+}
+
+fn qr_user_agent(app: &str) -> &'static str {
+    if app.contains("ipad") {
+        IPAD_UA
+    } else if app.contains("android") {
+        ANDROID_UA
+    } else {
+        DEFAULT_UA
+    }
+}
+
+fn cookie_profile_from_parts(info: &Value, space: &Value, cookie: &str) -> Value {
+    let data = info.get("data").cloned().unwrap_or(Value::Null);
+    let nickname = if let Some(s) = data.as_str() {
+        s.trim().to_string()
+    } else {
+        first_str(&data, &["user_name", "nickname", "userName", "name"])
+    };
+    let user_id = if data.is_object() {
+        first_str(&data, &["user_id", "userId", "uid"])
+    } else {
+        String::new()
+    };
+    let vip_info = data.get("vip_info").cloned().unwrap_or(Value::Null);
+    let mut vip = first_str(&vip_info, &["level_name", "name", "vip_name"]);
+    if vip.is_empty() {
+        vip = first_str(&data, &["vip_name", "vip_level_name"]);
+    }
+    let nested_i64 = |v: &Value, path: &str| -> i64 {
+        v.pointer(path)
+            .and_then(|x| {
+                x.as_i64()
+                    .or_else(|| x.as_f64().map(|f| f as i64))
+                    .or_else(|| x.as_str().and_then(|s| s.trim().parse().ok()))
+            })
+            .unwrap_or(0)
+    };
+    let used = {
+        let v = nested_i64(space, "/data/space_info/all_use/size");
+        if v > 0 {
+            v
+        } else {
+            nested_i64(space, "/data/space_info/all_use/size_byte")
+                .max(nested_i64(&data, "/rt_space_info/all_use/size"))
+        }
+    };
+    let total = {
+        let v = nested_i64(space, "/data/space_info/all_total/size");
+        if v > 0 {
+            v
+        } else {
+            nested_i64(space, "/data/space_info/all_total/size_byte")
+                .max(nested_i64(&data, "/rt_space_info/all_total/size"))
+        }
+    };
+    json!({
+        "ok": true,
+        "user_id": if user_id.is_empty() { cookie_value(cookie, "UID") } else { user_id },
+        "nickname": if nickname.is_empty() { "115 用户".to_string() } else { nickname },
+        "vip": vip,
+        "used_bytes": used.max(0),
+        "total_bytes": total.max(0),
+        "updated_at": now(),
+    })
+}
+
+fn normalize_cookie(raw: &str) -> Result<String, String> {
+    let mut values: HashMap<String, String> = HashMap::new();
+    for part in raw.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some((key, value)) = part.split_once('=') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_uppercase();
+        let value = value.trim();
+        if !matches!(key.as_str(), "UID" | "CID" | "SEID" | "KID") || value.is_empty() {
+            continue;
+        }
+        values.insert(key, value.to_string());
+    }
+    if !values.contains_key("UID")
+        || (!values.contains_key("CID") && !values.contains_key("SEID"))
+    {
+        return Err(
+            "115 Cookie 需要包含 UID 和 CID/SEID（例如：UID=...; CID=...; SEID=...; KID=...）"
+                .into(),
+        );
+    }
+    let mut parts = Vec::new();
+    for key in ["UID", "CID", "SEID", "KID"] {
+        if let Some(value) = values.get(key) {
+            parts.push(format!("{key}={value}"));
+        }
+    }
+    Ok(parts.join("; "))
+}
+
+fn cookie_value(cookie: &str, key: &str) -> String {
+    let key = key.trim().to_ascii_uppercase();
+    for part in cookie.split(';') {
+        let part = part.trim();
+        if let Some((k, v)) = part.split_once('=') {
+            if k.trim().eq_ignore_ascii_case(&key) {
+                return v.trim().to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+fn cookie_from_qr_data(data: &Value) -> String {
+    if let Some(cookie) = data.get("cookie") {
+        if let Some(s) = cookie.as_str() {
+            return s.trim().to_string();
+        }
+        if let Some(obj) = cookie.as_object() {
+            let raw = collect_cookie_object(obj);
+            if !raw.is_empty() {
+                return raw;
+            }
+        }
+    }
+    for path in ["/cookie", "/data/cookie"] {
+        if let Some(obj) = data.pointer(path).and_then(Value::as_object) {
+            let raw = collect_cookie_object(obj);
+            if !raw.is_empty() {
+                return raw;
+            }
+        }
+    }
+    if let Some(obj) = data.as_object() {
+        return collect_cookie_object(obj);
+    }
+    String::new()
+}
+
+fn collect_cookie_object(obj: &serde_json::Map<String, Value>) -> String {
+    let mut parts = Vec::new();
+    for key in ["UID", "CID", "SEID", "KID"] {
+        let found = obj.iter().find_map(|(k, v)| {
+            if !k.eq_ignore_ascii_case(key) {
+                return None;
+            }
+            if let Some(s) = v.as_str() {
+                let s = s.trim();
+                if !s.is_empty() {
+                    return Some(s.to_string());
+                }
+            }
+            if let Some(n) = v.as_i64() {
+                return Some(n.to_string());
+            }
+            None
+        });
+        if let Some(value) = found {
+            parts.push(format!("{key}={value}"));
+        }
+    }
+    parts.join("; ")
+}
+
+// ---------------- 115 PC/App 接口的 AES-XOR + RSA 编码 ----------------
+const RSA_N_HEX: &str = "8686980c0f5a24c4b9d43020cd2c22703ff3f450756529058b1cf88f09b8602136477198a6e2683149659bd122c33592fdb5ad47944ad1ea4d36c6b172aad6338c3bb6ac6227502d010993ac967d1aef00f0c8e038de2e4d3bc2ec368af2e9f10a6f1eda4f7262f136420c07c331b871bf139f74f3010e3c4fe57df3afb71683";
+const RSA_E_HEX: &str = "10001";
+const XOR_SEED: [u8; 144] = [
+    0xf0, 0xe5, 0x69, 0xae, 0xbf, 0xdc, 0xbf, 0x8a, 0x1a, 0x45, 0xe8, 0xbe, 0x7d, 0xa6, 0x73, 0xb8,
+    0xde, 0x8f, 0xe7, 0xc4, 0x45, 0xda, 0x86, 0xc4, 0x9b, 0x64, 0x8b, 0x14, 0x6a, 0xb4, 0xf1, 0xaa,
+    0x38, 0x01, 0x35, 0x9e, 0x26, 0x69, 0x2c, 0x86, 0x00, 0x6b, 0x4f, 0xa5, 0x36, 0x34, 0x62, 0xa6,
+    0x2a, 0x96, 0x68, 0x18, 0xf2, 0x4a, 0xfd, 0xbd, 0x6b, 0x97, 0x8f, 0x4d, 0x8f, 0x89, 0x13, 0xb7,
+    0x6c, 0x8e, 0x93, 0xed, 0x0e, 0x0d, 0x48, 0x3e, 0xd7, 0x2f, 0x88, 0xd8, 0xfe, 0xfe, 0x7e, 0x86,
+    0x50, 0x95, 0x4f, 0xd1, 0xeb, 0x83, 0x26, 0x34, 0xdb, 0x66, 0x7b, 0x9c, 0x7e, 0x9d, 0x7a, 0x81,
+    0x32, 0xea, 0xb6, 0x33, 0xde, 0x3a, 0xa9, 0x59, 0x34, 0x66, 0x3b, 0xaa, 0xba, 0x81, 0x60, 0x48,
+    0xb9, 0xd5, 0x81, 0x9c, 0xf8, 0x6c, 0x84, 0x77, 0xff, 0x54, 0x78, 0x26, 0x5f, 0xbe, 0xe8, 0x1e,
+    0x36, 0x9f, 0x34, 0x80, 0x5c, 0x45, 0x2c, 0x9b, 0x76, 0xd5, 0x1b, 0x8f, 0xcc, 0xc3, 0xb8, 0xf5,
+];
+const XOR_CLIENT_KEY: [u8; 12] = [
+    0x78, 0x06, 0xad, 0x4c, 0x33, 0x86, 0x5d, 0x18, 0x4c, 0x01, 0x3f, 0x46,
+];
+
+fn gen_key_115() -> [u8; 16] {
+    rand::thread_rng().gen::<[u8; 16]>()
+}
+
+fn xor_derive_key(seed: &[u8], size: usize) -> Vec<u8> {
+    let mut key = vec![0u8; size];
+    for (i, slot) in key.iter_mut().enumerate() {
+        *slot = seed[i % seed.len()].wrapping_add(XOR_SEED[size * i]);
+        *slot ^= XOR_SEED[size * (size - i - 1)];
+    }
+    key
+}
+
+fn xor_transform(data: &mut [u8], key: &[u8]) {
+    if key.is_empty() || data.is_empty() {
+        return;
+    }
+    let data_size = data.len();
+    let key_size = key.len();
+    let m = data_size % 4;
+    for i in 0..m {
+        data[i] ^= key[i % key_size];
+    }
+    for i in m..data_size {
+        data[i] ^= key[(i - m) % key_size];
+    }
+}
+
+fn rsa_params() -> (BigUint, BigUint, usize) {
+    let n = BigUint::parse_bytes(RSA_N_HEX.as_bytes(), 16).expect("valid 115 RSA modulus");
+    let e = BigUint::parse_bytes(RSA_E_HEX.as_bytes(), 16).expect("valid 115 RSA exponent");
+    let key_len = n.bits() as usize / 8;
+    (n, e, key_len)
+}
+
+fn rsa_encrypt_115(input: &[u8]) -> Vec<u8> {
+    let (n, e, key_len) = rsa_params();
+    let mut out = Vec::new();
+    let mut rng = rand::thread_rng();
+    for chunk in input.chunks(key_len.saturating_sub(11).max(1)) {
+        let pad_size = key_len.saturating_sub(chunk.len() + 3);
+        let mut msg = vec![0u8; key_len];
+        msg[0] = 0;
+        msg[1] = 2;
+        for slot in msg.iter_mut().skip(2).take(pad_size) {
+            let mut b: u8 = rng.gen();
+            if b == 0 {
+                b = 1;
+            }
+            *slot = b;
+        }
+        msg[pad_size + 2] = 0;
+        msg[pad_size + 3..].copy_from_slice(chunk);
+        let value = BigUint::from_bytes_be(&msg).modpow(&e, &n);
+        let raw = value.to_bytes_be();
+        if raw.len() < key_len {
+            out.extend(std::iter::repeat(0u8).take(key_len - raw.len()));
+        }
+        out.extend_from_slice(&raw);
+    }
+    out
+}
+
+fn rsa_decrypt_115(input: &[u8]) -> Vec<u8> {
+    let (n, e, key_len) = rsa_params();
+    let mut out = Vec::new();
+    for chunk in input.chunks(key_len.max(1)) {
+        let value = BigUint::from_bytes_be(chunk).modpow(&e, &n);
+        let raw = value.to_bytes_be();
+        if let Some(pos) = raw.iter().position(|b| *b == 0) {
+            if pos + 1 < raw.len() {
+                out.extend_from_slice(&raw[pos + 1..]);
+            }
+        } else {
+            out.extend_from_slice(&raw);
+        }
+    }
+    out
+}
+
+fn encode_115(input: &[u8], key: &[u8; 16]) -> String {
+    let mut buf = Vec::with_capacity(16 + input.len());
+    buf.extend_from_slice(key);
+    buf.extend_from_slice(input);
+    let derived = xor_derive_key(key, 4);
+    xor_transform(&mut buf[16..], &derived);
+    buf[16..].reverse();
+    xor_transform(&mut buf[16..], &XOR_CLIENT_KEY);
+    base64::engine::general_purpose::STANDARD.encode(rsa_encrypt_115(&buf))
+}
+
+fn decode_115(input: &str, key: &[u8; 16]) -> Result<Vec<u8>, String> {
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(input.trim())
+        .map_err(|e| format!("base64 解码失败: {e}"))?;
+    let buf = rsa_decrypt_115(&raw);
+    if buf.len() < 16 {
+        return Err("115 响应数据长度不足".into());
+    }
+    let mut output = buf[16..].to_vec();
+    let derived = xor_derive_key(&buf[..16], 12);
+    xor_transform(&mut output, &derived);
+    output.reverse();
+    let key_derived = xor_derive_key(key, 4);
+    xor_transform(&mut output, &key_derived);
+    Ok(output)
 }
 
 fn normalize_id(raw: &str) -> String {
@@ -1050,5 +2300,84 @@ fn find_http_url(v: &Value) -> Option<String> {
 
 fn truncate(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::*;
+
+    #[test]
+    fn normalize_cookie_keeps_uid_cid_seid_kid() {
+        let cookie = normalize_cookie(
+            "foo=bar; uid=12345; CID=abc; SEID=def; KID=xyz; path=/",
+        )
+        .unwrap();
+        assert_eq!(cookie, "UID=12345; CID=abc; SEID=def; KID=xyz");
+        assert!(normalize_cookie("foo=bar").is_err());
+        assert!(normalize_cookie("UID=12345").is_err());
+    }
+
+    #[test]
+    fn qr_app_aliases_cover_ipad_and_android() {
+        assert_eq!(normalize_qr_app("ipad").unwrap(), "115ipad");
+        assert_eq!(normalize_qr_app("115ipad").unwrap(), "115ipad");
+        assert_eq!(normalize_qr_app("android").unwrap(), "115android");
+        assert_eq!(normalize_qr_app("115android").unwrap(), "115android");
+        assert_eq!(normalize_qr_app("web").unwrap(), "web");
+        assert!(normalize_qr_app("unknown").is_err());
+        assert_eq!(qr_app_label("115ipad"), "iPad 端");
+        assert_eq!(qr_app_label("115android"), "Android 端");
+    }
+
+    #[test]
+    fn qr_cookie_response_parses_object_and_string() {
+        let data = json!({
+            "cookie": {"UID": "1", "CID": "2", "SEID": "3", "KID": "4"},
+            "user_id": 1
+        });
+        assert_eq!(
+            normalize_cookie(&cookie_from_qr_data(&data)).unwrap(),
+            "UID=1; CID=2; SEID=3; KID=4"
+        );
+        let data2 = json!({"cookie": "UID=9; CID=8; SEID=7; KID=6"});
+        assert_eq!(
+            normalize_cookie(&cookie_from_qr_data(&data2)).unwrap(),
+            "UID=9; CID=8; SEID=7; KID=6"
+        );
+    }
+
+    #[test]
+    fn encode_115_produces_rsa_block_output() {
+        let key: [u8; 16] = [
+            0xee, 0xee, 0x8b, 0x2b, 0xae, 0x1f, 0xd9, 0xb6, 0xd2, 0x2a, 0xdb, 0xb9, 0xe4, 0x25,
+            0x68, 0x19,
+        ];
+        let plain = br#"{"pickcode":"abc123"}"#;
+        let encoded = encode_115(plain, &key);
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        assert_eq!(raw.len() % 128, 0);
+        assert!(raw.len() >= 128);
+        let mut data = b"hello-115".to_vec();
+        let derived = xor_derive_key(&key, 4);
+        let before = data.clone();
+        xor_transform(&mut data, &derived);
+        xor_transform(&mut data, &derived);
+        assert_eq!(data, before);
+    }
+
+    #[test]
+    fn cookie_profile_nickname_and_space_parsing() {
+        let profile = cookie_profile_from_parts(
+            &json!({"state": true, "data": {"user_id": 42, "user_name": "测试用户"}}),
+            &json!({"state": true, "data": {"space_info": {"all_use": {"size": 100}, "all_total": {"size": 1000}}}}),
+            "UID=42; CID=1; SEID=2",
+        );
+        assert_eq!(profile["nickname"], "测试用户");
+        assert_eq!(profile["user_id"], "42");
+        assert_eq!(profile["used_bytes"], 100);
+        assert_eq!(profile["total_bytes"], 1000);
+    }
 }
 
