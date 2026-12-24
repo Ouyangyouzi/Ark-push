@@ -624,6 +624,37 @@
   .storage-form-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px}
   .storage-form-fields .field{margin:0}
   .storage-form-fields .full{grid-column:1/-1}
+  .nas-pass-row{display:flex;gap:8px;align-items:stretch;min-width:0}
+  .nas-pass-row input{flex:1 1 auto;min-width:0}
+  .nas-pass-row .btn{flex:0 0 auto;min-width:92px;justify-content:center}
+  .nas-scan-msg{font-size:11.5px;line-height:1.45;margin-top:5px;color:var(--muted);min-height:0}
+  .nas-scan-msg.err{color:var(--err)}
+  .nas-scan-msg.ok{color:var(--ok)}
+  .nas-scan-list{display:grid;gap:6px;margin-top:8px;max-height:174px;overflow:auto;padding-right:2px}
+  .nas-scan-list:empty{display:none}
+  .nas-scan-empty{font-size:11.5px;line-height:1.45;color:var(--muted-2);padding:8px 10px;border:1px dashed var(--line-soft);border-radius:9px;background:var(--glass-2)}
+  .nas-scan-empty.err{color:var(--err);border-color:rgba(248,113,113,.35)}
+  .nas-share-item{display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border:1px solid var(--line-soft);border-radius:9px;background:var(--glass-2);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
+  .nas-share-item:hover{border-color:var(--accent);background:var(--btn-hov-bg)}
+  .nas-share-item.on{border-color:var(--accent);background:var(--chip-on-bg);box-shadow:inset 0 0 0 1px var(--accent)}
+  .nas-share-ico{flex:0 0 auto;font-size:15px}
+  .nas-share-main{display:flex;flex-direction:column;min-width:0;gap:1px}
+  .nas-share-name{font-size:12.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .nas-share-sub{font-size:10.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .nas-access-seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .nas-access-btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:9px 11px;border:1px solid var(--line-soft);border-radius:10px;background:var(--glass-2);color:var(--muted);font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,background .15s,color .15s}
+  .nas-access-btn b{font-size:12.5px;font-weight:750;color:var(--text)}
+  .nas-access-btn small{font-size:10.5px;line-height:1.35;color:var(--muted)}
+  .nas-access-btn:hover{border-color:var(--accent)}
+  .nas-access-btn.on{border-color:var(--accent);background:var(--chip-on-bg);box-shadow:inset 0 0 0 1px var(--accent)}
+  .nas-access-btn.on b{color:var(--chip-on-text)}
+  @media (max-width:640px){
+    .storage-form-fields{grid-template-columns:1fr}
+    .storage-form-fields .full{grid-column:1}
+    .nas-pass-row{flex-wrap:wrap}
+    .nas-pass-row .btn{width:100%}
+    .nas-access-seg{grid-template-columns:1fr}
+  }
 
 
   /* ========== v0.1.150 媒体库（演员 / 收藏 / 媒体）+ 演员页 ========== */
@@ -5974,14 +6005,14 @@
             <div class="driver-grid">
               <button class="driver-card" type="button" data-nas-type="smb">
                 <span class="drv-logo">🗄️</span><span style="min-width:0"><span class="drv-name">SMB 挂载</span>
-                <span class="drv-sub">SMB2 / SMB3 共享文件夹</span></span>
+                <span class="drv-sub">SMB1 / SMB2 / SMB3 共享文件夹</span></span>
               </button>
               <button class="driver-card" type="button" data-nas-type="nfs">
                 <span class="drv-logo">📁</span><span style="min-width:0"><span class="drv-name">NFS 挂载</span>
                 <span class="drv-sub">NFSv3 / NFSv4 导出目录</span></span>
               </button>
             </div>
-            <div class="hint" id="nasMountHint" style="margin-top:12px">挂载需要容器具备挂载权限（compose 中启用 privileged: true 或添加 CAP_SYS_ADMIN），挂载后会出现在「本地硬盘」的 /mnt/nas 目录下。</div>
+            <div class="hint" id="nasMountHint" style="margin-top:12px">支持测试连接扫描 SMB 共享文件夹 / NFS 导出目录，并可自由选择读写或只读挂载。挂载需要容器具备挂载权限（compose 中启用 privileged: true 或添加 CAP_SYS_ADMIN），挂载后会出现在「本地硬盘」的 /mnt/nas 目录下。</div>
             <div class="row" style="margin-top:12px"><button class="btn sm" id="nasMountBack" type="button">返回</button></div>
           </div>
           <div id="storageFormStep" class="hidden">
@@ -22244,37 +22275,49 @@ let storageQrTimer = null;
 let nasMountsCache = [];
 let nasCapability = {};
 let storageEditingNas = null;
+let nasScanState = { loading: false, scanned: false, items: [], message: "", error: "" };
+let nasScanSeq = 0;
 const STORAGE_CRED_FIELDS = ["access_token", "refresh_token", "cookie", "token_expires", "cookie_expires", "password"];
 const NAS_DRIVERS = {
   nas_smb: {
     name: "nas_smb", display_name: "SMB 挂载", nasProtocol: "smb",
-    description: "通过 SMB/CIFS 挂载 NAS 共享文件夹；挂载目录默认位于 /mnt/nas 下。",
+    description: "通过 SMB/CIFS 挂载 NAS 共享文件夹；支持测试连接并扫描服务器上的共享文件夹，可选择读写或只读挂载。",
     fields: [
       { name: "server", label: "服务器地址", required: true, placeholder: "192.168.1.100 或 nas.local" },
-      { name: "share", label: "共享名称", required: true, placeholder: "例如 media" },
-      { name: "subpath", label: "共享内子目录（可选）", placeholder: "例如 movies" },
       { name: "username", label: "用户名（可选）", placeholder: "留空则尝试来宾访问" },
       { name: "password", label: "密码（可选）", type: "password", placeholder: "保存后不会回显" },
       { name: "domain", label: "域（可选）", placeholder: "WORKGROUP" },
       { name: "version", label: "SMB 协议版本", type: "select", default: "auto", options: [
-        { value: "auto", label: "自动" }, { value: "2.0", label: "SMB 2.0" }, { value: "3.0", label: "SMB 3.0" }
+        { value: "auto", label: "自动" },
+        { value: "1.0", label: "SMB 1.0 (NT1)" },
+        { value: "2.0", label: "SMB 2.0" },
+        { value: "2.1", label: "SMB 2.1" },
+        { value: "3.0", label: "SMB 3.0" },
+        { value: "3.0.2", label: "SMB 3.0.2" },
+        { value: "3.1.1", label: "SMB 3.1.1" }
       ] },
+      { name: "share", label: "共享文件夹", required: true, placeholder: "测试连接后从列表选择，或手动填写共享名" },
+      { name: "subpath", label: "共享内子目录（可选）", placeholder: "例如 movies" },
       { name: "mount_path", label: "挂载目录（可选）", placeholder: "留空自动使用 /mnt/nas/名称" },
-      { name: "read_only", label: "只读挂载", type: "bool", default: "false" },
+      { name: "read_only", label: "访问模式", type: "bool", default: "false" },
       { name: "auto_mount", label: "容器启动时自动挂载", type: "bool", default: "true" }
     ]
   },
   nas_nfs: {
     name: "nas_nfs", display_name: "NFS 挂载", nasProtocol: "nfs",
-    description: "通过 NFS 挂载 NAS 导出目录；挂载目录默认位于 /mnt/nas 下。",
+    description: "通过 NFS 挂载 NAS 导出目录；支持测试连接并扫描 NFS 导出目录，可选择读写或只读挂载。",
     fields: [
       { name: "server", label: "服务器地址", required: true, placeholder: "192.168.1.100 或 nas.local" },
-      { name: "export_path", label: "导出路径", required: true, placeholder: "例如 /volume1/media" },
+      { name: "export_path", label: "导出目录", required: true, placeholder: "测试连接后从列表选择，或手动填写 /volume1/media" },
       { name: "version", label: "NFS 协议版本", type: "select", default: "auto", options: [
-        { value: "auto", label: "自动（优先 NFSv3）" }, { value: "3", label: "NFSv3" }, { value: "4", label: "NFSv4" }
+        { value: "auto", label: "自动（优先 NFSv3）" },
+        { value: "3", label: "NFSv3" },
+        { value: "4", label: "NFSv4 / 4.0" },
+        { value: "4.1", label: "NFSv4.1" },
+        { value: "4.2", label: "NFSv4.2" }
       ] },
       { name: "mount_path", label: "挂载目录（可选）", placeholder: "留空自动使用 /mnt/nas/名称" },
-      { name: "read_only", label: "只读挂载", type: "bool", default: "false" },
+      { name: "read_only", label: "访问模式", type: "bool", default: "false" },
       { name: "auto_mount", label: "容器启动时自动挂载", type: "bool", default: "true" }
     ]
   }
@@ -22580,6 +22623,7 @@ function renderStorageAccounts(){
     const nas = storageIsNasAccount(a);
     const nasInfo = nas ? (a.nas || {}) : {};
     const nasMounted = !!nasInfo.mounted;
+    const nasReadOnly = !!nasInfo.read_only;
     const nasSource = String(nasInfo.source || ((nasInfo.protocol === "nfs")
       ? (nasInfo.server + ":" + nasInfo.export_path)
       : ("//" + nasInfo.server + "/" + nasInfo.share))).trim();
@@ -22628,6 +22672,9 @@ function renderStorageAccounts(){
           ? '<button class="btn sm primary" data-sa-nas-open="' + id + '" title="在本地硬盘中打开挂载目录">打开</button>'
           : '')
         + '<button class="btn sm" data-sa-edit="' + id + '" title="编辑 NAS 挂载">编辑</button>'
+        + '<button class="btn sm" data-sa-nas-access="' + esc(nasId) + '" data-nas-read-only="' + (nasReadOnly ? "0" : "1")
+        + '" title="' + (nasReadOnly ? "切换为读写挂载" : "切换为只读挂载") + '">'
+        + (nasReadOnly ? "切为读写" : "切为只读") + '</button>'
         + '<details class="sa-more"><summary title="更多操作">⋯</summary><div class="sa-menu">'
         + (nasMounted
           ? '<button data-sa-nas-unmount="' + esc(nasId) + '" type="button">卸载挂载</button>'
@@ -22662,6 +22709,7 @@ function renderStorageAccounts(){
       + '<div class="sa-head">' + storageDriverVisual(driver, "sa-logo")
       + '<div style="min-width:0;flex:1"><div class="sa-name">' + esc(a.name)
       + (a.is_default ? ' <span class="sa-badge ok">默认</span>' : '')
+      + (nas ? ' <span class="sa-badge' + (nasReadOnly ? '' : ' ok') + '">' + (nasReadOnly ? '只读' : '读写') + '</span>' : '')
       + (vip ? ' ' + vip : '')
       + '</div><div class="sa-meta">' + esc(meta) + '</div>' + nativeStatus + '</div>'
       + storageAuthBadge(a) + '</div>'
@@ -22687,6 +22735,27 @@ $("storageAccountList").addEventListener("click", async e => {
     await loadEngineSettings();
     checkLpStatus();
     toast("多平台存储引擎状态已刷新");
+    return;
+  }
+  const nasAccess = e.target.closest("[data-sa-nas-access]");
+  if (nasAccess){
+    const id = nasAccess.dataset.saNasAccess;
+    const toRo = nasAccess.dataset.nasReadOnly === "1";
+    nasAccess.disabled = true;
+    try{
+      const r = await api("/api/nas/mounts/" + encodeURIComponent(id) + "/access", { read_only: toRo }) || {};
+      if (r.error){
+        toast("访问模式已保存，但重新挂载失败：" + r.error, true);
+      } else if (r.mounted === false){
+        toast(toRo ? "已切换为只读（当前未挂载，下次挂载生效）" : "已切换为读写（当前未挂载，下次挂载生效）");
+      } else {
+        toast(toRo ? "已切换为只读挂载" : "已切换为读写挂载");
+      }
+      loadStorageAccounts();
+    }catch(err){
+      toast("切换访问模式失败：" + (err && err.message ? err.message : "未知错误"), true);
+      loadStorageAccounts();
+    }
     return;
   }
   const nasOpen = e.target.closest("[data-sa-nas-open]");
@@ -22831,6 +22900,7 @@ function closeStorageAcct(){
   storageAddViaEngine = false;
   storageEditingNas = null;
   storagePendingDriver = null;
+  resetNasScan();
   $("storageAcctOv").classList.remove("show");
   $("storageQrBox").classList.add("hidden");
   $("storageAuthBox").classList.add("hidden");
@@ -22889,10 +22959,201 @@ function storageFieldEl(name){
   return Array.from($("storageFields").querySelectorAll("[data-stf]"))
     .find(el => el.dataset.stf === name) || null;
 }
+function resetNasScan(){
+  nasScanSeq++;
+  nasScanState = { loading: false, scanned: false, items: [], message: "", error: "" };
+}
+function nasSyncAccessButtons(){
+  const chk = storageFieldEl("read_only");
+  const ro = !!(chk && chk.checked);
+  document.querySelectorAll("#storageFields [data-nas-access]").forEach(btn => {
+    const isRo = btn.dataset.nasAccess === "ro";
+    const on = isRo === ro;
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+}
+function nasScanListHtml(protocol){
+  if (nasScanState.loading){
+    return '<div class="nas-scan-empty">正在连接并扫描，请稍候…</div>';
+  }
+  if (nasScanState.error){
+    return '<div class="nas-scan-empty err">' + esc(nasScanState.error) + '</div>';
+  }
+  if (!nasScanState.scanned){
+    return '<div class="nas-scan-empty">点击上方「测试连接」自动扫描'
+      + (protocol === "nfs" ? " NFS 导出目录" : " SMB 共享文件夹")
+      + '，也可以直接手动填写。</div>';
+  }
+  if (!nasScanState.items.length){
+    return '<div class="nas-scan-empty">连接成功，但没有发现可选的'
+      + (protocol === "nfs" ? "导出目录" : "共享文件夹") + '；仍可在上方手动填写。</div>';
+  }
+  const fname = protocol === "nfs" ? "export_path" : "share";
+  const el = storageFieldEl(fname);
+  const cur = String(el && el.value != null ? el.value : "").trim();
+  const norm = v => String(v || "").trim().replace(/\/+$/, "");
+  return nasScanState.items.map(it => {
+    const val = typeof it === "string" ? it : String(it && it.value != null ? it.value : ((it && (it.name || it.path)) || ""));
+    const lbl = typeof it === "string" ? it : String(it && it.label != null ? it.label : val);
+    const sub = (it && it.comment) ? '<span class="nas-share-sub">' + esc(it.comment) + '</span>' : '';
+    const on = !!cur && norm(cur) === norm(val);
+    return '<button type="button" class="nas-share-item' + (on ? ' on' : '') + '" data-nas-pick="' + esc(val) + '">'
+      + '<span class="nas-share-ico">📁</span><span class="nas-share-main"><span class="nas-share-name">'
+      + esc(lbl) + '</span>' + sub + '</span></button>';
+  }).join("");
+}
+function nasRenderScanState(){
+  const driver = storageCurrentDriver;
+  if (!driver || (driver.name !== "nas_smb" && driver.name !== "nas_nfs")) return;
+  const protocol = driver.nasProtocol || (driver.name === "nas_nfs" ? "nfs" : "smb");
+  const msgEl = $("nasScanMsg");
+  if (msgEl){
+    const text = nasScanState.error || nasScanState.message || "";
+    msgEl.textContent = text;
+    msgEl.classList.toggle("err", !!nasScanState.error);
+    msgEl.classList.toggle("ok", !nasScanState.error && !!nasScanState.message && nasScanState.scanned);
+  }
+  const listEl = $("nasScanList");
+  if (listEl) listEl.innerHTML = nasScanListHtml(protocol);
+  const btn = $("storageFields") && $("storageFields").querySelector("[data-nas-scan]");
+  if (btn){
+    btn.disabled = !!nasScanState.loading;
+    btn.textContent = nasScanState.loading ? "连接中…" : "测试连接";
+  }
+}
+async function nasRunScan(protocol){
+  protocol = protocol === "nfs" ? "nfs" : "smb";
+  const serverEl = storageFieldEl("server");
+  const server = String(serverEl && serverEl.value != null ? serverEl.value : "").trim();
+  if (!server){
+    nasScanState = { loading: false, scanned: false, items: [], message: "", error: "请先填写服务器地址" };
+    nasRenderScanState();
+    if (serverEl) serverEl.focus();
+    return;
+  }
+  const versionEl = storageFieldEl("version");
+  const payload = {
+    protocol: protocol,
+    server: server,
+    version: String(versionEl && versionEl.value != null ? versionEl.value : "auto"),
+    username: String((storageFieldEl("username") || {}).value || "").trim(),
+    password: String((storageFieldEl("password") || {}).value || ""),
+    domain: String((storageFieldEl("domain") || {}).value || "").trim()
+  };
+  if (storageEditingNas) payload.id = storageEditingNas;
+  const seq = ++nasScanSeq;
+  nasScanState = {
+    loading: true,
+    scanned: false,
+    items: [],
+    message: protocol === "nfs" ? "正在连接并扫描 NFS 导出目录…" : "正在连接并扫描 SMB 共享文件夹…",
+    error: ""
+  };
+  nasRenderScanState();
+  try{
+    const res = await api("/api/nas/scan", payload) || {};
+    if (seq !== nasScanSeq) return;
+    const rawItems = Array.isArray(res.items) ? res.items
+      : (Array.isArray(res.shares) ? res.shares : (Array.isArray(res.exports) ? res.exports : []));
+    nasScanState = {
+      loading: false,
+      scanned: true,
+      items: rawItems,
+      message: String(res.message || (protocol === "nfs" ? "扫描完成" : "连接成功")),
+      error: ""
+    };
+    const target = storageFieldEl(protocol === "nfs" ? "export_path" : "share");
+    if (target && !String(target.value || "").trim() && rawItems.length === 1){
+      const only = rawItems[0];
+      const val = typeof only === "string" ? only
+        : String(only && only.value != null ? only.value : ((only && (only.name || only.path)) || ""));
+      if (val) target.value = val;
+    }
+    nasRenderScanState();
+  }catch(err){
+    if (seq !== nasScanSeq) return;
+    nasScanState = {
+      loading: false,
+      scanned: true,
+      items: [],
+      message: "",
+      error: String((err && err.message) || "测试连接失败")
+    };
+    nasRenderScanState();
+  }
+}
+function storageRenderNasFields(driver){
+  const box = $("storageFields");
+  const protocol = driver.nasProtocol || (driver.name === "nas_nfs" ? "nfs" : "smb");
+  const field = name => (driver.fields || []).find(f => f.name === name) || { name: name, label: name };
+  const value = name => storageFieldValue(field(name), storageBaseConfig);
+  const label = name => esc(field(name).label || name)
+    + (field(name).required ? ' <span style="color:var(--err)">*</span>' : '');
+  const attrs = name => 'data-stf="' + esc(name) + '"';
+  const placeholder = name => esc(field(name).placeholder || "");
+  const input = (name, type) => '<input type="' + (type || "text") + '" ' + attrs(name)
+    + ' value="' + esc(value(name)) + '"'
+    + (type === "password" ? ' autocomplete="new-password"' : '')
+    + ' placeholder="' + placeholder(name) + '">';
+  const select = name => {
+    const v = value(name);
+    return '<select ' + attrs(name) + '>' + (field(name).options || []).map(o =>
+      '<option value="' + esc(o.value) + '"' + (String(o.value) === String(v) ? " selected" : "") + '>'
+      + esc(o.label || o.value) + '</option>').join("") + '</select>';
+  };
+  const readOnly = value("read_only") === true;
+  const editingHint = !!(storageEditingAccount || storageEditingNas);
+  const accessHtml = '<div class="field full"><label>访问模式</label>'
+    + '<input type="checkbox" class="hidden" data-stf="read_only"' + (readOnly ? " checked" : "") + '>'
+    + '<div class="nas-access-seg" role="group" aria-label="访问模式">'
+    + '<button type="button" class="nas-access-btn' + (readOnly ? "" : " on") + '" data-nas-access="rw" aria-pressed="' + (readOnly ? "false" : "true") + '"><b>✍️ 读写</b><small>可读取、上传、修改文件（rw）</small></button>'
+    + '<button type="button" class="nas-access-btn' + (readOnly ? " on" : "") + '" data-nas-access="ro" aria-pressed="' + (readOnly ? "true" : "false") + '"><b>🔒 只读</b><small>仅允许读取，禁止写入（ro）</small></button>'
+    + '</div><div class="hint">可自由切换读写或只读；保存后按所选模式挂载。</div></div>';
+  const autoHtml = '<div class="field full"><label class="check-line"><input type="checkbox" data-stf="auto_mount"'
+    + (value("auto_mount") === true ? " checked" : "") + '><span>容器启动时自动挂载</span></label></div>';
+  let html = "";
+  if (protocol === "smb"){
+    html += '<div class="field full"><label>' + label("server") + '</label>' + input("server") + '</div>';
+    html += '<div class="field full"><label>' + label("username") + '</label>' + input("username") + '</div>';
+    html += '<div class="field full"><label>' + label("password") + '</label>'
+      + '<div class="nas-pass-row">' + input("password", "password")
+      + '<button class="btn sm primary nas-test-btn" type="button" data-nas-scan="smb">测试连接</button></div>'
+      + (editingHint
+        ? '<div class="hint">不修改时保持原密码；测试连接会使用已保存的密码（填写了新密码则使用新密码）</div>'
+        : '<div class="hint">测试连接会验证账号并扫描服务器上的共享文件夹</div>')
+      + '<div class="nas-scan-msg" id="nasScanMsg" role="status"></div></div>';
+    html += '<div class="field"><label>' + label("domain") + '</label>' + input("domain") + '</div>';
+    html += '<div class="field"><label>' + label("version") + '</label>' + select("version") + '</div>';
+    html += '<div class="field full"><label>' + label("share") + '</label>' + input("share")
+      + '<div class="nas-scan-list" id="nasScanList"></div></div>';
+    html += '<div class="field"><label>' + label("subpath") + '</label>' + input("subpath") + '</div>';
+    html += '<div class="field"><label>' + label("mount_path") + '</label>' + input("mount_path") + '</div>';
+    html += accessHtml + autoHtml;
+  } else {
+    html += '<div class="field full"><label>' + label("server") + '</label>'
+      + '<div class="nas-pass-row">' + input("server")
+      + '<button class="btn sm primary nas-test-btn" type="button" data-nas-scan="nfs">测试连接</button></div>'
+      + '<div class="hint">测试连接会验证服务器并扫描可访问的 NFS 导出目录</div>'
+      + '<div class="nas-scan-msg" id="nasScanMsg" role="status"></div></div>';
+    html += '<div class="field full"><label>' + label("export_path") + '</label>' + input("export_path")
+      + '<div class="nas-scan-list" id="nasScanList"></div></div>';
+    html += '<div class="field"><label>' + label("version") + '</label>' + select("version") + '</div>';
+    html += '<div class="field"><label>' + label("mount_path") + '</label>' + input("mount_path") + '</div>';
+    html += accessHtml + autoHtml;
+  }
+  box.innerHTML = html;
+  nasSyncAccessButtons();
+  nasRenderScanState();
+}
 function storageRenderFields(){
   const driver = storageCurrentDriver;
   const box = $("storageFields");
   if (!driver){ box.innerHTML = ""; return; }
+  if (driver.name === "nas_smb" || driver.name === "nas_nfs"){
+    storageRenderNasFields(driver);
+    return;
+  }
   const fields = driver.fields || [];
   box.innerHTML = fields.map(f => {
     const value = storageFieldValue(f, storageBaseConfig);
@@ -22932,6 +23193,7 @@ function storageShowForm(){
   if (!driver) return;
   $("storageQrBox").classList.add("hidden");
   $("nasMountStep").classList.add("hidden");
+  if (driver.name === "nas_smb" || driver.name === "nas_nfs") resetNasScan();
   storageRenderFields();
   $("storageDriverStep").classList.add("hidden");
   $("storageFormStep").classList.remove("hidden");
@@ -23101,10 +23363,48 @@ $("storageFields").addEventListener("change", e => {
   }
 });
 $("storageFields").addEventListener("click", e => {
+  const access = e.target.closest("[data-nas-access]");
+  if (access){
+    e.preventDefault();
+    const chk = storageFieldEl("read_only");
+    if (chk) chk.checked = access.dataset.nasAccess === "ro";
+    nasSyncAccessButtons();
+    return;
+  }
+  const scanBtn = e.target.closest("[data-nas-scan]");
+  if (scanBtn){
+    e.preventDefault();
+    nasRunScan(scanBtn.dataset.nasScan);
+    return;
+  }
+  const pick = e.target.closest("[data-nas-pick]");
+  if (pick){
+    e.preventDefault();
+    const driver = storageCurrentDriver;
+    const protocol = driver && (driver.nasProtocol || (driver.name === "nas_nfs" ? "nfs" : "smb"));
+    const target = storageFieldEl(protocol === "nfs" ? "export_path" : "share");
+    if (target){
+      target.value = pick.dataset.nasPick || "";
+      try{ target.dispatchEvent(new Event("input", { bubbles: true })); }catch(err){}
+    }
+    nasRenderScanState();
+    return;
+  }
   const browse = e.target.closest("[data-local-dir-browse]");
   if (!browse) return;
   e.preventDefault();
   openContainerDirPicker(browse.dataset.localDirBrowse);
+});
+$("storageFields").addEventListener("input", e => {
+  const el = e.target.closest("[data-stf]");
+  if (!el) return;
+  if (el.dataset.stf === "share" || el.dataset.stf === "export_path"){
+    const listEl = $("nasScanList");
+    if (listEl && storageCurrentDriver){
+      const protocol = storageCurrentDriver.nasProtocol || (storageCurrentDriver.name === "nas_nfs" ? "nfs" : "smb");
+      listEl.innerHTML = nasScanListHtml(protocol);
+    }
+  }
 });
 $("storageAcctBack").addEventListener("click", () => {
   storageStopAuthTimers();
