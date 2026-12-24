@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "ark-push"
-version = "0.1.159"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "arc-swap",
