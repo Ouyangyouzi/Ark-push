@@ -5,8 +5,8 @@ use tokio::time::sleep;
 
 /// 全局云盘请求节流：所有 Ark 发起的云目录/API 请求共用同一把锁并保持最小间隔，
 /// 避免多账号/多任务/搜索扫描同时打满 115 或其他网盘的接口触发风控。
-const DEFAULT_INTERVAL_MS: u64 = 2000;
-const MIN_INTERVAL_MS: u64 = 500;
+const DEFAULT_INTERVAL_MS: u64 = 700;
+const MIN_INTERVAL_MS: u64 = 200;
 const MAX_INTERVAL_MS: u64 = 60_000;
 const MAX_RISK_STRIKES: u32 = 4;
 const RISK_DECAY_SECS: u64 = 15 * 60;

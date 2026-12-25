@@ -901,6 +901,126 @@ impl NetCache {
         out
     }
 
+    /// 只搜文件夹（is_dir=1），保证文件夹结果不会被同名文件挤出 limit。
+    pub fn search_dirs(&self, keyword: &str, limit: usize, account_id: i64) -> Vec<Value> {
+        let account_id = match account_id {
+            id if id > 0 => Some(id),
+            -1 => Some(0),
+            _ => None,
+        };
+        let kw_low = keyword.trim().to_lowercase();
+        let kw_norm = norm_name(keyword);
+        if kw_low.is_empty() && kw_norm.is_empty() {
+            return Vec::new();
+        }
+        let low_pat = format!("%{}%", escape_like(&kw_low));
+        let norm_pat = if kw_norm.is_empty() {
+            format!("%{}%", escape_like(&kw_low))
+        } else {
+            format!("%{}%", escape_like(&kw_norm))
+        };
+        let exact = kw_low.clone();
+        let prefix = format!("{}%", escape_like(&kw_low));
+        let limit = limit.clamp(1, 2000) as i64;
+        let conn = self.conn.lock();
+        let mut out = Vec::new();
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Value> {
+            Ok(json!({
+                "account_id": row.get::<_, i64>(0)?,
+                "path": row.get::<_, String>(1)?,
+                "name": row.get::<_, String>(2)?,
+                "is_dir": true,
+                "size": row.get::<_, i64>(4)?,
+                "id": row.get::<_, String>(5)?,
+            }))
+        };
+        if let Some(aid) = account_id {
+            let sql = "SELECT account_id,path,name,is_dir,size,file_id FROM items
+             WHERE account_id=? AND is_dir=1 AND (name_low LIKE ? ESCAPE '\\' OR name_norm LIKE ? ESCAPE '\\')
+             ORDER BY CASE WHEN name_low=? THEN 0 WHEN name_low LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END,
+                      length(path) ASC
+             LIMIT ?";
+            if let Ok(mut stmt) = conn.prepare(sql) {
+                if let Ok(rows) = stmt.query_map(
+                    params![aid, low_pat, norm_pat, exact, prefix, limit],
+                    map_row,
+                ) {
+                    out.extend(rows.flatten());
+                }
+            }
+        } else {
+            let sql = "SELECT account_id,path,name,is_dir,size,file_id FROM items
+             WHERE is_dir=1 AND (name_low LIKE ? ESCAPE '\\' OR name_norm LIKE ? ESCAPE '\\')
+             ORDER BY CASE WHEN name_low=? THEN 0 WHEN name_low LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END,
+                      length(path) ASC
+             LIMIT ?";
+            if let Ok(mut stmt) = conn.prepare(sql) {
+                if let Ok(rows) = stmt.query_map(
+                    params![low_pat, norm_pat, exact, prefix, limit],
+                    map_row,
+                ) {
+                    out.extend(rows.flatten());
+                }
+            }
+        }
+        if out.len() < limit as usize && has_cjk(keyword) {
+            let qp = pinyin_key(keyword);
+            if !qp.is_empty() {
+                drop(conn);
+                for d in self.all_dirs() {
+                    let name = json_str(&d, "name");
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let hp = pinyin_key(&name);
+                    if hp.is_empty() || !hp.contains(&qp) {
+                        continue;
+                    }
+                    if let Some(aid) = account_id {
+                        if json_i64(&d, "account_id") != aid {
+                            continue;
+                        }
+                    }
+                    let dup = out.iter().any(|x| {
+                        json_i64(x, "account_id") == json_i64(&d, "account_id")
+                            && json_str(x, "path") == json_str(&d, "path")
+                    });
+                    if dup {
+                        continue;
+                    }
+                    let mut row = d;
+                    row["is_dir"] = json!(true);
+                    row["size"] = json!(0);
+                    out.push(row);
+                    if out.len() >= limit as usize {
+                        break;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// 取已缓存目录的 file_id（115 的 cid / LitePan 的 id），让搜索结果里的文件夹可以直接进入。
+    pub fn file_id_for_path(&self, account_id: i64, path: &str) -> Option<String> {
+        let account_id = match account_id {
+            id if id > 0 => id,
+            _ => 0,
+        };
+        let path = clean_path(path);
+        if path.is_empty() {
+            return None;
+        }
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT file_id FROM items WHERE account_id=? AND path=? AND is_dir=1 LIMIT 1",
+            params![account_id, path],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    }
+
     pub fn all_dirs(&self) -> Vec<Value> {
         let conn = self.conn.lock();
         let mut out = Vec::new();
@@ -1056,5 +1176,42 @@ impl NetCache {
 
     pub fn signature(&self) -> String {
         format!("{}", self.count_all())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_cache(tag: &str) -> NetCache {
+        let dir = std::env::temp_dir().join(format!(
+            "ark-netcache-{}-{}-{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        NetCache::new(dir.to_string_lossy().as_ref())
+    }
+
+    #[test]
+    fn search_dirs_keeps_folders_even_when_files_match_limit() {
+        let cache = temp_cache("dirs");
+        let rows = vec![
+            json!({"id": "f1", "name": "AI-001.mp4", "is_dir": false, "size": 10}),
+            json!({"id": "f2", "name": "AI-002.mp4", "is_dir": false, "size": 20}),
+            json!({"id": "d1", "name": "AI", "is_dir": true, "size": 0}),
+            json!({"id": "d2", "name": "Zpool", "is_dir": true, "size": 0}),
+        ];
+        cache.replace_dir_with_removed(0, "", "0", &rows);
+        let dirs = cache.search_dirs("ai", 1, -1);
+        assert_eq!(dirs.len(), 1);
+        assert_eq!(json_str(&dirs[0], "name"), "AI");
+        assert_eq!(dirs[0].get("is_dir").and_then(Value::as_bool), Some(true));
+        assert_eq!(cache.file_id_for_path(-1, "AI").as_deref(), Some("d1"));
+        assert_eq!(cache.file_id_for_path(-1, "AI-001.mp4"), None);
+        assert_eq!(cache.children(0, "").map(|(items, _)| items.len()), Some(4));
     }
 }

@@ -5163,6 +5163,38 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
     if native_active_for(&st, requested_account) {
         let parent_id = v.get("parent_id").and_then(Value::as_str).unwrap_or("");
         let path = v.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/');
+        let fresh = json_bool(&v, "fresh", false);
+        let mut cache_base = path.trim_matches('/').to_string();
+        if cache_base.is_empty() && !parent_id.is_empty() && parent_id != "0" {
+            cache_base = st.fileindex.path_for_file_id(0, parent_id).unwrap_or_default();
+        }
+        // 目录缓存优先：打开过的目录立即返回；超过 60 秒再后台刷新，避免每次进入都干等 115 分页。
+        if !fresh && (!cache_base.is_empty() || parent_id.is_empty() || parent_id == "0") {
+            if let Some((items, last_scan)) = st.fileindex.children(0, &cache_base) {
+                let now = chrono::Utc::now().timestamp();
+                if now - last_scan > 60 {
+                    let st2 = st.clone();
+                    let base2 = cache_base.clone();
+                    let parent2 = if parent_id.is_empty() { "0".to_string() } else { parent_id.to_string() };
+                    tokio::spawn(async move {
+                        if let Ok(items) = st2.pan115.list_files(&parent2).await {
+                            let (_, removed) = st2.fileindex.replace_dir_with_removed(0, &base2, &parent2, &items);
+                            if !removed.is_empty() {
+                                cache_watch_paths_deleted(&st2, "cloud_sync", NATIVE_CACHE_ACCOUNT, &removed, &[], "115 目录缓存刷新发现已删除项");
+                            }
+                        }
+                    });
+                }
+                return Ok(ok(json!({
+                    "ok": true,
+                    "account_id": NATIVE_ACCOUNT_ID,
+                    "parent_id": parent_id,
+                    "items": items,
+                    "native": true,
+                    "cached": true,
+                })));
+            }
+        }
         // 点击子目录时前端已带 parent_id，直接按 parent_id 列目录，避免从根逐级 resolve 造成每次打开都等很久。
         let data = if !parent_id.is_empty() {
             let items = st.pan115.list_files(parent_id).await.map_err(|e| bad(e.to_string()))?;
@@ -6130,7 +6162,9 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     if native_active_payload(&st, &v) {
         st.fileindex.ensure_known();
         let anchors = canonical_actor_anchors(&[]);
-        let hits = st.fileindex.search(&keyword, 500, -1);
+        // 文件夹单独优先查一次，避免同名文件把文件夹挤出 limit。
+        let mut hits = st.fileindex.search_dirs(&keyword, 200, -1);
+        hits.extend(st.fileindex.search(&keyword, 500, -1));
         let mut out: Vec<Value> = std::mem::take(&mut global_items);
         let mut seen: HashSet<String> = out
             .iter()
@@ -6158,9 +6192,17 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         let cur_path = json_str(&v, "path").trim_matches('/').to_string();
         let cur_parent = json_str(&v, "parent_id");
         // 用户就在某个目录里搜索时，先查当前目录的实时列表。fileindex 尚未收录、
-        // 或刚下载完成的番号文件也必须能立刻搜到。
+        // 或刚下载完成的番号文件也必须能立刻搜到。缓存足够新时直接用缓存，避免每次搜索都多等一次 115 请求。
         if !cur_path.is_empty() || !cur_parent.is_empty() {
-            let listed = if !cur_parent.is_empty() {
+            let cached_rows = {
+                let now = chrono::Utc::now().timestamp();
+                st.fileindex.children(0, &cur_path).and_then(|(items, last_scan)| {
+                    (now - last_scan <= 60).then_some((cur_path.clone(), items))
+                })
+            };
+            let listed = if let Some(cached) = cached_rows {
+                Ok(cached)
+            } else if !cur_parent.is_empty() {
                 st.pan115
                     .list_files(&cur_parent)
                     .await
@@ -6239,7 +6281,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                     continue;
                 }
                 out.push(json!({
-                    "id": "",
+                    "id": st.fileindex.file_id_for_path(0, &path).unwrap_or_default(),
                     "name": path.rsplit('/').next().unwrap_or(""),
                     "path": path,
                     "is_dir": true,
@@ -6267,12 +6309,8 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                         if path.is_empty() || !seen.insert(actor_path_identity(&path)) {
                             continue;
                         }
-                        let id = store
-                            .resolve_dir(&path)
-                            .await
-                            .ok()
-                            .and_then(|v| v.get("parent_id").and_then(Value::as_str).map(str::to_string))
-                            .unwrap_or_default();
+                        // 目录 id 已在发现阶段随列表写进缓存，直接取缓存，避免每个目录都从根逐级 resolve。
+                        let id = st.fileindex.file_id_for_path(0, &path).unwrap_or_default();
                         out.push(json!({
                             "id": id,
                             "name": path.rsplit('/').next().unwrap_or(""),
@@ -6431,24 +6469,30 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                     it["account_label"] = json!(label);
                     out.push(it);
                 }
+                // 搜索插件常常只返回文件；把本地索引里的文件夹结果补进来（纯本地查询，不发远端请求）。
+                for it in st.fileindex.search_dirs(&keyword, 120, aid) {
+                    let name = json_str(&it, "name");
+                    let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
+                    if path.is_empty() || !seen.insert((aid, actor_path_identity(&path))) {
+                        continue;
+                    }
+                    out.push(json!({
+                        "id": json_str(&it, "id"), "name": name, "path": path,
+                        "is_dir": true, "size": 0,
+                        "account_id": aid, "account_label": label,
+                    }));
+                }
             }
             Err(e) => {
                 // 先取本地索引，再按父目录批量实时校验：
                 // 同一目录只列一次、8 路并发、120 秒 TTL 缓存，避免几十次串行 HTTP 请求。
-                let mut candidates = Vec::new();
-                for it in st.fileindex.search(&keyword, 50, aid) {
-                    let name = json_str(&it, "name");
-                    let path = json_str(&it, "path");
-                    if !search_item_hit(
-                        &keyword,
-                        &name,
-                        &path,
-                        json_bool(&it, "is_dir", false),
-                    ) {
-                        continue;
-                    }
-                    candidates.push(it);
-                }
+                let mut candidates = st.fileindex.search_dirs(&keyword, 120, aid);
+                candidates.extend(st.fileindex.search(&keyword, 50, aid));
+                candidates.retain(|it| {
+                    let name = json_str(it, "name");
+                    let path = json_str(it, "path");
+                    search_item_hit(&keyword, &name, &path, json_bool(it, "is_dir", false))
+                });
                 let (valid, stale) = validate_index_hits(
                     st.dir_cache.clone(),
                     ActorStore::LitePan {
@@ -6461,6 +6505,10 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                     candidates,
                 )
                 .await;
+                // 当前目录实时列表已经命中时，不再触发按前缀/演员名扫描网盘的兜底，避免白等。
+                let found_in_dir = out
+                    .iter()
+                    .any(|x| x.get("account_id").and_then(Value::as_i64) == Some(aid));
                 let mut got = 0usize;
                 for mut it in valid {
                     let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
@@ -6475,7 +6523,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 // 本地索引没有收录新文件时，用同番号前缀找到兄弟文件所在目录，
                 // 再实时列一次该目录。这样 115 里刚下载的 START-663-LTX.mp4
                 // 不需要全盘扫描也能被搜索到。
-                if got == 0 {
+                if got == 0 && !found_in_dir {
                     let prefix = keyword
                         .split(['-', '_', ' ', '.'])
                         .next()
@@ -6497,9 +6545,9 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                             }
                         }
                         let dir_ids = dir_id_map(&st.fileindex);
-                        // 最多补搜 8 个目录，6 路并发；配合目录缓存，通常 1 秒内完成。
+                        // 最多补搜 4 个目录、2 路并发；配合目录缓存，通常 1-2 秒内完成。
                         let listed: Vec<(String, Vec<Value>)> = futures::stream::iter(
-                            parents.into_iter().take(8).map(|parent| {
+                            parents.into_iter().take(4).map(|parent| {
                                 let cache = st.dir_cache.clone();
                                 let client = client.clone();
                                 let known = dir_ids.get(&parent).cloned();
@@ -6515,7 +6563,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                                 }
                             }),
                         )
-                        .buffer_unordered(1)
+                        .buffer_unordered(2)
                         .collect()
                         .await;
                         let mut upsert_rows = Vec::new();
@@ -6564,26 +6612,15 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 }
                 // 索引很小 / 没有收录演员目录时，按演员名实时找目录。
                 // 只对中文/日文关键词生效，避免英文番号搜索也去扫桶。
-                if got == 0 && looks_like_actor_query(&keyword) {
+                if got == 0 && !found_in_dir && looks_like_actor_query(&keyword) {
                     let indexed = actor_dirs_from_search_index(&st, std::slice::from_ref(&keyword), 120);
                     if let Some(paths) = indexed.get(&keyword) {
                         for p in canonical_actor_dir_list(paths, &anchors).into_iter().take(8) {
                             if p.is_empty() || !seen.insert((aid, actor_path_identity(&p))) {
                                 continue;
                             }
-                            let id = tokio::time::timeout(
-                                Duration::from_secs(4),
-                                client.resolve_dir(aid, &p, false),
-                            )
-                            .await
-                            .ok()
-                            .and_then(Result::ok)
-                            .and_then(|v| {
-                                    v.get("parent_id")
-                                        .and_then(Value::as_str)
-                                        .map(str::to_string)
-                                })
-                                .unwrap_or_default();
+                            // 目录 id 优先取本地缓存，避免每个候选都从根逐级 resolve 拖慢搜索。
+                            let id = st.fileindex.file_id_for_path(aid, &p).unwrap_or_default();
                             let name = p.rsplit('/').next().unwrap_or("").to_string();
                             out.push(json!({
                                 "id": id, "name": name, "path": p,
@@ -6594,7 +6631,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                         }
                     }
                 }
-                if got == 0 && looks_like_actor_query(&keyword) {
+                if got == 0 && !found_in_dir && looks_like_actor_query(&keyword) {
                     let live = discover_actor_dirs(
                         &st,
                         ActorStore::LitePan {
@@ -6612,16 +6649,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                             if p.is_empty() || !seen.insert((aid, actor_path_identity(&p))) {
                                 continue;
                             }
-                            let id = client
-                                .resolve_dir(aid, &p, false)
-                                .await
-                                .ok()
-                                .and_then(|v| {
-                                    v.get("parent_id")
-                                        .and_then(Value::as_str)
-                                        .map(str::to_string)
-                                })
-                                .unwrap_or_default();
+                            let id = st.fileindex.file_id_for_path(aid, &p).unwrap_or_default();
                             let name = p.rsplit('/').next().unwrap_or("").to_string();
                             out.push(json!({
                                 "id": id, "name": name, "path": p,
@@ -11132,10 +11160,19 @@ async fn discover_actor_dirs(
     // 直接列“桶目录”（用已知目录 id），在目录名里找演员。
     // 不再去 resolve 大量不存在的路径：远端反代下每个坏请求可能卡到 30 秒，
     // 一批探测就会把 /api/actor/dirs 拖成 504。
+    // 已知目录 id：优先用本轮列目录得到的 id，其次用索引缓存里的 id，
+    // 省掉每个桶都从根逐级 resolve 的多轮请求。
+    let index_dir_ids = dir_id_map(&st.fileindex);
     let targets: Vec<(String, Option<String>)> = buckets
         .iter()
         .take(max_targets.min(6))
-        .map(|b| (b.clone(), bucket_ids.get(b).cloned()))
+        .map(|b| {
+            let known = bucket_ids
+                .get(b)
+                .cloned()
+                .or_else(|| index_dir_ids.get(b.trim_matches('/')).cloned());
+            (b.clone(), known)
+        })
         .collect();
     tracing::info!(
         "actor discover names={:?} buckets={} list_targets={}",
