@@ -818,7 +818,9 @@ impl Pan115Store {
         let mut offset = 0usize;
         let mut total = 0i64;
         for page in 0..60 {
-            let limit = if page == 0 { 300usize } else { 800usize };
+            // 115 网页列表接口单页最多 1150 条：首页直接取满，小目录一次请求返回，
+            // 大目录也能少发几轮请求（每轮都要经过全局云盘节流）。
+            let limit = 1150usize;
             let payload = self
                 .web_json(
                     Method::GET,

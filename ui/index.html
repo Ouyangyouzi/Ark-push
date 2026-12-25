@@ -13562,7 +13562,8 @@ function renderSearchResults(){
   if ($("searchPanel").classList.contains("hidden")) return;
   const kw = state.kw;
   const all = state.items || [];
-  const items = all.filter(it => itemPassesFileFilter(it));
+  // 文件夹始终显示：文件类型筛选只筛文件，不能把搜索结果里的文件夹一起隐藏掉。
+  const items = all.filter(it => it.is_dir || itemPassesFileFilter(it));
   $("searchRows").innerHTML = items.length ? items.map((it, i) => {
     const k = fileKind(it.name, it.is_dir);
     const acts = it.is_dir
@@ -13592,11 +13593,11 @@ function renderSearchResults(){
     el.addEventListener("click", () => {
       const it = items[Number(el.dataset.sr)];
       if (!it) return;
-      if (it.is_dir) openPath(it.account_id, it.path);
+      if (it.is_dir) openSearchDir(it);
       else openFile(it, it.account_id);
     });
   });
-  $("searchRows").querySelectorAll("[data-sr-enter]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srEnter)]; if (it) openPath(it.account_id, it.path); }));
+  $("searchRows").querySelectorAll("[data-sr-enter]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srEnter)]; if (it) openSearchDir(it); }));
   $("searchRows").querySelectorAll("[data-sr-open]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srOpen)]; if (it) openFile(it, it.account_id); }));
   $("searchRows").querySelectorAll("[data-sr-play]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srPlay)]; if (it) playItem(it, it.account_id); }));
   $("searchRows").querySelectorAll("[data-sr-loc]").forEach(el => el.addEventListener("click", e => { e.stopPropagation(); const it = items[Number(el.dataset.srLoc)]; if (it) openContainingFolder(it, it.account_id); }));
@@ -13662,6 +13663,23 @@ async function browseSearch(scope, explicitKw){
     [btnCur, btnGlobal, btnDir].forEach(b => { if (b) b.disabled = false; });
     if (activeBtn) activeBtn.textContent = activeLabel || labelOf();
   }
+}
+/* 搜索结果里进入文件夹：后端已返回目录 id 时直接按 id 列目录，不再从根逐级请求。 */
+function openSearchDir(it){
+  if (!it) return;
+  const path = String(it.path || "").replace(/^\/+|\/+$/g, "");
+  const accId = Number(it.account_id) || Number(browse.accountId) || 0;
+  const id = String(it.id || "");
+  if (!id){ openPath(accId, path); return; }
+  if (accId !== Number(browse.accountId)){
+    browse.accountId = String(accId);
+    $("accountSel").value = String(accId);
+  }
+  $("searchPanel").classList.add("hidden");
+  $("btnBrowseClear").classList.add("hidden");
+  const segs = path ? path.split("/").filter(Boolean) : [];
+  const stack = segs.map((name, i) => ({ id: i === segs.length - 1 ? id : "", name }));
+  loadDir(id, path, stack);
 }
 async function openPath(accountId, path){
   try {
