@@ -12114,13 +12114,15 @@ async function openFile(it, accountId){
 /* 跳转到文件所在目录(文件夹则进入自身) */
 async function openContainingFolder(it, accountId){
   if (!it) return;
-  const p = String(it.path || "");
+  const localStrm = !!(it.local_strm && it.local_rel);
+  const p = String(localStrm ? it.local_rel : (it.path || ""));
   let dir;
   if (it.is_dir) dir = p;
   else if (p.includes("/")) dir = p.slice(0, p.lastIndexOf("/"));
   else if (p) dir = "";
   else dir = currentPath();
-  await openPath(accountId || it.account_id || browse.accountId, dir);
+  const acc = localStrm ? -2 : (accountId || it.account_id || browse.accountId);
+  await openPath(acc, dir);
 }
 let playerItem = null, playerAccount = 0, playerSideVideos = [];
 function playerSameItem(a, b){
@@ -13572,8 +13574,8 @@ function renderSearchResults(){
           ? '<button class="btn sm primary" data-sr-play="' + i + '">▶ 播放</button>'
             + (filePreviewKind(it) ? '<button class="btn sm" data-sr-open="' + i + '">查看</button>' : '')
           : '<button class="btn sm" data-sr-open="' + i + '">' + fileOpenActionLabel(it) + '</button>')
-        + (it.local_strm ? '' : '<button class="btn sm" data-sr-loc="' + i + '">所在目录</button>');
-    return '<div class="li" style="grid-template-columns:44px 1fr 120px 190px">'
+        + '<button class="btn sm" data-sr-loc="' + i + '">打开所在目录</button>';
+    return '<div class="li" style="grid-template-columns:44px 1fr 120px 286px">'
       + '<div><i class="ico k-' + k + '" title="' + esc(it.name) + '">' + ICO_HTML[k] + '</i></div>'
       + '<div class="name" data-sr="' + i + '" title="' + esc(it.path) + '"><span>' + hlKeyword(it.name, kw)
       + ' <span class="dim">· ' + esc(it.path) + '</span></span></div>'
@@ -13588,7 +13590,7 @@ function renderSearchResults(){
   const countText = all.length !== items.length
     ? (" · 筛选后显示 " + items.length + " / 共 " + all.length + " 条")
     : (" · 共 " + all.length + " 条");
-  $("browseHint").textContent = modeLabel + "「" + kw + "」" + countText + "(点文件夹进入 · 点文件打开 · 「所在目录」定位)" + ((state.fallback && state.fallback.length) ? " · 该存储不支持插件搜索,已用当前目录内查找" : "") + (state.truncated ? " · 目录较大，仅显示已扫描部分结果" : "");
+  $("browseHint").textContent = modeLabel + "「" + kw + "」" + countText + "(点文件夹进入 · 点文件打开 · 「打开所在目录」定位)" + ((state.fallback && state.fallback.length) ? " · 该存储不支持插件搜索,已用当前目录内查找" : "") + (state.truncated ? " · 目录较大，仅显示已扫描部分结果" : "");
   $("searchRows").querySelectorAll("[data-sr]").forEach(el => {
     el.addEventListener("click", () => {
       const it = items[Number(el.dataset.sr)];
@@ -13618,6 +13620,16 @@ async function browseSearch(scope, explicitKw){
       const accountId = Number(browse.accountId) || 0;
       if (!browse.items || !browse.items.length){
         browseSearchState = { kw, global: false, dir: true, items: [], errors: [], fallback: [] };
+      } else if (accountId === -2){
+        // 本地硬盘：后端按当前目录递归搜索（带时间预算，目录较大也不会漏掉重名文件夹）。
+        const d = await api("/api/litepan/search", Object.assign({}, creds(), {
+          keyword: kw, account_id: -2, scope: "dir", path: currentPath()
+        }));
+        const items = (d.items || []).map(it => Object.assign({}, it, {
+          account_id: -2,
+          account_label: it.account_label || "本地硬盘"
+        }));
+        browseSearchState = { kw, global: false, dir: true, items: sortedSearchItems(items), errors: d.errors || [], fallback: [], truncated: !!d.truncated };
       } else {
         const res = await scanCurrentTree(accountId);
         const needle = kw.toLowerCase();
@@ -13653,6 +13665,7 @@ async function browseSearch(scope, explicitKw){
         items: sortedSearchItems(d.items || []),
         errors: d.errors || [],
         fallback: d.fallback || [],
+        truncated: !!d.truncated,
       };
     }
     $("searchPanel").classList.remove("hidden");
@@ -20352,11 +20365,13 @@ async function subAutoMatch(){
   try {
     let found = [];
     let foundPrefix = "";
+    let errs = [];
     for (const grp of groups){
       if (subModalState !== st || seq !== st.matchSeq) return;
       const d = await api("/api/downloader/match-folders", { prefixes: grp, limit: 40 });
       if (subModalState !== st || seq !== st.matchSeq) return;
       const items = Array.isArray(d.items) ? d.items : [];
+      if (Array.isArray(d.errors) && d.errors.length) errs = d.errors.slice(0, 2);
       if (items.length){ found = items; foundPrefix = (items[0] && items[0].matched_prefix) || grp[0] || ""; break; }
     }
     if (subModalState !== st || seq !== st.matchSeq) return;
@@ -20374,7 +20389,8 @@ async function subAutoMatch(){
         statusEl.textContent = "已按「" + (foundPrefix || st.activePrefix) + "」匹配 " + found.length + " 个候选文件夹，请选择保存位置（不选则继续自动匹配，匹配不到时使用默认文件夹）：";
       } else {
         statusEl.className = "sub-match-status warn";
-        statusEl.textContent = "当前爬虫的匹配关键词均未命中后端文件夹，将自动使用默认订阅下载文件夹；可切换关键词或手动选择文件夹。";
+        statusEl.textContent = "当前爬虫的匹配关键词均未命中后端文件夹，将自动使用默认订阅下载文件夹；可切换关键词或手动选择文件夹。"
+          + (errs.length ? "提示：" + errs.join("；") : "");
       }
     }
   } catch(e){
@@ -20404,6 +20420,7 @@ async function subMatchWithPrefix(pref){
     const d = await api("/api/downloader/match-folders", { prefixes: [pref], limit: 40 });
     if (subModalState !== st || seq !== st.matchSeq) return;
     const items = Array.isArray(d.items) ? d.items : [];
+    const errs = Array.isArray(d.errors) ? d.errors.slice(0, 2) : [];
     st.candidates = items;
     if (!st.preferred && st.folderMode !== "manual" && !String(st.styleName || "").trim()
       && items.some(it => subItemIsAuthorFolder(st, it))) st.createAuthorFolder = true;
@@ -20416,7 +20433,8 @@ async function subMatchWithPrefix(pref){
         statusEl.textContent = "已按关键词「" + pref + "」匹配 " + items.length + " 个候选文件夹，请选择保存位置（不选则自动匹配，匹配不到时使用默认文件夹）：";
       } else {
         statusEl.className = "sub-match-status warn";
-        statusEl.textContent = "没找到匹配「" + pref + "」的文件夹，将自动使用默认订阅下载文件夹；可换前缀或手动选择文件夹。";
+        statusEl.textContent = "没找到匹配「" + pref + "」的文件夹，将自动使用默认订阅下载文件夹；可换前缀或手动选择文件夹。"
+          + (errs.length ? "提示：" + errs.join("；") : "");
       }
     }
   } catch(e){
