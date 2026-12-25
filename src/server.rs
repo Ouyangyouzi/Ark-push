@@ -46,6 +46,8 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 use tower_http::cors::{Any, CorsLayer};
 
+mod local_search_impl;
+
 /// 目录列表内存缓存：搜索校验/补搜时同一目录只请求 LitePan 一次。
 #[derive(Default)]
 pub struct DirCache {
@@ -144,6 +146,7 @@ fn local_search_cache_put(st: &AppState, key: String, items: Vec<Value>, truncat
 
 fn clear_local_search_cache(st: &AppState) {
     st.local_search_cache.lock().clear();
+    local_search_impl::clear_snapshots();
 }
 
 fn normalize_path_segments(raw: &str) -> Vec<String> {
@@ -5261,7 +5264,12 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
             .and_then(Value::as_str)
             .or_else(|| v.get("parent_id").and_then(Value::as_str))
             .unwrap_or("");
-        return local_list_directory(&st, path).map(ok).map_err(|e| bad(e));
+        let st_list = st.clone();
+        let path_list = path.to_string();
+        let listed = tokio::task::spawn_blocking(move || local_list_directory(&st_list, &path_list))
+            .await
+            .unwrap_or_else(|_| Err("本地目录列表任务异常中止".to_string()));
+        return listed.map(ok).map_err(|e| bad(e));
     }
     if native_active_for(&st, requested_account) {
         let parent_id = v.get("parent_id").and_then(Value::as_str).unwrap_or("");
@@ -5962,6 +5970,36 @@ fn local_dir_identity(path: &FsPath) -> Option<(u64, u64)> {
 /// 挂进容器（如 /app/strm ← /mnt/strm/litepan），strip_prefix 得不到相对路径，
 /// 此时按设备号 + inode 在本地根目录里定位同一个目录。
 fn resolve_local_strm_rel_root(root: &FsPath, strm_real: &FsPath) -> Option<String> {
+    // 映射关系在挂载不变时是静态的：旧实现每次本地搜索都从本地根 BFS 最多 6000 个目录并逐目录
+    // stat，NFS/SMB 上单次可达数秒；这里缓存结果（含失败结果），避免每个关键词都重走一遍。
+    static CACHE: std::sync::LazyLock<
+        parking_lot::Mutex<HashMap<(String, String), (Option<String>, Instant)>>,
+    > = std::sync::LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
+    const CACHE_TTL_SECS: u64 = 300;
+    let cache_key = (
+        root.to_string_lossy().replace('\\', "/"),
+        strm_real.to_string_lossy().replace('\\', "/"),
+    );
+    {
+        let cache = CACHE.lock();
+        if let Some((hit, at)) = cache.get(&cache_key) {
+            if at.elapsed().as_secs() <= CACHE_TTL_SECS {
+                return hit.clone();
+            }
+        }
+    }
+    let resolved = resolve_local_strm_rel_root_uncached(root, strm_real);
+    {
+        let mut cache = CACHE.lock();
+        if cache.len() >= 16 {
+            cache.retain(|_, (_, at)| at.elapsed().as_secs() <= CACHE_TTL_SECS);
+        }
+        cache.insert(cache_key, (resolved.clone(), Instant::now()));
+    }
+    resolved
+}
+
+fn resolve_local_strm_rel_root_uncached(root: &FsPath, strm_real: &FsPath) -> Option<String> {
     if let Ok(rel) = strm_real.strip_prefix(root) {
         return Some(
             rel.to_string_lossy()
@@ -5972,13 +6010,21 @@ fn resolve_local_strm_rel_root(root: &FsPath, strm_real: &FsPath) -> Option<Stri
     }
     #[cfg(unix)]
     {
+        use std::os::unix::fs::MetadataExt;
+        let (root_dev, _) = local_dir_identity(root)?;
         let (target_dev, target_ino) = local_dir_identity(strm_real)?;
+        // 设备号不同（例如 /mnt 是 NFS/SMB，/app/strm 是另一个挂载）时不可能在目录树内，
+        // 直接判定失败，不再逐目录 stat 遍历本地根。
+        if root_dev != target_dev {
+            return None;
+        }
+        let deadline = Instant::now() + Duration::from_millis(800);
         let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
             std::collections::VecDeque::new();
         queue.push_back((root.to_path_buf(), String::new(), 0));
         let mut visited = 0usize;
         while let Some((dir, rel, depth)) = queue.pop_front() {
-            if visited >= 6000 {
+            if visited >= 6000 || Instant::now() >= deadline {
                 break;
             }
             visited += 1;
@@ -5987,6 +6033,9 @@ fn resolve_local_strm_rel_root(root: &FsPath, strm_real: &FsPath) -> Option<Stri
             };
             let mut children: Vec<(PathBuf, String)> = Vec::new();
             for entry in entries.flatten() {
+                if Instant::now() >= deadline {
+                    return None;
+                }
                 let name = entry.file_name().to_string_lossy().to_string();
                 if name.starts_with('.') {
                     continue;
@@ -6003,10 +6052,11 @@ fn resolve_local_strm_rel_root(root: &FsPath, strm_real: &FsPath) -> Option<Stri
                 } else {
                     format!("{rel}/{name}")
                 };
-                if let Some((dev, ino)) = local_dir_identity(&entry.path()) {
-                    if dev == target_dev && ino == target_ino {
-                        return Some(child_rel);
-                    }
+                let Ok(meta) = std::fs::metadata(entry.path()) else {
+                    continue;
+                };
+                if meta.dev() == target_dev && meta.ino() == target_ino {
+                    return Some(child_rel);
                 }
                 if depth < 7 {
                     children.push((entry.path(), child_rel));
@@ -6218,6 +6268,7 @@ fn local_search_dir_item(rel: &str, name: &str) -> Value {
 /// 广度优先遍历本地目录，按名称收集匹配的文件夹与非 STRM 文件。
 /// 同时返回命中的目录（供上层展开目录内的视频文件，避免“只找到作者目录没有视频”）。
 /// 返回命中项、命中目录相对路径（相对本地存储根目录）以及是否因预算提前结束。
+#[cfg(test)]
 fn local_search_walk(
     start: &FsPath,
     start_rel: &str,
@@ -6322,6 +6373,7 @@ fn local_search_walk(
 
 /// 展开命中的目录：返回目录内（含子目录，限深限量）的非 STRM 视频文件。
 /// 这样按作者名搜索时，即使视频文件名不含作者名，也能返回视频而不是只返回一个目录条目。
+#[cfg(test)]
 fn local_search_expand_dirs(
     keyword: &str,
     dir_hits: &[String],
@@ -6464,7 +6516,7 @@ fn local_search_resolve_dir(
 /// 本地硬盘搜索：本地文件夹（从 STRM 索引反推 + 目录递归扫描）+ 非 STRM 文件 + 本地 STRM。
 /// start_rel 为空时搜索整个本地存储池；非空时只搜索该目录（本地存储根目录相对路径）及其子目录。
 /// 不再静默返回空：目录不存在/越界/不是目录时把明确错误放到 errors 里。
-fn local_search_items_at(st: &AppState, keyword: &str, start_rel: &str) -> LocalSearchComputed {
+fn local_search_items_at(st: &AppState, keyword: &str, start_rel: &str, fresh: bool) -> LocalSearchComputed {
     let mut out: Vec<Value> = Vec::new();
     let mut truncated = false;
     let mut errors: Vec<String> = Vec::new();
@@ -6502,10 +6554,9 @@ fn local_search_items_at(st: &AppState, keyword: &str, start_rel: &str) -> Local
         }
         out.push(local_search_dir_item(&rel, &name));
     }
-    let mounts = crate::util::read_self_mounts();
-    let deadline = std::time::Instant::now()
-        + std::time::Duration::from_millis(LOCAL_SEARCH_TIME_BUDGET_MS);
-    let walk = local_search_walk(&start, &walk_rel, keyword, &root_real, &mounts, deadline);
+    let snapshot =
+        local_search_impl::snapshot_get_or_build(&root_real, &start, &walk_rel, fresh);
+    let walk = local_search_impl::snapshot_search(&snapshot, &root_real, keyword);
     truncated |= walk.truncated;
     let dir_hits = walk.dir_hits.clone();
     for it in walk.items {
@@ -6513,12 +6564,12 @@ fn local_search_items_at(st: &AppState, keyword: &str, start_rel: &str) -> Local
             out.push(it);
         }
     }
-    // 命中目录后展开其内容，返回目录内的视频（避免只返回目录条目）。
-    local_search_expand_dirs(
+    // 命中目录后展开其内容，返回目录内的视频（避免只返回目录条目）；展开复用同一份目录快照。
+    local_search_impl::snapshot_expand_dirs(
         keyword,
         &dir_hits,
+        &snapshot,
         &root_real,
-        &mounts,
         &mut seen,
         &mut out,
         &mut truncated,
@@ -6581,7 +6632,7 @@ async fn local_search_cached(
     let rel2 = start_rel.clone();
     let result = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        local_search_items_at(&st2, &kw2, &rel2)
+        local_search_items_at(&st2, &kw2, &rel2, fresh)
     })
     .await
     .unwrap_or_else(|_| (Vec::new(), false, vec!["本地搜索任务异常中止".to_string()]));
@@ -17595,6 +17646,10 @@ fn walk_local_pool_folders(
             continue;
         };
         for entry in entries.flatten() {
+            if std::time::Instant::now() >= deadline {
+                scan.truncated = true;
+                break;
+            }
             let Ok(ft) = entry.file_type() else {
                 continue;
             };
@@ -18678,13 +18733,38 @@ pub(crate) fn cache_watch_paths_deleted(
     total
 }
 
-async fn run_local_cache_watch(st: &AppState) {
-    let Ok(root) = local_root_path(st) else {
-        return;
-    };
-    let records = st.match_cache.snapshot();
+const LOCAL_CACHE_WATCH_NET_MAX_CHECKS: usize = 64;
+
+/// 本地缓存记录存活检查：网络挂载（NAS）上限制单次检查的元数据请求数并轮转，
+/// 避免每 10 秒对大量目录同步 stat 造成周期性 CPU/IO 尖峰；本地磁盘仍全量检查。
+fn local_cache_watch_events(root: &FsPath, records: &[CacheRecord]) -> Vec<(String, String)> {
     let mut events: Vec<(String, String)> = Vec::new();
-    for rec in &records {
+    if records.is_empty() {
+        return events;
+    }
+    let mounts = crate::util::read_self_mounts();
+    let root_real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root_is_network = !crate::util::network_fs_scan_allowed()
+        && crate::util::enclosing_mount(&root_real, &mounts)
+            .map(|(_, fstype)| crate::util::fstype_is_network(fstype))
+            .unwrap_or(false);
+    let mut budget = if root_is_network {
+        LOCAL_CACHE_WATCH_NET_MAX_CHECKS
+    } else {
+        usize::MAX
+    };
+    let total = records.len();
+    let start = if root_is_network {
+        static CURSOR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let pos = CURSOR.fetch_add(LOCAL_CACHE_WATCH_NET_MAX_CHECKS, std::sync::atomic::Ordering::Relaxed);
+        pos % total
+    } else {
+        0
+    };
+    let mut checked: HashMap<String, bool> = HashMap::new();
+    let mut seen_events: HashSet<String> = HashSet::new();
+    'records: for offset in 0..total {
+        let rec = &records[(start + offset) % total];
         let local_target = rec
             .targets
             .iter()
@@ -18694,11 +18774,19 @@ async fn run_local_cache_watch(st: &AppState) {
         };
         let rel = target.norm_path();
         if !rel.is_empty() {
-            if let Some(p) = safe_join(&root, &rel) {
-                if !p.exists() {
-                    events.push((rel.clone(), target.name.clone()));
-                    continue;
-                }
+            if budget == 0 {
+                break 'records;
+            }
+            let exists = if let Some(hit) = checked.get(&rel) {
+                *hit
+            } else {
+                budget -= 1;
+                let hit = safe_join(root, &rel).map(|p| p.exists()).unwrap_or(false);
+                checked.insert(rel.clone(), hit);
+                hit
+            };
+            if !exists && seen_events.insert(rel.clone()) {
+                events.push((rel.clone(), target.name.clone()));
             }
         }
         let sample = rec
@@ -18707,14 +18795,37 @@ async fn run_local_cache_watch(st: &AppState) {
             .trim_matches('/')
             .to_string();
         if !sample.is_empty() {
-            if let Some(p) = safe_join(&root, &sample) {
-                if !p.exists() {
-                    let name = sample.rsplit('/').next().unwrap_or("").to_string();
-                    events.push((sample, name.to_string()));
-                }
+            if budget == 0 {
+                break 'records;
+            }
+            let exists = if let Some(hit) = checked.get(&sample) {
+                *hit
+            } else {
+                budget -= 1;
+                let hit = safe_join(root, &sample).map(|p| p.exists()).unwrap_or(false);
+                checked.insert(sample.clone(), hit);
+                hit
+            };
+            if !exists && seen_events.insert(sample.clone()) {
+                let name = sample.rsplit('/').next().unwrap_or("").to_string();
+                events.push((sample, name));
             }
         }
     }
+    events
+}
+
+async fn run_local_cache_watch(st: &AppState) {
+    let Ok(root) = local_root_path(st) else {
+        return;
+    };
+    let records = st.match_cache.snapshot();
+    if records.is_empty() {
+        return;
+    }
+    let events = tokio::task::spawn_blocking(move || local_cache_watch_events(&root, &records))
+        .await
+        .unwrap_or_default();
     for (path, name) in events {
         cache_watch_deleted(
             st,
