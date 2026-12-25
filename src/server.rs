@@ -7671,9 +7671,12 @@ fn strm_output_root(st: &AppState, path: &str, task: Option<&crate::strm_tasks::
                 .unwrap_or("STRM")
                 .replace("..", "_")
         });
+    // 与 strm_tasks 的落盘路径保持一致：输出目录与相对目录段都经过安全文件名处理。
+    let folder_safe = crate::strm_tasks::safe_segments(&folder).join("/");
+    let rel_safe = crate::strm_tasks::safe_segments(&rel).join("/");
     let base = FsPath::new(&st.cfg.strm_root)
-        .join(folder)
-        .join(rel.trim_matches('/'));
+        .join(folder_safe)
+        .join(rel_safe);
     (base, rel)
 }
 
@@ -7715,7 +7718,8 @@ fn strm_directory_status(st: &AppState, account_id: i64, v: &Value) -> Value {
             continue;
         }
         let name = json_str(&item, "name");
-        if name.is_empty() {
+        // 没有 id 的条目生成阶段会被跳过，这里同样不计入缺失，避免提示永远消不掉。
+        if name.is_empty() || json_str(&item, "id").is_empty() {
             continue;
         }
         let ext = FsPath::new(&name)
@@ -7734,11 +7738,12 @@ fn strm_directory_status(st: &AppState, account_id: i64, v: &Value) -> Value {
             .and_then(|v| v.to_str())
             .unwrap_or(&name)
             .to_string();
-        let relative = if ext == "iso" && st.strm.iso_filename_enabled() {
-            format!("{stem}.iso.strm")
-        } else {
-            format!("{stem}.strm")
-        };
+        // 与生成阶段共用 strm_output_file_name：非法字符替换、裁剪空白、超长截断加哈希后
+        // 文件名可能和原始 stem 不同，直接用原始 stem 检测会误报缺少 STRM。
+        let relative = crate::strm_tasks::strm_output_file_name(
+            &stem,
+            ext == "iso" && st.strm.iso_filename_enabled(),
+        );
         let target = base.join(relative);
         if !target.is_file() {
             pending.insert(target);

@@ -1364,20 +1364,8 @@ async fn walk_and_write(
             continue;
         }
         // 与 LitePan 的 LocalRelPath 一致：STRM 与源视频同目录镜像（不额外套一层视频名文件夹）。
-        let dirs: Vec<String> = rel_dirs
-            .iter()
-            .map(|s| safe_segment(s))
-            .collect();
-        let file_seg = if svc.iso_filename_enabled() && name.to_ascii_lowercase().ends_with(".iso") {
-            format!("{}.iso.strm", safe_segment(&stem_name))
-        } else {
-            format!("{}.strm", safe_segment(&stem_name))
-        };
-        let rel = if dirs.is_empty() {
-            file_seg
-        } else {
-            format!("{}/{}", dirs.join("/"), file_seg)
-        };
+        // 统一走 strm_relative_output，保证与 strm-status 的缺失检测使用同一套安全文件名规则。
+        let rel = strm_relative_output(rel_dirs, name, svc.iso_filename_enabled());
         let path = output_root.join(&rel);
         let content = svc.play_url(task.account_id, id, name) + "\n";
         if let Some(parent) = path.parent() {
@@ -1785,7 +1773,7 @@ fn percent_decode_path(raw: &str) -> Option<String> {
     String::from_utf8(out).ok().filter(|value| !value.is_empty())
 }
 
-fn safe_segments(raw: &str) -> Vec<String> {
+pub(crate) fn safe_segments(raw: &str) -> Vec<String> {
     raw.replace('\\', "/")
         .split('/')
         .map(str::trim)
@@ -1794,7 +1782,7 @@ fn safe_segments(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn safe_segment(raw: &str) -> String {
+pub(crate) fn safe_segment(raw: &str) -> String {
     let s = raw
         .trim()
         .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
@@ -1819,6 +1807,34 @@ fn truncate_segment(s: &str, max_bytes: usize) -> String {
         cut -= 1;
     }
     format!("{}~{}", &s[..cut], hash)
+}
+
+/// 生成 STRM 文件名（含扩展名）。生成与缺失检测必须共用这一套规则：
+/// 替换文件系统非法字符、裁剪首尾空白、超长文件名按字节截断并追加稳定短哈希。
+pub(crate) fn strm_output_file_name(stem: &str, iso_filename: bool) -> String {
+    let safe = safe_segment(stem);
+    if iso_filename {
+        format!("{safe}.iso.strm")
+    } else {
+        format!("{safe}.strm")
+    }
+}
+
+/// 相对输出目录的 STRM 路径（目录段与文件名都按安全规则处理），供实际生成使用。
+fn strm_relative_output(rel_dirs: &[String], name: &str, iso_filename: bool) -> String {
+    let stem = Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(name);
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let file_seg = strm_output_file_name(stem, iso_filename && ext == "iso");
+    let mut parts: Vec<String> = rel_dirs.iter().map(|s| safe_segment(s)).collect();
+    parts.push(file_seg);
+    parts.join("/")
 }
 
 fn err(e: Pan115Error) -> String {
@@ -1892,6 +1908,30 @@ mod tests {
         let other = format!("{long}2");
         assert_ne!(seg, safe_segment(&other));
         assert_eq!(safe_segment("普通目录"), "普通目录");
+    }
+
+    #[test]
+    fn strm_output_file_name_matches_generation_rules() {
+        assert_eq!(strm_output_file_name("普通标题", false), "普通标题.strm");
+        assert_eq!(strm_output_file_name("a?b: c ", false), "a_b_ c.strm");
+        assert_eq!(strm_output_file_name("电影", true), "电影.iso.strm");
+        let long = "超长标题".repeat(30);
+        let name = strm_output_file_name(&long, false);
+        assert!(name.ends_with(".strm"));
+        assert!(name.contains('~'));
+        assert_eq!(name, format!("{}.strm", safe_segment(&long)));
+        assert_eq!(
+            strm_relative_output(
+                &["91".to_string(), "L-L".to_string(), "恋母小王".to_string()],
+                "标题?.mp4",
+                false,
+            ),
+            "91/L-L/恋母小王/标题_.strm"
+        );
+        assert_eq!(
+            strm_relative_output(&[], "电影.ISO", true),
+            "电影.iso.strm"
+        );
     }
 
     #[tokio::test]
