@@ -271,10 +271,6 @@ pub fn network_mount_for_path(path: &Path) -> Option<(PathBuf, String)> {
     find_network_mount_for_path(&abs, &mounts)
 }
 
-pub fn path_touches_network_fs(path: &Path) -> bool {
-    network_mount_for_path(path).is_some()
-}
-
 pub fn network_fs_scan_allowed() -> bool {
     env_truthy("ALLOW_NETWORK_FS_SCAN")
 }

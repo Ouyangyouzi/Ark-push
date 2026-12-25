@@ -993,105 +993,41 @@ fn local_actor_label(st: &AppState) -> String {
         .unwrap_or_else(|| "本地硬盘".to_string())
 }
 
-fn local_recursive_scan_blocked(path: &FsPath) -> bool {
-    if crate::util::network_fs_scan_allowed() {
-        return false;
+/// 从候选文件夹里按演员名挑出匹配目录（供本地硬盘演员自动匹配复用）。
+fn actor_paths_from_pool_folders(
+    folders: &[PoolFolder],
+    names: &[String],
+) -> HashMap<String, Vec<String>> {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for folder in folders {
+        for want in names {
+            if actor_name_hit(&folder.name, want) {
+                let list = out.entry(want.clone()).or_default();
+                if !list.contains(&folder.path) && list.len() < 20 {
+                    list.push(folder.path.clone());
+                }
+            }
+        }
     }
-    if crate::util::path_touches_network_fs(path) {
-        static WARN_ONCE: std::sync::Once = std::sync::Once::new();
-        WARN_ONCE.call_once(|| {
-            tracing::warn!(
-                "检测到本地存储位于网络文件系统（SMB/NFS/FUSE），已跳过自动递归扫描以保护 NAS；如需启用请设置 ALLOW_NETWORK_FS_SCAN=1"
-            );
-        });
-        true
-    } else {
-        false
-    }
+    out
 }
 
 /// 在本地硬盘的指定范围目录下扫描演员文件夹（返回相对于本地存储根目录的路径）。
+/// 复用自动匹配文件夹的挂载点感知遍历：本地磁盘完整递归，网络挂载（NAS）按有限层级/目录数浅层扫描，
+/// 不再整段跳过，与 M3U8 推送自动文件夹匹配（match_folders_core）保持同一套扫描策略。
 fn local_actor_scan_paths(
     st: &AppState,
     roots: &[String],
     names: &[String],
 ) -> HashMap<String, Vec<String>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
-    let Ok(root_raw) = local_root_path(st) else {
-        return out;
-    };
-    let root = std::fs::canonicalize(&root_raw).unwrap_or(root_raw);
     for raw_scope in roots {
-        let scope = raw_scope
-            .replace('\\', "/")
-            .trim_matches('/')
-            .trim()
-            .to_string();
-        let start = if scope.is_empty() {
-            Some(root.clone())
-        } else {
-            safe_join(&root, &scope)
-                .and_then(|p| std::fs::canonicalize(&p).ok())
-                .filter(|p| p.starts_with(&root) && p.is_dir())
-        };
-        let Some(start) = start else {
-            continue;
-        };
-        if !scope.is_empty() {
-            let base = scope.rsplit('/').next().unwrap_or("");
-            for want in names {
-                if actor_name_hit(base, want) {
-                    let list = out.entry(want.clone()).or_default();
-                    if !list.contains(&scope) && list.len() < 20 {
-                        list.push(scope.clone());
-                    }
-                }
-            }
-        }
-        if local_recursive_scan_blocked(&start) {
-            continue;
-        }
-        let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
-            std::collections::VecDeque::new();
-        queue.push_back((start, scope.clone(), 0));
-        let mut visited = 0usize;
-        while let Some((dir, rel, depth)) = queue.pop_front() {
-            if visited >= 6000 {
-                break;
-            }
-            visited += 1;
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with('.') {
-                    continue;
-                }
-                let is_dir = entry
-                    .file_type()
-                    .map(|t| t.is_dir())
-                    .unwrap_or_else(|_| entry.metadata().map(|m| m.is_dir()).unwrap_or(false));
-                if !is_dir {
-                    continue;
-                }
-                let child_rel = if rel.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{rel}/{name}")
-                };
-                let mut matched = false;
-                for want in names {
-                    if actor_name_hit(&name, want) {
-                        matched = true;
-                        let list = out.entry(want.clone()).or_default();
-                        if !list.contains(&child_rel) && list.len() < 20 {
-                            list.push(child_rel.clone());
-                        }
-                    }
-                }
-                if !matched && depth < 5 {
-                    queue.push_back((entry.path(), child_rel, depth + 1));
+        let scan = scan_local_pool_folders(st, raw_scope);
+        for (name, dirs) in actor_paths_from_pool_folders(&scan.folders, names) {
+            let list = out.entry(name).or_default();
+            for dir in dirs {
+                if !list.contains(&dir) && list.len() < 20 {
+                    list.push(dir);
                 }
             }
         }
@@ -6076,7 +6012,7 @@ fn search_item_hit(keyword: &str, name: &str, path: &str, is_dir: bool) -> bool 
 }
 
 /// 本地硬盘搜索时间预算 / 目录数 / 结果数上限（按需触发的用户搜索，网络文件系统也允许扫描，
-/// 与后台自动扫描的 NAS 保护策略（local_recursive_scan_blocked）互不影响）。
+/// 与自动匹配文件夹的挂载点感知遍历（walk_local_pool_folders）各自独立，互不影响）。
 const LOCAL_SEARCH_TIME_BUDGET_MS: u64 = 10_000;
 const LOCAL_SEARCH_MAX_DIRS: usize = 80_000;
 const LOCAL_SEARCH_MAX_ITEMS: usize = 2000;
@@ -15914,6 +15850,22 @@ mod local_walk_tests {
         assert!(scan.truncated, "network dir budget should truncate the walk");
         let _ = std::fs::remove_dir_all(&base);
     }
+    #[test]
+    fn actor_paths_from_pool_folders_finds_nested_author_dirs() {
+        let folders = vec![
+            PoolFolder { id: "mswu/订阅下载".into(), name: "订阅下载".into(), path: "mswu/订阅下载".into() },
+            PoolFolder { id: "mswu/订阅下载/恋母小王".into(), name: "恋母小王".into(), path: "mswu/订阅下载/恋母小王".into() },
+            PoolFolder { id: "mswu/订阅下载/恋母小王/作品A".into(), name: "作品A".into(), path: "mswu/订阅下载/恋母小王/作品A".into() },
+            PoolFolder { id: "mswu/mov-91/L-L/其他".into(), name: "其他".into(), path: "mswu/mov-91/L-L/其他".into() },
+        ];
+        let names = vec!["恋母小王".to_string()];
+        let got = actor_paths_from_pool_folders(&folders, &names);
+        assert_eq!(
+            got.get("恋母小王").cloned().unwrap_or_default(),
+            vec!["mswu/订阅下载/恋母小王".to_string()]
+        );
+    }
+
 }
 
 #[cfg(test)]
@@ -16320,7 +16272,8 @@ fn walk_local_pool_folders(
             .map(|(_, f)| f.clone())
             .unwrap_or_default()
     };
-    let is_net = |p: &FsPath| crate::util::fstype_is_network(&mount_fstype(p));
+    let allow_net = crate::util::network_fs_scan_allowed();
+    let is_net = |p: &FsPath| !allow_net && crate::util::fstype_is_network(&mount_fstype(p));
     let is_pseudo = |p: &FsPath| crate::util::fstype_is_pseudo(&mount_fstype(p));
     let mut scan = LocalPoolScan::default();
     let start_net = is_net(&start_abs);
