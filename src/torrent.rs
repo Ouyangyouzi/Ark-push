@@ -309,7 +309,7 @@ mod tests {
     #[test]
     fn parses_single_file_torrent() {
         let mut raw = Vec::new();
-        raw.extend_from_slice(b"d8:announce17:http://tracker.test4:infod6:lengthi6e4:name8:test.mp412:piece lengthi16384e6:pieces20:");
+        raw.extend_from_slice(b"d8:announce19:http://tracker.test4:infod6:lengthi6e4:name8:test.mp412:piece lengthi16384e6:pieces20:");
         raw.extend_from_slice(&[7u8; 20]);
         raw.extend_from_slice(b"ee");
         let parsed = parse(&raw).expect("parse");

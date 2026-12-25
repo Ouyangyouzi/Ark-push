@@ -122,6 +122,29 @@ pub async fn wait_slot() {
     state.last = Some(Instant::now());
 }
 
+/// 当前全局风控冷却剩余毫秒数（0 表示未处于冷却）。
+/// 供搜索/目录接口在冷却期间直接跳过实时云盘请求，只返回本地索引，避免继续排队放大风控。
+pub async fn cooldown_remaining_ms() -> u64 {
+    let gate = gate();
+    let mut state = gate.lock().await;
+    let now = Instant::now();
+    state.strikes = decayed_strikes(state.strikes, state.last_risk_at, now);
+    if state.strikes == 0 {
+        state.last_risk_at = None;
+        state.penalty_until = None;
+        return 0;
+    }
+    state
+        .penalty_until
+        .and_then(|u| u.checked_duration_since(now))
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub async fn in_cooldown() -> bool {
+    cooldown_remaining_ms().await > 0
+}
+
 /// 调用方在收到疑似风控/限流响应时上报，触发全局指数冷却，冷却期间所有云盘请求都会等待。
 pub async fn report_risk(reason: &str) {
     let base = base_interval_ms();
@@ -160,6 +183,13 @@ mod tests {
         assert!(risk_signal(503, "upstream unavailable"));
         assert!(!risk_signal(200, "文件不存在"));
         assert!(!risk_signal(400, "invalid cookie"));
+    }
+
+    #[tokio::test]
+    async fn cooldown_value_is_bounded() {
+        let left = cooldown_remaining_ms().await;
+        assert!(left <= 10 * 60_000);
+        assert_eq!(in_cooldown().await, left > 0);
     }
 
     #[test]

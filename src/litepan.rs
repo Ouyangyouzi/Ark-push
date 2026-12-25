@@ -193,6 +193,7 @@ impl LitePanClient {
             }
         }
         tracing::info!(" LitePan:{}", self.base);
+        crate::cloud_guard::wait_slot().await;
         let resp = self
             .http
             .post(format!("{}/api/auth/login", self.base))
@@ -206,6 +207,9 @@ impl LitePanClient {
             .map_err(|e| LitePanError::Message(format!(":{e}")))?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
+        if crate::cloud_guard::risk_signal(status.as_u16(), &text) {
+            crate::cloud_guard::report_risk("litepan login").await;
+        }
         if status == StatusCode::UNAUTHORIZED {
             if let Some(hint) = ark_self_hint(&text) {
                 return Err(LitePanError::Message(hint.into()));
@@ -272,6 +276,7 @@ impl LitePanClient {
             if let Some(b) = &body {
                 req = req.json(b);
             }
+            crate::cloud_guard::wait_slot().await;
             let resp = req
                 .send()
                 .await
@@ -290,6 +295,9 @@ impl LitePanClient {
                 )));
             }
             let text = resp.text().await.unwrap_or_default();
+            if crate::cloud_guard::risk_signal(status.as_u16(), &text) {
+                crate::cloud_guard::report_risk(&format!("litepan {method} {path} HTTP {}", status.as_u16())).await;
+            }
             if !status.is_success() {
                 let body = text.chars().take(300).collect::<String>();
                 if let Some(hint) = ark_self_hint(&body) {
@@ -433,6 +441,9 @@ impl LitePanClient {
             .map_err(|e| LitePanError::Message(format!(":{e}")))?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
+        if crate::cloud_guard::risk_signal(status.as_u16(), &text) {
+            crate::cloud_guard::report_risk("litepan net-search").await;
+        }
         if !status.is_success() {
             if status == StatusCode::NOT_FOUND {
                 self.net_search_off
@@ -713,12 +724,26 @@ impl LitePanClient {
                 }
             };
             let status = resp.status();
-            if (status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS) && attempt < 2 {
-                last_error = format!("HTTP {}", status.as_u16());
-                tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
-                continue;
+            if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+                if crate::cloud_guard::risk_signal(status.as_u16(), "") {
+                    crate::cloud_guard::report_risk(&format!("litepan files/list HTTP {}", status.as_u16())).await;
+                    return Err(LitePanError::Message(format!("HTTP {}: rate limited", status.as_u16())));
+                }
+                if attempt < 2 {
+                    last_error = format!("HTTP {}", status.as_u16());
+                    tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
+                    continue;
+                }
             }
             let text = resp.text().await.unwrap_or_default();
+            if crate::cloud_guard::risk_signal(status.as_u16(), &text) {
+                crate::cloud_guard::report_risk("litepan files/list").await;
+                return Err(LitePanError::Message(format!(
+                    "HTTP {}:{}",
+                    status.as_u16(),
+                    text.chars().take(200).collect::<String>()
+                )));
+            }
             if !status.is_success() {
                 return Err(LitePanError::Message(format!(
                     "HTTP {}:{}",

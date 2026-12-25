@@ -37,6 +37,7 @@ mod util;
 use clap::{Parser, Subcommand};
 use config::{setup_logging, Config};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Parser, Debug)]
@@ -179,6 +180,9 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         fileindex: netcache,
         netcache_wake: Arc::new(tokio::sync::Notify::new()),
         dir_cache: Arc::new(server::DirCache::default()),
+        local_search_cache: Arc::new(parking_lot::Mutex::new(HashMap::new())),
+        local_search_slots: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+        local_search_permits: Arc::new(tokio::sync::Semaphore::new(3)),
         actor_paths,
         bucket_cache,
         match_cache,
