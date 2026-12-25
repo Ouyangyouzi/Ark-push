@@ -607,6 +607,8 @@ pub struct PoolSnapshot {
     pub built_at: i64,
     pub expires_at: i64,
     pub negative: HashMap<String, i64>,
+    /// 是否因扫描预算（网络文件系统/耗时上限）提前停止，结果可能不完整。
+    pub partial: bool,
 }
 
 pub type PoolKey = (i64, String);

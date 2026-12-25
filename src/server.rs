@@ -5762,10 +5762,33 @@ fn local_strm_path(st: &AppState, path: &str) -> Option<PathBuf> {
     candidate.is_file().then_some(candidate)
 }
 
+/// STRM 根目录相对本地存储根目录的路径（用于把 STRM 索引路径映射成"本地硬盘"里的真实相对路径）。
+fn local_strm_rel_root(st: &AppState) -> Option<(PathBuf, String)> {
+    let root = local_root_path(st).ok()?;
+    let root_real = std::fs::canonicalize(&root).unwrap_or(root);
+    let strm_real = std::fs::canonicalize(&st.cfg.strm_root)
+        .unwrap_or_else(|_| PathBuf::from(st.cfg.strm_root.trim_end_matches('/')));
+    let rel = resolve_local_strm_rel_root(&root_real, &strm_real)?;
+    Some((root_real, rel))
+}
+
+fn local_strm_local_rel(rel_root: &str, path: &str) -> String {
+    let path = path.trim_matches('/');
+    let rel_root = rel_root.trim_matches('/');
+    if path.is_empty() {
+        return String::new();
+    }
+    if rel_root.is_empty() {
+        path.to_string()
+    } else {
+        format!("{rel_root}/{path}")
+    }
+}
+
 /// Convert globally indexed STRM documents into ordinary search hits.
-/// The global FTS index has no account column, so these hits are attached to
-/// the account currently being searched. They are local files shared by all
-/// accounts and must not be validated against a remote directory listing.
+/// The global FTS index has no account column; these hits are local files
+/// shared by all accounts, so they are always attributed to the local disk
+/// account and must not be validated against a remote directory listing.
 fn local_strm_hits(st: &AppState, keyword: &str, limit: usize) -> Vec<Value> {
     let result = st.search.search(&json!({
         "q": keyword,
@@ -5777,6 +5800,7 @@ fn local_strm_hits(st: &AppState, keyword: &str, limit: usize) -> Vec<Value> {
     };
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+    let rel_root = local_strm_rel_root(st).map(|(_, r)| r).unwrap_or_default();
     for hit in hits {
         let path = json_str(hit, "path").trim_matches('/').to_string();
         if path.is_empty() || !path.to_ascii_lowercase().ends_with(".strm") {
@@ -5801,13 +5825,17 @@ fn local_strm_hits(st: &AppState, keyword: &str, limit: usize) -> Vec<Value> {
             let id = json_str(hit, "id");
             if id.is_empty() { doc_id(&path) } else { id }
         };
+        let local_rel = local_strm_local_rel(&rel_root, &path);
         out.push(json!({
             "id": id,
             "name": name,
             "path": path,
+            "local_rel": local_rel,
             "is_dir": false,
             "size": json_i64(hit, "size", 0),
             "local_strm": true,
+            "account_id": LOCAL_ACCOUNT_ID,
+            "account_label": "本地 STRM",
         }));
     }
     out
@@ -6047,90 +6075,190 @@ fn search_item_hit(keyword: &str, name: &str, path: &str, is_dir: bool) -> bool 
     match_keyword(keyword, name) || (is_dir && match_keyword(keyword, path))
 }
 
-/// 本地硬盘搜索：本地文件夹（从 STRM 索引反推 + BFS 扫描）+ 非 STRM 文件 + 本地 STRM。
-/// 同时供“当前卷搜索”（本地盘）与“全局搜索”（本地盘 + 所有网盘账号）复用。
-fn local_search_items(st: &AppState, keyword: &str) -> Vec<Value> {
-    let mut out = Vec::new();
-    if keyword.is_empty() {
-        return out;
-    }
-    let mut seen: HashSet<String> = HashSet::new();
-    if let Ok(root) = local_root_path(st) {
-        for (rel, name) in
-            local_folder_candidates_from_strm_index(st, &root, &[keyword.to_string()], 120, None)
+/// 本地硬盘搜索时间预算 / 目录数 / 结果数上限（按需触发的用户搜索，网络文件系统也允许扫描，
+/// 与后台自动扫描的 NAS 保护策略（local_recursive_scan_blocked）互不影响）。
+const LOCAL_SEARCH_TIME_BUDGET_MS: u64 = 10_000;
+const LOCAL_SEARCH_MAX_DIRS: usize = 80_000;
+const LOCAL_SEARCH_MAX_ITEMS: usize = 2000;
+const LOCAL_SEARCH_MAX_DEPTH: usize = 24;
+
+/// 广度优先遍历本地目录，按名称收集匹配的文件夹与非 STRM 文件。
+/// 返回 (命中项, 是否因预算提前结束)。
+fn local_search_walk(
+    start: &FsPath,
+    start_rel: &str,
+    keyword: &str,
+    root_real: &FsPath,
+    mounts: &[(PathBuf, String)],
+    deadline: std::time::Instant,
+) -> (Vec<Value>, bool) {
+    let mut out: Vec<Value> = Vec::new();
+    let mut truncated = false;
+    let start_abs = std::fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
+    let mount_type = |p: &FsPath| -> String {
+        crate::util::enclosing_mount(p, mounts)
+            .map(|(_, f)| f.clone())
+            .unwrap_or_default()
+    };
+    let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
+    seen_dirs.insert(start_abs.clone());
+    let mut visited = 0usize;
+    let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
+        std::collections::VecDeque::new();
+    queue.push_back((
+        start_abs,
+        start_rel.trim_matches('/').to_string(),
+        0,
+    ));
+    while let Some((dir, rel, depth)) = queue.pop_front() {
+        if visited >= LOCAL_SEARCH_MAX_DIRS
+            || out.len() >= LOCAL_SEARCH_MAX_ITEMS
+            || std::time::Instant::now() >= deadline
         {
-            if !seen.insert(rel.clone()) {
+            truncated = true;
+            break;
+        }
+        if crate::util::fstype_is_pseudo(&mount_type(&dir)) {
+            continue;
+        }
+        visited += 1;
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
                 continue;
             }
-            out.push(json!({
-                "id": rel, "name": name, "path": rel,
-                "is_dir": true, "size": 0,
-                "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
-            }));
-        }
-        if out.len() < 200 && !local_recursive_scan_blocked(&root) {
-            let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
-                std::collections::VecDeque::new();
-            queue.push_back((root.clone(), String::new(), 0));
-            let mut visited = 0usize;
-            // 用广度优先，避免在大目录子树里耗尽访问上限而漏掉浅层目标文件夹。
-            let max_visited = if out.is_empty() { 4000 } else { 1200 };
-            while let Some((dir, rel, depth)) = queue.pop_front() {
-                if visited >= max_visited || out.len() >= 200 {
-                    break;
+            let Ok(meta) = std::fs::metadata(entry.path()) else {
+                continue;
+            };
+            let child_rel = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
+            if meta.is_dir() {
+                let child_path = entry.path();
+                if crate::util::fstype_is_pseudo(&mount_type(&child_path)) {
+                    continue;
                 }
-                visited += 1;
-                let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if name.starts_with('.') {
-                        continue;
+                if depth < LOCAL_SEARCH_MAX_DEPTH {
+                    let real = std::fs::canonicalize(&child_path).unwrap_or_else(|_| child_path.clone());
+                    // 不跟随指向本地存储根目录之外的符号链接，避免越界或目录环。
+                    if real.starts_with(root_real) && seen_dirs.insert(real.clone()) {
+                        queue.push_back((real, child_rel.clone(), depth + 1));
                     }
-                    let is_dir = entry
-                        .file_type()
-                        .map(|t| t.is_dir())
-                        .unwrap_or_else(|_| entry.metadata().map(|m| m.is_dir()).unwrap_or(false));
-                    let child_rel = if rel.is_empty() {
-                        name.clone()
-                    } else {
-                        format!("{rel}/{name}")
-                    };
-                    if is_dir && depth < 7 {
-                        queue.push_back((entry.path(), child_rel.clone(), depth + 1));
-                    }
-                    // .strm 文件统一走全局 STRM 索引，避免路径前缀不同导致重复结果。
-                    if !is_dir && name.to_ascii_lowercase().ends_with(".strm") {
-                        continue;
-                    }
-                    if !match_keyword(keyword, &name) {
-                        continue;
-                    }
-                    if !seen.insert(child_rel.clone()) {
-                        continue;
-                    }
+                }
+                if match_keyword(keyword, &name) {
                     out.push(json!({
                         "id": child_rel, "name": name, "path": child_rel,
-                        "is_dir": is_dir,
-                        "size": if is_dir { 0 } else { entry.metadata().map(|m| m.len()).unwrap_or(0) },
+                        "is_dir": true, "size": 0,
                         "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
                     }));
-                    if out.len() >= 200 {
-                        break;
-                    }
                 }
+            } else if meta.is_file() {
+                // .strm 文件统一走全局 STRM 索引，避免路径前缀不同导致重复结果。
+                if name.to_ascii_lowercase().ends_with(".strm") {
+                    continue;
+                }
+                if !match_keyword(keyword, &name) {
+                    continue;
+                }
+                out.push(json!({
+                    "id": child_rel, "name": name, "path": child_rel,
+                    "is_dir": false, "size": meta.len(),
+                    "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
+                }));
+            } else {
+                continue;
+            }
+            if out.len() >= LOCAL_SEARCH_MAX_ITEMS {
+                truncated = true;
+                break;
             }
         }
     }
-    for mut it in local_strm_hits(st, keyword, 50) {
+    (out, truncated)
+}
+
+/// 本地硬盘搜索：本地文件夹（从 STRM 索引反推 + 目录递归扫描）+ 非 STRM 文件 + 本地 STRM。
+/// start_rel 为空时搜索整个本地存储池；非空时只搜索该目录（本地存储根目录相对路径）及其子目录。
+fn local_search_items_at(st: &AppState, keyword: &str, start_rel: &str) -> (Vec<Value>, bool) {
+    let mut out: Vec<Value> = Vec::new();
+    let mut truncated = false;
+    if keyword.is_empty() {
+        return (out, truncated);
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    let Ok(root) = local_root_path(st) else {
+        return (out, truncated);
+    };
+    let root_real = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    let start_norm = start_rel
+        .replace('\\', "/")
+        .trim_matches('/')
+        .trim()
+        .to_string();
+    let start = if start_norm.is_empty() {
+        Some(root_real.clone())
+    } else {
+        safe_join(&root_real, &start_norm)
+            .and_then(|p| std::fs::canonicalize(&p).ok())
+            .filter(|p| p.starts_with(&root_real) && p.is_dir())
+    };
+    let Some(start) = start else {
+        return (out, truncated);
+    };
+    let scope_opt = if start_norm.is_empty() {
+        None
+    } else {
+        Some(start_norm.as_str())
+    };
+    for (rel, name) in
+        local_folder_candidates_from_strm_index(st, &root_real, &[keyword.to_string()], 120, scope_opt)
+    {
+        if !seen.insert(rel.clone()) {
+            continue;
+        }
+        out.push(json!({
+            "id": rel, "name": name, "path": rel,
+            "is_dir": true, "size": 0,
+            "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
+        }));
+    }
+    let mounts = crate::util::read_self_mounts();
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_millis(LOCAL_SEARCH_TIME_BUDGET_MS);
+    let (found, cut) = local_search_walk(&start, &start_norm, keyword, &root_real, &mounts, deadline);
+    truncated |= cut;
+    for it in found {
+        if seen.insert(json_str(&it, "path")) {
+            out.push(it);
+        }
+    }
+    for it in local_strm_hits(st, keyword, 500) {
+        let local_rel = json_str(&it, "local_rel");
+        if !start_norm.is_empty() && !path_within_scope(&local_rel, Some(start_norm.as_str())) {
+            continue;
+        }
         if !seen.insert(json_str(&it, "path")) {
             continue;
         }
-        it["account_id"] = json!(LOCAL_ACCOUNT_ID);
-        it["account_label"] = json!("本地 STRM");
         out.push(it);
     }
     sort_search_items(&mut out);
-    out
+    (out, truncated)
+}
+
+async fn local_search_blocking(
+    st: Arc<AppState>,
+    keyword: String,
+    start_rel: String,
+) -> (Vec<Value>, bool) {
+    tokio::task::spawn_blocking(move || local_search_items_at(&st, &keyword, &start_rel))
+        .await
+        .unwrap_or_else(|_| (Vec::new(), false))
 }
 
 async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
@@ -6142,18 +6270,30 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     } else {
         json_i64(&v, "account_id", 0)
     };
+    let dir_scope = json_str(&v, "scope") == "dir";
     let mut global_items = if global_scope && !keyword.is_empty() {
-        local_search_items(&st, &keyword)
+        local_search_blocking(st.clone(), keyword.clone(), String::new())
+            .await
+            .0
     } else {
         Vec::new()
     };
     if !global_scope && account_id == LOCAL_ACCOUNT_ID {
         // 本地硬盘驱动：只搜本地目录与本地 STRM，不混入 115 索引/网盘结果。
+        // scope=dir 时只搜当前打开的目录（path）及其子目录。
+        let start_rel = if dir_scope {
+            json_str(&v, "path").trim_matches('/').to_string()
+        } else {
+            String::new()
+        };
+        let (items, truncated) =
+            local_search_blocking(st.clone(), keyword.clone(), start_rel).await;
         return Ok(ok(json!({
             "ok": true,
             "keyword": keyword,
-            "items": local_search_items(&st, &keyword),
+            "items": items,
             "local": true,
+            "truncated": truncated,
         })));
     }
     if keyword.is_empty() {
@@ -6331,14 +6471,11 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         }
         // Global STRM index hits are local files and must be returned even
         // though the storage account has no file with the same name.
-        for mut it in local_strm_hits(&st, &keyword, 50) {
+        for it in local_strm_hits(&st, &keyword, 50) {
             let path = json_str(&it, "path");
             if !seen.insert(actor_path_identity(&path)) {
                 continue;
             }
-            it["account_id"] = json!(NATIVE_ACCOUNT_ID);
-            it["account"] = json!("115 网页 Cookie");
-            it["account_label"] = json!("115 网页 Cookie");
             out.push(it);
         }
         sort_search_items(&mut out);
@@ -6681,18 +6818,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     // Local STRM files are shared by all storage accounts. Return them once
     // even when the storage driver's search plugin is unavailable or the
     // remote folder no longer exists.
-    let strm_account = if want > 0 { want } else { 0 };
-    let strm_label = if want > 0 {
-        accounts
-            .iter()
-            .find(|a| a.get("id").and_then(Value::as_i64) == Some(want))
-            .and_then(|a| a.get("name").and_then(Value::as_str))
-            .unwrap_or("")
-            .to_string()
-    } else {
-        "STRM".to_string()
-    };
-    for mut it in local_strm_hits(&st, &keyword, 50) {
+    for it in local_strm_hits(&st, &keyword, 50) {
         let path = json_str(&it, "path").trim_matches('/').to_string();
         let duplicate = out.iter().any(|row| {
             json_str(row, "path").trim_matches('/') == path
@@ -6700,8 +6826,6 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         if duplicate {
             continue;
         }
-        it["account_id"] = json!(strm_account);
-        it["account_label"] = json!(strm_label);
         out.push(it);
     }
     if !out.is_empty() {
@@ -8832,6 +8956,35 @@ fn preview_can_edit(st: &AppState, account_id: i64, native: bool) -> bool {
     account_id != 0
 }
 
+/// 解析本地预览/编辑目标路径：先按本地存储根目录相对路径解析（本地目录列表的 id 就是相对路径），
+/// 失败后再按 STRM 根目录解析（搜索结果里的本地 STRM 条目只带 STRM 索引路径）。
+fn resolve_local_preview_path(st: &AppState, file_id: &str, path: &str) -> Result<PathBuf, String> {
+    let mut last_err: Option<String> = None;
+    for cand in [file_id, path] {
+        let c = cand.trim().trim_matches('/');
+        if c.is_empty() {
+            continue;
+        }
+        match local_relative_path(st, c) {
+            Ok(p) if p.is_file() => return Ok(p),
+            Ok(_) => {
+                if last_err.is_none() {
+                    last_err = Some("不是文件".to_string());
+                }
+            }
+            Err(e) => {
+                if let Some(p) = local_strm_path(st, c) {
+                    return Ok(p);
+                }
+                if last_err.is_none() {
+                    last_err = Some(e);
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| "文件不存在".to_string()))
+}
+
 async fn read_account_prefix(
     st: &Arc<AppState>,
     v: &Value,
@@ -8841,7 +8994,7 @@ async fn read_account_prefix(
     limit: usize,
 ) -> Result<Vec<u8>, String> {
     if account_id == LOCAL_ACCOUNT_ID {
-        let path = local_relative_path(st, file_id)?;
+        let path = resolve_local_preview_path(st, file_id, &json_str(v, "path"))?;
         let meta = tokio::fs::metadata(&path)
             .await
             .map_err(|e| format!("文件不存在: {e}"))?;
@@ -8948,7 +9101,12 @@ async fn save_account_bytes(
         return Err("文件超过 16MB，暂不支持在线保存".into());
     }
     if account_id == LOCAL_ACCOUNT_ID {
-        let path = local_relative_path(st, &file_id)?;
+        let joined = if dir_path.trim().is_empty() || name.trim().is_empty() {
+            String::new()
+        } else {
+            format!("{}/{}", dir_path.trim().trim_matches('/'), name.trim())
+        };
+        let path = resolve_local_preview_path(st, &file_id, &joined)?;
         let meta = tokio::fs::metadata(&path)
             .await
             .map_err(|e| format!("文件不存在: {e}"))?;
@@ -15661,6 +15819,200 @@ mod match_scope_tests {
     }
 }
 
+#[cfg(test)]
+mod local_walk_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ark_local_walk_{}_{}_{}",
+            tag,
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn mkdirs(base: &FsPath, paths: &[&str]) {
+        for p in paths {
+            std::fs::create_dir_all(base.join(p)).unwrap();
+        }
+    }
+
+    fn paths(scan: &LocalPoolScan) -> Vec<String> {
+        scan.folders.iter().map(|f| f.path.clone()).collect()
+    }
+
+    #[test]
+    fn finds_author_folder_inside_network_mounted_subscription_dir() {
+        let base = temp_dir("net");
+        mkdirs(&base, &["mswu/订阅下载/恋母小王/作品1", "mswu/订阅下载/其他作者"]);
+        let mounts = vec![
+            (base.clone(), "ext4".to_string()),
+            (base.join("mswu"), "cifs".to_string()),
+        ];
+        // 固定搜索目录 = NAS 上的订阅下载目录：v1.0.2 会直接跳过递归导致候选为空
+        let scan = walk_local_pool_folders(&base.join("mswu/订阅下载"), "mswu/订阅下载", &mounts);
+        assert!(scan.network);
+        assert!(!scan.truncated);
+        let got = paths(&scan);
+        assert!(got.contains(&"mswu/订阅下载/恋母小王".to_string()), "{got:?}");
+        assert!(got.contains(&"mswu/订阅下载/其他作者".to_string()), "{got:?}");
+        assert!(got.contains(&"mswu/订阅下载/恋母小王/作品1".to_string()), "{got:?}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn finds_author_folder_under_network_mount_from_local_root() {
+        let base = temp_dir("netroot");
+        mkdirs(&base, &["mswu/订阅下载/恋母小王", "local/恋母小王"]);
+        let mounts = vec![
+            (base.clone(), "ext4".to_string()),
+            (base.join("mswu"), "nfs4".to_string()),
+        ];
+        let scan = walk_local_pool_folders(&base, "", &mounts);
+        assert!(scan.network);
+        let got = paths(&scan);
+        assert!(got.contains(&"mswu/订阅下载/恋母小王".to_string()), "{got:?}");
+        assert!(got.contains(&"local/恋母小王".to_string()), "{got:?}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn network_walk_stays_shallow_while_local_walk_keeps_full_depth() {
+        let base = temp_dir("depth");
+        mkdirs(&base, &["mswu/a/b/c/d/e/恋母小王", "disk/a/b/c/d/e/恋母小王"]);
+        let mounts = vec![
+            (base.clone(), "ext4".to_string()),
+            (base.join("mswu"), "cifs".to_string()),
+        ];
+        let scan = walk_local_pool_folders(&base, "", &mounts);
+        let got = paths(&scan);
+        assert!(got.contains(&"mswu/a/b/c".to_string()), "{got:?}");
+        assert!(!got.iter().any(|p| p.starts_with("mswu/a/b/c/d")), "{got:?}");
+        assert!(got.contains(&"disk/a/b/c/d/e/恋母小王".to_string()), "{got:?}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn skips_pseudo_filesystems_and_reports_truncation_when_network_budget_runs_out() {
+        let base = temp_dir("budget");
+        mkdirs(&base, &["proc/恋母小王", "mswu/订阅下载/恋母小王"]);
+        for i in 0..(NET_WALK_MAX_DIRS + 5) {
+            std::fs::create_dir_all(base.join(format!("mswu/d{i:04}"))).unwrap();
+        }
+        let mounts = vec![
+            (base.clone(), "ext4".to_string()),
+            (base.join("mswu"), "cifs".to_string()),
+            (base.join("proc"), "proc".to_string()),
+        ];
+        let scan = walk_local_pool_folders(&base, "", &mounts);
+        let got = paths(&scan);
+        assert!(!got.iter().any(|p| p.starts_with("proc")), "{got:?}");
+        assert!(scan.truncated, "network dir budget should truncate the walk");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod local_search_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ark_local_search_{}_{}_{}",
+            tag,
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn paths_of(items: &[Value], want_dir: bool) -> Vec<String> {
+        items
+            .iter()
+            .filter(|it| json_bool(it, "is_dir", false) == want_dir)
+            .map(|it| json_str(it, "path"))
+            .collect()
+    }
+
+    #[test]
+    fn walk_finds_duplicate_named_folders_and_files() {
+        let base = temp_dir("dup");
+        std::fs::create_dir_all(base.join("mswu/mov-91/L-L/妈妈的点点滴滴")).unwrap();
+        std::fs::create_dir_all(base.join("movies/91/L-L/妈妈的点点滴滴")).unwrap();
+        std::fs::create_dir_all(base.join("other/恋母小王")).unwrap();
+        std::fs::write(
+            base.join("mswu/mov-91/L-L/妈妈的点点滴滴/妈妈的点点滴滴 01.mp4"),
+            b"x",
+        )
+        .unwrap();
+        std::fs::write(
+            base.join("movies/91/L-L/妈妈的点点滴滴/妈妈的点点滴滴 01.strm"),
+            b"x",
+        )
+        .unwrap();
+        let root_real = std::fs::canonicalize(&base).unwrap();
+        let mounts = vec![(root_real.clone(), "ext4".to_string())];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let (items, truncated) =
+            local_search_walk(&root_real, "", "妈妈的点点滴滴", &root_real, &mounts, deadline);
+        assert!(!truncated);
+        let dirs = paths_of(&items, true);
+        assert!(
+            dirs.contains(&"mswu/mov-91/L-L/妈妈的点点滴滴".to_string()),
+            "{dirs:?}"
+        );
+        assert!(
+            dirs.contains(&"movies/91/L-L/妈妈的点点滴滴".to_string()),
+            "{dirs:?}"
+        );
+        let files = paths_of(&items, false);
+        assert!(
+            files.contains(&"mswu/mov-91/L-L/妈妈的点点滴滴/妈妈的点点滴滴 01.mp4".to_string()),
+            "{files:?}"
+        );
+        // .strm 文件由全局 STRM 索引负责，目录扫描不重复返回
+        assert!(!files.iter().any(|p| p.ends_with(".strm")), "{files:?}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn walk_scoped_to_subdirectory_only_returns_descendants() {
+        let base = temp_dir("scope");
+        std::fs::create_dir_all(base.join("mswu/恋母小王")).unwrap();
+        std::fs::create_dir_all(base.join("movies/恋母小王")).unwrap();
+        let root_real = std::fs::canonicalize(&base).unwrap();
+        let start = std::fs::canonicalize(base.join("mswu")).unwrap();
+        let mounts = vec![(root_real.clone(), "ext4".to_string())];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let (items, truncated) =
+            local_search_walk(&start, "mswu", "恋母小王", &root_real, &mounts, deadline);
+        assert!(!truncated);
+        let dirs = paths_of(&items, true);
+        assert_eq!(dirs, vec!["mswu/恋母小王".to_string()]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn local_strm_local_rel_joins_rel_root() {
+        assert_eq!(
+            local_strm_local_rel("strm/litepan", "movies/91/a.strm"),
+            "strm/litepan/movies/91/a.strm"
+        );
+        assert_eq!(local_strm_local_rel("", "movies/a.strm"), "movies/a.strm");
+        assert_eq!(
+            local_strm_local_rel("strm/litepan", "/movies/a.strm"),
+            "strm/litepan/movies/a.strm"
+        );
+        assert_eq!(local_strm_local_rel("strm/litepan", ""), "");
+    }
+}
+
 fn current_download_target(st: &AppState) -> Value {
     let stored = st.state.get_setting("downloader_target", Value::Null);
     if stored.is_object() && stored.get("account_id").is_some() {
@@ -15920,42 +16272,85 @@ fn build_cloud_pool_folders(st: &AppState, account_id: i64, root: &str) -> Vec<P
     out
 }
 
-fn build_local_pool_folders(st: &AppState, root: &str) -> Vec<PoolFolder> {
-    let Ok(base) = local_root_path(st) else {
-        return Vec::new();
-    };
-    let root_norm = norm_pool_root(root);
-    let start = if root_norm.is_empty() {
-        base.clone()
-    } else {
-        match safe_join(&base, &root_norm) {
-            Some(p) => p,
-            None => return Vec::new(),
-        }
-    };
-    if !start.is_dir() {
-        return Vec::new();
-    }
+const LOCAL_WALK_MAX_FOLDERS: usize = 20_000;
+const LOCAL_WALK_MAX_DEPTH: usize = 16;
+const LOCAL_WALK_TIME_BUDGET_MS: u64 = 3000;
+const NET_WALK_MAX_PUSH_DEPTH: usize = 2;
+const NET_WALK_MAX_DIRS: usize = 400;
+const LOCAL_NET_SNAPSHOT_TTL_SECS: i64 = 600;
+const LOCAL_PARTIAL_SNAPSHOT_TTL_SECS: i64 = 60;
+
+#[derive(Debug, Default)]
+struct LocalPoolScan {
+    folders: Vec<PoolFolder>,
+    /// 是否因耗时/网络目录预算提前停止（结果可能不完整）
+    truncated: bool,
+    /// 扫描是否触及网络文件系统（SMB/NFS/FUSE）
+    network: bool,
+}
+
+fn local_partial_scan_hint() -> String {
+    "本地存储位于网络文件系统（SMB/NFS/FUSE）或目录过大，自动匹配已限制扫描范围/耗时，可能未列出全部文件夹；可在「自动文件夹匹配 → 搜索范围」把固定搜索目录（目录搜索）设为存放作者文件夹的目录（例如订阅下载目录），或设置环境变量 ALLOW_NETWORK_FS_SCAN=1 放开递归扫描".to_string()
+}
+
+/// 在指定本地根目录下遍历文件夹。普通本地磁盘走完整递归（深度 16、2 万目录）；
+/// 位于 SMB/NFS/FUSE 等网络挂载下的目录只做有限层级（挂载点下最多 2 层参与递归、
+/// 共最多列出 3 层）与有限目录数/耗时的浅层扫描，避免打满 NAS 的 SMB 请求，
+/// 同时保证自动匹配文件夹在 NAS 本地存储上仍然可用。
+fn walk_local_pool_folders(
+    start: &FsPath,
+    root_norm: &str,
+    mounts: &[(PathBuf, String)],
+) -> LocalPoolScan {
     let mut out: Vec<PoolFolder> = Vec::new();
     if !root_norm.is_empty() {
         if let Some(name) = root_norm.rsplit('/').next() {
             if !name.is_empty() {
                 out.push(PoolFolder {
-                    id: root_norm.clone(),
+                    id: root_norm.to_string(),
                     name: name.to_string(),
-                    path: root_norm.clone(),
+                    path: root_norm.to_string(),
                 });
             }
         }
     }
+    let start_abs = std::fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
+    let mount_fstype = |p: &FsPath| -> String {
+        crate::util::enclosing_mount(p, mounts)
+            .map(|(_, f)| f.clone())
+            .unwrap_or_default()
+    };
+    let is_net = |p: &FsPath| crate::util::fstype_is_network(&mount_fstype(p));
+    let is_pseudo = |p: &FsPath| crate::util::fstype_is_pseudo(&mount_fstype(p));
+    let mut scan = LocalPoolScan::default();
+    let start_net = is_net(&start_abs);
+    scan.network = start_net;
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_millis(LOCAL_WALK_TIME_BUDGET_MS);
+    let mut net_dirs_left = NET_WALK_MAX_DIRS;
     let mut seen: HashSet<String> = HashSet::new();
-    if local_recursive_scan_blocked(&start) {
-        return out;
-    }
-    let mut stack: Vec<(PathBuf, String, usize)> = vec![(start, root_norm.clone(), 0)];
-    while let Some((dir, rel, depth)) = stack.pop() {
-        if out.len() >= 20_000 {
+    // (目录, 相对路径, 深度, 网络挂载内层级)
+    let mut stack: Vec<(PathBuf, String, usize, Option<usize>)> = vec![(
+        start_abs.clone(),
+        root_norm.to_string(),
+        0,
+        if start_net { Some(0) } else { None },
+    )];
+    while let Some((dir, rel, depth, net_depth)) = stack.pop() {
+        if out.len() >= LOCAL_WALK_MAX_FOLDERS {
+            scan.truncated = true;
             break;
+        }
+        if std::time::Instant::now() >= deadline {
+            scan.truncated = true;
+            break;
+        }
+        if net_depth.is_some() {
+            if net_dirs_left == 0 {
+                scan.truncated = true;
+                continue;
+            }
+            net_dirs_left = net_dirs_left.saturating_sub(1);
         }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -15971,6 +16366,10 @@ fn build_local_pool_folders(st: &AppState, root: &str) -> Vec<PoolFolder> {
             if name.starts_with('.') {
                 continue;
             }
+            let entry_path = entry.path();
+            if is_pseudo(&entry_path) {
+                continue;
+            }
             let child_rel = if rel.is_empty() {
                 name.clone()
             } else {
@@ -15979,17 +16378,55 @@ fn build_local_pool_folders(st: &AppState, root: &str) -> Vec<PoolFolder> {
             if !seen.insert(child_rel.clone()) {
                 continue;
             }
+            let child_is_net = is_net(&entry_path);
+            if child_is_net {
+                scan.network = true;
+            }
+            let child_net_depth = match (net_depth, child_is_net) {
+                (Some(d), _) => Some(d + 1),
+                (None, true) => Some(0),
+                (None, false) => None,
+            };
             out.push(PoolFolder {
                 id: child_rel.clone(),
                 name: name.clone(),
                 path: child_rel.clone(),
             });
-            if depth < 16 && out.len() < 20_000 {
-                stack.push((entry.path(), child_rel, depth + 1));
+            if out.len() >= LOCAL_WALK_MAX_FOLDERS {
+                scan.truncated = true;
+                break;
+            }
+            let can_descend = match child_net_depth {
+                Some(nd) => nd <= NET_WALK_MAX_PUSH_DEPTH,
+                None => depth < LOCAL_WALK_MAX_DEPTH,
+            };
+            if can_descend {
+                stack.push((entry_path, child_rel, depth + 1, child_net_depth));
             }
         }
     }
-    out
+    scan.folders = out;
+    scan
+}
+
+fn scan_local_pool_folders(st: &AppState, root: &str) -> LocalPoolScan {
+    let Ok(base) = local_root_path(st) else {
+        return LocalPoolScan::default();
+    };
+    let root_norm = norm_pool_root(root);
+    let start = if root_norm.is_empty() {
+        base.clone()
+    } else {
+        match safe_join(&base, &root_norm) {
+            Some(p) => p,
+            None => return LocalPoolScan::default(),
+        }
+    };
+    if !start.is_dir() {
+        return LocalPoolScan::default();
+    }
+    let mounts = crate::util::read_self_mounts();
+    walk_local_pool_folders(&start, &root_norm, &mounts)
 }
 
 fn ensure_cloud_pool_snapshot(
@@ -16009,6 +16446,7 @@ fn ensure_cloud_pool_snapshot(
         built_at: now,
         expires_at: now + policy.ttl_hours.max(1) * 3600,
         negative: HashMap::new(),
+        partial: false,
     };
     st.m3u8_pool_cache.put(key, snap.clone());
     snap
@@ -16024,12 +16462,22 @@ fn ensure_local_pool_snapshot(
     if let Some(snap) = st.m3u8_pool_cache.get_fresh(&key, now) {
         return snap;
     }
-    let folders = build_local_pool_folders(st, root);
+    let scan = scan_local_pool_folders(st, root);
+    let base_ttl = policy.ttl_hours.max(1) * 3600;
+    let ttl = if scan.truncated {
+        base_ttl.min(LOCAL_PARTIAL_SNAPSHOT_TTL_SECS)
+    } else if scan.network {
+        // 网络文件系统（NAS）上的浅层扫描结果只缓存较短时间，新建的作者文件夹能尽快被匹配到。
+        base_ttl.min(LOCAL_NET_SNAPSHOT_TTL_SECS)
+    } else {
+        base_ttl
+    };
     let snap = PoolSnapshot {
-        folders,
+        folders: scan.folders,
         built_at: now,
-        expires_at: now + policy.ttl_hours.max(1) * 3600,
+        expires_at: now + ttl,
         negative: HashMap::new(),
+        partial: scan.truncated,
     };
     st.m3u8_pool_cache.put(key, snap.clone());
     snap
@@ -17638,13 +18086,18 @@ pub(crate) async fn match_folders_core(
                     let snap = if policy.enabled {
                         ensure_local_pool_snapshot(st, &scope_str, &policy)
                     } else {
+                        let scan = scan_local_pool_folders(st, &scope_str);
                         PoolSnapshot {
-                            folders: build_local_pool_folders(st, &scope_str),
+                            folders: scan.folders,
                             built_at: cache_now_ts(),
                             expires_at: cache_now_ts() + 60,
                             negative: HashMap::new(),
+                            partial: scan.truncated,
                         }
                     };
+                    if snap.partial && !errors.iter().any(|e| e == &local_partial_scan_hint()) {
+                        errors.push(local_partial_scan_hint());
+                    }
                     for f in snap.folders {
                         if local_candidates.len() >= candidate_cap {
                             break;
@@ -17795,6 +18248,7 @@ pub(crate) async fn match_folders_core(
                                         built_at: now,
                                         expires_at: now + policy.ttl_hours.max(1) * 3600,
                                         negative: HashMap::new(),
+                                        partial: false,
                                     };
                                     st.m3u8_pool_cache.put(key.clone(), fresh.clone());
                                     fresh
@@ -17805,6 +18259,7 @@ pub(crate) async fn match_folders_core(
                                     built_at: now,
                                     expires_at: now + 60,
                                     negative: HashMap::new(),
+                                    partial: false,
                                 }
                             };
                             snap = Some(built);

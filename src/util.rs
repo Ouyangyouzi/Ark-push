@@ -279,6 +279,54 @@ pub fn network_fs_scan_allowed() -> bool {
     env_truthy("ALLOW_NETWORK_FS_SCAN")
 }
 
+/// 读取 /proc/self/mounts 的挂载表（挂载点尽量规范化为绝对路径）。
+pub fn read_self_mounts() -> Vec<(PathBuf, String)> {
+    let raw = fs::read_to_string("/proc/self/mounts")
+        .or_else(|_| fs::read_to_string("/proc/mounts"))
+        .unwrap_or_default();
+    parse_proc_mounts(&raw)
+        .into_iter()
+        .map(|(mp, fstype)| (fs::canonicalize(&mp).unwrap_or(mp), fstype))
+        .collect()
+}
+
+/// 伪文件系统（proc/sysfs/cgroup 等）：不参与本地文件夹递归扫描。
+pub fn fstype_is_pseudo(fstype: &str) -> bool {
+    let f = fstype.trim().to_ascii_lowercase();
+    f.starts_with("cgroup")
+        || matches!(
+            f.as_str(),
+            "proc"
+                | "sysfs"
+                | "devtmpfs"
+                | "devpts"
+                | "mqueue"
+                | "securityfs"
+                | "debugfs"
+                | "tracefs"
+                | "pstore"
+                | "bpf"
+                | "configfs"
+                | "fusectl"
+                | "hugetlbfs"
+                | "rpc_pipefs"
+                | "nsfs"
+                | "autofs"
+                | "efivarfs"
+        )
+}
+
+/// 返回覆盖 `abs` 的最长前缀挂载点（包含挂载点自身）。
+pub fn enclosing_mount<'a>(
+    abs: &Path,
+    mounts: &'a [(PathBuf, String)],
+) -> Option<&'a (PathBuf, String)> {
+    mounts
+        .iter()
+        .filter(|(mp, _)| abs == mp || abs.starts_with(mp))
+        .max_by_key(|(mp, _)| mp.as_os_str().len())
+}
+
 pub fn content_type_for(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or("").to_lowercase().as_str() {
         "html" => "text/html; charset=utf-8",
@@ -329,5 +377,34 @@ mod tests {
         assert_eq!(mounts.len(), 2);
         assert_eq!(mounts[0].0, PathBuf::from("/mnt/my nas"));
         assert_eq!(mounts[0].1, "cifs");
+    }
+
+    #[test]
+    fn recognizes_pseudo_filesystems() {
+        for f in ["proc", "sysfs", "devtmpfs", "devpts", "cgroup", "cgroup2", "mqueue"] {
+            assert!(fstype_is_pseudo(f), "{f} should be pseudo fs");
+        }
+        for f in ["ext4", "overlay", "cifs", "nfs4", "tmpfs"] {
+            assert!(!fstype_is_pseudo(f), "{f} should not be pseudo fs");
+        }
+    }
+
+    #[test]
+    fn enclosing_mount_picks_longest_prefix() {
+        let mounts = vec![
+            (PathBuf::from("/"), "overlay".to_string()),
+            (PathBuf::from("/mnt"), "ext4".to_string()),
+            (PathBuf::from("/mnt/mswu"), "cifs".to_string()),
+            (PathBuf::from("/proc"), "proc".to_string()),
+        ];
+        let hit = enclosing_mount(Path::new("/mnt/mswu/订阅下载/恋母小王"), &mounts).unwrap();
+        assert_eq!(hit.0, PathBuf::from("/mnt/mswu"));
+        let local = enclosing_mount(Path::new("/mnt/other"), &mounts).unwrap();
+        assert_eq!(local.0, PathBuf::from("/mnt"));
+        let root = enclosing_mount(Path::new("/app/strm"), &mounts).unwrap();
+        assert_eq!(root.0, PathBuf::from("/"));
+        assert!(enclosing_mount(Path::new("/mntx"), &mounts).map(|(mp, _)| mp.as_path()) == Some(Path::new("/")));
+        let proc = enclosing_mount(Path::new("/proc/self"), &mounts).unwrap();
+        assert!(fstype_is_pseudo(&proc.1));
     }
 }
