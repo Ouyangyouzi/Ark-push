@@ -6315,6 +6315,39 @@ async fn merge_native_115_search(
     Ok(added)
 }
 
+/// 把 fileindex 中属于指定存储账号的文件夹/文件命中补进搜索结果。
+/// 只使用当前账号的索引行，避免把本地 STRM 或其他存储池的条目混进来。
+fn push_indexed_account_hits(
+    keyword: &str,
+    anchors: &[String],
+    aid: i64,
+    label: &str,
+    indexed: Vec<Value>,
+    out: &mut Vec<Value>,
+    seen: &mut HashSet<(i64, String)>,
+) {
+    for it in indexed {
+        let name = json_str(&it, "name");
+        let path = canonical_actor_dir_path(&json_str(&it, "path"), anchors);
+        let is_dir = json_bool(&it, "is_dir", false);
+        if path.is_empty()
+            || !search_item_hit(keyword, &name, &path, is_dir)
+            || !seen.insert((aid, actor_path_identity(&path)))
+        {
+            continue;
+        }
+        out.push(json!({
+            "id": json_str(&it, "id"),
+            "name": name,
+            "path": path,
+            "is_dir": is_dir,
+            "size": json_i64(&it, "size", 0),
+            "account_id": aid,
+            "account_label": label,
+        }));
+    }
+}
+
 async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let keyword = json_str(&v, "keyword");
@@ -6528,15 +6561,9 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 }
             }
         }
-        // Global STRM index hits are local files and must be returned even
-        // though the storage account has no file with the same name.
-        for it in local_strm_hits(&st, &keyword, 50) {
-            let path = json_str(&it, "path");
-            if !seen.insert(actor_path_identity(&path)) {
-                continue;
-            }
-            out.push(it);
-        }
+        // 本地 STRM 只属于本地存储池（account_id=-2）与全局搜索。
+        // 指定 115 存储池搜索时不能混入，否则 115 池会显示“本地 STRM”且
+        // 掩盖该池自己的远端文件结果。
         sort_search_items(&mut out);
         if native_errors.is_empty() {
             return Ok(ok(json!({"ok": true, "items": out, "native": true})));
@@ -6670,19 +6697,20 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                     it["account_label"] = json!(label);
                     out.push(it);
                 }
-                // 搜索插件常常只返回文件；把本地索引里的文件夹结果补进来（纯本地查询，不发远端请求）。
-                for it in st.fileindex.search_dirs(&keyword, 120, aid) {
-                    let name = json_str(&it, "name");
-                    let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
-                    if path.is_empty() || !seen.insert((aid, actor_path_identity(&path))) {
-                        continue;
-                    }
-                    out.push(json!({
-                        "id": json_str(&it, "id"), "name": name, "path": path,
-                        "is_dir": true, "size": 0,
-                        "account_id": aid, "account_label": label,
-                    }));
-                }
+                // 搜索插件经常只返回目录或直接返回空列表，而且部分驱动（如 115）
+                // 的关键词文件搜索并不完整。这里把本地索引里的文件夹和文件都补进来，
+                // 且只归属当前存储账号，避免指定存储池搜索漏掉远端文件。
+                let mut indexed = st.fileindex.search_dirs(&keyword, 120, aid);
+                indexed.extend(st.fileindex.search(&keyword, 200, aid));
+                push_indexed_account_hits(
+                    &keyword,
+                    &anchors,
+                    aid,
+                    label,
+                    indexed,
+                    &mut out,
+                    &mut seen,
+                );
             }
             Err(e) => {
                 // 先取本地索引，再按父目录批量实时校验：
@@ -6878,19 +6906,6 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 }
             }
         }
-    }
-    // Local STRM files are shared by all storage accounts. Return them once
-    // even when the storage driver's search plugin is unavailable or the
-    // remote folder no longer exists.
-    for it in local_strm_hits(&st, &keyword, 50) {
-        let path = json_str(&it, "path").trim_matches('/').to_string();
-        let duplicate = out.iter().any(|row| {
-            json_str(row, "path").trim_matches('/') == path
-        });
-        if duplicate {
-            continue;
-        }
-        out.push(it);
     }
     if !out.is_empty() {
         errors.clear();
@@ -16090,6 +16105,86 @@ mod local_search_tests {
             "strm/litepan/movies/a.strm"
         );
         assert_eq!(local_strm_local_rel("strm/litepan", ""), "");
+    }
+
+    #[test]
+    fn indexed_account_hits_add_remote_file_without_local_strm() {
+        let anchors = canonical_actor_anchors(&[]);
+        let mut out = vec![json!({
+            "id": "strm-1",
+            "name": "rctd-031-C.strm",
+            "path": "movies/mov/制服/裸当/rctd-031-C.strm",
+            "is_dir": false,
+            "size": 0,
+            "account_id": LOCAL_ACCOUNT_ID,
+            "account_label": "本地 STRM",
+            "local_strm": true,
+        })];
+        let mut seen: HashSet<(i64, String)> = out
+            .iter()
+            .map(|it| {
+                (
+                    json_i64(it, "account_id", 0),
+                    actor_path_identity(&json_str(it, "path")),
+                )
+            })
+            .collect();
+        let indexed = vec![
+            json!({
+                "id": "3457002180114908255",
+                "name": "rctd-031-C.mp4",
+                "path": "Zpool/movies/mov/制服/裸当/rctd-031-C.mp4",
+                "is_dir": false,
+                "size": 1024,
+            }),
+            json!({
+                "id": "unrelated",
+                "name": "unrelated.mp4",
+                "path": "Zpool/movies/mov/unrelated.mp4",
+                "is_dir": false,
+                "size": 1,
+            }),
+        ];
+        push_indexed_account_hits(
+            "rctd-031-C",
+            &anchors,
+            6,
+            "115网盘",
+            indexed,
+            &mut out,
+            &mut seen,
+        );
+        assert_eq!(out.len(), 2, "{out:?}");
+        let remote = out
+            .iter()
+            .find(|it| json_i64(it, "account_id", 0) == 6)
+            .expect("远端文件应补入搜索结果");
+        assert_eq!(json_str(remote, "name"), "rctd-031-C.mp4");
+        assert_eq!(
+            json_str(remote, "path"),
+            "Zpool/movies/mov/制服/裸当/rctd-031-C.mp4"
+        );
+        assert_eq!(json_str(remote, "account_label"), "115网盘");
+        assert_eq!(remote.get("local_strm"), None);
+
+        // 同一账号同路径再次返回时去重，且不会挤掉本地 STRM 条目。
+        let dup = vec![json!({
+            "id": "3457002180114908255",
+            "name": "rctd-031-C.mp4",
+            "path": "Zpool/movies/mov/制服/裸当/rctd-031-C.mp4",
+            "is_dir": false,
+            "size": 1024,
+        })];
+        push_indexed_account_hits(
+            "rctd-031-C",
+            &anchors,
+            6,
+            "115网盘",
+            dup,
+            &mut out,
+            &mut seen,
+        );
+        assert_eq!(out.len(), 2, "{out:?}");
     }
 }
 

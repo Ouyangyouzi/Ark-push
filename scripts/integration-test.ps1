@@ -390,7 +390,7 @@ $strmSettings = @{
 Invoke-Json "Post" "/api/settings" $strmSettings | Out-Null
 $strmSettingsSaved = Get-Json "/api/settings"
 Check ([int]$strmSettingsSaved.strm_default_scan_interval -eq 360) "播放与调度：默认扫描间隔保存"
-Check ([int]$strmSettingsSaved.strm_task_concurrency -eq 3) "播放与调度：任务并发保存"
+Check ([int]$strmSettingsSaved.strm_task_concurrency -eq 1) "播放与调度：任务并发强制串行（风控安全）"
 Check ([string]$strmSettingsSaved.strm_conflict_policy -eq "size_desc") "播放与调度：冲突策略保存"
 Check ([string]$strmSettingsSaved.strm_default_extensions -like "*mp4*") "播放与调度：默认文件类型保存"
 Check ($strmSettingsSaved.strm_auto_detect_enabled -eq $true) "播放与调度：自动检测 STRM 变化开关保存"
@@ -406,7 +406,7 @@ $oneOffStatus = Post-Json "/api/litepan/strm-status" @{
     dirs = @("mock")
     items = $mockItems
 }
-Check ([int]$oneOffStatus.status.pending_strm -ge 1 -and $oneOffStatus.status.one_off -eq $true) "STRM 当前目录自动检测缺少文件"
+Check ([int]$oneOffStatus.status.pending_strm -eq 0 -and $oneOffStatus.status.one_off -eq $true) "未匹配 STRM 任务的目录不误报缺少文件"
 $oneOffGenerate = Post-Json "/api/litepan/strm-generate" @{
     account_id = -1
     parent_id = "1"
@@ -423,9 +423,8 @@ $oneOffAgain = Post-Json "/api/litepan/strm-status" @{
     items = $mockItems
 }
 Check ([int]$oneOffAgain.status.pending_strm -eq 0) "STRM 生成后自动检测归零"
-$strmSearch = Post-Json "/api/litepan/search" @{ keyword = "ABC-001"; account_id = -1 }
-$mockStrmHit = @($strmSearch.items | Where-Object { $_.local_strm -eq $true -and [string]$_.path -eq "mock/ABC-001.strm" })
-Check ($mockStrmHit.Count -ge 1) "存储搜索可直接命中本地 STRM"
+$poolStrmSearch = Post-Json "/api/litepan/search" @{ keyword = "ABC-001"; account_id = -1 }
+Check (@($poolStrmSearch.items | Where-Object { $_.local_strm -eq $true }).Count -eq 0) "指定 115 存储池搜索不混入本地 STRM"
 $strmRead = Post-Json "/api/strm/read" @{ path = "mock/ABC-001.strm" }
 Check ($strmRead.ok -eq $true -and [string]$strmRead.url -like "http*") "本地 STRM 可解析播放地址"
 
@@ -820,7 +819,7 @@ $fourStatus = Post-Json "/api/litepan/strm-status" @{
     path = "strm-four"
     items = $fourItems
 }
-Check ([int]$fourStatus.status.pending_strm -eq 4) "STRM 四文件全部识别为待生成"
+Check ([int]$fourStatus.status.pending_strm -eq 0 -and $fourStatus.status.one_off -eq $true) "未匹配 STRM 任务的本地目录不误报待生成"
 $fourGenerate = Post-Json "/api/litepan/strm-generate" @{
     account_id = -2
     parent_id = "strm-four"
@@ -845,6 +844,10 @@ $localSaved = Post-Json "/api/local/config" @{
     root_path = "/app/strm"
 }
 Check ($localSaved.configured -eq $true -and $localSaved.exists -eq $true) "本地存储可独立配置"
+$localPoolStrmSearch = Post-Json "/api/litepan/search" @{ keyword = "ABC-001"; account_id = -2 }
+Check (@($localPoolStrmSearch.items | Where-Object { $_.local_strm -eq $true -and [string]$_.path -eq "mock/ABC-001.strm" }).Count -ge 1) "本地存储池搜索可命中本地 STRM"
+$globalStrmSearch = Post-Json "/api/litepan/search" @{ keyword = "ABC-001"; global = $true; account_id = 0 }
+Check (@($globalStrmSearch.items | Where-Object { $_.local_strm -eq $true -and [string]$_.path -eq "mock/ABC-001.strm" }).Count -ge 1) "全局搜索包含本地 STRM"
 $engineAccount = Post-Json "/api/storage/accounts" @{
     name = "integration-engine"
     driver_type = "localfs"

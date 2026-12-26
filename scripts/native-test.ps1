@@ -125,6 +125,7 @@ docker run -d --name ark-push-native-test `
     -e STATE_DIR=/state `
     -e STRM_ROOT=/app/strm `
     -e ARK_EMBEDDED_ENGINE=on `
+    -e NETCACHE_AUTO_SYNC=on `
     -e ARK_LITEPAN_PORT=15211 `
     -e LITEPAN_URL=http://host.docker.internal:15211 `
     -e LINK_ENABLED=off `
