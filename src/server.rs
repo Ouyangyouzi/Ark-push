@@ -562,6 +562,7 @@ pub struct AppState {
     pub fileindex: Arc<NetCache>,
     pub netcache_wake: Arc<tokio::sync::Notify>,
     pub dir_cache: Arc<DirCache>,
+    pub api_cache: Arc<crate::api_cache::ApiCache>,
     pub actor_paths: Arc<ActorPathCache>,
     pub bucket_cache: Arc<BucketCache>,
     pub match_cache: Arc<crate::match_cache::MatchCacheStore>,
@@ -1439,6 +1440,47 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/ark/rename", post(ark_rename))
         .route("/api/ark/resolve", post(ark_resolve))
         .route("/api/ark/delete", post(ark_delete))
+        // 统一 Ark API v1：搜索/匹配/播放/云推送/M3U8 推送/任务查询/目录/演员。
+        .route("/api/ark/v1/status", get(ark_v1_status).post(ark_v1_status))
+        .route("/api/ark/v1/search", post(ark_v1_search))
+        .route("/api/ark/v1/match", post(ark_v1_match))
+        .route("/api/ark/v1/match-dir", post(ark_v1_match_dir))
+        .route("/api/ark/v1/play", post(ark_v1_play))
+        .route("/api/ark/v1/push", post(ark_v1_push))
+        .route("/api/ark/v1/offline", post(ark_v1_push))
+        .route("/api/ark/v1/tasks", get(ark_v1_tasks_list).post(ark_v1_tasks_list))
+        .route("/api/ark/v1/tasks/delete", post(ark_v1_tasks_delete_batch))
+        .route("/api/ark/v1/tasks/{id}", get(ark_v1_task_get).delete(ark_v1_task_delete))
+        .route("/api/ark/v1/tasks/{id}/cancel", post(ark_v1_task_cancel))
+        .route("/api/ark/v1/list", get(ark_v1_list).post(ark_v1_list))
+        .route("/api/ark/v1/dirs", get(ark_v1_dirs).post(ark_v1_dirs))
+        .route("/api/ark/v1/accounts", get(ark_v1_accounts).post(ark_v1_accounts))
+        .route("/api/ark/v1/actor/dirs", post(ark_v1_actor_dirs))
+        .route("/api/ark/v1/actor/by-code", post(ark_v1_actor_by_code))
+        .route("/api/ark/v1/match-folders", post(ark_v1_match_folders))
+        .route("/api/ark/v1/create-folder", post(ark_v1_create_folder))
+        .route("/api/ark/v1/media-info", post(ark_v1_media_info))
+        .route("/api/ark/v1/rename", post(ark_v1_rename))
+        .route("/api/ark/v1/delete", post(ark_v1_delete))
+        .route(
+            "/api/ark/v1/settings/cloud-push",
+            get(ark_v1_cloud_push_settings_get).post(ark_v1_cloud_push_settings_post),
+        )
+        .route(
+            "/api/ark/v1/settings/downloader",
+            get(ark_v1_downloader_settings_get).post(ark_v1_downloader_settings_post),
+        )
+        .route(
+            "/api/ark/v1/settings/m3u8",
+            get(ark_v1_downloader_settings_get).post(ark_v1_downloader_settings_post),
+        )
+        .route(
+            "/api/ark/v1/cache/settings",
+            get(ark_v1_cache_settings_get).post(ark_v1_cache_settings_post),
+        )
+        .route("/api/ark/v1/cache/clear", post(ark_v1_cache_clear))
+        .route("/api/ark/v1/cache/reset-stats", post(ark_v1_cache_reset_stats))
+        .route("/api/ark/v1/tasks/{id}/file", get(ark_v1_task_file))
         .route("/api/actor", get(actor_info))
         .route("/api/actors", get(actors_list))
         .route("/api/actors/favorite", post(actor_favorite))
@@ -1528,7 +1570,22 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .layer(middleware::from_fn(common_headers))
         .layer(cors)
         .layer(middleware::from_fn_with_state(st.clone(), auth_middleware))
+        .layer(middleware::from_fn(interactive_budget_middleware))
         .with_state(st)
+}
+
+/// 交互式 API 的云盘等待预算。前端经过 1Panel/OpenResty 等反向代理访问（默认 60 秒
+/// 超时），云盘防风控排队或冷却不能把同步请求挂到代理超时返回 504。这里给所有
+/// `/api/` 请求设置一个 35 秒预算，超出预算的云盘槽位等待会立即转成友好错误；
+/// 后台任务（tokio::spawn）不经过该中间件，仍可等待完整冷却。
+const INTERACTIVE_CLOUD_BUDGET: Duration = Duration::from_secs(35);
+
+async fn interactive_budget_middleware(req: Request, next: Next) -> Response {
+    if !req.uri().path().starts_with("/api/") {
+        return next.run(req).await;
+    }
+    let deadline = Instant::now() + INTERACTIVE_CLOUD_BUDGET;
+    crate::cloud_guard::with_deadline(deadline, next.run(req)).await
 }
 
 async fn common_headers(req: Request, next: Next) -> Response {
@@ -2927,6 +2984,15 @@ async fn lp_offline(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
 }
 
 async fn submit_push(st: Arc<AppState>, body: Bytes, gate: bool) -> ApiResult {
+    let (status, value) = submit_push_value(st, body, gate).await?;
+    Ok(ok_status(status, value))
+}
+
+async fn submit_push_value(
+    st: Arc<AppState>,
+    body: Bytes,
+    gate: bool,
+) -> Result<(StatusCode, Value), ApiError> {
     let _ = gate;
     let mut payload = parse_body(&body)?;
     for (field, key) in [
@@ -2966,7 +3032,7 @@ async fn submit_push(st: Arc<AppState>, body: Bytes, gate: bool) -> ApiResult {
             }
         }
         if !has_default_account {
-            return Ok(ok_status(
+            return Ok((
                 StatusCode::UNAUTHORIZED,
                 json!({
                     "ok": false,
@@ -2986,7 +3052,7 @@ async fn submit_push(st: Arc<AppState>, body: Bytes, gate: bool) -> ApiResult {
     tokio::spawn(async move {
         run_push(st2, &job_id, payload2).await;
     });
-    Ok(ok_status(
+    Ok((
         StatusCode::ACCEPTED,
         json!({"ok": true, "id": id, "state": "pending", "poll": format!("/api/push/{id}")}),
     ))
@@ -6350,6 +6416,144 @@ fn push_indexed_account_hits(
 
 async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
+    Ok(ok(lp_search_cached(st, v).await?))
+}
+
+async fn lp_search_cached(st: Arc<AppState>, v: Value) -> Result<Value, ApiError> {
+    let keyword = json_str(&v, "keyword");
+    let global_scope = json_bool(&v, "global", false) || json_str(&v, "scope") == "global";
+    let account_id = if global_scope {
+        0
+    } else {
+        json_i64(&v, "account_id", 0)
+    };
+    // 本地硬盘驱动（-2）只扫本地目录/STRM，速度快且不涉及云盘风控，直接执行不缓存。
+    if !global_scope && account_id == LOCAL_ACCOUNT_ID {
+        let mut out = lp_search_inner(st, v).await?;
+        inject_risk_meta(&mut out).await;
+        out["cached"] = json!(false);
+        return Ok(out);
+    }
+    if keyword.trim().is_empty() {
+        return Err(bad("请填写搜索关键词"));
+    }
+    let fresh = json_bool(&v, "fresh", false) || json_bool(&v, "force", false);
+    let scope = json_str(&v, "scope");
+    let path = json_str(&v, "path").trim_matches('/').to_string();
+    let parent_id = json_str(&v, "parent_id");
+    let creds_key = {
+        let raw = format!(
+            "{}|{}|{}",
+            json_str(&v, "litepan_url"),
+            json_str(&v, "username"),
+            json_str(&v, "password")
+        );
+        if raw == "||" {
+            // 使用已保存的 LitePan 连接信息：把其指纹纳入缓存键，换账号/改地址后不会串用旧缓存。
+            let (base, user, pass) = st.pool.creds();
+            format!("stored:{}", sha1_hex(&format!("{base}|{user}|{pass}")))
+        } else {
+            sha1_hex(&raw)
+        }
+    };
+    let key = format!(
+        "lp_search:acct={account_id}:global={global_scope}:kw={}:scope={scope}:path={path}:parent={parent_id}:creds={creds_key}",
+        keyword.trim().to_lowercase()
+    );
+    let policy = crate::api_cache::CachePolicy {
+        hit_ttl: Duration::from_secs(600),
+        empty_ttl: Duration::from_secs(180),
+        error_ttl: Duration::from_secs(120),
+        stale_window: Duration::from_secs(3600),
+        compute_timeout: Duration::from_secs(24),
+    };
+    let timeout_value = json!({
+        "ok": true,
+        "keyword": keyword,
+        "items": [],
+        "errors": ["搜索请求超时（云盘防风控排队中），请稍后重试"],
+        "fallback": [],
+        "timed_out": true,
+    });
+    let st_inner = st.clone();
+    let v_inner = v.clone();
+    let keyword_for_err = keyword.clone();
+    let cached = st
+        .api_cache
+        .run(
+            crate::api_cache::CacheRequest {
+                key,
+                fresh,
+                policy,
+                timeout_value,
+            },
+            || async move {
+                // 内层截止点比缓存整体超时略短，保证超时前能带着部分结果/友好错误返回。
+                let inner_deadline = Instant::now() + Duration::from_secs(21);
+                match crate::cloud_guard::with_deadline(inner_deadline, lp_search_inner(st_inner, v_inner)).await {
+                    Ok(mut body) => {
+                        inject_risk_meta(&mut body).await;
+                        body
+                    }
+                    Err(e) => {
+                        let msg = e
+                            .body
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| "搜索失败".to_string());
+                        let mut body = json!({
+                            "ok": false,
+                            "keyword": keyword_for_err,
+                            "items": [],
+                            "error": msg,
+                            "errors": [msg],
+                            "fallback": [],
+                        });
+                        inject_risk_meta(&mut body).await;
+                        body
+                    }
+                }
+            },
+        )
+        .await;
+    match cached {
+        Ok(result) => {
+            let mut body = result.body;
+            body["cached"] = json!(result.outcome.cached);
+            body["stale"] = json!(result.outcome.stale);
+            body["cache_age_secs"] = json!(result.outcome.age_secs);
+            if !result.outcome.cached {
+                body["fresh"] = json!(fresh);
+            }
+            inject_risk_meta(&mut body).await;
+            Ok(body)
+        }
+        Err(mut timeout_body) => {
+            inject_risk_meta(&mut timeout_body).await;
+            timeout_body["cached"] = json!(false);
+            timeout_body["stale"] = json!(false);
+            timeout_body["cache_age_secs"] = json!(0);
+            Ok(timeout_body)
+        }
+    }
+}
+
+async fn inject_risk_meta(body: &mut Value) {
+    if !body.is_object() {
+        return;
+    }
+    let snap = crate::cloud_guard::snapshot().await;
+    body["risk_controlled"] = json!(snap.is_risk_controlled());
+    body["retry_after_ms"] = json!(snap.retry_after_ms);
+    body["risk_strikes"] = json!(snap.strikes);
+    body["min_interval_ms"] = json!(snap.min_interval_ms);
+    if snap.penalty_remaining_ms > 0 {
+        body["penalty_remaining_ms"] = json!(snap.penalty_remaining_ms);
+    }
+}
+
+async fn lp_search_inner(st: Arc<AppState>, v: Value) -> Result<Value, ApiError> {
     let keyword = json_str(&v, "keyword");
     let global_scope = json_bool(&v, "global", false) || json_str(&v, "scope") == "global";
     let account_id = if global_scope {
@@ -6375,13 +6579,13 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         };
         let (items, truncated) =
             local_search_blocking(st.clone(), keyword.clone(), start_rel).await;
-        return Ok(ok(json!({
+        return Ok(json!({
             "ok": true,
             "keyword": keyword,
             "items": items,
             "local": true,
             "truncated": truncated,
-        })));
+        }));
     }
     if keyword.is_empty() {
         return Err(bad("请填写搜索关键词"));
@@ -6566,29 +6770,29 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         // 掩盖该池自己的远端文件结果。
         sort_search_items(&mut out);
         if native_errors.is_empty() {
-            return Ok(ok(json!({"ok": true, "items": out, "native": true})));
+            return Ok(json!({"ok": true, "items": out, "native": true}));
         }
-        return Ok(ok(json!({
+        return Ok(json!({
             "ok": true, "items": out, "native": true, "errors": native_errors,
-        })));
+        }));
     }
     let client = match st.pool.client_for(&v).await {
         Ok(c) => c,
         Err(e) if global_scope => {
-            return Ok(ok(json!({
+            return Ok(json!({
                 "ok": true, "keyword": keyword, "items": global_items,
                 "errors": [e.to_string()],
-            })));
+            }));
         }
         Err(e) => return Err(bad(e.to_string())),
     };
     let accounts = match client.accounts().await {
         Ok(a) => a,
         Err(e) if global_scope => {
-            return Ok(ok(json!({
+            return Ok(json!({
                 "ok": true, "keyword": keyword, "items": global_items,
                 "errors": [e.to_string()],
-            })));
+            }));
         }
         Err(e) => return Err(bad(e.to_string())),
     };
@@ -6911,7 +7115,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         errors.clear();
     }
     sort_search_items(&mut out);
-    Ok(ok(json!({"ok": true, "keyword": keyword, "items": out, "errors": errors, "fallback": fallback})))
+    Ok(json!({"ok": true, "keyword": keyword, "items": out, "errors": errors, "fallback": fallback}))
 }
 
 fn native_offline_items(raw: &Value) -> Vec<Value> {
@@ -14125,6 +14329,11 @@ async fn ark_search(State(st): State<Arc<AppState>>, headers: HeaderMap, body: B
     if keyword.is_empty() {
         return Err(bad("请填写搜索关键词"));
     }
+    Ok(ok(ark_search_index_value(&st, &v, &keyword)))
+}
+
+/// 纯本地目录索引搜索（NetCache）：不发起任何云盘请求，结果始终来自已同步索引。
+fn ark_search_index_value(st: &Arc<AppState>, v: &Value, keyword: &str) -> Value {
     let want = v.get("account_id").and_then(Value::as_i64).unwrap_or(0);
     let account_filter = match want {
         id if id > 0 => Some(id),
@@ -14134,7 +14343,7 @@ async fn ark_search(State(st): State<Arc<AppState>>, headers: HeaderMap, body: B
     let anchors = canonical_actor_anchors(&[]);
     let mut items: Vec<Value> = Vec::new();
     let mut seen: HashSet<(i64, String)> = HashSet::new();
-    for mut it in st.fileindex.search(&keyword, 300, want) {
+    for mut it in st.fileindex.search(keyword, 300, want) {
         let aid = json_i64(&it, "account_id", 0);
         let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
         if path.is_empty() || !seen.insert((aid, actor_path_identity(&path))) {
@@ -14158,14 +14367,14 @@ async fn ark_search(State(st): State<Arc<AppState>>, headers: HeaderMap, body: B
                 && s.get("building").and_then(Value::as_bool).unwrap_or(false)
         });
     if items.is_empty() {
-        wake_netcache(&st);
+        wake_netcache(st);
     }
-    Ok(ok(json!({
+    json!({
         "ok": true, "keyword": keyword, "items": items, "building": building,
         "source": "netcache",
         "errors": if items.is_empty() && building { vec!["目录缓存正在后台同步，请稍候重试"] } else { vec![] },
         "cached": true,
-    })))
+    })
 }
 
 async fn collect_code_files_in_actor_dirs(
@@ -14320,10 +14529,124 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
     if !ark_guard(&st, &headers, &v) {
         return Ok(ok_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true})));
     }
+    Ok(ok(ark_find_by_code_cached(st, v).await?))
+}
+
+async fn ark_find_by_code_cached(st: Arc<AppState>, v: Value) -> Result<Value, ApiError> {
     let code = json_str(&v, "code");
     let key: String = code.to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     if key.len() < 4 {
-        return Ok(ok(json!({"ok": true, "items": []})));
+        return Ok(json!({"ok": true, "items": []}));
+    }
+    let want = v.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+    let fresh = json_bool(&v, "fresh", false) || json_bool(&v, "force", false);
+    let actor_key = {
+        let mut names: Vec<String> = v
+            .get("actors")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .take(8)
+                    .map(|name| name.to_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names.dedup();
+        names.join(",")
+    };
+    let scope = ark_actor_scope(&st);
+    let scope_key = if scope.is_empty() {
+        String::new()
+    } else {
+        let raw = scope
+            .iter()
+            .map(|(aid, s)| format!("{aid}:{s}"))
+            .collect::<Vec<_>>()
+            .join("|");
+        sha1_hex(&raw)
+    };
+    let cache_key = format!("ark_match:acct={want}:code={key}:actors={actor_key}:scope={scope_key}");
+    let policy = crate::api_cache::CachePolicy {
+        hit_ttl: Duration::from_secs(45 * 60),
+        empty_ttl: Duration::from_secs(180),
+        error_ttl: Duration::from_secs(120),
+        stale_window: Duration::from_secs(2 * 3600),
+        compute_timeout: Duration::from_secs(32),
+    };
+    let timeout_value = json!({
+        "ok": true,
+        "items": [],
+        "source": "timeout",
+        "timed_out": true,
+        "errors": ["匹配请求超时（云盘防风控排队中），请稍后重试"],
+    });
+    let st_inner = st.clone();
+    let v_inner = v.clone();
+    let cached = st
+        .api_cache
+        .run(
+            crate::api_cache::CacheRequest {
+                key: cache_key,
+                fresh,
+                policy,
+                timeout_value,
+            },
+            || async move {
+                let inner_deadline = Instant::now() + Duration::from_secs(28);
+                let mut body = match crate::cloud_guard::with_deadline(
+                    inner_deadline,
+                    ark_find_by_code_inner(st_inner, v_inner),
+                )
+                .await
+                {
+                    Ok(body) => body,
+                    Err(e) => {
+                        let msg = e
+                            .body
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| "匹配失败".to_string());
+                        json!({"ok": false, "items": [], "error": msg, "errors": [msg], "source": "error"})
+                    }
+                };
+                inject_risk_meta(&mut body).await;
+                body
+            },
+        )
+        .await;
+    match cached {
+        Ok(result) => {
+            let mut body = result.body;
+            body["cached"] = json!(result.outcome.cached);
+            body["stale"] = json!(result.outcome.stale);
+            body["cache_age_secs"] = json!(result.outcome.age_secs);
+            if !result.outcome.cached {
+                body["fresh"] = json!(fresh);
+            }
+            inject_risk_meta(&mut body).await;
+            Ok(body)
+        }
+        Err(mut timeout_body) => {
+            inject_risk_meta(&mut timeout_body).await;
+            timeout_body["cached"] = json!(false);
+            timeout_body["stale"] = json!(false);
+            timeout_body["cache_age_secs"] = json!(0);
+            Ok(timeout_body)
+        }
+    }
+}
+
+async fn ark_find_by_code_inner(st: Arc<AppState>, v: Value) -> Result<Value, ApiError> {
+    let code = json_str(&v, "code");
+    let key: String = code.to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    if key.len() < 4 {
+        return Ok(json!({"ok": true, "items": []}));
     }
     let want = v.get("account_id").and_then(Value::as_i64).unwrap_or(0);
     let mut out = Vec::new();
@@ -14401,11 +14724,11 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
                         }
                     }
                 }
-                return Ok(ok(json!({
+                return Ok(json!({
                     "ok": true, "items": out,
                     "source": if out.is_empty() { "none" } else { "fileindex" },
                     "cached": false, "scoped": true,
-                })));
+                }));
             }
             if let Some(store) = actor_store_for(&st, &v).await {
                 let cache_id = store.cache_id();
@@ -14442,7 +14765,7 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
             }
         }
     }
-    Ok(ok(json!({"ok": true, "items": out, "source": if out.is_empty() { "none" } else { "fileindex" }, "cached": false})))
+    Ok(json!({"ok": true, "items": out, "source": if out.is_empty() { "none" } else { "fileindex" }, "cached": false}))
 }
 
 async fn ark_resolve(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
@@ -14486,6 +14809,782 @@ async fn ark_play(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byt
         return Ok(ok_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true})));
     }
     lp_play(State(st), body).await
+}
+
+// ---------------------------------------------------------------- unified Ark API v1
+// 两个油猴脚本与 Docker 容器共用的统一接口层：搜索/匹配/播放/推送/任务查询都收口到
+// /api/ark/v1/*，内部复用原有的缓存、单飞、cloud_guard 风控与 legacy 处理器，保证旧
+// 路由（/api/litepan/*、/api/ark/*、/api/downloader/*、/api/push）行为不变。
+const ARK_V1: &str = "ark-v1";
+
+fn v1_unauthorized() -> Response {
+    ok_status(
+        StatusCode::UNAUTHORIZED,
+        json!({
+            "ok": false, "api": ARK_V1, "ark": true, "login_required": true,
+            "error": "请先登录 Ark-push(统一账号密码)或提供正确的 X-Ark-Key"
+        }),
+    )
+}
+
+fn v1_guard(st: &AppState, headers: &HeaderMap, v: &Value) -> Option<Response> {
+    if ark_guard(st, headers, v) {
+        None
+    } else {
+        Some(v1_unauthorized())
+    }
+}
+
+/// 把补丁字段合并进已有 JSON 响应并保留状态码；非 JSON 响应原样返回。
+/// `patch` 只填补缺失字段，`force` 覆盖已有字段。
+async fn v1_patch_response(resp: Response, patch: Value, force: Value) -> Response {
+    let status = resp.status();
+    let (parts, body) = resp.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 16 * 1024 * 1024).await else {
+        return Response::from_parts(parts, Body::empty());
+    };
+    let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
+        return Response::from_parts(parts, Body::from(bytes));
+    };
+    let Some(obj) = value.as_object_mut() else {
+        return Response::from_parts(parts, Body::from(bytes));
+    };
+    if let Some(p) = patch.as_object() {
+        for (k, val) in p {
+            obj.entry(k.clone()).or_insert_with(|| val.clone());
+        }
+    }
+    if let Some(f) = force.as_object() {
+        for (k, val) in f {
+            obj.insert(k.clone(), val.clone());
+        }
+    }
+    obj.insert("api".into(), json!(ARK_V1));
+    json_response(status, value)
+}
+
+fn unified_task_value(kind: &str, raw: &Value) -> Value {
+    let id = json_str(raw, "id");
+    let state = if kind == "downloader" {
+        json_str(raw, "status")
+    } else {
+        json_str(raw, "state")
+    };
+    // 扁平合并：保留任务原始字段（标题/进度/目标目录/错误等），再补统一字段，
+    // 这样既兼容只认旧 /api/downloader/tasks 结构的调用方，也提供统一的任务视图。
+    let mut out = raw.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("kind".into(), json!(kind));
+        obj.insert("id".into(), json!(id));
+        obj.insert("state".into(), json!(state));
+        obj.insert("status".into(), json!(state));
+        obj.insert("poll".into(), json!(format!("/api/ark/v1/tasks/{id}")));
+        obj.insert("task".into(), raw.clone());
+    }
+    out
+}
+
+async fn ark_v1_status(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let snap = crate::cloud_guard::snapshot().await;
+    Ok(ok(json!({
+        "ok": true,
+        "api": ARK_V1,
+        "version": env!("CARGO_PKG_VERSION"),
+        "auth": ["X-Auth-Token", "X-Api-Key", "X-Ark-Key"],
+        "endpoints": {
+            "status": "/api/ark/v1/status",
+            "search": "/api/ark/v1/search",
+            "match": "/api/ark/v1/match",
+            "match_dir": "/api/ark/v1/match-dir",
+            "play": "/api/ark/v1/play",
+            "push": "/api/ark/v1/push",
+            "offline": "/api/ark/v1/offline",
+            "tasks": "/api/ark/v1/tasks",
+            "list": "/api/ark/v1/list",
+            "dirs": "/api/ark/v1/dirs",
+            "accounts": "/api/ark/v1/accounts",
+            "actor_dirs": "/api/ark/v1/actor/dirs",
+            "actor_by_code": "/api/ark/v1/actor/by-code",
+            "match_folders": "/api/ark/v1/match-folders",
+            "settings_cloud_push": "/api/ark/v1/settings/cloud-push",
+            "settings_m3u8": "/api/ark/v1/settings/m3u8",
+            "cache_settings": "/api/ark/v1/cache/settings",
+            "cache_clear": "/api/ark/v1/cache/clear",
+            "cache_reset_stats": "/api/ark/v1/cache/reset-stats"
+        },
+        "search": {
+            "modes": ["auto", "live", "index"],
+            "default": "auto",
+            "cache": {"hit_ttl_secs": 600, "empty_ttl_secs": 180, "error_ttl_secs": 120, "stale_secs": 3600}
+        },
+        "match": {
+            "cache": {"hit_ttl_secs": 2700, "empty_ttl_secs": 180, "error_ttl_secs": 120, "stale_secs": 7200}
+        },
+        "push": {"modes": ["auto", "cloud", "m3u8"], "default": "auto"},
+        "risk": {
+            "controlled": snap.is_risk_controlled(),
+            "strikes": snap.strikes,
+            "penalty_remaining_ms": snap.penalty_remaining_ms,
+            "retry_after_ms": snap.retry_after_ms,
+            "min_interval_ms": snap.min_interval_ms,
+        },
+    })))
+}
+
+async fn ark_v1_search(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let keyword = json_str(&v, "keyword");
+    if keyword.trim().is_empty() {
+        return Err(bad("请填写搜索关键词"));
+    }
+    let mode_raw = {
+        let m = json_str(&v, "mode");
+        if m.is_empty() {
+            json_str(&v, "source")
+        } else {
+            m
+        }
+    };
+    match mode_raw.trim().to_ascii_lowercase().as_str() {
+        "index" | "netcache" | "cache" | "local_index" => {
+            let mut out = ark_search_index_value(&st, &v, &keyword);
+            out["api"] = json!(ARK_V1);
+            out["mode"] = json!("index");
+            Ok(ok(out))
+        }
+        "live" | "lp" | "litepan" => {
+            let mut live = lp_search_cached(st, v).await?;
+            live["api"] = json!(ARK_V1);
+            live["mode"] = json!("live");
+            Ok(ok(live))
+        }
+        "" | "auto" | "hybrid" => {
+            // 自动模式：先查纯本地索引（零云盘请求），命中直接返回；未命中再走带缓存与
+            // 风控预算的实时搜索。
+            let mut index = ark_search_index_value(&st, &v, &keyword);
+            let has_items = index
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|items| !items.is_empty())
+                .unwrap_or(false);
+            if has_items {
+                index["api"] = json!(ARK_V1);
+                index["mode"] = json!("index");
+                index["auto"] = json!(true);
+                return Ok(ok(index));
+            }
+            let mut live = lp_search_cached(st, v).await?;
+            live["api"] = json!(ARK_V1);
+            live["mode"] = json!("live");
+            live["auto"] = json!(true);
+            Ok(ok(live))
+        }
+        other => Err(bad(format!(
+            "不支持的搜索模式: {other}（可选 auto/live/index）"
+        ))),
+    }
+}
+
+async fn ark_v1_match(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let mut out = ark_find_by_code_cached(st, v).await?;
+    out["api"] = json!(ARK_V1);
+    out["mode"] = json!("match");
+    Ok(ok(out))
+}
+
+async fn ark_v1_match_dir(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = match_dir(State(st), body).await?;
+    Ok(v1_patch_response(resp, json!({"mode": "match-dir"}), json!({})).await)
+}
+
+async fn ark_v1_play(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = lp_play(State(st), body).await?;
+    Ok(v1_patch_response(resp, json!({"mode": "play"}), json!({})).await)
+}
+
+async fn ark_v1_push(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let mode_raw = {
+        let m = json_str(&v, "mode");
+        if m.is_empty() {
+            json_str(&v, "type")
+        } else {
+            m
+        }
+    };
+    let mode = mode_raw.trim().to_ascii_lowercase();
+    let has_cloud_fields = v.get("urls").is_some()
+        || v.get("magnet").is_some()
+        || v.get("target_path").is_some()
+        || v.get("file_name").is_some()
+        || v.get("organize").is_some()
+        || v.get("organize_opts").is_some();
+    let has_download_fields = v.get("url").is_some()
+        || v.get("audio_url").is_some()
+        || v.get("resolution").is_some()
+        || v.get("referer").is_some()
+        || v.get("origin").is_some();
+    let resolved = match mode.as_str() {
+        "cloud" | "offline" | "pan" | "push" | "115" | "litepan" => "cloud",
+        "m3u8" | "downloader" | "download" | "direct" | "hls" => "m3u8",
+        "" | "auto" => {
+            if has_cloud_fields {
+                "cloud"
+            } else if has_download_fields
+                || v.get("target").map(Value::is_object).unwrap_or(false)
+            {
+                "m3u8"
+            } else {
+                "cloud"
+            }
+        }
+        other => {
+            return Err(bad(format!(
+                "不支持的推送模式: {other}（可选 auto/cloud/m3u8）"
+            )))
+        }
+    };
+    if resolved == "cloud" {
+        let (status, mut value) = submit_push_value(st, body, false).await?;
+        let legacy_poll = value
+            .get("poll")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let task_id = value
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("api".into(), json!(ARK_V1));
+            obj.insert("mode".into(), json!("cloud"));
+            obj.insert("task_kind".into(), json!("offline"));
+            if !legacy_poll.is_empty() {
+                obj.insert("legacy_poll".into(), json!(legacy_poll));
+            }
+            if let Some(id) = task_id {
+                obj.insert("task_id".into(), json!(id));
+                obj.insert("poll".into(), json!(format!("/api/ark/v1/tasks/{id}")));
+            }
+        }
+        return Ok(ok_status(status, value));
+    }
+    let (status, mut value) = downloader_create_value(st, body).await?;
+    let task_id = value
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("api".into(), json!(ARK_V1));
+        obj.insert("mode".into(), json!("m3u8"));
+        obj.insert("task_kind".into(), json!("downloader"));
+        if let Some(id) = task_id {
+            obj.insert("task_id".into(), json!(id));
+            obj.insert("poll".into(), json!(format!("/api/ark/v1/tasks/{id}")));
+        }
+    }
+    Ok(ok_status(status, value))
+}
+
+async fn ark_v1_tasks_list(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiResult {
+    let mut v = parse_body(&body)?;
+    for key in ["token", "api_key"] {
+        if v.get(key)
+            .and_then(Value::as_str)
+            .map(str::is_empty)
+            .unwrap_or(true)
+        {
+            if let Some(val) = q.get(key).filter(|s| !s.is_empty()) {
+                v[key] = json!(val);
+            }
+        }
+    }
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let kind_raw = q
+        .get("kind")
+        .cloned()
+        .or_else(|| v.get("kind").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    let kind = match kind_raw.trim().to_ascii_lowercase().as_str() {
+        "" | "all" => "all",
+        "downloader" | "m3u8" | "download" => "downloader",
+        "offline" | "cloud" | "push" | "job" | "jobs" => "offline",
+        other => {
+            return Err(bad(format!(
+                "不支持的 kind: {other}（可选 all/downloader/offline）"
+            )))
+        }
+    };
+    let downloader = st.downloader.list();
+    let jobs = st.jobs.recent(50);
+    let mut tasks: Vec<Value> = Vec::new();
+    if kind == "all" || kind == "downloader" {
+        for t in &downloader {
+            tasks.push(unified_task_value("downloader", t));
+        }
+    }
+    if kind == "all" || kind == "offline" {
+        for j in &jobs {
+            tasks.push(unified_task_value("offline", j));
+        }
+    }
+    let ts = |t: &Value| -> i64 {
+        t.get("created_at")
+            .and_then(Value::as_i64)
+            .or_else(|| t.get("created").and_then(Value::as_i64))
+            .unwrap_or(0)
+    };
+    tasks.sort_by(|a, b| ts(b).cmp(&ts(a)));
+    Ok(ok(json!({
+        "ok": true,
+        "api": ARK_V1,
+        "kind": kind,
+        "tasks": tasks,
+        "downloader": downloader,
+        "jobs": jobs,
+        "stats": st.downloader.stats(),
+        "download_dir": st.cfg.download_dir_resolved(),
+        "max_retries": st.downloader.max_retries(),
+        "record_retention": st.downloader.record_retention().to_value(),
+        "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(),
+    })))
+}
+
+async fn ark_v1_task_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    if let Some(task) = st.downloader.get(&id) {
+        let mut out = unified_task_value("downloader", &task);
+        out["ok"] = json!(true);
+        out["api"] = json!(ARK_V1);
+        return Ok(ok(out));
+    }
+    if let Some(job) = st.jobs.get(&id) {
+        let mut out = unified_task_value("offline", &job);
+        out["ok"] = json!(true);
+        out["api"] = json!(ARK_V1);
+        out["job"] = job;
+        return Ok(ok(out));
+    }
+    Ok(ok_status(
+        StatusCode::NOT_FOUND,
+        json!({"ok": false, "api": ARK_V1, "error": "任务不存在（离线任务在容器重启后会清空）"}),
+    ))
+}
+
+async fn ark_v1_tasks_delete_batch(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = downloader_delete_batch(State(st), body).await?;
+    Ok(v1_patch_response(resp, json!({"mode": "tasks-delete"}), json!({})).await)
+}
+
+async fn ark_v1_task_cancel(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    if st.downloader.get(&id).is_none() && st.jobs.get(&id).is_none() {
+        return Ok(ok_status(
+            StatusCode::NOT_FOUND,
+            json!({"ok": false, "api": ARK_V1, "error": "任务不存在"}),
+        ));
+    }
+    if let Some(task) = st.downloader.get(&id) {
+        let cancelled = st.downloader.cancel(&id);
+        let task = st.downloader.get(&id).unwrap_or(task);
+        let mut out = unified_task_value("downloader", &task);
+        out["ok"] = json!(true);
+        out["api"] = json!(ARK_V1);
+        out["cancelled"] = json!(cancelled);
+        return Ok(ok(out));
+    }
+    Ok(ok_status(
+        StatusCode::BAD_REQUEST,
+        json!({"ok": false, "api": ARK_V1, "error": "离线推送任务暂不支持取消，请等待完成"}),
+    ))
+}
+
+async fn ark_v1_task_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    if st.downloader.get(&id).is_some() {
+        st.downloader.delete(&id);
+        return Ok(ok(json!({
+            "ok": true, "api": ARK_V1, "kind": "downloader", "id": id, "deleted": true
+        })));
+    }
+    if st.jobs.get(&id).is_some() {
+        return Ok(ok_status(
+            StatusCode::BAD_REQUEST,
+            json!({"ok": false, "api": ARK_V1, "error": "离线任务记录暂不支持删除"}),
+        ));
+    }
+    Ok(ok_status(
+        StatusCode::NOT_FOUND,
+        json!({"ok": false, "api": ARK_V1, "error": "任务不存在"}),
+    ))
+}
+
+async fn ark_v1_list(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = lp_list(State(st), headers, body).await?;
+    Ok(v1_patch_response(resp, json!({"mode": "list"}), json!({})).await)
+}
+
+async fn ark_v1_dirs(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = lp_dirs(State(st), body).await?;
+    Ok(v1_patch_response(resp, json!({"mode": "dirs"}), json!({})).await)
+}
+
+async fn ark_v1_accounts(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = lp_accounts(State(st), body).await?;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_actor_dirs(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = actor_dirs(State(st), body).await?;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_actor_by_code(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = actor_by_code(State(st), body).await?;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_cloud_push_settings_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = cloud_push_settings_get(State(st)).await;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_cloud_push_settings_post(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = cloud_push_settings_post(State(st), body).await?;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_downloader_settings_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = downloader_settings_get(State(st)).await;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_downloader_settings_post(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = downloader_settings_post(State(st), body).await?;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+fn v1_cache_owner(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "cloud_push" | "cloud" | "cp" => OWNER_CLOUD,
+        _ => OWNER_M3U8,
+    }
+}
+
+async fn ark_v1_cache_settings_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let mut v = json!({});
+    for key in ["token", "api_key"] {
+        if let Some(val) = q.get(key).filter(|s| !s.is_empty()) {
+            v[key] = json!(val);
+        }
+    }
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let owner = v1_cache_owner(q.get("owner").map(String::as_str).unwrap_or(""));
+    let mut payload = cache_settings_payload(&st, owner);
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("api".into(), json!(ARK_V1));
+    }
+    Ok(ok(payload))
+}
+
+async fn ark_v1_cache_settings_post(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let mut v2 = v.clone();
+    if let Some(obj) = v2.as_object_mut() {
+        let owner = v1_cache_owner(json_str(&v, "owner").as_str());
+        obj.insert("owner".into(), json!(owner));
+    }
+    let resp = match_cache_settings_post(State(st), Bytes::from(v2.to_string())).await?;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_cache_clear(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let mut v2 = v.clone();
+    if let Some(obj) = v2.as_object_mut() {
+        let owner = v1_cache_owner(json_str(&v, "owner").as_str());
+        obj.insert("owner".into(), json!(owner));
+    }
+    let resp = match_cache_clear(State(st), Bytes::from(v2.to_string())).await?;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_cache_reset_stats(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let mut v2 = v.clone();
+    if let Some(obj) = v2.as_object_mut() {
+        let owner = v1_cache_owner(json_str(&v, "owner").as_str());
+        obj.insert("owner".into(), json!(owner));
+    }
+    let resp = match_cache_reset_stats(State(st), Bytes::from(v2.to_string())).await?;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_match_folders(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = downloader_match_folders(State(st), body).await?;
+    Ok(v1_patch_response(resp, json!({"mode": "match-folders"}), json!({})).await)
+}
+
+async fn ark_v1_create_folder(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = lp_create_folder(State(st), body).await?;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_media_info(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = lp_media_info(State(st), headers, body).await?;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_rename(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = ark_rename(State(st), headers, body).await?;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    let v = parse_body(&body)?;
+    if let Some(resp) = v1_guard(&st, &headers, &v) {
+        return Ok(resp);
+    }
+    let resp = ark_delete(State(st), headers, body).await?;
+    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+}
+
+async fn ark_v1_task_file(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let mut v = json!({});
+    for key in ["token", "api_key"] {
+        if let Some(val) = q.get(key).filter(|s| !s.is_empty()) {
+            v[key] = json!(val);
+        }
+    }
+    if !ark_guard(&st, &headers, &v) {
+        return v1_unauthorized();
+    }
+    downloader_file(State(st), Path(id), Query(q), headers).await
 }
 
 async fn ark_rename(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
@@ -20056,6 +21155,14 @@ async fn subscription_update(State(st): State<Arc<AppState>>, Path(id): Path<Str
 }
 
 async fn downloader_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let (status, value) = downloader_create_value(st, body).await?;
+    Ok(ok_status(status, value))
+}
+
+async fn downloader_create_value(
+    st: Arc<AppState>,
+    body: Bytes,
+) -> Result<(StatusCode, Value), ApiError> {
     let payload = parse_body(&body)?;
     let target = match payload.get("target") {
         Some(t) if t.is_object() => resolve_download_target(&st, t).await.map_err(bad)?,
@@ -20063,7 +21170,7 @@ async fn downloader_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiR
     };
     let id = st.downloader.submit(&payload, &target).map_err(bad)?;
     let task = st.downloader.get(&id).unwrap_or(json!({"id": id}));
-    Ok(ok_status(
+    Ok((
         StatusCode::ACCEPTED,
         json!({"ok": true, "id": id, "state": "queued", "task": task}),
     ))

@@ -561,7 +561,17 @@ impl Pan115Store {
         if let Some(form) = form {
             req = req.form(form);
         }
-        crate::cloud_guard::wait_slot().await;
+        if let Some(rem) = crate::cloud_guard::deadline_remaining() {
+            if rem.is_zero() {
+                return Err(Pan115Error::Message(
+                    "115 请求超时（交互预算已用尽）".into(),
+                ));
+            }
+            req = req.timeout(rem);
+        }
+        crate::cloud_guard::wait_slot()
+            .await
+            .map_err(|e| Pan115Error::Message(e.to_string()))?;
         let resp = req
             .send()
             .await
@@ -596,7 +606,9 @@ impl Pan115Store {
         let uid_enc = urlencoding::encode(uid);
         for path in ["/api/1.0/web/1.0/qrcode", "/api/1.0/mac/1.0/qrcode"] {
             let url = format!("{}{}?uid={}", qrcode_base(), path, uid_enc);
-            crate::cloud_guard::wait_slot().await;
+            if crate::cloud_guard::wait_slot().await.is_err() {
+                break;
+            }
             let resp = self
                 .http
                 .get(&url)
@@ -857,7 +869,17 @@ impl Pan115Store {
                 .header(CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
                 .body(body);
         }
-        crate::cloud_guard::wait_slot().await;
+        if let Some(rem) = crate::cloud_guard::deadline_remaining() {
+            if rem.is_zero() {
+                return Err(Pan115Error::Message(
+                    "115 请求超时（交互预算已用尽）".into(),
+                ));
+            }
+            req = req.timeout(rem);
+        }
+        crate::cloud_guard::wait_slot()
+            .await
+            .map_err(|e| Pan115Error::Message(e.to_string()))?;
         let resp = req
             .send()
             .await
@@ -1488,12 +1510,18 @@ impl Pan115Store {
             }
         }
         self.note_auth_attempt();
-        crate::cloud_guard::wait_slot().await;
-        let resp = self
+        crate::cloud_guard::wait_slot()
+            .await
+            .map_err(|e| Pan115Error::Message(e.to_string()))?;
+        let mut refresh_req = self
             .http
             .post(refresh_url())
             .header(USER_AGENT, DEFAULT_UA)
-            .form(&[("refresh_token", refresh_token.as_str())])
+            .form(&[("refresh_token", refresh_token.as_str())]);
+        if let Some(rem) = crate::cloud_guard::deadline_remaining() {
+            refresh_req = refresh_req.timeout(rem.max(std::time::Duration::from_millis(500)));
+        }
+        let resp = refresh_req
             .send()
             .await
             .map_err(|e| {
@@ -1604,7 +1632,17 @@ impl Pan115Store {
             if let Some(headers) = &extra_headers {
                 req = req.headers(headers.clone());
             }
-            crate::cloud_guard::wait_slot().await;
+            if let Some(rem) = crate::cloud_guard::deadline_remaining() {
+                if rem.is_zero() {
+                    return Err(Pan115Error::Message(
+                        "115 请求超时（交互预算已用尽）".into(),
+                    ));
+                }
+                req = req.timeout(rem);
+            }
+            crate::cloud_guard::wait_slot()
+                .await
+                .map_err(|e| Pan115Error::Message(e.to_string()))?;
             let resp = req
                 .send()
                 .await
@@ -1722,7 +1760,9 @@ impl Pan115Store {
             "https://uplb.115.com/4.0/initupload.php?k_ec={}",
             urlencoding::encode(&built.k_ec)
         );
-        crate::cloud_guard::wait_slot().await;
+        crate::cloud_guard::wait_slot()
+            .await
+            .map_err(|e| Pan115Error::Message(e.to_string()))?;
         let resp = self
             .http
             .post(&url)
@@ -1786,7 +1826,9 @@ impl Pan115Store {
     async fn upload_endpoints(&self, cookie: &str) -> (String, String) {
         let mut endpoint = "http://oss-cn-shenzhen.aliyuncs.com".to_string();
         let mut token_url = "https://uplb.115.com/3.0/gettoken.php".to_string();
-        crate::cloud_guard::wait_slot().await;
+        if crate::cloud_guard::wait_slot().await.is_err() {
+            return (endpoint, token_url);
+        }
         if let Ok(resp) = self
             .http
             .get("https://uplb.115.com/3.0/getuploadinfo.php")
@@ -1816,7 +1858,9 @@ impl Pan115Store {
 
     /// 获取 115 上传用的阿里云 OSS 临时凭证。
     async fn upload_oss_token_cookie(&self, cookie: &str, token_url: &str) -> Pan115Result<Value> {
-        crate::cloud_guard::wait_slot().await;
+        crate::cloud_guard::wait_slot()
+            .await
+            .map_err(|e| Pan115Error::Message(e.to_string()))?;
         let resp = self
             .http
             .get(token_url)
@@ -1954,7 +1998,9 @@ impl Pan115Store {
             &bucket,
             &object,
         );
-        crate::cloud_guard::wait_slot().await;
+        crate::cloud_guard::wait_slot()
+            .await
+            .map_err(|e| Pan115Error::Message(e.to_string()))?;
         let resp = self
             .http
             .put(&oss_url)

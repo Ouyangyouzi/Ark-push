@@ -1,4 +1,5 @@
 mod actors;
+mod api_cache;
 mod auth;
 mod backup;
 mod cache_watch;
@@ -179,6 +180,7 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
         fileindex: netcache,
         netcache_wake: Arc::new(tokio::sync::Notify::new()),
         dir_cache: Arc::new(server::DirCache::default()),
+        api_cache: Arc::new(api_cache::ApiCache::new()),
         actor_paths,
         bucket_cache,
         match_cache,

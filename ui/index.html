@@ -7073,14 +7073,61 @@ async function api(path, body, signal){
   const opt = { method: body ? "POST" : "GET", headers: {} };
   if (signal) opt.signal = signal;
   if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
-  const r = await fetch(path, opt);
+  let r = await fetch(path, opt);
   let data = {};
   try { data = await r.json(); } catch(e){}
+  // 统一接口优先：旧后端没有 /api/ark/v1/* 路由（404/405）时自动回退旧接口，
+  // 新后端下云推送/M3U8 推送/缓存设置/任务操作都收口到 /api/ark/v1/*。
+  if (!r.ok && (r.status === 404 || r.status === 405) && !(data && data.api === "ark-v1")) {
+    const legacy = legacyApiPath(path);
+    if (legacy) {
+      const r2 = await fetch(legacy, opt);
+      let data2 = {};
+      try { data2 = await r2.json(); } catch(e){}
+      if (!r2.ok || data2.ok === false) {
+        if (r2.status === 401 && data2.login_required) showLogin();
+        throw new Error(data2.error || ("HTTP " + r2.status));
+      }
+      return data2;
+    }
+  }
   if (!r.ok || data.ok === false) {
     if (r.status === 401 && data.login_required) showLogin();
     throw new Error(data.error || ("HTTP " + r.status));
   }
   return data;
+}
+function legacyApiPath(path){
+  const p = String(path || "");
+  const qIdx = p.indexOf("?");
+  const base = qIdx >= 0 ? p.slice(0, qIdx) : p;
+  const query = qIdx >= 0 ? p.slice(qIdx) : "";
+  if (base === "/api/ark/v1/settings/cloud-push") return "/api/cloud-push/settings";
+  if (base === "/api/ark/v1/settings/downloader" || base === "/api/ark/v1/settings/m3u8") return "/api/downloader/settings";
+  if (base === "/api/ark/v1/cache/settings") return "/api/match-cache/settings" + query;
+  if (base === "/api/ark/v1/cache/clear") return "/api/match-cache/clear";
+  if (base === "/api/ark/v1/cache/reset-stats") return "/api/match-cache/reset-stats";
+  if (base === "/api/ark/v1/match-folders") return "/api/downloader/match-folders";
+  if (base === "/api/ark/v1/tasks") return "/api/downloader/tasks" + query;
+  if (base === "/api/ark/v1/push") return "/api/downloader/tasks";
+  if (base === "/api/ark/v1/offline") return "/api/litepan/offline";
+  if (base === "/api/ark/v1/accounts") return "/api/litepan/accounts";
+  if (base === "/api/ark/v1/list") return "/api/litepan/list";
+  if (base === "/api/ark/v1/dirs") return "/api/litepan/dirs";
+  if (base === "/api/ark/v1/create-folder") return "/api/litepan/create-folder";
+  if (base === "/api/ark/v1/actor/dirs") return "/api/actor/dirs";
+  if (base === "/api/ark/v1/actor/by-code") return "/api/actor/by-code";
+  if (base === "/api/ark/v1/play") return "/api/ark/play";
+  if (base === "/api/ark/v1/rename") return "/api/ark/rename";
+  if (base === "/api/ark/v1/delete") return "/api/ark/delete";
+  if (base === "/api/ark/v1/search") return "/api/ark/search";
+  const mTask = base.match(/^\/api\/ark\/v1\/tasks\/([^/]+)\/cancel$/);
+  if (mTask) return "/api/downloader/tasks/" + mTask[1] + "/cancel";
+  const mTaskId = base.match(/^\/api\/ark\/v1\/tasks\/([^/]+)$/);
+  if (mTaskId) return "/api/downloader/tasks/" + mTaskId[1];
+  const mActor = base.match(/^\/api\/ark\/v1\/actor\/([^/]+)$/);
+  if (mActor) return "/api/actor/" + mActor[1];
+  return "";
 }
 function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function hlKeyword(text, kw){
@@ -8436,7 +8483,7 @@ $("dpickOk").addEventListener("click", async () => {
     const accountId = Number(dpick.accountId) || 0;
     const accountName = dpickAccName();
     try {
-      await api("/api/downloader/settings", {
+      await api("/api/ark/v1/settings/downloader", {
         account_id: accountId,
         account_name: accountName,
         parent_id: dpick.parentId || "",
@@ -14889,7 +14936,7 @@ async function saveM3u8RetentionSettings(){
   const btn = $("btnM3u8RetentionSave");
   if (btn) btn.disabled = true;
   try {
-    await api("/api/downloader/settings", { record_retention: { mode, limit: Number.isFinite(limit) ? limit : 50 } });
+    await api("/api/ark/v1/settings/downloader", { record_retention: { mode, limit: Number.isFinite(limit) ? limit : 50 } });
     if (bar) bar.dataset.dirty = "0";
     toast("M3U8 记录自动清理设置已保存");
     await loadM3u8Records(false);
@@ -16079,7 +16126,7 @@ async function loadM3u8Records(silent){
     if (wrap && !m3u8Records.length) wrap.innerHTML = '<div class="empty">加载中…</div>';
   }
   try {
-    const d = await api("/api/downloader/tasks");
+    const d = await api("/api/ark/v1/tasks?kind=downloader");
     m3u8Records = Array.isArray(d.tasks) ? d.tasks : [];
     m3u8RecordsLast = d;
     syncM3u8RetentionControls(d.record_retention);
@@ -16205,7 +16252,7 @@ async function deleteSelectedM3u8Records(){
   });
   if (!ok) return;
   try {
-    const d = await api("/api/downloader/tasks/delete", { ids });
+    const d = await api("/api/ark/v1/tasks/delete", { ids });
     const done = Number(d && d.deleted);
     const deletedIds = Array.isArray(d && d.ids) ? d.ids : ids;
     deletedIds.forEach(id => m3u8RecordsSelected.delete(String(id)));
@@ -16410,7 +16457,7 @@ $("btnM3u8ManualPush").addEventListener("click", async () => {
   const btn = $("btnM3u8ManualPush");
   btn.disabled = true;
   try {
-    await api("/api/downloader/tasks", { url, title });
+    await api("/api/ark/v1/push", { url, title });
     $("m3u8ManualUrl").value = "";
     $("m3u8ManualTitle").value = "";
     m3u8RecordFilter = "all";
@@ -16441,7 +16488,7 @@ $("m3u8RecordsList").addEventListener("click", async e => {
   if (cancelEl){
     const id = cancelEl.dataset.m3u8Cancel;
     try {
-      await api("/api/downloader/tasks/" + encodeURIComponent(id) + "/cancel", {});
+      await api("/api/ark/v1/tasks/" + encodeURIComponent(id) + "/cancel", {});
       toast("已取消任务");
       loadM3u8Records(false);
     } catch(err){ toast("取消失败：" + err.message, true); }
@@ -16462,7 +16509,7 @@ $("m3u8RecordsList").addEventListener("click", async e => {
     });
     if (!ok) return;
     try {
-      await apiDelete("/api/downloader/tasks/" + encodeURIComponent(id));
+      await apiDelete("/api/ark/v1/tasks/" + encodeURIComponent(id));
       m3u8RecordsSelected.delete(String(id));
       toast("已删除 M3U8 记录");
       loadM3u8Records(false);
@@ -18067,7 +18114,7 @@ function fmtDlSize(n){
 }
 async function loadDownloaderSettings(){
   try {
-    const d = await api("/api/downloader/settings");
+    const d = await api("/api/ark/v1/settings/downloader");
     dlTargetCache = d.target || null;
     dlScopeCache = d.match_scope || { mode: "global", volume: null, volumes: [], pools: [] };
     renderDownloaderScope();
@@ -18144,7 +18191,7 @@ async function saveDownloaderMatchScope(scope){
     volumes: vols,
     pools
   };
-  const d = await api("/api/downloader/settings", { match_scope: payload });
+  const d = await api("/api/ark/v1/settings/downloader", { match_scope: payload });
   dlScopeCache = d.match_scope || payload;
   renderDownloaderScope();
   return d;
@@ -18378,7 +18425,7 @@ function renderCacheSettings(owner, d){
 async function loadCacheSettings(owner){
   const pre = cacheOwnerPrefix(owner);
   try {
-    const d = await api("/api/match-cache/settings?owner=" + encodeURIComponent(owner));
+    const d = await api("/api/ark/v1/cache/settings?owner=" + encodeURIComponent(owner));
     renderCacheSettings(owner, d);
   } catch(e){
     if ($(pre + "CacheStatus")) $(pre + "CacheStatus").textContent = "读取缓存设置失败：" + e.message;
@@ -18393,7 +18440,7 @@ async function saveCacheSettings(owner){
     ttl_hours: (!isNaN(ttl) && ttl > 0) ? ttl : 24
   };
   try {
-    const d = await api("/api/match-cache/settings", { owner, policy });
+    const d = await api("/api/ark/v1/cache/settings", { owner, policy });
     renderCacheSettings(owner, d);
     toast(owner === "cloud_push" ? "云推送缓存设置已保存" : "M3U8 缓存设置已保存");
   } catch(e){ toast("保存缓存设置失败：" + e.message, true); }
@@ -18402,7 +18449,7 @@ async function clearCacheSettings(owner){
   const pre = cacheOwnerPrefix(owner);
   if (!window.confirm(owner === "cloud_push" ? "确定清空云推送演员/番号缓存？" : "确定清空 M3U8 自动匹配缓存？")) return;
   try {
-    const d = await api("/api/match-cache/clear", { owner });
+    const d = await api("/api/ark/v1/cache/clear", { owner });
     renderCacheSettings(owner, d);
     toast(owner === "cloud_push" ? "云推送缓存已清空" : "M3U8 缓存已清空");
   } catch(e){ toast("清空缓存失败：" + e.message, true); }
@@ -18410,7 +18457,7 @@ async function clearCacheSettings(owner){
 async function resetCacheStats(owner){
   if (!window.confirm(owner === "cloud_push" ? "确定重置云推送缓存运行统计？" : "确定重置 M3U8 缓存运行统计？")) return;
   try {
-    const d = await api("/api/match-cache/reset-stats", { owner });
+    const d = await api("/api/ark/v1/cache/reset-stats", { owner });
     renderCacheSettings(owner, d);
     toast(owner === "cloud_push" ? "云推送缓存统计已重置" : "M3U8 缓存统计已重置");
   } catch(e){ toast("重置统计失败：" + e.message, true); }
@@ -18426,7 +18473,7 @@ document.addEventListener("click", e => {
 
 async function loadCloudPushSettings(){
   try {
-    const d = await api("/api/cloud-push/settings");
+    const d = await api("/api/ark/v1/settings/cloud-push");
     cpScopeCache = (d && d.match_scope) || { mode: "global", volume: null, volumes: [], pools: [] };
     renderCloudPushScope();
     if ($("cpSettingsStatus")) $("cpSettingsStatus").textContent = "";
@@ -18441,7 +18488,7 @@ async function saveCloudPushMatchScope(scope){
   const pools = scope && Array.isArray(scope.pools) ? scopePools(scope) : scopePools(cpScopeCache);
   const mode = scope && (scope.mode === "volume" || scope.mode === "pool") ? scope.mode : "global";
   const payload = { mode, volume: vols[0] || null, volumes: vols, pools };
-  const d = await api("/api/cloud-push/settings", { match_scope: payload });
+  const d = await api("/api/ark/v1/settings/cloud-push", { match_scope: payload });
   cpScopeCache = (d && d.match_scope) || payload;
   renderCloudPushScope();
   return d;
@@ -18628,7 +18675,7 @@ $("btnDlSaveConcurrency").addEventListener("click", async () => {
   const btn = $("btnDlSaveConcurrency");
   btn.disabled = true;
   try {
-    const d = await api("/api/downloader/settings", { concurrency: n });
+    const d = await api("/api/ark/v1/settings/downloader", { concurrency: n });
     $("dlConcurrency").value = d.concurrency || n;
     $("dlSettingsStatus").textContent = "同时下载任务数已保存:" + (d.concurrency || n);
     toast("同时下载任务数已保存并生效:" + (d.concurrency || n));
@@ -18642,7 +18689,7 @@ $("btnDlSaveRetries").addEventListener("click", async () => {
   const btn = $("btnDlSaveRetries");
   btn.disabled = true;
   try {
-    const d = await api("/api/downloader/settings", { max_retries: n });
+    const d = await api("/api/ark/v1/settings/downloader", { max_retries: n });
     $("dlMaxRetries").value = d.max_retries != null ? d.max_retries : n;
     $("dlSettingsStatus").textContent = "任务失败重试次数已保存:" + (d.max_retries != null ? d.max_retries : n);
     toast("任务失败重试次数已保存:" + (d.max_retries != null ? d.max_retries : n));
@@ -19602,7 +19649,7 @@ function renderSubSettingsScope(){
 }
 async function loadSubScopeHint(){
   try {
-    const d = await api("/api/downloader/settings");
+    const d = await api("/api/ark/v1/settings/downloader");
     dlScopeCache = d.match_scope || dlScopeCache;
     const scope = dlScopeCache || { mode: "global", volume: null, volumes: [], pools: [] };
     const el = $("subScopeHint");
@@ -20368,7 +20415,7 @@ async function subAutoMatch(){
     let errs = [];
     for (const grp of groups){
       if (subModalState !== st || seq !== st.matchSeq) return;
-      const d = await api("/api/downloader/match-folders", { prefixes: grp, limit: 40 });
+      const d = await api("/api/ark/v1/match-folders", { prefixes: grp, limit: 40 });
       if (subModalState !== st || seq !== st.matchSeq) return;
       const items = Array.isArray(d.items) ? d.items : [];
       if (Array.isArray(d.errors) && d.errors.length) errs = d.errors.slice(0, 2);
@@ -20417,7 +20464,7 @@ async function subMatchWithPrefix(pref){
     if (statusEl){ statusEl.className = "sub-match-status"; statusEl.textContent = "正在按关键词「" + pref + "」检索匹配的后端文件夹…"; }
   if (candBox) candBox.innerHTML = '<div class="hint">正在匹配…</div>';
   try {
-    const d = await api("/api/downloader/match-folders", { prefixes: [pref], limit: 40 });
+    const d = await api("/api/ark/v1/match-folders", { prefixes: [pref], limit: 40 });
     if (subModalState !== st || seq !== st.matchSeq) return;
     const items = Array.isArray(d.items) ? d.items : [];
     const errs = Array.isArray(d.errors) ? d.errors.slice(0, 2) : [];
@@ -22367,9 +22414,17 @@ async function copyText(text){
   }
 }
 async function apiDelete(path){
-  const r = await fetch(path, { method: "DELETE" });
+  let r = await fetch(path, { method: "DELETE" });
   let data = {};
   try { data = await r.json(); } catch(e){}
+  if (!r.ok && (r.status === 404 || r.status === 405) && !(data && data.api === "ark-v1")) {
+    const legacy = legacyApiPath(path);
+    if (legacy) {
+      r = await fetch(legacy, { method: "DELETE" });
+      data = {};
+      try { data = await r.json(); } catch(e){}
+    }
+  }
   if (!r.ok || data.ok === false){
     if (r.status === 401 && data.login_required) showLogin();
     throw new Error(data.error || ("HTTP " + r.status));

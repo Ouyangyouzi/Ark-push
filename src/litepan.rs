@@ -272,6 +272,14 @@ impl LitePanClient {
             if let Some(b) = &body {
                 req = req.json(b);
             }
+            if let Some(rem) = crate::cloud_guard::deadline_remaining() {
+                if rem.is_zero() {
+                    return Err(LitePanError::Message(
+                        "LitePan 请求超时（交互预算已用尽）".into(),
+                    ));
+                }
+                req = req.timeout(rem);
+            }
             let resp = req
                 .send()
                 .await
@@ -292,6 +300,13 @@ impl LitePanClient {
             let text = resp.text().await.unwrap_or_default();
             if !status.is_success() {
                 let body = text.chars().take(300).collect::<String>();
+                if crate::cloud_guard::risk_signal(status.as_u16(), &body) {
+                    crate::cloud_guard::report_risk(&format!(
+                        "litepan {method} {path} HTTP {}",
+                        status.as_u16()
+                    ))
+                    .await;
+                }
                 if let Some(hint) = ark_self_hint(&body) {
                     return Err(LitePanError::Message(hint.into()));
                 }
@@ -326,6 +341,10 @@ impl LitePanClient {
                 let code = dig(&payload, &["code", "error_code"])
                     .map(|v| v.to_string())
                     .unwrap_or_default();
+                if !msg.is_empty() && crate::cloud_guard::risk_signal(status.as_u16(), msg) {
+                    crate::cloud_guard::report_risk(&format!("litepan {method} {path}"))
+                        .await;
+                }
                 if msg.contains("不存在") || msg.contains("已删除") || msg.to_lowercase().contains("not found") {
                     return Err(LitePanError::NotFound(format!(
                         "{method} {path} :{msg} ({code})"
@@ -422,11 +441,24 @@ impl LitePanClient {
             "method": "search",
             "params": {"keyword": keyword.trim(), "account_id": account_id, "limit": limit}
         });
-        let mut req = self.http.post(format!("{}/api/admin/plugins/net-search/rpc", self.base)).json(&body);
-        if let Some(t) = timeout {
-            req = req.timeout(Duration::from_secs(t));
+        crate::cloud_guard::wait_slot()
+            .await
+            .map_err(|e| LitePanError::Message(e.to_string()))?;
+        // 排队后再按剩余预算计算请求超时，避免「排队耗时 + 请求超时」叠加超过交互截止点。
+        let mut req_timeout = Duration::from_secs(timeout.unwrap_or(30));
+        if let Some(rem) = crate::cloud_guard::deadline_remaining() {
+            if rem.is_zero() {
+                return Err(LitePanError::Message(
+                    "net-search 请求超时（交互预算已用尽）".into(),
+                ));
+            }
+            req_timeout = req_timeout.min(rem);
         }
-        crate::cloud_guard::wait_slot().await;
+        let req = self
+            .http
+            .post(format!("{}/api/admin/plugins/net-search/rpc", self.base))
+            .json(&body)
+            .timeout(req_timeout);
         let resp = req
             .send()
             .await
@@ -437,6 +469,12 @@ impl LitePanClient {
             if status == StatusCode::NOT_FOUND {
                 self.net_search_off
                     .store(now + 600, Ordering::Relaxed);
+            } else if crate::cloud_guard::risk_signal(status.as_u16(), &text) {
+                crate::cloud_guard::report_risk(&format!(
+                    "litepan net-search HTTP {}",
+                    status.as_u16()
+                ))
+                .await;
             }
             return Err(LitePanError::Message(format!(
                 " HTTP {}:{}",
@@ -694,15 +732,27 @@ impl LitePanClient {
                 pairs.append_pair(k, v);
             }
         }
-        let req_timeout = Duration::from_secs(timeout.unwrap_or(30));
+        let base_timeout = Duration::from_secs(timeout.unwrap_or(30));
+        let busy_msg = || "云盘接口繁忙（防风控排队中），请稍后重试".to_string();
         let mut last_error = String::new();
         for attempt in 0..3u32 {
-            let mut req = self.http.get(url.clone()).timeout(req_timeout);
-            crate::cloud_guard::wait_slot().await;
+            if let Err(e) = crate::cloud_guard::wait_slot().await {
+                return Err(LitePanError::Message(e.to_string()));
+            }
+            // 排队后再按剩余预算计算本次请求超时，避免排队时间与请求超时叠加。
+            let attempt_timeout = match crate::cloud_guard::deadline_remaining() {
+                Some(rem) if rem.is_zero() => return Err(LitePanError::Message(busy_msg())),
+                Some(rem) => base_timeout.min(rem.max(Duration::from_millis(500))),
+                None => base_timeout,
+            };
+            let req = self.http.get(url.clone()).timeout(attempt_timeout);
             let resp = match req.send().await {
                 Ok(resp) => resp,
                 Err(e) => {
                     last_error = format!("{e}");
+                    if crate::cloud_guard::deadline_remaining().map(|r| r.is_zero()).unwrap_or(false) {
+                        return Err(LitePanError::Message(busy_msg()));
+                    }
                     if attempt < 2 {
                         tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
                         continue;
@@ -713,13 +763,30 @@ impl LitePanClient {
                 }
             };
             let status = resp.status();
+            if status == StatusCode::TOO_MANY_REQUESTS && attempt < 2 {
+                crate::cloud_guard::report_risk(&format!(
+                    "litepan list HTTP {}",
+                    status.as_u16()
+                ))
+                .await;
+            }
             if (status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS) && attempt < 2 {
                 last_error = format!("HTTP {}", status.as_u16());
+                if crate::cloud_guard::deadline_remaining().map(|r| r.is_zero()).unwrap_or(false) {
+                    return Err(LitePanError::Message(busy_msg()));
+                }
                 tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
                 continue;
             }
             let text = resp.text().await.unwrap_or_default();
             if !status.is_success() {
+                if crate::cloud_guard::risk_signal(status.as_u16(), &text) {
+                    crate::cloud_guard::report_risk(&format!(
+                        "litepan list HTTP {}",
+                        status.as_u16()
+                    ))
+                    .await;
+                }
                 return Err(LitePanError::Message(format!(
                     "HTTP {}:{}",
                     status.as_u16(),
