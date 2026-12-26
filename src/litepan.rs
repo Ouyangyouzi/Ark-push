@@ -915,8 +915,9 @@ impl LitePanClient {
         let mut parent_id = String::new();
         let mut walked: Vec<&str> = Vec::new();
         for seg in parts {
+            // 逐级按 parent_id 列目录（LitePan 的 path 参数在 parent_id 为空时不可靠，会返回根目录列表）。
             let listed = self
-                .list_dir(account_id, &parent_id, &walked.join("/"), None)
+                .list_dir(account_id, &parent_id, "", None)
                 .await?;
             let items = listed.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
             let hit = items.iter().find(|i| {

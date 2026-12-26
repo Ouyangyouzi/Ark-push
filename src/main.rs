@@ -109,6 +109,12 @@ async fn build_state(cfg: Config) -> anyhow::Result<Arc<server::AppState>> {
     ));
     let search = Arc::new(search_fts::SearchStore::new(&cfg.state_dir));
     let netcache = Arc::new(netcache::NetCache::new(&cfg.state_dir));
+    {
+        let repaired = netcache.repair_corrupt_dirs();
+        if repaired > 0 {
+            tracing::info!("netcache: repaired {repaired} corrupt dir cache entries");
+        }
+    }
     let pending = Arc::new(pending::PendingStore::new(&cfg.state_dir)?);
     let upload_records = Arc::new(upload_records::UploadRecordStore::new(&cfg.state_dir)?);
     let jobs = Arc::new(jobs::JobStore::new());

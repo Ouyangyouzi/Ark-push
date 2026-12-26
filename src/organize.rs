@@ -254,6 +254,23 @@ impl OrganizeBackend {
         }
     }
 
+    /// 绕过服务端目录缓存强制刷新，整理/清理前确认刚下载完成的文件确实可见。
+    pub async fn list_dir_fresh(&self, account_id: i64, parent_id: &str) -> Result<Value, String> {
+        match self {
+            Self::Lite(client) => client
+                .list_dir_fresh(account_id, parent_id, "", None)
+                .await
+                .map_err(|e| e.to_string()),
+            Self::Native(native) => {
+                let items = native
+                    .list_files(parent_id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "parent_id": parent_id, "items": items }))
+            }
+        }
+    }
+
     pub async fn move_files(
         &self,
         account_id: i64,
@@ -325,8 +342,12 @@ async fn walk(
     if depth > max_depth || out.len() >= 300 {
         return;
     }
-    let Ok(listed) = backend.list_dir(account_id, parent_id).await else {
-        return;
+    let listed = match backend.list_dir_fresh(account_id, parent_id).await {
+        Ok(v) => v,
+        Err(_) => match backend.list_dir(account_id, parent_id).await {
+            Ok(v) => v,
+            Err(_) => return,
+        },
     };
     let items = listed.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut dirs = Vec::new();
@@ -396,8 +417,12 @@ pub async fn organize_dir(
             .iter()
             .filter(|e| e.is_dir && detect_code(&e.name).is_none())
         {
-            let Ok(listed) = backend.list_dir(account_id, &d.id).await else {
-                continue;
+            let listed = match backend.list_dir_fresh(account_id, &d.id).await {
+                Ok(v) => v,
+                Err(_) => match backend.list_dir(account_id, &d.id).await {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                },
             };
             let hit = listed
                 .get("items")

@@ -3851,6 +3851,29 @@ async fn fs_download_signature(
     None
 }
 
+fn offline_sel_by_target<'a>(tasks: &'a [Value], target_path: &str, expect_code: &str) -> Vec<&'a Value> {
+    let code_up = expect_code.to_uppercase();
+    tasks
+        .iter()
+        .filter(|t| {
+            let same_target = t
+                .get("target_display_path")
+                .and_then(Value::as_str)
+                .map(|p| p.trim_end_matches('/'))
+                == Some(target_path.trim_end_matches('/'));
+            if !same_target {
+                return false;
+            }
+            if code_up.is_empty() {
+                return true;
+            }
+            let name = t.get("name").and_then(Value::as_str).unwrap_or("").to_uppercase();
+            let src = t.get("source").and_then(Value::as_str).unwrap_or("").to_uppercase();
+            name.contains(&code_up) || src.contains(&code_up)
+        })
+        .collect()
+}
+
 async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>, target_path: String, reg_ids: Vec<i64>, creds: Value) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3 * 3600);
     // 统一小写：离线任务里的 info_hash 是小写，脚本磁力链接里的 btih 可能是大写。
@@ -3886,25 +3909,18 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
             }
             if let Ok(tasks) = client.offline_tasks_for(account_id, false).await {
                 let sel: Vec<&Value> = if !wanted.is_empty() {
-                    tasks.iter().filter(|t| {
+                    let mut v: Vec<&Value> = tasks.iter().filter(|t| {
                         let tid = t.get("task_id").map(|v| v.to_string().trim_matches('"').to_lowercase()).unwrap_or_default();
                         let ih = t.get("info_hash").map(|v| v.to_string().trim_matches('"').to_lowercase()).unwrap_or_default();
                         wanted.contains(&tid) || wanted.contains(&ih)
-                    }).collect()
+                    }).collect();
+                    if v.is_empty() {
+                        // 任务 id/info_hash 可能对不上（离线接口偶发不回传或换号重提），按目标目录 + 番号兜底匹配。
+                        v = offline_sel_by_target(&tasks, &target_path, &expect_code);
+                    }
+                    v
                 } else {
-                    let code_up = expect_code.to_uppercase();
-                    tasks.iter().filter(|t| {
-                        let same_target = t.get("target_display_path").and_then(Value::as_str).map(|p| p.trim_end_matches('/')) == Some(target_path.trim_end_matches('/'));
-                        if !same_target {
-                            return false;
-                        }
-                        if code_up.is_empty() {
-                            return true;
-                        }
-                        let name = t.get("name").and_then(Value::as_str).unwrap_or("").to_uppercase();
-                        let src = t.get("source").and_then(Value::as_str).unwrap_or("").to_uppercase();
-                        name.contains(&code_up) || src.contains(&code_up)
-                    }).collect()
+                    offline_sel_by_target(&tasks, &target_path, &expect_code)
                 };
                 if sel.is_empty() && !expect_code.is_empty() {
                     // 任务记录可能在很长一段时间后被清理/重新加载；改由目录落盘检测兜底。
@@ -3920,7 +3936,7 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
                     finished = done == sel.len();
                 }
             }
-            if !finished && !expect_code.is_empty() && account_id > 0 && poll_round % 4 == 1 {
+            if !finished && !expect_code.is_empty() && account_id > 0 && poll_round % 2 == 1 {
                 if target_pid.is_none() {
                     if let Ok(resolved) = client.resolve_dir(account_id, &target_path, false).await {
                         let pid = json_str(&resolved, "parent_id");
@@ -4244,7 +4260,16 @@ async fn generate_pending(st: &AppState, ids: &[i64], creds: &Value) -> Result<V
             }
         };
         let parent_id = resolved.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
-        let listed = match client.list_dir(account_id, &parent_id, "", None).await {
+        // 整理/改名/移动后必须绕过 LitePan 目录缓存重新列一次，否则会拿到旧列表，
+        // 误判为“目录里没有找到该文件(可能已被整理改名)”。
+        let listed = match client.list_dir_fresh(account_id, &parent_id, "", None).await {
+            Ok(v) => Ok(v),
+            Err(fresh_err) => match client.list_dir(account_id, &parent_id, "", None).await {
+                Ok(v) => Ok(v),
+                Err(_) => Err(fresh_err),
+            },
+        };
+        let listed = match listed {
             Ok(v) => v,
             Err(e) => {
                 for item in &group {
@@ -4255,7 +4280,14 @@ async fn generate_pending(st: &AppState, ids: &[i64], creds: &Value) -> Result<V
                 continue;
             }
         };
-        let items = listed.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut items = listed.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+        if items.is_empty() {
+            // 刷新后仍为空时退回 resolve_dir 返回的列表再判断一次。
+            let fallback = resolved.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+            if !fallback.is_empty() {
+                items = fallback;
+            }
+        }
         if items.is_empty() {
             for item in &group {
                 if let Some(id) = item.get("id").and_then(Value::as_i64) {
@@ -4269,12 +4301,10 @@ async fn generate_pending(st: &AppState, ids: &[i64], creds: &Value) -> Result<V
             .filter(|it| json_bool(it, "is_dir", false))
             .filter_map(|it| it.get("name").and_then(Value::as_str).map(str::to_string))
             .collect();
-        st.fileindex.replace_dir(
-            account_id,
-            target.trim_matches('/'),
-            &parent_id,
-            &items,
-        );
+        let cache_target = target.trim_matches('/').to_string();
+        if !parent_id.is_empty() || cache_target.is_empty() {
+            st.fileindex.replace_dir(account_id, &cache_target, &parent_id, &items);
+        }
         let _ = code;
         // 嵌入式引擎(以及原生 115 账号)在 Ark 本地生成 STRM；
         // 只有未启用嵌入式引擎时才转交 LitePan 的 STRM 任务，避免目录不在 LitePan 任务范围时整项报错。
@@ -5174,15 +5204,39 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
         if !fresh && (!cache_base.is_empty() || parent_id.is_empty() || parent_id == "0") {
             if let Some((items, last_scan)) = st.fileindex.children(0, &cache_base) {
                 let now = chrono::Utc::now().timestamp();
+                let resp_pid = if !parent_id.is_empty() {
+                    parent_id.to_string()
+                } else if cache_base.is_empty() {
+                    "0".to_string()
+                } else {
+                    st.fileindex.id_for_path(0, &cache_base).unwrap_or_else(|| "0".to_string())
+                };
                 if now - last_scan > 60 {
                     let st2 = st.clone();
                     let base2 = cache_base.clone();
-                    let parent2 = if parent_id.is_empty() { "0".to_string() } else { parent_id.to_string() };
+                    let parent2 = resp_pid.clone();
                     tokio::spawn(async move {
-                        if let Ok(items) = st2.pan115.list_files(&parent2).await {
-                            let (_, removed) = st2.fileindex.replace_dir_with_removed(0, &base2, &parent2, &items);
-                            if !removed.is_empty() {
-                                cache_watch_paths_deleted(&st2, "cloud_sync", NATIVE_CACHE_ACCOUNT, &removed, &[], "115 目录缓存刷新发现已删除项");
+                        // 只有根目录才允许直接用 "0" 列目录；深层目录必须先解析真实 id，
+                        // 否则会把根目录列表错写进深层目录缓存。
+                        let data = if base2.is_empty() || parent2 != "0" {
+                            st2.pan115
+                                .list_files(&parent2)
+                                .await
+                                .map(|items| json!({"parent_id": parent2, "items": items}))
+                        } else {
+                            st2.pan115.resolve_dir(&base2, false).await
+                        };
+                        if let Ok(data) = data {
+                            if let Some(items) = data.get("items").and_then(Value::as_array) {
+                                let pid = data
+                                    .get("parent_id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(&parent2)
+                                    .to_string();
+                                let (_, removed) = st2.fileindex.replace_dir_with_removed(0, &base2, &pid, items);
+                                if !removed.is_empty() {
+                                    cache_watch_paths_deleted(&st2, "cloud_sync", NATIVE_CACHE_ACCOUNT, &removed, &[], "115 目录缓存刷新发现已删除项");
+                                }
                             }
                         }
                     });
@@ -5190,7 +5244,7 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
                 return Ok(ok(json!({
                     "ok": true,
                     "account_id": NATIVE_ACCOUNT_ID,
-                    "parent_id": parent_id,
+                    "parent_id": resp_pid,
                     "items": items,
                     "native": true,
                     "cached": true,
@@ -5247,62 +5301,145 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
     // 目录缓存优先：曾经打开/后台同步过的目录立即返回，不再等网盘接口冷加载。
     if !fresh && cache_allowed {
         if let Some((items, last_scan)) = st.fileindex.children(account_id, &base) {
+            let resp_pid = if !parent_id.is_empty() {
+                parent_id.to_string()
+            } else {
+                st.fileindex.id_for_path(account_id, &base).unwrap_or_default()
+            };
             let stale = chrono::Utc::now().timestamp() - last_scan > 60;
             if stale {
-                let st2 = st.clone();
-                let client2 = client.clone();
-                let base2 = base.clone();
-                let parent2 = parent_id.to_string();
-                tokio::spawn(async move {
-                    if let Ok(data) = client2.list_dir(account_id, &parent2, "", Some(25)).await {
-                        if let Some(items) = data.get("items").and_then(Value::as_array) {
-                            let pid = data
-                                .get("parent_id")
-                                .and_then(Value::as_str)
-                                .unwrap_or(&parent2)
-                                .to_string();
-                            let (_, removed) = st2.fileindex.replace_dir_with_removed(account_id, &base2, &pid, items);
-                            if !removed.is_empty() {
-                                cache_watch_paths_deleted(&st2, "cloud_sync", account_id, &removed, &[], "网盘目录刷新发现已删除项");
-                            }
-                        }
-                    }
-                });
+                spawn_litepan_dir_refresh(st.clone(), client.clone(), account_id, base.clone(), resp_pid.clone());
             }
             return Ok(ok(json!({
                 "ok": true,
                 "account_id": account_id,
-                "parent_id": parent_id,
+                "parent_id": resp_pid,
                 "items": items,
                 "cached": true,
             })));
         }
     }
-    let list_path = if parent_id.is_empty() { path } else { "" };
-    let data = if fresh {
-        client.list_dir_fresh(account_id, parent_id, list_path, Some(25)).await
-    } else {
-        client.list_dir(account_id, parent_id, list_path, Some(25)).await
+    // LitePan 的 /api/files/list 只认 parent_id：parent_id 为空时带 path 会返回根目录列表。
+    // 因此深层目录必须先解析出真实目录 id，再按 parent_id 列目录；无法解析时只做降级返回，绝不写缓存。
+    let mut resolved_pid = parent_id.trim().to_string();
+    let mut resolved_items: Option<Vec<Value>> = None;
+    if resolved_pid.is_empty() && !base.is_empty() {
+        if let Some(id) = st.fileindex.id_for_path(account_id, &base) {
+            resolved_pid = id;
+        }
     }
-    .map_err(|e| bad(e.to_string()))?;
+    if resolved_pid.is_empty() && !base.is_empty() {
+        match client.resolve_dir(account_id, &base, false).await {
+            Ok(data) => {
+                resolved_pid = data
+                    .get("parent_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                resolved_items = data.get("items").and_then(Value::as_array).cloned();
+            }
+            Err(e) => {
+                let fallback = st.fileindex.children_any(account_id, &base);
+                if !fallback.is_empty() {
+                    let resp_pid = st.fileindex.id_for_path(account_id, &base).unwrap_or_default();
+                    return Ok(ok(json!({
+                        "ok": true, "account_id": account_id, "parent_id": resp_pid,
+                        "items": fallback, "cached": true, "partial": true,
+                    })));
+                }
+                return Err(bad(e.to_string()));
+            }
+        }
+    }
+    if resolved_pid.is_empty() && !base.is_empty() {
+        let fallback = st.fileindex.children_any(account_id, &base);
+        if !fallback.is_empty() {
+            return Ok(ok(json!({
+                "ok": true, "account_id": account_id, "parent_id": "",
+                "items": fallback, "cached": true, "partial": true,
+            })));
+        }
+        return Err(bad("无法解析目录：目录可能已被移动/删除，或网盘账号不可用"));
+    }
+    let data = if let Some(items) = resolved_items {
+        json!({"parent_id": resolved_pid, "items": items})
+    } else if fresh {
+        client.list_dir_fresh(account_id, &resolved_pid, "", Some(25)).await.map_err(|e| bad(e.to_string()))?
+    } else {
+        client.list_dir(account_id, &resolved_pid, "", Some(25)).await.map_err(|e| bad(e.to_string()))?
+    };
     if let Some(items) = data.get("items").and_then(Value::as_array) {
         let pid = data
             .get("parent_id")
             .and_then(Value::as_str)
-            .unwrap_or(parent_id)
+            .unwrap_or(&resolved_pid)
             .to_string();
         let mut base = base;
         if base.is_empty() && !pid.is_empty() {
             base = st.fileindex.path_for_file_id(account_id, &pid).unwrap_or_default();
         }
-        if !base.is_empty() || pid.is_empty() {
+        // 路径与目录 id 必须同时确定才写缓存（根目录除外）。
+        if (!base.is_empty() && !pid.is_empty()) || (base.is_empty() && pid.is_empty()) {
             let (_, removed) = st.fileindex.replace_dir_with_removed(account_id, &base, &pid, items);
             if !removed.is_empty() {
                 cache_watch_paths_deleted(&st, "cloud_sync", account_id, &removed, &[], "网盘目录列表发现已删除项");
             }
         }
     }
-    Ok(ok(json!({"ok": true, "account_id": account_id, "parent_id": data.get("parent_id").cloned().unwrap_or(json!(parent_id)), "items": data.get("items").cloned().unwrap_or(json!([]))})))
+    Ok(ok(json!({"ok": true, "account_id": account_id, "parent_id": data.get("parent_id").cloned().unwrap_or(json!(resolved_pid)), "items": data.get("items").cloned().unwrap_or(json!([]))})))
+}
+
+/// 后台刷新 LitePan 目录缓存：只按 parent_id 列目录；路径未知时先解析真实 id，绝不把根目录列表写进深层路径。
+fn spawn_litepan_dir_refresh(
+    st: Arc<AppState>,
+    client: Arc<LitePanClient>,
+    account_id: i64,
+    base: String,
+    known_pid: String,
+) {
+    tokio::spawn(async move {
+        let mut pid = known_pid.trim().to_string();
+        if pid.is_empty() && !base.is_empty() {
+            if let Some(id) = st.fileindex.id_for_path(account_id, &base) {
+                pid = id;
+            }
+        }
+        let mut items: Option<Vec<Value>> = None;
+        let mut resolved_pid = pid.clone();
+        if resolved_pid.is_empty() && !base.is_empty() {
+            match client.resolve_dir(account_id, &base, false).await {
+                Ok(data) => {
+                    resolved_pid = data.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
+                    items = data.get("items").and_then(Value::as_array).cloned();
+                }
+                Err(_) => return,
+            }
+        } else {
+            match client.list_dir(account_id, &resolved_pid, "", Some(25)).await {
+                Ok(data) => {
+                    resolved_pid = data
+                        .get("parent_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&resolved_pid)
+                        .to_string();
+                    items = data.get("items").and_then(Value::as_array).cloned();
+                }
+                Err(_) => return,
+            }
+        }
+        let Some(items) = items else { return };
+        let mut cache_base = base.clone();
+        if cache_base.is_empty() && !resolved_pid.is_empty() {
+            cache_base = st.fileindex.path_for_file_id(account_id, &resolved_pid).unwrap_or_default();
+        }
+        if cache_base.is_empty() != resolved_pid.is_empty() {
+            return;
+        }
+        let (_, removed) = st.fileindex.replace_dir_with_removed(account_id, &cache_base, &resolved_pid, &items);
+        if !removed.is_empty() {
+            cache_watch_paths_deleted(&st, "cloud_sync", account_id, &removed, &[], "网盘目录刷新发现已删除项");
+        }
+    });
 }
 
 fn media_info_cache() -> &'static parking_lot::RwLock<HashMap<String, (Instant, Value)>> {

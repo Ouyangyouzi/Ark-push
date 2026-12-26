@@ -237,7 +237,13 @@
   .fav-tri.on{color:var(--accent)}
   .fav-tri.on svg{fill-opacity:.85}
   .fav-item.drop-on{outline:2px dashed var(--accent);outline-offset:-2px;background:var(--accent-soft)}
-  .li.drop-on{outline:2px dashed var(--accent);outline-offset:-2px;background:var(--accent-soft)}
+  .li.drop-on{outline:2px dashed var(--accent);outline-offset:-2px;background:var(--accent-soft);position:relative}
+  .li.drop-on .name::after{content:"移入";flex:0 0 auto;margin-left:8px;padding:2px 9px;border-radius:999px;background:var(--accent);color:#fff;
+    font-size:11.5px;font-weight:700;line-height:18px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+  .row-drag-ghost{position:fixed;left:0;top:0;z-index:200;pointer-events:none;display:none;align-items:center;gap:6px;padding:5px 12px;
+    border-radius:999px;background:var(--accent);color:#fff;font-size:12.5px;font-weight:700;white-space:nowrap;
+    box-shadow:0 8px 22px rgba(0,0,0,.35);max-width:280px;overflow:hidden;text-overflow:ellipsis}
+  .row-drag-ghost.show{display:inline-flex}
   .li.dragging{opacity:.45}
   .fav-btn{border:none;background:none;color:var(--muted);cursor:pointer;font-size:16px;line-height:1;
     padding:2px 6px;border-radius:7px}
@@ -2797,24 +2803,20 @@
   @media (max-width:560px){
     .dl-scope-tools{grid-template-columns:repeat(2,minmax(0,1fr))}
   }
-  .shortcut-bar{display:flex;align-items:flex-start;gap:8px;margin:-6px 0 10px;padding:0 4px;min-height:32px}
+  .shortcut-bar{display:flex;align-items:flex-start;gap:8px;margin:-6px 0 12px;padding:0 4px;min-height:42px}
   .shortcut-chips{display:flex;flex-wrap:wrap;gap:8px;min-width:0;flex:1}
-  .shortcut-chip{display:inline-flex;align-items:center;gap:6px;max-width:190px;height:32px;padding:0 7px 0 8px;
-    border:1px solid var(--line);border-radius:9px;background:var(--glass);color:var(--text);
-    font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+  .shortcut-chip{display:inline-flex;align-items:center;gap:8px;max-width:240px;height:42px;padding:0 14px 0 10px;
+    border:1px solid var(--line);border-radius:11px;background:var(--glass);color:var(--text);
+    font:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
   .shortcut-chip:hover{background:var(--btn-hov-bg);border-color:var(--chip-on-line);color:var(--accent)}
-  .shortcut-chip-ico{width:18px;height:18px;flex:0 0 18px;display:inline-flex;align-items:center;justify-content:center}
-  .shortcut-chip-ico svg{width:18px;height:18px;display:block}
+  .shortcut-chip-ico{width:26px;height:26px;flex:0 0 26px;display:inline-flex;align-items:center;justify-content:center}
+  .shortcut-chip-ico svg{width:26px;height:26px;display:block}
   .shortcut-chip-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .shortcut-chip-del{width:16px;height:16px;flex:0 0 16px;display:inline-flex;align-items:center;justify-content:center;
-    border-radius:5px;color:var(--muted-2);font-size:12px;font-weight:500;line-height:1;opacity:.55}
-  .shortcut-chip:hover .shortcut-chip-del{opacity:1}
-  .shortcut-chip-del:hover{background:rgba(248,113,113,.18);color:#f87171}
-  .shortcut-fold-btn{flex:0 0 auto;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:var(--glass);
-    color:var(--muted);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
+  .shortcut-fold-btn{flex:0 0 auto;height:42px;padding:0 14px;border:1px solid var(--line);border-radius:11px;background:var(--glass);
+    color:var(--muted);font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
   .shortcut-fold-btn:hover{color:var(--text);border-color:var(--btn-hov-line);background:var(--btn-hov-bg)}
   .shortcut-fold-btn.hidden{display:none!important}
-  .shortcut-collapsed-label{flex:1;min-width:0;height:32px;display:flex;align-items:center;font-size:12px;color:var(--muted);
+  .shortcut-collapsed-label{flex:1;min-width:0;height:42px;display:flex;align-items:center;font-size:13px;color:var(--muted);
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .shortcut-collapsed-label.hidden{display:none!important}
   .name .star-mark{display:inline-block;margin-right:3px;color:#f5b301;font-size:14px;line-height:1;vertical-align:-1px;
@@ -11560,7 +11562,7 @@ function renderRows(){
       : '<span title="' + esc(rel || it.name) + '">' + namePrefix + esc(it.name)
         + (relDir ? ' <em class="filter-rel">' + esc(relDir) + '</em>' : '')
         + '</span>';
-    return '<div class="li' + (checked ? " sel" : "") + '" draggable="true" data-fid="' + esc(String(it.id)) + '">'
+    return '<div class="li' + (checked ? " sel" : "") + '" data-fid="' + esc(String(it.id)) + '">'
       + '<div class="row-check-cell"><input type="checkbox" class="pcheck row-check" data-sel="' + esc(String(it.id)) + '"' + checked + '></div>'
       + '<div class="name" data-idx="' + idx + '">'
       + browseIconHtml(it, k, metaKey, meta)
@@ -11579,6 +11581,7 @@ function renderRows(){
   if (pageSizeSel) pageSizeSel.value = browsePrefs.pageSize;
   $("rows").querySelectorAll(".li").forEach(row => {
     row.addEventListener("click", ev => {
+      if (rowDrag.suppressClick) return;
       if (ev.target.closest(".row-check-cell,input,button,.name")) return;
       const fid = row.dataset.fid;
       if (!fid) return;
@@ -11591,6 +11594,7 @@ function renderRows(){
     });
   });
   $("rows").querySelectorAll(".name").forEach(el => el.addEventListener("click", () => {
+    if (rowDrag.suppressClick) return;
     if (browse.editing || browse.creating) return;
     const it = all[Number(el.dataset.idx)];
     if (!it) return;
@@ -13744,15 +13748,15 @@ function openSearchDir(it){
 async function openPath(accountId, path){
   try {
     const parts = String(path || "").split("/").filter(Boolean);
+    // 一次请求按完整路径解析目录（后端按 path 定位目录并返回 parent_id），不再逐级串行请求
     let parentId = "", stack = [];
-    for (const seg of parts){
+    if (parts.length){
       const d = await api("/api/litepan/list", Object.assign({}, creds(), {
-        account_id: Number(accountId), parent_id: parentId,
-        path: stack.map(s => s.name).join("/"),
+        account_id: Number(accountId), parent_id: "", path: parts.join("/"),
       }));
-      const m = (d.items || []).find(i => i.name === seg && i.is_dir);
-      if (!m){ toast("目录不存在:" + path, true); return; }
-      parentId = m.id; stack.push({ id: m.id, name: seg });
+      parentId = String(d.parent_id || "");
+      if (!parentId){ toast("目录不存在:" + path, true); return; }
+      stack = parts.map((name, i) => ({ id: i === parts.length - 1 ? parentId : "", name }));
     }
     $("searchPanel").classList.add("hidden");
     $("btnBrowseClear").classList.add("hidden");
@@ -13760,7 +13764,7 @@ async function openPath(accountId, path){
       browse.accountId = String(accountId);
       $("accountSel").value = String(accountId);
     }
-    loadDir(parentId, stack.map(s => s.name).join("/"), stack);
+    loadDir(parentId, parts.join("/"), stack);
   } catch(e){ toast("打开目录失败:" + e.message, true); }
 }
 
@@ -14171,28 +14175,22 @@ function renderShortcuts(){
   }
   box.innerHTML = visible.map(({ s, idx }) => {
     const name = s.name || String(s.path || "").split("/").filter(Boolean).pop() || s.path || "快捷入口";
-    return '<button class="shortcut-chip" type="button" data-shortcut="' + idx + '" title="/' + esc(s.path) + '">'
+    return '<button class="shortcut-chip" type="button" data-shortcut="' + idx + '" title="/' + esc(s.path) + '（右键可取消快捷入口）">'
       + '<span class="shortcut-chip-ico" aria-hidden="true">' + ICO_HTML.dir + '</span>'
       + '<span class="shortcut-chip-name">' + esc(name) + '</span>'
-      + '<span class="shortcut-chip-del" data-shortcut-del="' + idx + '" title="移除快捷入口（不会删除文件夹）" aria-label="移除快捷入口">×</span>'
       + '</button>';
   }).join("");
 }
+function removeShortcutAt(idx){
+  const removed = shortcuts.splice(idx, 1)[0];
+  if (!removed) return;
+  saveShortcuts();
+  renderShortcuts();
+  try { renderDpickFavs(); } catch(err){}
+  renderPropsPanel();
+  toast("已取消快捷入口：" + (removed.name || removed.path));
+}
 $("shortcutChips").addEventListener("click", e => {
-  const del = e.target.closest("[data-shortcut-del]");
-  if (del){
-    e.stopPropagation();
-    const idx = Number(del.dataset.shortcutDel);
-    if (Number.isInteger(idx) && shortcuts[idx]){
-      const removed = shortcuts.splice(idx, 1)[0];
-      saveShortcuts();
-      renderShortcuts();
-      try { renderDpickFavs(); } catch(err){}
-      renderPropsPanel();
-      toast("已取消快捷入口：" + (removed.name || removed.path));
-    }
-    return;
-  }
   const chip = e.target.closest("[data-shortcut]");
   if (!chip) return;
   const sc = shortcuts[Number(chip.dataset.shortcut)];
@@ -14202,6 +14200,38 @@ $("shortcutChips").addEventListener("click", e => {
     return;
   }
   openPath(sc.account_id, sc.path);
+});
+// 右键快捷入口：打开 / 取消快捷入口（不再用芯片上的小 × 按钮）
+$("shortcutChips").addEventListener("contextmenu", e => {
+  const chip = e.target.closest("[data-shortcut]");
+  if (!chip) return;
+  e.preventDefault();
+  const idx = Number(chip.dataset.shortcut);
+  const sc = shortcuts[idx];
+  if (!sc) return;
+  if (typeof closeCtx === "function") closeCtx();
+  const menu = $("ctxMenu");
+  if (!menu) return;
+  menu.innerHTML =
+    '<button data-sc-act="open"><span class="ic"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.6c.7 0 1.3.3 1.8.8L12 6h6.5A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg></span><span>打开<small>' + esc("/" + String(sc.path || "")) + '</small></span></button>'
+    + '<div class="ctx-sep"></div>'
+    + '<button data-sc-act="remove" class="danger"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></span><span>取消快捷入口<small>只移除快捷入口，不会删除文件夹</small></span></button>';
+  menu.classList.add("show");
+  menu.style.left = Math.max(8, Math.min(e.clientX, window.innerWidth - 260)) + "px";
+  menu.style.top = Math.max(8, Math.min(e.clientY, window.innerHeight - menu.offsetHeight - 10)) + "px";
+  menu.querySelectorAll("button[data-sc-act]").forEach(b => b.addEventListener("click", () => {
+    const act = b.dataset.scAct;
+    if (typeof closeCtx === "function") closeCtx();
+    if (act === "open"){
+      if (String(sc.account_id) === String(browse.accountId) && sc.path === currentPath()){
+        toast("已经在当前目录");
+        return;
+      }
+      openPath(sc.account_id, sc.path);
+    } else if (act === "remove"){
+      removeShortcutAt(idx);
+    }
+  }));
 });
 $("btnShortcutFold").addEventListener("click", () => {
   if (browsePrefs.shortcutFoldEnabled === false) return;
@@ -14213,29 +14243,21 @@ $("btnShortcutFold").addEventListener("click", () => {
 
 // ---- 路径 → 网盘目录 id(收藏跳转 / 拖动移动共用) ----
 async function resolveFolderPath(accountId, path){
-  let parentId = "", stack = [];
-  for (const seg of String(path || "").split("/").filter(Boolean)){
-    const d = await api("/api/litepan/list", Object.assign({}, creds(), {
-      account_id: Number(accountId), parent_id: parentId,
-      path: stack.map(s => s.name).join("/"),
-    }));
-    const m = (d.items || []).find(i => i.name === seg && i.is_dir);
-    if (!m) return null;
-    parentId = m.id;
-    stack.push({ id: m.id, name: seg });
-  }
+  const parts = String(path || "").split("/").filter(Boolean);
+  if (!parts.length) return { parentId: "", stack: [] };
+  // 一次请求按完整路径解析目录 id（后端按 path 定位），不再逐级串行请求
+  const d = await api("/api/litepan/list", Object.assign({}, creds(), {
+    account_id: Number(accountId), parent_id: "", path: parts.join("/"),
+  }));
+  const parentId = String(d.parent_id || "");
+  if (!parentId) return null;
+  const stack = parts.map((name, i) => ({ id: i === parts.length - 1 ? parentId : "", name }));
   return { parentId, stack };
 }
 
-// ---- 鼠标拖动文件/文件夹 → 文件夹/收藏目录(批量移动) ----
-let dragIdsCache = [];
-function favDragIds(e){
-  try {
-    const raw = e.dataTransfer.getData("application/x-ark-ids") || e.dataTransfer.getData("text/plain");
-    const arr = JSON.parse(raw || "[]");
-    return Array.isArray(arr) ? arr.map(String).filter(Boolean) : [];
-  } catch(err){ return []; }
-}
+// ---- 鼠标拖动文件/文件夹 → 文件夹(批量移动) ----
+// 改为指针事件（左键 / 右键按住拖动均可）：原生 HTML5 拖放在行图标/文字上经常拖不起来也没有提示，
+// 现在拖动时目标文件夹高亮并显示「移入」徽标，光标旁显示跟随提示，松开即调用移动接口。
 function checkedBrowseIds(){
   const out = [];
   document.querySelectorAll("#rows input[data-sel]:checked").forEach(cb => {
@@ -14246,12 +14268,10 @@ function checkedBrowseIds(){
   return [...browse.sel].map(String).filter(Boolean);
 }
 function dragIdsForRow(rowId){
-  const checked = checkedBrowseIds();
   const id = String(rowId || "");
-  if (checked.length){
-    browse.sel = new Set(checked);
-    return checked;
-  }
+  const checked = checkedBrowseIds();
+  // 只有被拖动的行本身在已勾选集合里时才批量移动勾选项，否则只移动当前拖动的这一行
+  if (id && checked.includes(id)){ browse.sel = new Set(checked); return checked; }
   return id ? [id] : [];
 }
 function setDraggingRows(ids){
@@ -14260,79 +14280,34 @@ function setDraggingRows(ids){
     row.classList.toggle("dragging", set.has(String(row.dataset.fid || "")));
   });
 }
-function dragPayloadIds(e){
-  let ids = favDragIds(e);
-  if (!ids.length && dragIdsCache.length) ids = dragIdsCache.slice();
-  return ids;
-}
-$("rows").addEventListener("dragstart", e => {
-  if (browse.editing){ e.preventDefault(); return; }
-  const row = e.target.closest(".li");
-  if (!row) return;
-  const id = row.dataset.fid;
-  if (!id) return;
-  const ids = dragIdsForRow(id);
-  dragIdsCache = ids.slice();
-  e.dataTransfer.setData("application/x-ark-ids", JSON.stringify(ids));
-  e.dataTransfer.setData("text/plain", JSON.stringify(ids));
-  e.dataTransfer.effectAllowed = "move";
-  setDraggingRows(ids);
-});
-$("rows").addEventListener("dragend", () => {
-  dragIdsCache = [];
-  document.querySelectorAll("#rows .li.dragging").forEach(x => x.classList.remove("dragging"));
-  document.querySelectorAll("#rows .li.drop-on").forEach(x => x.classList.remove("drop-on"));
-});
-// 拖动到列表里的文件夹 = 移动进去
 function rowItemById(id){
   return (browse.sorted || []).find(i => String(i.id) === String(id)) || null;
 }
-$("rows").addEventListener("dragover", e => {
-  const row = e.target.closest(".li");
-  if (!row) return;
-  const target = rowItemById(row.dataset.fid);
-  if (!target || !target.is_dir) return;
-  const ids = dragIdsCache.length ? dragIdsCache : favDragIds(e);
-  if (ids.includes(String(target.id))) return;
-  e.preventDefault();
-  e.dataTransfer.dropEffect = "move";
-  document.querySelectorAll("#rows .li.drop-on").forEach(x => x.classList.remove("drop-on"));
-  row.classList.add("drop-on");
-});
-$("rows").addEventListener("dragleave", e => {
-  const row = e.target.closest(".li");
-  if (row && !row.contains(e.relatedTarget)) row.classList.remove("drop-on");
-});
-$("rows").addEventListener("drop", async e => {
-  const row = e.target.closest(".li");
-  if (!row) return;
-  row.classList.remove("drop-on");
-  const target = rowItemById(row.dataset.fid);
-  const ids = dragPayloadIds(e);
-  dragIdsCache = [];
-  if (!target || !target.is_dir || !ids.length) return;
-  if (ids.includes(String(target.id))){ toast("不能把文件夹移动到它自己里面", true); return; }
-  e.preventDefault();
-  try {
-    await api("/api/litepan/move", Object.assign({}, creds(), {
-      account_id: Number(browse.accountId),
-      file_ids: ids,
-      target_parent_id: String(target.id),
-      parent_id: browse.parentId,
-    }));
-    toast("已移动 " + ids.length + " 项到「" + target.name + "」");
-    browse.sel.clear(); updateSelBar();
-    loadDir(browse.parentId, currentPath(), browse.stack);
-  } catch(err){ toast("移动失败:" + err.message, true); }
-});
-
-// ---- 右键按住拖动:文件夹/文件 → 另一个文件夹(松开即移动) ----
-const rowDrag = { row: null, item: null, startX: 0, startY: 0, active: false, target: null, ids: [], suppressCtx: false };
+const rowDrag = { row: null, item: null, startX: 0, startY: 0, active: false, target: null, ids: [], suppressCtx: false, suppressClick: false, ghost: null };
+function rowDragGhostEl(){
+  if (rowDrag.ghost && rowDrag.ghost.isConnected) return rowDrag.ghost;
+  let el = document.getElementById("rowDragGhost");
+  if (!el){
+    el = document.createElement("div");
+    el.id = "rowDragGhost";
+    el.className = "row-drag-ghost";
+    document.body.appendChild(el);
+  }
+  rowDrag.ghost = el;
+  return el;
+}
+function rowDragGhostText(target){
+  const n = rowDrag.ids.length;
+  if (target) return "移入「" + String(target.name || "").slice(0, 24) + "」";
+  if (n > 1) return "移动 " + n + " 项到文件夹…";
+  return "移动「" + String((rowDrag.item && rowDrag.item.name) || "").slice(0, 24) + "」…";
+}
 function rowDragClear(){
   document.querySelectorAll("#rows .li.dragging, #rows .li.drop-on").forEach(x => {
     x.classList.remove("dragging"); x.classList.remove("drop-on");
   });
   document.body.style.cursor = "";
+  if (rowDrag.ghost){ rowDrag.ghost.classList.remove("show"); rowDrag.ghost.textContent = ""; }
   rowDrag.row = null; rowDrag.item = null; rowDrag.active = false;
   rowDrag.target = null; rowDrag.ids = [];
   document.removeEventListener("mousemove", rowDragMove, true);
@@ -14342,6 +14317,7 @@ function rowDragMove(e){
   if (!rowDrag.row) return;
   if (!rowDrag.active && Math.hypot(e.clientX - rowDrag.startX, e.clientY - rowDrag.startY) > 6){
     rowDrag.active = true;
+    if (typeof closeCtx === "function") closeCtx();
     setDraggingRows(rowDrag.ids);
     document.body.style.cursor = "grabbing";
   }
@@ -14356,6 +14332,11 @@ function rowDragMove(e){
     trow.classList.add("drop-on");
     rowDrag.target = target;
   }
+  const ghost = rowDragGhostEl();
+  ghost.textContent = rowDragGhostText(rowDrag.target);
+  ghost.classList.add("show");
+  ghost.style.left = Math.round(e.clientX + 14) + "px";
+  ghost.style.top = Math.round(e.clientY + 14) + "px";
 }
 async function rowDragUp(e){
   if (!rowDrag.row) return;
@@ -14365,7 +14346,8 @@ async function rowDragUp(e){
   if (active){
     e.preventDefault();
     rowDrag.suppressCtx = true;
-    setTimeout(() => { rowDrag.suppressCtx = false; }, 350);
+    rowDrag.suppressClick = true;
+    setTimeout(() => { rowDrag.suppressCtx = false; rowDrag.suppressClick = false; }, 350);
   }
   rowDragClear();
   if (active && target && ids.length){
@@ -14383,9 +14365,11 @@ async function rowDragUp(e){
   }
 }
 $("rows").addEventListener("mousedown", e => {
-  if (e.button !== 2) return;
+  if (e.button !== 0 && e.button !== 2) return;
+  if (browse.editing || browse.creating) return;
   const row = e.target.closest(".li");
   if (!row) return;
+  if (e.button === 0 && e.target.closest("input,button,.row-check-cell,.rename-input")) return;
   const it = rowItemById(row.dataset.fid);
   if (!it) return;
   rowDrag.row = row; rowDrag.item = it;
