@@ -3180,8 +3180,15 @@ async fn find_existing_author_folder_target(st: &Arc<AppState>, author: &str) ->
         return None;
     }
     let prefixes = vec![author.to_string()];
-    // 只在后端固定搜索范围内查找已存在的作者目录，不再带 ignore_scope 做全局回退。
-    let (items, _) = crate::server::match_folders_core(st, &prefixes, 0, 12, false, "", None).await;
+    let mut items = Vec::new();
+    for ignore_scope in [false, true] {
+        let (found, _) =
+            crate::server::match_folders_core(st, &prefixes, 0, 12, ignore_scope, "", None).await;
+        items = found;
+        if !items.is_empty() {
+            break;
+        }
+    }
     for it in items {
         let name = it.get("name").and_then(Value::as_str).unwrap_or("");
         let path = it.get("path").and_then(Value::as_str).unwrap_or("");

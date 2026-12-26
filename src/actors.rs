@@ -1,8 +1,6 @@
 use crate::search_fts::SearchStore;
 use crate::state::StateStore;
-use crate::util::{
-    actor_from_path, fold_actor_variants, norm_actor_name, read_json, sha1_hex, write_json,
-};
+use crate::util::{actor_from_path, norm_actor_name, read_json, sha1_hex, write_json};
 use chrono::Datelike;
 use parking_lot::{Mutex, RwLock};
 use reqwest::Client;
@@ -764,7 +762,7 @@ impl ActorService {
     }
 
     fn is_actor_folder(name: &str, path: &str) -> bool {
-        let wanted = fold_actor_variants(&norm_actor_name(name).to_lowercase());
+        let wanted = norm_actor_name(name).to_lowercase();
         if wanted.is_empty() {
             return false;
         }
@@ -773,23 +771,8 @@ impl ActorService {
             return false;
         }
         let cleaned = last.replace('学', "学").replace('艺', "芸");
-        // 目录名常写成「川上優, 川上ゆう」这种多别名形式：逐个拆分比较，
-        // 并折叠繁简/日文异体写法，避免同一演员因写法不同被漏掉。
-        for alias in cleaned.split(|c: char| {
-            matches!(
-                c,
-                ',' | '，' | '、' | ';' | '；' | '/' | '\\' | '|' | '&' | '＆'
-            )
-        }) {
-            let actual = fold_actor_variants(&norm_actor_name(alias.trim()).to_lowercase());
-            if actual.is_empty() {
-                continue;
-            }
-            if actual == wanted || actual.contains(&wanted) || wanted.contains(&actual) {
-                return true;
-            }
-        }
-        false
+        let actual = norm_actor_name(&cleaned).to_lowercase();
+        actual == wanted || actual.contains(&wanted) || wanted.contains(&actual)
     }
 
     fn actor_folders(name: &str, values: &[Value]) -> Vec<Value> {

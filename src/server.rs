@@ -21,9 +21,8 @@ use crate::search::{doc_id, match_keyword, normalize_key};
 use crate::search_fts::SearchStore;
 use crate::state::StateStore;
 use crate::util::{
-    actor_from_path, atomic_write, content_type_for, ext_lower, fold_actor_variants, html_escape,
-    json_bool, json_i64, json_str, nfkc, norm_actor_name, read_json, safe_join, sha1_hex, stem,
-    write_json,
+    actor_from_path, atomic_write, content_type_for, ext_lower, html_escape, json_bool, json_i64,
+    json_str, nfkc, norm_actor_name, read_json, safe_join, sha1_hex, stem, write_json,
 };
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State};
@@ -45,8 +44,6 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 use tower_http::cors::{Any, CorsLayer};
-
-mod local_search_impl;
 
 /// 目录列表内存缓存：搜索校验/补搜时同一目录只请求 LitePan 一次。
 #[derive(Default)]
@@ -102,51 +99,6 @@ impl DirCache {
     pub fn clear(&self) {
         self.inner.write().clear();
     }
-}
-
-/// 本地搜索缓存条目：按 (起始目录, 关键词) 缓存，多张卡片并发搜索时合并为一次磁盘遍历。
-const LOCAL_SEARCH_CACHE_TTL_SECS: u64 = 45;
-const LOCAL_SEARCH_CACHE_MAX_ENTRIES: usize = 256;
-
-#[derive(Clone)]
-pub struct LocalSearchEntry {
-    items: Vec<Value>,
-    truncated: bool,
-    errors: Vec<String>,
-    at: Instant,
-}
-
-fn local_search_cache_get(st: &AppState, key: &str) -> Option<(Vec<Value>, bool, Vec<String>)> {
-    let map = st.local_search_cache.lock();
-    let entry = map.get(key)?;
-    if entry.at.elapsed().as_secs() > LOCAL_SEARCH_CACHE_TTL_SECS {
-        return None;
-    }
-    Some((entry.items.clone(), entry.truncated, entry.errors.clone()))
-}
-
-fn local_search_cache_put(st: &AppState, key: String, items: Vec<Value>, truncated: bool, errors: Vec<String>) {
-    let mut map = st.local_search_cache.lock();
-    if map.len() >= LOCAL_SEARCH_CACHE_MAX_ENTRIES {
-        map.retain(|_, e| e.at.elapsed().as_secs() <= LOCAL_SEARCH_CACHE_TTL_SECS);
-        if map.len() >= LOCAL_SEARCH_CACHE_MAX_ENTRIES {
-            map.clear();
-        }
-    }
-    map.insert(
-        key,
-        LocalSearchEntry {
-            items,
-            truncated,
-            errors,
-            at: Instant::now(),
-        },
-    );
-}
-
-fn clear_local_search_cache(st: &AppState) {
-    st.local_search_cache.lock().clear();
-    local_search_impl::clear_snapshots();
 }
 
 fn normalize_path_segments(raw: &str) -> Vec<String> {
@@ -610,9 +562,6 @@ pub struct AppState {
     pub fileindex: Arc<NetCache>,
     pub netcache_wake: Arc<tokio::sync::Notify>,
     pub dir_cache: Arc<DirCache>,
-    pub local_search_cache: Arc<parking_lot::Mutex<HashMap<String, LocalSearchEntry>>>,
-    pub local_search_slots: Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
-    pub local_search_permits: Arc<tokio::sync::Semaphore>,
     pub actor_paths: Arc<ActorPathCache>,
     pub bucket_cache: Arc<BucketCache>,
     pub match_cache: Arc<crate::match_cache::MatchCacheStore>,
@@ -998,75 +947,6 @@ fn ark_actor_scope(st: &AppState) -> Vec<(i64, String)> {
         Some("volume") => scope_volume_entries(&scope),
         Some("pool") => scope_pool_entries(&scope),
         _ => Vec::new(),
-    }
-}
-
-/// 演员目录相关接口实际生效的范围：
-/// - auto（默认）：优先下载器固定搜索范围（downloader_match_scope），没配置时兼容旧的云推送范围；
-/// - downloader：只认下载器固定范围；- cloud_push：只认云推送范围；- global：不限制。
-/// 下载器范围配置损坏时返回 error（fail-closed），不再静默退回全局。
-#[derive(Clone, Debug)]
-struct EffectiveActorScope {
-    entries: Vec<(i64, String)>,
-    source: &'static str,
-    error: Option<String>,
-}
-
-fn effective_actor_scope(st: &AppState, requested: &str) -> EffectiveActorScope {
-    let req = requested.trim().to_ascii_lowercase();
-    let req = if req.is_empty() { "auto".to_string() } else { req };
-    if !matches!(req.as_str(), "auto" | "downloader" | "cloud_push" | "global") {
-        return EffectiveActorScope {
-            entries: Vec::new(),
-            source: "global",
-            error: Some(format!(
-                "未知的 scope_source：{requested}（可选 auto / downloader / cloud_push / global）"
-            )),
-        };
-    }
-    if req == "global" {
-        return EffectiveActorScope {
-            entries: Vec::new(),
-            source: "global",
-            error: None,
-        };
-    }
-    let cloud_entries = ark_actor_scope(st);
-    if req == "auto" || req == "downloader" {
-        let parsed = parse_downloader_scope(st);
-        if let Some(err) = parsed.error {
-            return EffectiveActorScope {
-                entries: Vec::new(),
-                source: "downloader",
-                error: Some(err),
-            };
-        }
-        if parsed.mode != "global" && !parsed.entries.is_empty() {
-            return EffectiveActorScope {
-                entries: parsed.entries,
-                source: "downloader",
-                error: None,
-            };
-        }
-        if req == "downloader" {
-            return EffectiveActorScope {
-                entries: Vec::new(),
-                source: "global",
-                error: None,
-            };
-        }
-    }
-    if !cloud_entries.is_empty() {
-        return EffectiveActorScope {
-            entries: cloud_entries,
-            source: "cloud_push",
-            error: None,
-        };
-    }
-    EffectiveActorScope {
-        entries: Vec::new(),
-        source: "global",
-        error: None,
     }
 }
 
@@ -1591,7 +1471,6 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/runtime/storage", get(runtime_storage))
         .route("/api/downloader/tasks", get(downloader_list).post(downloader_create))
         .route("/api/downloader/match-folders", post(downloader_match_folders))
-        .route("/api/downloader/match-folders/manual", post(downloader_match_folders_manual))
         .route("/api/downloader/settings", get(downloader_settings_get).post(downloader_settings_post))
         .route("/api/cloud-push/settings", get(cloud_push_settings_get).post(cloud_push_settings_post))
         .route("/api/match-cache/settings", get(match_cache_settings_get).post(match_cache_settings_post))
@@ -5136,59 +5015,25 @@ async fn lp_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             return Ok(ok(json!({"ok": true, "roots": roots, "dirs": idx_dirs, "scanned": 0, "cached": true})));
         }
     }
-    // 实时 BFS 受全局限速/风控冷却、调用次数与时间预算约束，并把发现的目录写回索引，
-    // 重复调用直接命中 index 分支，避免每次 /api/litepan/dirs 都重走整棵目录树。
-    if crate::cloud_guard::in_cooldown().await {
-        return Ok(ok(json!({
-            "ok": true, "roots": roots, "dirs": [], "scanned": 0,
-            "cached": false, "truncated": true,
-            "errors": ["云盘接口风控冷却中，已跳过实时目录扫描，请稍后重试"],
-        })));
-    }
     let anchors = canonical_actor_anchors(&roots);
     let mut seen_live: HashSet<String> = HashSet::new();
     let mut dirs = Vec::new();
-    let mut upsert_rows: Vec<Value> = Vec::new();
     let mut visited = 0usize;
-    let mut live_calls = 0usize;
-    let live_call_budget = 80usize;
-    let live_deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    let mut truncated = false;
-    'roots: for root in &roots {
-        if live_calls >= live_call_budget
-            || std::time::Instant::now() >= live_deadline
-            || crate::cloud_guard::in_cooldown().await
-        {
-            truncated = true;
-            break;
-        }
+    for root in &roots {
         let rp = format!("/{}", root.trim_matches('/'));
-        live_calls += 1;
         let Ok(resolved) = client.resolve_dir(account_id, &rp, false).await else {
             continue;
         };
-        if crate::cloud_guard::in_cooldown().await {
-            truncated = true;
-            break;
-        }
         let start_id = resolved.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
         let mut queue: Vec<(String, String, usize)> = vec![(start_id, rp.trim_end_matches('/').to_string(), 0)];
         let mut head = 0usize;
         while head < queue.len() && dirs.len() < max_dirs && visited < max_dirs * 2 {
-            if live_calls >= live_call_budget
-                || std::time::Instant::now() >= live_deadline
-                || crate::cloud_guard::in_cooldown().await
-            {
-                truncated = true;
-                break 'roots;
-            }
             let (pid, cur, d) = queue[head].clone();
             head += 1;
             if d >= depth || pid.is_empty() {
                 continue;
             }
             visited += 1;
-            live_calls += 1;
             let Ok(listed) = client.list_dir(account_id, &pid, "", None).await else {
                 continue;
             };
@@ -5209,32 +5054,17 @@ async fn lp_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 if full.is_empty() || !seen_live.insert(actor_path_identity(&full)) {
                     continue;
                 }
-                upsert_rows.push(json!({
-                    "id": id, "name": name, "path": full,
-                    "is_dir": true, "size": 0, "account_id": account_id,
-                }));
-                dirs.push(json!({"path": full, "name": name, "id": id}));
+                dirs.push(json!({"path": full, "name": name}));
                 if !id.is_empty() {
                     queue.push((id, format!("/{full}"), d + 1));
                 }
                 if dirs.len() >= max_dirs {
-                    truncated = true;
                     break;
                 }
             }
         }
     }
-    if !upsert_rows.is_empty() {
-        let _ = st.fileindex.upsert(account_id, &upsert_rows);
-    }
-    let mut errors: Vec<String> = Vec::new();
-    if truncated {
-        errors.push("实时目录扫描已按风控限速/时间预算提前结束，结果可能不完整，请稍后重试".to_string());
-    }
-    Ok(ok(json!({
-        "ok": true, "roots": roots, "dirs": dirs, "scanned": visited,
-        "cached": false, "truncated": truncated, "errors": errors,
-    })))
+    Ok(ok(json!({"ok": true, "roots": roots, "dirs": dirs, "scanned": visited})))
 }
 
 async fn lp_organize(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
@@ -5264,12 +5094,7 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
             .and_then(Value::as_str)
             .or_else(|| v.get("parent_id").and_then(Value::as_str))
             .unwrap_or("");
-        let st_list = st.clone();
-        let path_list = path.to_string();
-        let listed = tokio::task::spawn_blocking(move || local_list_directory(&st_list, &path_list))
-            .await
-            .unwrap_or_else(|_| Err("本地目录列表任务异常中止".to_string()));
-        return listed.map(ok).map_err(|e| bad(e));
+        return local_list_directory(&st, path).map(ok).map_err(|e| bad(e));
     }
     if native_active_for(&st, requested_account) {
         let parent_id = v.get("parent_id").and_then(Value::as_str).unwrap_or("");
@@ -5970,36 +5795,6 @@ fn local_dir_identity(path: &FsPath) -> Option<(u64, u64)> {
 /// 挂进容器（如 /app/strm ← /mnt/strm/litepan），strip_prefix 得不到相对路径，
 /// 此时按设备号 + inode 在本地根目录里定位同一个目录。
 fn resolve_local_strm_rel_root(root: &FsPath, strm_real: &FsPath) -> Option<String> {
-    // 映射关系在挂载不变时是静态的：旧实现每次本地搜索都从本地根 BFS 最多 6000 个目录并逐目录
-    // stat，NFS/SMB 上单次可达数秒；这里缓存结果（含失败结果），避免每个关键词都重走一遍。
-    static CACHE: std::sync::LazyLock<
-        parking_lot::Mutex<HashMap<(String, String), (Option<String>, Instant)>>,
-    > = std::sync::LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
-    const CACHE_TTL_SECS: u64 = 300;
-    let cache_key = (
-        root.to_string_lossy().replace('\\', "/"),
-        strm_real.to_string_lossy().replace('\\', "/"),
-    );
-    {
-        let cache = CACHE.lock();
-        if let Some((hit, at)) = cache.get(&cache_key) {
-            if at.elapsed().as_secs() <= CACHE_TTL_SECS {
-                return hit.clone();
-            }
-        }
-    }
-    let resolved = resolve_local_strm_rel_root_uncached(root, strm_real);
-    {
-        let mut cache = CACHE.lock();
-        if cache.len() >= 16 {
-            cache.retain(|_, (_, at)| at.elapsed().as_secs() <= CACHE_TTL_SECS);
-        }
-        cache.insert(cache_key, (resolved.clone(), Instant::now()));
-    }
-    resolved
-}
-
-fn resolve_local_strm_rel_root_uncached(root: &FsPath, strm_real: &FsPath) -> Option<String> {
     if let Ok(rel) = strm_real.strip_prefix(root) {
         return Some(
             rel.to_string_lossy()
@@ -6010,21 +5805,13 @@ fn resolve_local_strm_rel_root_uncached(root: &FsPath, strm_real: &FsPath) -> Op
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::MetadataExt;
-        let (root_dev, _) = local_dir_identity(root)?;
         let (target_dev, target_ino) = local_dir_identity(strm_real)?;
-        // 设备号不同（例如 /mnt 是 NFS/SMB，/app/strm 是另一个挂载）时不可能在目录树内，
-        // 直接判定失败，不再逐目录 stat 遍历本地根。
-        if root_dev != target_dev {
-            return None;
-        }
-        let deadline = Instant::now() + Duration::from_millis(800);
         let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
             std::collections::VecDeque::new();
         queue.push_back((root.to_path_buf(), String::new(), 0));
         let mut visited = 0usize;
         while let Some((dir, rel, depth)) = queue.pop_front() {
-            if visited >= 6000 || Instant::now() >= deadline {
+            if visited >= 6000 {
                 break;
             }
             visited += 1;
@@ -6033,9 +5820,6 @@ fn resolve_local_strm_rel_root_uncached(root: &FsPath, strm_real: &FsPath) -> Op
             };
             let mut children: Vec<(PathBuf, String)> = Vec::new();
             for entry in entries.flatten() {
-                if Instant::now() >= deadline {
-                    return None;
-                }
                 let name = entry.file_name().to_string_lossy().to_string();
                 if name.starts_with('.') {
                     continue;
@@ -6052,11 +5836,10 @@ fn resolve_local_strm_rel_root_uncached(root: &FsPath, strm_real: &FsPath) -> Op
                 } else {
                     format!("{rel}/{name}")
                 };
-                let Ok(meta) = std::fs::metadata(entry.path()) else {
-                    continue;
-                };
-                if meta.dev() == target_dev && meta.ino() == target_ino {
-                    return Some(child_rel);
+                if let Some((dev, ino)) = local_dir_identity(&entry.path()) {
+                    if dev == target_dev && ino == target_ino {
+                        return Some(child_rel);
+                    }
                 }
                 if depth < 7 {
                     children.push((entry.path(), child_rel));
@@ -6234,41 +6017,9 @@ const LOCAL_SEARCH_TIME_BUDGET_MS: u64 = 10_000;
 const LOCAL_SEARCH_MAX_DIRS: usize = 80_000;
 const LOCAL_SEARCH_MAX_ITEMS: usize = 2000;
 const LOCAL_SEARCH_MAX_DEPTH: usize = 24;
-/// 命中目录后展开其子目录/视频文件的预算（按命中目录数均摊）。
-const LOCAL_SEARCH_EXPAND_TIME_MS: u64 = 2_500;
-const LOCAL_SEARCH_EXPAND_MAX_DIRS: usize = 4_000;
-const LOCAL_SEARCH_EXPAND_MAX_ITEMS: usize = 600;
-const LOCAL_SEARCH_EXPAND_MAX_PER_DIR: usize = 200;
-const LOCAL_SEARCH_EXPAND_MAX_DEPTH: usize = 6;
-
-type LocalSearchComputed = (Vec<Value>, bool, Vec<String>);
-
-struct LocalSearchWalkResult {
-    items: Vec<Value>,
-    dir_hits: Vec<String>,
-    truncated: bool,
-}
-
-fn local_search_video_item(rel: &str, name: &str, size: u64) -> Value {
-    json!({
-        "id": rel, "name": name, "path": rel,
-        "is_dir": false, "size": size,
-        "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
-    })
-}
-
-fn local_search_dir_item(rel: &str, name: &str) -> Value {
-    json!({
-        "id": rel, "name": name, "path": rel,
-        "is_dir": true, "size": 0,
-        "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
-    })
-}
 
 /// 广度优先遍历本地目录，按名称收集匹配的文件夹与非 STRM 文件。
-/// 同时返回命中的目录（供上层展开目录内的视频文件，避免“只找到作者目录没有视频”）。
-/// 返回命中项、命中目录相对路径（相对本地存储根目录）以及是否因预算提前结束。
-#[cfg(test)]
+/// 返回 (命中项, 是否因预算提前结束)。
 fn local_search_walk(
     start: &FsPath,
     start_rel: &str,
@@ -6276,9 +6027,8 @@ fn local_search_walk(
     root_real: &FsPath,
     mounts: &[(PathBuf, String)],
     deadline: std::time::Instant,
-) -> LocalSearchWalkResult {
+) -> (Vec<Value>, bool) {
     let mut out: Vec<Value> = Vec::new();
-    let mut dir_hits: Vec<String> = Vec::new();
     let mut truncated = false;
     let start_abs = std::fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
     let mount_type = |p: &FsPath| -> String {
@@ -6329,22 +6079,19 @@ fn local_search_walk(
                 if crate::util::fstype_is_pseudo(&mount_type(&child_path)) {
                     continue;
                 }
-                let within_depth = depth < LOCAL_SEARCH_MAX_DEPTH;
-                if within_depth {
+                if depth < LOCAL_SEARCH_MAX_DEPTH {
                     let real = std::fs::canonicalize(&child_path).unwrap_or_else(|_| child_path.clone());
                     // 不跟随指向本地存储根目录之外的符号链接，避免越界或目录环。
                     if real.starts_with(root_real) && seen_dirs.insert(real.clone()) {
                         queue.push_back((real, child_rel.clone(), depth + 1));
                     }
                 }
-                // 目录按名称或完整路径命中（与云端 search_item_hit 保持一致）。
-                let hit = match_keyword(keyword, &name)
-                    || (within_depth && match_keyword(keyword, &child_rel));
-                if hit {
-                    if dir_hits.len() < 64 {
-                        dir_hits.push(child_rel.clone());
-                    }
-                    out.push(local_search_dir_item(&child_rel, &name));
+                if match_keyword(keyword, &name) {
+                    out.push(json!({
+                        "id": child_rel, "name": name, "path": child_rel,
+                        "is_dir": true, "size": 0,
+                        "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
+                    }));
                 }
             } else if meta.is_file() {
                 // .strm 文件统一走全局 STRM 索引，避免路径前缀不同导致重复结果。
@@ -6354,7 +6101,11 @@ fn local_search_walk(
                 if !match_keyword(keyword, &name) {
                     continue;
                 }
-                out.push(local_search_video_item(&child_rel, &name, meta.len()));
+                out.push(json!({
+                    "id": child_rel, "name": name, "path": child_rel,
+                    "is_dir": false, "size": meta.len(),
+                    "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
+                }));
             } else {
                 continue;
             }
@@ -6364,169 +6115,20 @@ fn local_search_walk(
             }
         }
     }
-    LocalSearchWalkResult {
-        items: out,
-        dir_hits,
-        truncated,
-    }
-}
-
-/// 展开命中的目录：返回目录内（含子目录，限深限量）的非 STRM 视频文件。
-/// 这样按作者名搜索时，即使视频文件名不含作者名，也能返回视频而不是只返回一个目录条目。
-#[cfg(test)]
-fn local_search_expand_dirs(
-    keyword: &str,
-    dir_hits: &[String],
-    root_real: &FsPath,
-    mounts: &[(PathBuf, String)],
-    seen: &mut HashSet<String>,
-    out: &mut Vec<Value>,
-    truncated: &mut bool,
-) {
-    if dir_hits.is_empty() {
-        return;
-    }
-    let per_dir_deadline = std::time::Duration::from_millis(
-        (LOCAL_SEARCH_EXPAND_TIME_MS / dir_hits.len().max(1) as u64).max(250),
-    );
-    let mount_type = |p: &FsPath| -> String {
-        crate::util::enclosing_mount(p, mounts)
-            .map(|(_, f)| f.clone())
-            .unwrap_or_default()
-    };
-    let mut expanded_items = 0usize;
-    for dir_rel in dir_hits.iter().take(24) {
-        if expanded_items >= LOCAL_SEARCH_EXPAND_MAX_ITEMS {
-            *truncated = true;
-            break;
-        }
-        let dir_norm = dir_rel.trim_matches('/');
-        if dir_norm.is_empty() {
-            continue;
-        }
-        // dir_hits 里的路径是相对本地存储根目录的路径，必须从 root_real 拼接，
-        // 不能拼到子目录起点 start 上（否则固定目录搜索时展开路径会变成 start/start/...）。
-        let Some(dir_abs) = safe_join(root_real, dir_norm)
-            .and_then(|p| std::fs::canonicalize(&p).ok())
-            .filter(|p| p.starts_with(root_real) && p.is_dir())
-        else {
-            continue;
-        };
-        let deadline = std::time::Instant::now() + per_dir_deadline;
-        let mut visited = 0usize;
-        let mut added_for_dir = 0usize;
-        let mut queue: std::collections::VecDeque<(PathBuf, String, usize)> =
-            std::collections::VecDeque::new();
-        queue.push_back((dir_abs.clone(), dir_norm.to_string(), 0));
-        let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
-        seen_dirs.insert(dir_abs);
-        while let Some((dir, rel, depth)) = queue.pop_front() {
-            if visited >= LOCAL_SEARCH_EXPAND_MAX_DIRS
-                || added_for_dir >= LOCAL_SEARCH_EXPAND_MAX_PER_DIR
-                || expanded_items >= LOCAL_SEARCH_EXPAND_MAX_ITEMS
-                || std::time::Instant::now() >= deadline
-            {
-                *truncated = true;
-                break;
-            }
-            if crate::util::fstype_is_pseudo(&mount_type(&dir)) {
-                continue;
-            }
-            visited += 1;
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            let mut children: Vec<(PathBuf, String)> = Vec::new();
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with('.') {
-                    continue;
-                }
-                let Ok(meta) = std::fs::metadata(entry.path()) else {
-                    continue;
-                };
-                let child_rel = format!("{rel}/{name}");
-                if meta.is_dir() {
-                    if depth < LOCAL_SEARCH_EXPAND_MAX_DEPTH {
-                        children.push((entry.path(), child_rel));
-                    }
-                } else if meta.is_file() {
-                    if name.to_ascii_lowercase().ends_with(".strm") {
-                        continue;
-                    }
-                    if !crate::indexer::is_video(&name) && !match_keyword(keyword, &name) {
-                        continue;
-                    }
-                    if !seen.insert(child_rel.clone()) {
-                        continue;
-                    }
-                    out.push(local_search_video_item(&child_rel, &name, meta.len()));
-                    added_for_dir += 1;
-                    expanded_items += 1;
-                    if added_for_dir >= LOCAL_SEARCH_EXPAND_MAX_PER_DIR
-                        || expanded_items >= LOCAL_SEARCH_EXPAND_MAX_ITEMS
-                    {
-                        *truncated = true;
-                        break;
-                    }
-                }
-            }
-            for (child_path, child_rel) in children {
-                let real = std::fs::canonicalize(&child_path).unwrap_or_else(|_| child_path.clone());
-                if real.starts_with(root_real) && seen_dirs.insert(real.clone()) {
-                    queue.push_back((real, child_rel, depth + 1));
-                }
-            }
-        }
-    }
-}
-
-fn local_search_resolve_dir(
-    root_real: &FsPath,
-    start_norm: &str,
-) -> Result<(PathBuf, String, String), String> {
-    if start_norm.is_empty() {
-        return Ok((root_real.to_path_buf(), String::new(), String::new()));
-    }
-    let joined = safe_join(root_real, start_norm)
-        .ok_or_else(|| format!("非法的本地目录路径：{start_norm}"))?;
-    let label = start_norm.trim_matches('/');
-    if !joined.exists() {
-        return Err(format!(
-            "本地目录不存在或大小写不匹配（Linux/容器区分大小写）：{label}，请重新选择固定搜索目录"
-        ));
-    }
-    let real = std::fs::canonicalize(&joined)
-        .map_err(|e| format!("本地目录不可访问：{label}（{e}），请检查挂载或权限"))?;
-    if !real.starts_with(root_real) {
-        return Err(format!("本地目录不在本地存储根目录内：{label}"));
-    }
-    if !real.is_dir() {
-        return Err(format!("本地路径不是目录：{label}"));
-    }
-    let real_label = real
-        .strip_prefix(root_real)
-        .ok()
-        .map(|p| p.to_string_lossy().to_string().replace('\\', "/").trim_matches('/').to_string().to_string())
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| start_norm.to_string());
-    Ok((real, start_norm.to_string(), real_label))
+    (out, truncated)
 }
 
 /// 本地硬盘搜索：本地文件夹（从 STRM 索引反推 + 目录递归扫描）+ 非 STRM 文件 + 本地 STRM。
 /// start_rel 为空时搜索整个本地存储池；非空时只搜索该目录（本地存储根目录相对路径）及其子目录。
-/// 不再静默返回空：目录不存在/越界/不是目录时把明确错误放到 errors 里。
-fn local_search_items_at(st: &AppState, keyword: &str, start_rel: &str, fresh: bool) -> LocalSearchComputed {
+fn local_search_items_at(st: &AppState, keyword: &str, start_rel: &str) -> (Vec<Value>, bool) {
     let mut out: Vec<Value> = Vec::new();
     let mut truncated = false;
-    let mut errors: Vec<String> = Vec::new();
     if keyword.is_empty() {
-        return (out, truncated, errors);
+        return (out, truncated);
     }
     let mut seen: HashSet<String> = HashSet::new();
     let Ok(root) = local_root_path(st) else {
-        errors.push("本地存储根目录未配置或不可访问，请在存储设置中检查本地硬盘配置".into());
-        return (out, truncated, errors);
+        return (out, truncated);
     };
     let root_real = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
     let start_norm = start_rel
@@ -6534,17 +6136,20 @@ fn local_search_items_at(st: &AppState, keyword: &str, start_rel: &str, fresh: b
         .trim_matches('/')
         .trim()
         .to_string();
-    let (start, start_rel_norm, walk_rel) = match local_search_resolve_dir(&root_real, &start_norm) {
-        Ok(v) => v,
-        Err(e) => {
-            errors.push(e);
-            return (out, truncated, errors);
-        }
+    let start = if start_norm.is_empty() {
+        Some(root_real.clone())
+    } else {
+        safe_join(&root_real, &start_norm)
+            .and_then(|p| std::fs::canonicalize(&p).ok())
+            .filter(|p| p.starts_with(&root_real) && p.is_dir())
     };
-    let scope_opt = if start_rel_norm.is_empty() {
+    let Some(start) = start else {
+        return (out, truncated);
+    };
+    let scope_opt = if start_norm.is_empty() {
         None
     } else {
-        Some(start_rel_norm.as_str())
+        Some(start_norm.as_str())
     };
     for (rel, name) in
         local_folder_candidates_from_strm_index(st, &root_real, &[keyword.to_string()], 120, scope_opt)
@@ -6552,33 +6157,25 @@ fn local_search_items_at(st: &AppState, keyword: &str, start_rel: &str, fresh: b
         if !seen.insert(rel.clone()) {
             continue;
         }
-        out.push(local_search_dir_item(&rel, &name));
+        out.push(json!({
+            "id": rel, "name": name, "path": rel,
+            "is_dir": true, "size": 0,
+            "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
+        }));
     }
-    let snapshot =
-        local_search_impl::snapshot_get_or_build(&root_real, &start, &walk_rel, fresh);
-    let walk = local_search_impl::snapshot_search(&snapshot, &root_real, keyword);
-    truncated |= walk.truncated;
-    let dir_hits = walk.dir_hits.clone();
-    for it in walk.items {
+    let mounts = crate::util::read_self_mounts();
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_millis(LOCAL_SEARCH_TIME_BUDGET_MS);
+    let (found, cut) = local_search_walk(&start, &start_norm, keyword, &root_real, &mounts, deadline);
+    truncated |= cut;
+    for it in found {
         if seen.insert(json_str(&it, "path")) {
             out.push(it);
         }
     }
-    // 命中目录后展开其内容，返回目录内的视频（避免只返回目录条目）；展开复用同一份目录快照。
-    local_search_impl::snapshot_expand_dirs(
-        keyword,
-        &dir_hits,
-        &snapshot,
-        &root_real,
-        &mut seen,
-        &mut out,
-        &mut truncated,
-    );
     for it in local_strm_hits(st, keyword, 500) {
         let local_rel = json_str(&it, "local_rel");
-        if !start_rel_norm.is_empty()
-            && !path_within_scope(&local_rel, Some(start_rel_norm.as_str()))
-        {
+        if !start_norm.is_empty() && !path_within_scope(&local_rel, Some(start_norm.as_str())) {
             continue;
         }
         if !seen.insert(json_str(&it, "path")) {
@@ -6587,197 +6184,64 @@ fn local_search_items_at(st: &AppState, keyword: &str, start_rel: &str, fresh: b
         out.push(it);
     }
     sort_search_items(&mut out);
-    (out, truncated, errors)
+    (out, truncated)
 }
 
-/// 并发合并 + 缓存 + single-flight：同一 (起始目录, 关键词) 的多张卡片请求只真正扫描一次。
-async fn local_search_cached(
+async fn local_search_blocking(
     st: Arc<AppState>,
     keyword: String,
     start_rel: String,
-    fresh: bool,
-) -> LocalSearchComputed {
-    if keyword.is_empty() {
-        return (Vec::new(), false, Vec::new());
-    }
-    let key = format!(
-        "{}\x1f{}",
-        start_rel.replace('\\', "/").trim_matches('/'),
-        keyword.trim().to_lowercase()
-    );
-    if !fresh {
-        if let Some(hit) = local_search_cache_get(&st, &key) {
-            return hit;
-        }
-    }
-    let slot = {
-        let mut slots = st.local_search_slots.lock().await;
-        slots
-            .entry(key.clone())
-            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
-            .clone()
-    };
-    let guard = slot.lock().await;
-    if !fresh {
-        if let Some(hit) = local_search_cache_get(&st, &key) {
-            return hit;
-        }
-    }
-    let permit = match st.local_search_permits.clone().acquire_owned().await {
-        Ok(p) => p,
-        Err(_) => return (Vec::new(), false, vec!["本地搜索并发已满，请稍后重试".to_string()]),
-    };
-    let st2 = st.clone();
-    let kw2 = keyword.clone();
-    let rel2 = start_rel.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        local_search_items_at(&st2, &kw2, &rel2, fresh)
-    })
-    .await
-    .unwrap_or_else(|_| (Vec::new(), false, vec!["本地搜索任务异常中止".to_string()]));
-    drop(guard);
-    {
-        let mut slots = st.local_search_slots.lock().await;
-        slots.remove(&key);
-    }
-    local_search_cache_put(&st, key, result.0.clone(), result.1, result.2.clone());
-    result
+) -> (Vec<Value>, bool) {
+    tokio::task::spawn_blocking(move || local_search_items_at(&st, &keyword, &start_rel))
+        .await
+        .unwrap_or_else(|_| (Vec::new(), false))
 }
 
 async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let keyword = json_str(&v, "keyword");
-    let scope_str = json_str(&v, "scope");
-    let wants_dirs = matches!(scope_str.trim(), "dir" | "dirs");
-    if wants_dirs && collect_request_paths(&v).is_empty() {
-        return Err(bad("scope=dir 时必须提供非空的搜索目录 path（或 paths 数组）"));
-    }
-    if keyword.trim().is_empty() {
-        return Err(bad("请填写搜索关键词"));
-    }
-    let global_scope = scope_str_global(&v);
+    let global_scope = json_bool(&v, "global", false) || json_str(&v, "scope") == "global";
     let account_id = if global_scope {
         0
     } else {
         json_i64(&v, "account_id", 0)
     };
-    let effective_scope = resolve_effective_search_scope(&st, &v);
-    let scope_is_global = matches!(&effective_scope, EffectiveSearchScope::Global);
-    let fresh_local = json_bool(&v, "fresh", false) || json_bool(&v, "refresh", false);
-
+    let dir_scope = json_str(&v, "scope") == "dir";
+    let mut global_items = if global_scope && !keyword.is_empty() {
+        local_search_blocking(st.clone(), keyword.clone(), String::new())
+            .await
+            .0
+    } else {
+        Vec::new()
+    };
     if !global_scope && account_id == LOCAL_ACCOUNT_ID {
         // 本地硬盘驱动：只搜本地目录与本地 STRM，不混入 115 索引/网盘结果。
-        // 范围优先级：显式 scope=dir/paths（paths 可一次多个目录）> 后端 downloader_match_scope 固定范围 > 全局。
-        let (targets, mut errors): (Vec<String>, Vec<String>) = match &effective_scope {
-            EffectiveSearchScope::Global => (vec![String::new()], Vec::new()),
-            EffectiveSearchScope::Paths(paths) => (paths.iter().take(24).cloned().collect(), Vec::new()),
-            EffectiveSearchScope::Fixed(entries) => {
-                let dirs = local_scope_dirs(entries);
-                if dirs.is_empty() {
-                    (
-                        Vec::new(),
-                        vec!["当前固定搜索范围不包含本地硬盘目录；请先在下载器设置中重新选择固定搜索目录（或手动传入搜索目录）".to_string()],
-                    )
-                } else {
-                    (dirs.into_iter().map(|(p, _)| p).collect(), Vec::new())
-                }
-            }
-            EffectiveSearchScope::FixedPaths { entries, paths } => {
-                let dirs: Vec<String> = local_scope_dirs(entries).into_iter().map(|(p, _)| p).collect();
-                if dirs.is_empty() {
-                    (
-                        Vec::new(),
-                        vec!["当前固定搜索范围不包含本地硬盘目录；无法搜索请求的本地目录".to_string()],
-                    )
-                } else {
-                    let mut out: Vec<String> = Vec::new();
-                    for p in paths {
-                        if dirs.iter().any(|d| scope_path_within(p, d)) && !out.contains(p) {
-                            out.push(p.clone());
-                        }
-                    }
-                    if out.is_empty() {
-                        (
-                            Vec::new(),
-                            vec!["请求的搜索目录不在下载器固定搜索范围内，已拒绝搜索".to_string()],
-                        )
-                    } else {
-                        out.truncate(24);
-                        (out, Vec::new())
-                    }
-                }
-            }
-            EffectiveSearchScope::Invalid(err) => (Vec::new(), vec![err.clone()]),
+        // scope=dir 时只搜当前打开的目录（path）及其子目录。
+        let start_rel = if dir_scope {
+            json_str(&v, "path").trim_matches('/').to_string()
+        } else {
+            String::new()
         };
-        let mut items: Vec<Value> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut truncated = false;
-        for dir in &targets {
-            let (part, cut, errs) =
-                local_search_cached(st.clone(), keyword.clone(), dir.clone(), fresh_local).await;
-            truncated |= cut;
-            for e in errs {
-                if !errors.iter().any(|x| x == &e) {
-                    errors.push(e);
-                }
-            }
-            for it in part {
-                let key = json_str(&it, "path").to_lowercase();
-                if seen.insert(key) {
-                    items.push(it);
-                }
-            }
-        }
-        sort_search_items(&mut items);
+        let (items, truncated) =
+            local_search_blocking(st.clone(), keyword.clone(), start_rel).await;
         return Ok(ok(json!({
             "ok": true,
             "keyword": keyword,
             "items": items,
             "local": true,
             "truncated": truncated,
-            "errors": errors,
-            "scope_applied": !scope_is_global,
-            "scope_dirs": targets,
         })));
     }
-
-    if let EffectiveSearchScope::Invalid(err) = &effective_scope {
-        return Ok(ok(json!({
-            "ok": true,
-            "keyword": keyword,
-            "items": [],
-            "errors": [err.clone()],
-            "scope_applied": true,
-            "scope_rejected": true,
-        })));
+    if keyword.is_empty() {
+        return Err(bad("请填写搜索关键词"));
     }
-
-    let mut global_items = if global_scope && !keyword.is_empty() {
-        let (items, _cut, _errs) =
-            local_search_cached(st.clone(), keyword.clone(), String::new(), fresh_local).await;
-        items
-    } else {
-        Vec::new()
-    };
-
-    let native_scope_probe = account_scope_for_spec(&effective_scope, NATIVE_ACCOUNT_ID);
-    let native_allowed = !matches!(native_scope_probe, AccountPathScope::Denied);
-    let native_explicit = account_id == NATIVE_ACCOUNT_ID;
-    // 显式指定 115 直连(-1) 时保留直连分支（范围不允许会返回范围提示）。
-    // 未指定账号(0) 且已连接 115 直连时：固定范围允许 -1 才只搜直连；固定范围只包含
-    // 引擎账号或本地目录时继续走后续引擎账号分支，避免直连分支空结果遮蔽已配置的网盘。
-    if native_active_payload(&st, &v) && (native_explicit || native_allowed) {
+    if native_active_payload(&st, &v) {
         st.fileindex.ensure_known();
         let anchors = canonical_actor_anchors(&[]);
-        // 115 直连账号(-1)不在固定范围允许的账号里（范围只接受本地 -2 与引擎 >0）；
-        // 固定范围只含本地时仍允许返回固定目录内的本地 STRM，但不发任何 115 实时请求。
-        let cloud_scope = native_scope_probe;
-        let cloud_allowed = !matches!(cloud_scope, AccountPathScope::Denied);
-        let strm_scope = local_scope_filter(&effective_scope);
-        let mut cooling = crate::cloud_guard::in_cooldown().await;
+        // 文件夹单独优先查一次，避免同名文件把文件夹挤出 limit。
+        let mut hits = st.fileindex.search_dirs(&keyword, 200, -1);
+        hits.extend(st.fileindex.search(&keyword, 500, -1));
         let mut out: Vec<Value> = std::mem::take(&mut global_items);
-        let mut errors: Vec<String> = Vec::new();
         let mut seen: HashSet<String> = out
             .iter()
             .filter_map(|it| {
@@ -6785,222 +6249,173 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 (!path.is_empty()).then(|| actor_path_identity(&path))
             })
             .collect();
-        if cloud_allowed {
-            // 文件夹单独优先查一次，避免同名文件把文件夹挤出 limit。
-            let mut hits = st.fileindex.search_dirs(&keyword, 200, -1);
-            hits.extend(st.fileindex.search(&keyword, 500, -1));
-            for it in hits {
-                let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
-                if path.is_empty()
-                    || !path_in_account_scope(&path, &cloud_scope)
-                    || !seen.insert(actor_path_identity(&path))
-                {
+        for it in hits {
+            let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
+            if path.is_empty() || !seen.insert(actor_path_identity(&path)) {
+                continue;
+            }
+            out.push(json!({
+                "id": json_str(&it, "id"),
+                "name": json_str(&it, "name"),
+                "path": path,
+                "is_dir": json_bool(&it, "is_dir", false),
+                "size": json_i64(&it, "size", 0),
+                "account_id": NATIVE_ACCOUNT_ID,
+                "account": "115 直连",
+                "account_label": "115 直连",
+            }));
+        }
+        let cur_path = json_str(&v, "path").trim_matches('/').to_string();
+        let cur_parent = json_str(&v, "parent_id");
+        // 用户就在某个目录里搜索时，先查当前目录的实时列表。fileindex 尚未收录、
+        // 或刚下载完成的番号文件也必须能立刻搜到。缓存足够新时直接用缓存，避免每次搜索都多等一次 115 请求。
+        if !cur_path.is_empty() || !cur_parent.is_empty() {
+            let cached_rows = {
+                let now = chrono::Utc::now().timestamp();
+                st.fileindex.children(0, &cur_path).and_then(|(items, last_scan)| {
+                    (now - last_scan <= 60).then_some((cur_path.clone(), items))
+                })
+            };
+            let listed = if let Some(cached) = cached_rows {
+                Ok(cached)
+            } else if !cur_parent.is_empty() {
+                st.pan115
+                    .list_files(&cur_parent)
+                    .await
+                    .map(|items| (cur_path.clone(), items))
+            } else {
+                st.pan115.resolve_dir(&cur_path, false).await.map(|res| {
+                    let path = res
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&cur_path)
+                        .trim_matches('/')
+                        .to_string();
+                    let items = res
+                        .get("items")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    (path, items)
+                })
+            };
+            if let Ok((base_path, rows)) = listed {
+                let mut upsert_rows = Vec::new();
+                for it in rows {
+                    let name = json_str(&it, "name");
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let merged = if base_path.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{base_path}/{name}")
+                    };
+                    let full = canonical_actor_dir_path(&merged, &anchors);
+                    let row = json!({
+                        "id": json_str(&it, "id"),
+                        "name": name,
+                        "path": full.clone(),
+                        "is_dir": json_bool(&it, "is_dir", false),
+                        "size": json_i64(&it, "size", 0),
+                        "account_id": NATIVE_ACCOUNT_ID,
+                    });
+                    upsert_rows.push(row);
+                    if !search_item_hit(&keyword, &name, &full, json_bool(&it, "is_dir", false)) {
+                        continue;
+                    }
+                    if !seen.insert(actor_path_identity(&full)) {
+                        continue;
+                    }
+                    out.push(json!({
+                        "id": json_str(&it, "id"),
+                        "name": name,
+                        "path": full,
+                        "is_dir": json_bool(&it, "is_dir", false),
+                        "size": json_i64(&it, "size", 0),
+                        "account_id": NATIVE_ACCOUNT_ID,
+                        "account": "115 直连",
+                        "account_label": "115 直连",
+                    }));
+                }
+                if !upsert_rows.is_empty() {
+                    let _ = st.fileindex.upsert(0, &upsert_rows);
+                }
+            }
+        }
+        // 索引只有几百条时，演员名通常还不在索引里。和 LitePan 搜索一样，
+        // 对中文/日文关键词做一次“演员桶目录”实时兜底，避免原生模式搜不到文件夹。
+        let indexed_actor_dirs = if out.is_empty() && looks_like_actor_query(&keyword) {
+            actor_dirs_from_search_index(&st, std::slice::from_ref(&keyword), 120)
+        } else {
+            HashMap::new()
+        };
+        for (_, dirs) in indexed_actor_dirs {
+            for path in dirs.into_iter().take(20) {
+                let path = canonical_actor_dir_path(&path, &anchors);
+                if path.is_empty() || !seen.insert(actor_path_identity(&path)) {
                     continue;
                 }
                 out.push(json!({
-                    "id": json_str(&it, "id"),
-                    "name": json_str(&it, "name"),
+                    "id": st.fileindex.file_id_for_path(0, &path).unwrap_or_default(),
+                    "name": path.rsplit('/').next().unwrap_or(""),
                     "path": path,
-                    "is_dir": json_bool(&it, "is_dir", false),
-                    "size": json_i64(&it, "size", 0),
+                    "is_dir": true,
+                    "size": 0,
                     "account_id": NATIVE_ACCOUNT_ID,
-                    "account": "115 直连",
-                    "account_label": "115 直连",
+                    "account": "115 网页 Cookie",
+                    "account_label": "115 网页 Cookie",
                 }));
             }
-            let cur_path = json_str(&v, "path").trim_matches('/').to_string();
-            let cur_parent = json_str(&v, "parent_id");
-            let cur_scope_ok = !cur_path.is_empty()
-                && (path_in_account_scope(&cur_path, &cloud_scope)
-                    || path_in_account_scope(&canonical_actor_dir_path(&cur_path, &anchors), &cloud_scope));
-            // 用户就在某个目录里搜索时，先查当前目录的实时列表。fileindex 尚未收录、
-            // 或刚下载完成的番号文件也必须能立刻搜到。缓存足够新时直接用缓存，避免每次搜索都多等一次 115 请求。
-            // 风控冷却期间只读本地缓存/索引，不再发实时请求。
-            if !cooling
-                && (!cur_path.is_empty() || !cur_parent.is_empty())
-                && (cur_path.is_empty() || cur_scope_ok)
-            {
-                let cached_rows = {
-                    let now = chrono::Utc::now().timestamp();
-                    st.fileindex.children(0, &cur_path).and_then(|(items, last_scan)| {
-                        (now - last_scan <= 60).then_some((cur_path.clone(), items))
-                    })
-                };
-                let listed = if let Some(cached) = cached_rows {
-                    Ok(cached)
-                } else if !cur_parent.is_empty() {
-                    st.pan115
-                        .list_files(&cur_parent)
-                        .await
-                        .map(|items| (cur_path.clone(), items))
-                } else {
-                    st.pan115.resolve_dir(&cur_path, false).await.map(|res| {
-                        let path = res
-                            .get("path")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&cur_path)
-                            .trim_matches('/')
-                            .to_string();
-                        let items = res
-                            .get("items")
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default();
-                        (path, items)
-                    })
-                };
-                if let Ok((base_path, rows)) = listed {
-                    let mut upsert_rows = Vec::new();
-                    for it in rows {
-                        let name = json_str(&it, "name");
-                        if name.is_empty() {
+        }
+        if out.is_empty() && looks_like_actor_query(&keyword) {
+            if let Some(store) = actor_store_for(&st, &v).await {
+                let live = discover_actor_dirs(
+                    &st,
+                    store.clone(),
+                    &[keyword.clone()],
+                    "",
+                    48,
+                    false,
+                )
+                .await;
+                for dirs in live.into_values() {
+                    for path in dirs.into_iter().take(20) {
+                        let path = canonical_actor_dir_path(&path, &anchors);
+                        if path.is_empty() || !seen.insert(actor_path_identity(&path)) {
                             continue;
                         }
-                        let merged = if base_path.is_empty() {
-                            name.clone()
-                        } else {
-                            format!("{base_path}/{name}")
-                        };
-                        let full = canonical_actor_dir_path(&merged, &anchors);
-                        let row = json!({
-                            "id": json_str(&it, "id"),
-                            "name": name,
-                            "path": full.clone(),
-                            "is_dir": json_bool(&it, "is_dir", false),
-                            "size": json_i64(&it, "size", 0),
-                            "account_id": NATIVE_ACCOUNT_ID,
-                        });
-                        upsert_rows.push(row);
-                        if !path_in_account_scope(&full, &cloud_scope) {
-                            continue;
-                        }
-                        if !search_item_hit(&keyword, &name, &full, json_bool(&it, "is_dir", false)) {
-                            continue;
-                        }
-                        if !seen.insert(actor_path_identity(&full)) {
-                            continue;
-                        }
+                        // 目录 id 已在发现阶段随列表写进缓存，直接取缓存，避免每个目录都从根逐级 resolve。
+                        let id = st.fileindex.file_id_for_path(0, &path).unwrap_or_default();
                         out.push(json!({
-                            "id": json_str(&it, "id"),
-                            "name": name,
-                            "path": full,
-                            "is_dir": json_bool(&it, "is_dir", false),
-                            "size": json_i64(&it, "size", 0),
+                            "id": id,
+                            "name": path.rsplit('/').next().unwrap_or(""),
+                            "path": path,
+                            "is_dir": true,
+                            "size": 0,
                             "account_id": NATIVE_ACCOUNT_ID,
                             "account": "115 直连",
                             "account_label": "115 直连",
                         }));
                     }
-                    if !upsert_rows.is_empty() {
-                        let _ = st.fileindex.upsert(0, &upsert_rows);
-                    }
                 }
-                if crate::cloud_guard::in_cooldown().await {
-                    cooling = true;
+                if !out.is_empty() {
+                    let rows: Vec<Value> = out.iter().cloned().collect();
+                    let _ = st.fileindex.upsert(0, &rows);
                 }
             }
-            // 索引只有几百条时，演员名通常还不在索引里。和 LitePan 搜索一样，
-            // 对中文/日文关键词做一次“演员桶目录”实时兜底，避免原生模式搜不到文件夹。
-            let indexed_actor_dirs = if out.is_empty() && looks_like_actor_query(&keyword) {
-                actor_dirs_from_search_index(&st, std::slice::from_ref(&keyword), 120)
-            } else {
-                HashMap::new()
-            };
-            for (_, dirs) in indexed_actor_dirs {
-                for path in dirs.into_iter().take(20) {
-                    let path = canonical_actor_dir_path(&path, &anchors);
-                    if path.is_empty()
-                        || !path_in_account_scope(&path, &cloud_scope)
-                        || !seen.insert(actor_path_identity(&path))
-                    {
-                        continue;
-                    }
-                    out.push(json!({
-                        "id": st.fileindex.file_id_for_path(0, &path).unwrap_or_default(),
-                        "name": path.rsplit('/').next().unwrap_or(""),
-                        "path": path,
-                        "is_dir": true,
-                        "size": 0,
-                        "account_id": NATIVE_ACCOUNT_ID,
-                        "account": "115 网页 Cookie",
-                        "account_label": "115 网页 Cookie",
-                    }));
-                }
-            }
-            // 整账号扫描的实时演员发现只在范围未限制到具体目录且不在风控冷却时执行。
-            if !cooling
-                && out.is_empty()
-                && looks_like_actor_query(&keyword)
-                && matches!(cloud_scope, AccountPathScope::All)
-            {
-                if let Some(store) = actor_store_for(&st, &v).await {
-                    let live = discover_actor_dirs(
-                        &st,
-                        store.clone(),
-                        &[keyword.clone()],
-                        "",
-                        48,
-                        false,
-                    )
-                    .await;
-                    for dirs in live.into_values() {
-                        for path in dirs.into_iter().take(20) {
-                            let path = canonical_actor_dir_path(&path, &anchors);
-                            if path.is_empty() || !seen.insert(actor_path_identity(&path)) {
-                                continue;
-                            }
-                            // 目录 id 已在发现阶段随列表写进缓存，直接取缓存，避免每个目录都从根逐级 resolve。
-                            let id = st.fileindex.file_id_for_path(0, &path).unwrap_or_default();
-                            out.push(json!({
-                                "id": id,
-                                "name": path.rsplit('/').next().unwrap_or(""),
-                                "path": path,
-                                "is_dir": true,
-                                "size": 0,
-                                "account_id": NATIVE_ACCOUNT_ID,
-                                "account": "115 直连",
-                                "account_label": "115 直连",
-                            }));
-                        }
-                    }
-                    if !out.is_empty() {
-                        let rows: Vec<Value> = out.iter().cloned().collect();
-                        let _ = st.fileindex.upsert(0, &rows);
-                    }
-                }
-            }
-        }
-        if cooling {
-            errors.push("云盘接口风控冷却中，已跳过实时目录查询，结果可能不完整".to_string());
         }
         // Global STRM index hits are local files and must be returned even
         // though the storage account has no file with the same name.
         for it in local_strm_hits(&st, &keyword, 50) {
-            if !local_strm_in_scope(&it, &strm_scope) {
-                continue;
-            }
             let path = json_str(&it, "path");
             if !seen.insert(actor_path_identity(&path)) {
                 continue;
             }
             out.push(it);
         }
-        if !cloud_allowed && out.is_empty() && errors.is_empty() {
-            errors.push(
-                "当前固定搜索范围不包含 115 直连账号；请在下载器设置中调整固定搜索范围".to_string(),
-            );
-        }
         sort_search_items(&mut out);
-        return Ok(ok(json!({
-            "ok": true,
-            "items": out,
-            "native": true,
-            "errors": errors,
-            "scope_applied": !scope_is_global,
-        })));
-    }
-    if account_id == NATIVE_ACCOUNT_ID {
-        return Err(bad("115 直连账号未登录或不可用"));
+        return Ok(ok(json!({"ok": true, "items": out, "native": true})));
     }
     let client = match st.pool.client_for(&v).await {
         Ok(c) => c,
@@ -7024,8 +6439,8 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     };
     let want = account_id;
     let mut out: Vec<Value> = std::mem::take(&mut global_items);
-    let mut errors: Vec<String> = Vec::new();
-    let mut fallback: Vec<String> = Vec::new();
+    let mut errors = Vec::new();
+    let mut fallback = Vec::new();
     let cur_path = v.get("path").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_string();
     let cur_parent = v.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
     let mut seen: HashSet<(i64, String)> = out
@@ -7043,114 +6458,74 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         })
         .collect();
     let anchors = canonical_actor_anchors(&[]);
-    let strm_scope = local_scope_filter(&effective_scope);
-    let mut cooling = crate::cloud_guard::in_cooldown().await;
-    let mut matched_account = false;
-    let mut out_of_scope_account = false;
     for a in &accounts {
         let aid = a.get("id").and_then(Value::as_i64).unwrap_or(0);
         if want > 0 && aid != want {
             continue;
         }
         let label = a.get("name").and_then(Value::as_str).unwrap_or("");
-        let acct_scope = account_scope_for_spec(&effective_scope, aid);
-        if matches!(acct_scope, AccountPathScope::Denied) {
-            if want > 0 {
-                out_of_scope_account = true;
-            }
-            continue;
-        }
-        matched_account = true;
-        let scope_all = matches!(acct_scope, AccountPathScope::All);
 
         // 用户就在某个目录里搜索时，先查当前目录的实时列表。
         // 这样刚下载、还没进 fileindex 的文件也能立刻搜到。
-        let cur_scope_ok = !cur_path.is_empty()
-            && (path_in_account_scope(&cur_path, &acct_scope)
-                || path_in_account_scope(&canonical_actor_dir_path(&cur_path, &anchors), &acct_scope));
-        if !cooling
-            && (!cur_path.is_empty() || !cur_parent.is_empty())
-            && (cur_path.is_empty() || cur_scope_ok)
-        {
+        if !cur_path.is_empty() || !cur_parent.is_empty() {
             let pid = if !cur_parent.is_empty() {
-                Some(cur_parent.clone())
+                cur_parent.clone()
             } else {
                 match client.resolve_dir(aid, &cur_path, false).await {
-                    Ok(r) => Some(
-                        r.get("parent_id")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string(),
-                    ),
-                    Err(_) => None,
+                    Ok(r) => r.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string(),
+                    Err(_) => String::new(),
                 }
             };
-            if let Some(pid) = pid {
-                if !pid.is_empty() || cur_path.is_empty() {
-                    if let Ok(listed) = client.list_dir(aid, &pid, &cur_path, None).await {
-                        let rows = listed.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
-                        let mut upsert_rows = Vec::new();
-                        for it in rows {
-                            let name = json_str(&it, "name");
-                            if name.is_empty() {
-                                continue;
-                            }
-                            let raw_full = if cur_path.is_empty() {
-                                name.clone()
-                            } else {
-                                format!("{cur_path}/{name}")
-                            };
-                            let full = canonical_actor_dir_path(&raw_full, &anchors);
-                            upsert_rows.push(json!({
-                                "id": json_str(&it, "id"), "name": name,
-                                "path": full.clone(), "is_dir": json_bool(&it, "is_dir", false),
-                                "size": json_i64(&it, "size", 0), "account_id": aid,
-                            }));
-                            if !path_in_account_scope(&full, &acct_scope) {
-                                continue;
-                            }
-                            // 只按名称命中；文件夹额外允许按完整路径命中，避免把当前目录下
-                            // 同一演员的全部文件当成搜索结果刷屏。
-                            if !search_item_hit(&keyword, &name, &full, json_bool(&it, "is_dir", false)) {
-                                continue;
-                            }
-                            if !seen.insert((aid, actor_path_identity(&full))) {
-                                continue;
-                            }
-                            out.push(json!({
-                                "id": json_str(&it, "id"), "name": name, "path": full,
-                                "is_dir": json_bool(&it, "is_dir", false),
-                                "size": json_i64(&it, "size", 0),
-                                "account_id": aid, "account_label": label,
-                            }));
+            if !pid.is_empty() || cur_path.is_empty() {
+                if let Ok(listed) = client.list_dir(aid, &pid, &cur_path, None).await {
+                    let rows = listed.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+                    let mut upsert_rows = Vec::new();
+                    for it in rows {
+                        let name = json_str(&it, "name");
+                        if name.is_empty() {
+                            continue;
                         }
-                        if !upsert_rows.is_empty() {
-                            let _ = st.fileindex.upsert(aid, &upsert_rows);
+                        let raw_full = if cur_path.is_empty() {
+                            name.clone()
+                        } else {
+                            format!("{cur_path}/{name}")
+                        };
+                        let full = canonical_actor_dir_path(&raw_full, &anchors);
+                        upsert_rows.push(json!({
+                            "id": json_str(&it, "id"), "name": name,
+                            "path": full.clone(), "is_dir": json_bool(&it, "is_dir", false),
+                            "size": json_i64(&it, "size", 0), "account_id": aid,
+                        }));
+                        // 只按名称命中；文件夹额外允许按完整路径命中，避免把当前目录下
+                        // 同一演员的全部文件当成搜索结果刷屏。
+                        if !search_item_hit(&keyword, &name, &full, json_bool(&it, "is_dir", false)) {
+                            continue;
                         }
+                        if !seen.insert((aid, actor_path_identity(&full))) {
+                            continue;
+                        }
+                        out.push(json!({
+                            "id": json_str(&it, "id"), "name": name, "path": full,
+                            "is_dir": json_bool(&it, "is_dir", false),
+                            "size": json_i64(&it, "size", 0),
+                            "account_id": aid, "account_label": label,
+                        }));
+                    }
+                    if !upsert_rows.is_empty() {
+                        let _ = st.fileindex.upsert(aid, &upsert_rows);
                     }
                 }
             }
-            if crate::cloud_guard::in_cooldown().await {
-                cooling = true;
-            }
         }
 
-        let net_result = if cooling {
-            Err("云盘接口风控冷却中，已跳过实时搜索".to_string())
-        } else {
-            client
-                .net_search(&keyword, aid, 50, false, Some(3))
-                .await
-                .map_err(|e| e.to_string())
-        };
-        match net_result {
+        match client.net_search(&keyword, aid, 50, false, Some(3)).await {
             Ok(items) => {
                 for mut it in items {
                     let name = it.get("name").and_then(Value::as_str).unwrap_or("");
                     let path = it.get("path").and_then(Value::as_str).unwrap_or("");
                     let full = canonical_actor_dir_path(path, &anchors);
                     // LitePan 的 net-search 插件在部分驱动/中文关键词下会返回整目录列表；
-                    // 这里必须再按关键词过滤 + 固定范围过滤，范围外的结果直接丢弃。
+                    // 这里必须再按关键词过滤，否则会把无关演员文件夹全部展示出来。
                     if !search_item_hit(
                         &keyword,
                         name,
@@ -7159,10 +6534,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                     ) {
                         continue;
                     }
-                    if full.is_empty()
-                        || !path_in_account_scope(&full, &acct_scope)
-                        || !seen.insert((aid, actor_path_identity(&full)))
-                    {
+                    if full.is_empty() || !seen.insert((aid, actor_path_identity(&full))) {
                         continue;
                     }
                     it["path"] = json!(full);
@@ -7174,10 +6546,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 for it in st.fileindex.search_dirs(&keyword, 120, aid) {
                     let name = json_str(&it, "name");
                     let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
-                    if path.is_empty()
-                        || !path_in_account_scope(&path, &acct_scope)
-                        || !seen.insert((aid, actor_path_identity(&path)))
-                    {
+                    if path.is_empty() || !seen.insert((aid, actor_path_identity(&path))) {
                         continue;
                     }
                     out.push(json!({
@@ -7188,39 +6557,27 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 }
             }
             Err(e) => {
-                if crate::cloud_guard::in_cooldown().await {
-                    cooling = true;
-                }
                 // 先取本地索引，再按父目录批量实时校验：
-                // 同一目录只列一次、2 路并发、120 秒 TTL 缓存，避免几十次串行 HTTP 请求。
+                // 同一目录只列一次、8 路并发、120 秒 TTL 缓存，避免几十次串行 HTTP 请求。
                 let mut candidates = st.fileindex.search_dirs(&keyword, 120, aid);
                 candidates.extend(st.fileindex.search(&keyword, 50, aid));
                 candidates.retain(|it| {
                     let name = json_str(it, "name");
-                    let path = canonical_actor_dir_path(&json_str(it, "path"), &anchors);
-                    path_in_account_scope(&path, &acct_scope)
-                        && search_item_hit(&keyword, &name, &path, json_bool(it, "is_dir", false))
+                    let path = json_str(it, "path");
+                    search_item_hit(&keyword, &name, &path, json_bool(it, "is_dir", false))
                 });
-                let (valid, stale) = if cooling {
-                    (candidates, HashSet::new())
-                } else {
-                    let (valid, stale) = validate_index_hits(
-                        st.dir_cache.clone(),
-                        ActorStore::LitePan {
-                            client: client.clone(),
-                            account_id: aid,
-                        },
-                        st.fileindex.clone(),
-                        st.bucket_cache.clone(),
-                        aid,
-                        candidates,
-                    )
-                    .await;
-                    if crate::cloud_guard::in_cooldown().await {
-                        cooling = true;
-                    }
-                    (valid, stale)
-                };
+                let (valid, stale) = validate_index_hits(
+                    st.dir_cache.clone(),
+                    ActorStore::LitePan {
+                        client: client.clone(),
+                        account_id: aid,
+                    },
+                    st.fileindex.clone(),
+                    st.bucket_cache.clone(),
+                    aid,
+                    candidates,
+                )
+                .await;
                 // 当前目录实时列表已经命中时，不再触发按前缀/演员名扫描网盘的兜底，避免白等。
                 let found_in_dir = out
                     .iter()
@@ -7228,10 +6585,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 let mut got = 0usize;
                 for mut it in valid {
                     let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
-                    if path.is_empty()
-                        || !path_in_account_scope(&path, &acct_scope)
-                        || !seen.insert((aid, actor_path_identity(&path)))
-                    {
+                    if path.is_empty() || !seen.insert((aid, actor_path_identity(&path))) {
                         continue;
                     }
                     it["path"] = json!(path);
@@ -7242,7 +6596,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 // 本地索引没有收录新文件时，用同番号前缀找到兄弟文件所在目录，
                 // 再实时列一次该目录。这样 115 里刚下载的 START-663-LTX.mp4
                 // 不需要全盘扫描也能被搜索到。
-                if got == 0 && !found_in_dir && !cooling {
+                if got == 0 && !found_in_dir {
                     let prefix = keyword
                         .split(['-', '_', ' ', '.'])
                         .next()
@@ -7256,10 +6610,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                                 if let Some(path) = h.get("path").and_then(Value::as_str) {
                                     if let Some((parent, _)) = path.rsplit_once('/') {
                                         let parent = canonical_actor_dir_path(parent, &anchors);
-                                        if !parent.is_empty()
-                                            && path_in_account_scope(&parent, &acct_scope)
-                                            && !parents.contains(&parent)
-                                        {
+                                        if !parent.is_empty() && !parents.contains(&parent) {
                                             parents.push(parent);
                                         }
                                     }
@@ -7301,9 +6652,6 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                                     "is_dir": json_bool(&it, "is_dir", false),
                                     "size": json_i64(&it, "size", 0), "account_id": aid,
                                 }));
-                                if !path_in_account_scope(&full, &acct_scope) {
-                                    continue;
-                                }
                                 if !search_item_hit(
                                     &keyword,
                                     &name,
@@ -7333,21 +6681,15 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                         if !upsert_rows.is_empty() {
                             let _ = st.fileindex.upsert(aid, &upsert_rows);
                         }
-                        if crate::cloud_guard::in_cooldown().await {
-                            cooling = true;
-                        }
                     }
                 }
-                // 索引很小 / 没有收录演员目录时，按演员名实时找目录（纯本地搜索索引，不发远端请求）。
+                // 索引很小 / 没有收录演员目录时，按演员名实时找目录。
                 // 只对中文/日文关键词生效，避免英文番号搜索也去扫桶。
                 if got == 0 && !found_in_dir && looks_like_actor_query(&keyword) {
                     let indexed = actor_dirs_from_search_index(&st, std::slice::from_ref(&keyword), 120);
                     if let Some(paths) = indexed.get(&keyword) {
                         for p in canonical_actor_dir_list(paths, &anchors).into_iter().take(8) {
-                            if p.is_empty()
-                                || !path_in_account_scope(&p, &acct_scope)
-                                || !seen.insert((aid, actor_path_identity(&p)))
-                            {
+                            if p.is_empty() || !seen.insert((aid, actor_path_identity(&p))) {
                                 continue;
                             }
                             // 目录 id 优先取本地缓存，避免每个候选都从根逐级 resolve 拖慢搜索。
@@ -7362,8 +6704,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                         }
                     }
                 }
-                // 整账号桶扫描式的实时演员发现只在范围未限制到目录且不在风控冷却时执行。
-                if got == 0 && !found_in_dir && !cooling && scope_all && looks_like_actor_query(&keyword) {
+                if got == 0 && !found_in_dir && looks_like_actor_query(&keyword) {
                     let live = discover_actor_dirs(
                         &st,
                         ActorStore::LitePan {
@@ -7391,9 +6732,6 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                             got += 1;
                         }
                     }
-                    if crate::cloud_guard::in_cooldown().await {
-                        cooling = true;
-                    }
                 }
                 if !stale.is_empty() {
                     let removed = st.fileindex.remove_paths(aid, &stale);
@@ -7404,29 +6742,19 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 let has_any = got > 0
                     || out.iter().any(|x| x.get("account_id").and_then(Value::as_i64) == Some(aid));
                 if !has_any {
+                    let es = e.to_string();
                     // net-search 插件 404/未安装是常态，直接用本地索引即可，不向 UI 抛“搜索失败”。
-                    if !e.contains("404") && !e.to_lowercase().contains("not found") {
-                        errors.push(format!("{label}: {e}"));
+                    if !es.contains("404") && !es.to_lowercase().contains("not found") {
+                        errors.push(format!("{label}: {es}"));
                     }
                 }
             }
         }
-        if !cooling && crate::cloud_guard::in_cooldown().await {
-            cooling = true;
-        }
-    }
-    if want > 0 && !matched_account && out_of_scope_account {
-        errors.push("请求的存储账号不在下载器固定搜索范围内".to_string());
-    } else if want == 0 && !matched_account && !scope_is_global && out.is_empty() {
-        errors.push("当前固定搜索范围不包含任何可搜索的网盘账号；请在下载器设置中调整固定搜索范围".to_string());
     }
     // Local STRM files are shared by all storage accounts. Return them once
     // even when the storage driver's search plugin is unavailable or the
     // remote folder no longer exists.
     for it in local_strm_hits(&st, &keyword, 50) {
-        if !local_strm_in_scope(&it, &strm_scope) {
-            continue;
-        }
         let path = json_str(&it, "path").trim_matches('/').to_string();
         let duplicate = out.iter().any(|row| {
             json_str(row, "path").trim_matches('/') == path
@@ -7440,15 +6768,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         errors.clear();
     }
     sort_search_items(&mut out);
-    Ok(ok(json!({
-        "ok": true,
-        "keyword": keyword,
-        "items": out,
-        "errors": errors,
-        "fallback": fallback,
-        "scope_applied": !scope_is_global,
-        "out_of_scope": out_of_scope_account,
-    })))
+    Ok(ok(json!({"ok": true, "keyword": keyword, "items": out, "errors": errors, "fallback": fallback})))
 }
 
 fn native_offline_items(raw: &Value) -> Vec<Value> {
@@ -11427,19 +10747,7 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         }
     }
     let mut actors = Vec::new();
-    let eff_scope = effective_actor_scope(
-        &st,
-        v.get("scope_source").and_then(Value::as_str).unwrap_or(""),
-    );
-    let scope_source = eff_scope.source;
-    if let Some(err) = eff_scope.error {
-        return Ok(ok(json!({
-            "ok": true, "matched": false, "dir": "", "dirs": [], "dir_items": [],
-            "actor": "", "actors": [], "hits": 0, "source": "",
-            "scope_source": scope_source, "errors": [err],
-        })));
-    }
-    let actor_scope = eff_scope.entries;
+    let actor_scope = ark_actor_scope(&st);
     let cache_policy = cloud_cache_policy(&st);
     let store_account_guess = store.as_ref().map(|s| s.cache_id()).unwrap_or(0);
     let code_cache_key = cloud_code_record_key(store_account_guess, &key);
@@ -11579,7 +10887,6 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         "account_id": store_account_id, "account_label": store_label,
         "actor": actors.first().cloned().unwrap_or_default(),
         "actors": actors, "hits": 0, "source": if dirs.is_empty() { "" } else if cache_hit { "cache" } else { "fileindex" },
-        "scope_source": scope_source,
     })))
 }
 
@@ -11618,18 +10925,7 @@ async fn actor_by_code(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         return Ok(ok(json!({"ok": true, "actors": [], "title": ""})));
     }
     let mut actors = Vec::new();
-    let eff_scope = effective_actor_scope(
-        &st,
-        v.get("scope_source").and_then(Value::as_str).unwrap_or(""),
-    );
-    let scope_source = eff_scope.source;
-    if let Some(err) = eff_scope.error {
-        return Ok(ok(json!({
-            "ok": true, "code": code, "actors": [], "title": "",
-            "source": "fileindex", "scope_source": scope_source, "errors": [err],
-        })));
-    }
-    let actor_scope = eff_scope.entries;
+    let actor_scope = ark_actor_scope(&st);
     for it in st.fileindex.search(&code, 100, 0) {
         let name = json_str(&it, "name");
         if !normalize_key(&[&name]).contains(&key) {
@@ -11647,7 +10943,7 @@ async fn actor_by_code(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
             actors.push(a);
         }
     }
-    Ok(ok(json!({"ok": true, "code": code, "actors": actors, "title": "", "source": "fileindex", "scope_source": scope_source})))
+    Ok(ok(json!({"ok": true, "code": code, "actors": actors, "title": "", "source": "fileindex"})))
 }
 
 fn lcs_len(a: &str, b: &str) -> usize {
@@ -11674,8 +10970,8 @@ fn lcs_len(a: &str, b: &str) -> usize {
 /// 演员名与目录名匹配：精确/包含，外加繁简、异体、日文写法的最长公共子串兜底。
 /// 与油猴脚本的 actorNameHit 对齐，避免 “Z/ZZ” 这种单字母目录被当成演员目录。
 fn actor_name_hit(dir_name: &str, want: &str) -> bool {
-    let a = fold_actor_variants(&norm_actor_name(dir_name).to_lowercase());
-    let b = fold_actor_variants(&norm_actor_name(want).to_lowercase());
+    let a = norm_actor_name(dir_name).to_lowercase();
+    let b = norm_actor_name(want).to_lowercase();
     let al = a.chars().count();
     let bl = b.chars().count();
     if al < 2 || bl < 2 {
@@ -12077,23 +11373,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     }
     let anchors = canonical_actor_anchors(&anchor_extra);
     let mut map = Map::new();
-    let eff_scope = effective_actor_scope(
-        &st,
-        v.get("scope_source").and_then(Value::as_str).unwrap_or(""),
-    );
-    let scope_source = eff_scope.source;
-    if let Some(err) = eff_scope.error {
-        let mut empty_map = Map::new();
-        for name in &names {
-            empty_map.insert(name.clone(), json!([]));
-        }
-        return Ok(ok(json!({
-            "ok": true, "map": empty_map, "candidates": [], "source": "scope",
-            "scope_source": scope_source, "scope": [], "errors": [err],
-            "tree": {"ready": true, "building": false, "age": 0, "scanned": 0}
-        })));
-    }
-    let scope = eff_scope.entries;
+    let scope = ark_actor_scope(&st);
     if !scope.is_empty() {
         // 已经配置了“离线演员匹配范围”：只在这些目录下检索，
         // 不再回落到全盘 mov-* 扫描，避免把本地硬盘/其它网盘算进来。
@@ -12145,7 +11425,6 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         }
         return Ok(ok(json!({
             "ok": true, "map": map, "candidates": candidates, "source": "scope",
-            "scope_source": scope_source,
             "scope": scope.iter().map(|(a, p)| json!({"account_id": a, "path": p})).collect::<Vec<_>>(),
             "tree": {"ready": true, "building": false, "age": 0, "scanned": 0}
         })));
@@ -12382,7 +11661,6 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         "ok": true, "map": map, "candidates": candidates,
         "account_id": store_account_id, "account_label": store_label,
         "source": "netcache+live",
-        "scope_source": scope_source,
         "tree": {
             "ready": !info.building,
             "building": info.building,
@@ -14704,167 +13982,49 @@ async fn ark_search(State(st): State<Arc<AppState>>, headers: HeaderMap, body: B
     if keyword.is_empty() {
         return Err(bad("请填写搜索关键词"));
     }
-    let parse_aid = |x: &Value| -> Option<i64> {
-        x.as_i64()
-            .or_else(|| x.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+    let want = v.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+    let account_filter = match want {
+        id if id > 0 => Some(id),
+        -1 => Some(0),
+        _ => None,
     };
-    let mut requested: Vec<i64> = Vec::new();
-    if let Some(arr) = v.get("account_ids").and_then(Value::as_array) {
-        for x in arr {
-            if let Some(id) = parse_aid(x) {
-                if !requested.contains(&id) {
-                    requested.push(id);
-                }
-            }
-        }
-    }
-    if let Some(id) = v.get("account_id").and_then(parse_aid) {
-        if !requested.contains(&id) {
-            requested.push(id);
-        }
-    }
-    let mut errors: Vec<String> = Vec::new();
-    let local_requested = requested.contains(&LOCAL_ACCOUNT_ID);
-    if local_requested {
-        errors.push("本地硬盘没有网盘索引数据：/api/ark/search 只搜索网盘索引（account_id:-2 不支持），本地搜索请调用 /api/litepan/search".to_string());
-        requested.retain(|id| *id != LOCAL_ACCOUNT_ID);
-    }
-    if local_requested && requested.is_empty() {
-        return Ok(ok(json!({
-            "ok": true, "keyword": keyword, "items": [], "building": false,
-            "source": "netcache", "errors": errors, "local_unsupported": true,
-            "scope_applied": false, "accounts": [], "out_of_scope": [], "cached": true,
-        })));
-    }
-    let spec = resolve_effective_search_scope(&st, &v);
-    if let EffectiveSearchScope::Invalid(err) = &spec {
-        errors.push(err.clone());
-        return Ok(ok(json!({
-            "ok": true, "keyword": keyword, "items": [], "building": false,
-            "source": "netcache", "errors": errors, "scope_applied": true,
-            "scope_rejected": true, "accounts": [], "out_of_scope": [], "cached": true,
-        })));
-    }
-    let scope_is_global = matches!(spec, EffectiveSearchScope::Global);
-    // 请求账号 -> 索引账号：-1（115 原生）在 fileindex 里存为 0；0 或缺省表示全部账号。
-    let want_all = requested.is_empty() || requested.contains(&0);
-    let want_index: Vec<i64> = if want_all {
-        Vec::new()
-    } else {
-        let mut ids: Vec<i64> = Vec::new();
-        for id in &requested {
-            let idx = if *id == NATIVE_ACCOUNT_ID {
-                0
-            } else if *id > 0 {
-                *id
-            } else {
-                continue;
-            };
-            if !ids.contains(&idx) {
-                ids.push(idx);
-            }
-        }
-        ids
-    };
-    let summary = st.fileindex.summary();
-    let mut index_accounts: Vec<i64> = Vec::new();
-    for s in &summary {
-        let aid = json_i64(s, "account_id", 0);
-        if aid >= 0 && !index_accounts.contains(&aid) {
-            index_accounts.push(aid);
-        }
-    }
-    let mut candidate_accounts: Vec<i64> = index_accounts.clone();
-    if !want_all {
-        for id in &want_index {
-            if !candidate_accounts.contains(id) {
-                candidate_accounts.push(*id);
-            }
-        }
-    }
-    candidate_accounts.sort_unstable();
     let anchors = canonical_actor_anchors(&[]);
     let mut items: Vec<Value> = Vec::new();
     let mut seen: HashSet<(i64, String)> = HashSet::new();
-    let mut searched_accounts: Vec<Value> = Vec::new();
-    let mut building = false;
-    let mut out_of_scope: Vec<i64> = Vec::new();
-    for aid in candidate_accounts {
-        if !want_all && !want_index.contains(&aid) {
+    for mut it in st.fileindex.search(&keyword, 300, want) {
+        let aid = json_i64(&it, "account_id", 0);
+        let path = canonical_actor_dir_path(&json_str(&it, "path"), &anchors);
+        if path.is_empty() || !seen.insert((aid, actor_path_identity(&path))) {
             continue;
         }
-        let acct_scope = account_scope_for_spec(&spec, aid);
-        if matches!(acct_scope, AccountPathScope::Denied) {
-            if !want_all {
-                out_of_scope.push(if aid == 0 { NATIVE_ACCOUNT_ID } else { aid });
-            }
-            continue;
-        }
-        if summary.iter().any(|s| {
-            json_i64(s, "account_id", -99) == aid
+        it["path"] = json!(path);
+        it["account_label"] = json!(if aid == 0 {
+            "115 网页 Cookie"
+        } else {
+            "网盘存储"
+        });
+        items.push(it);
+    }
+    let building = st
+        .fileindex
+        .summary()
+        .iter()
+        .any(|s| {
+            let aid = json_i64(s, "account_id", -99);
+            (account_filter.is_none() || account_filter == Some(aid))
                 && s.get("building").and_then(Value::as_bool).unwrap_or(false)
-        }) {
-            building = true;
-        }
-        let query_aid = if aid == 0 { NATIVE_ACCOUNT_ID } else { aid };
-        let mut count = 0usize;
-        for mut it in st.fileindex.search(&keyword, 300, query_aid) {
-            let raw_path = json_str(&it, "path");
-            if !path_in_account_scope(&raw_path, &acct_scope) {
-                continue;
-            }
-            let item_aid = json_i64(&it, "account_id", 0);
-            let path = canonical_actor_dir_path(&raw_path, &anchors);
-            if path.is_empty() || !seen.insert((item_aid, actor_path_identity(&path))) {
-                continue;
-            }
-            it["path"] = json!(path);
-            it["account_label"] = json!(if item_aid == 0 {
-                "115 网页 Cookie"
-            } else {
-                "网盘存储"
-            });
-            items.push(it);
-            count += 1;
-            if items.len() >= 300 {
-                break;
-            }
-        }
-        searched_accounts.push(json!({
-            "account_id": if aid == 0 { NATIVE_ACCOUNT_ID } else { aid },
-            "hits": count,
-        }));
-        if items.len() >= 300 {
-            break;
-        }
-    }
-    if !out_of_scope.is_empty() {
-        errors.push(format!(
-            "请求的账号不在下载器固定搜索范围内，已忽略：{}",
-            out_of_scope
-                .iter()
-                .map(|id| id.to_string())
-                .collect::<Vec<String>>()
-                .join(",")
-        ));
-    }
+        });
     if items.is_empty() {
         wake_netcache(&st);
-        if building {
-            errors.push("目录缓存正在后台同步，请稍候重试".to_string());
-        }
     }
     Ok(ok(json!({
         "ok": true, "keyword": keyword, "items": items, "building": building,
         "source": "netcache",
-        "errors": errors,
-        "scope_applied": !scope_is_global,
-        "scope_rejected": false,
-        "accounts": searched_accounts,
-        "out_of_scope": out_of_scope,
+        "errors": if items.is_empty() && building { vec!["目录缓存正在后台同步，请稍候重试"] } else { vec![] },
         "cached": true,
     })))
 }
+
 async fn collect_code_files_in_actor_dirs(
     store: &ActorStore,
     account_id: i64,
@@ -15025,18 +14185,7 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
     let want = v.get("account_id").and_then(Value::as_i64).unwrap_or(0);
     let mut out = Vec::new();
     let mut seen = HashSet::new();
-    let eff_scope = effective_actor_scope(
-        &st,
-        v.get("scope_source").and_then(Value::as_str).unwrap_or(""),
-    );
-    let scope_source = eff_scope.source;
-    if let Some(err) = eff_scope.error {
-        return Ok(ok(json!({
-            "ok": true, "items": [], "source": "none", "cached": false,
-            "scope_source": scope_source, "errors": [err],
-        })));
-    }
-    let scope = eff_scope.entries;
+    let scope = ark_actor_scope(&st);
     for it in st.fileindex.search(&code, 200, want) {
         let name = json_str(&it, "name");
         if json_bool(&it, "is_dir", false) || !indexer::is_video(&name) {
@@ -15112,7 +14261,7 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
                 return Ok(ok(json!({
                     "ok": true, "items": out,
                     "source": if out.is_empty() { "none" } else { "fileindex" },
-                    "cached": false, "scoped": true, "scope_source": scope_source,
+                    "cached": false, "scoped": true,
                 })));
             }
             if let Some(store) = actor_store_for(&st, &v).await {
@@ -15150,7 +14299,7 @@ async fn ark_find_by_code(State(st): State<Arc<AppState>>, headers: HeaderMap, b
             }
         }
     }
-    Ok(ok(json!({"ok": true, "items": out, "source": if out.is_empty() { "none" } else { "fileindex" }, "cached": false, "scope_source": scope_source})))
+    Ok(ok(json!({"ok": true, "items": out, "source": if out.is_empty() { "none" } else { "fileindex" }, "cached": false})))
 }
 
 async fn ark_resolve(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
@@ -16460,338 +15609,14 @@ fn scope_volume_entries(scope: &Value) -> Vec<(i64, String)> {
     out
 }
 
-const DOWNLOADER_SCOPE_SETTING: &str = "downloader_match_scope";
-
-fn global_scope_value() -> Value {
-    json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": []})
-}
-
-fn invalid_scope_value(message: &str) -> Value {
-    json!({"mode": "invalid", "volume": Value::Null, "volumes": [], "pools": [], "error": message})
-}
-
-/// 下载器固定搜索范围解析结果。配置损坏时进入 invalid（fail-closed），绝不静默退回 global。
-#[derive(Clone, Debug)]
-struct DownloaderScopeState {
-    mode: String,
-    entries: Vec<(i64, String)>,
-    error: Option<String>,
-}
-
-fn parse_downloader_scope(st: &AppState) -> DownloaderScopeState {
-    let stored = st.state.get_setting(DOWNLOADER_SCOPE_SETTING, Value::Null);
-    if stored.is_null() {
-        return DownloaderScopeState {
-            mode: "global".into(),
-            entries: Vec::new(),
-            error: None,
-        };
-    }
-    if !stored.is_object() {
-        return DownloaderScopeState {
-            mode: "invalid".into(),
-            entries: Vec::new(),
-            error: Some("下载器固定搜索范围配置已损坏，已拒绝搜索；请在下载器设置中重新保存固定搜索范围".into()),
-        };
-    }
-    let raw_mode = stored
-        .get("mode")
-        .and_then(Value::as_str)
-        .map(|s| s.trim().to_ascii_lowercase());
-    if !matches!(
-        raw_mode.as_deref(),
-        Some("global") | Some("volume") | Some("dir") | Some("pool")
-    ) {
-        return DownloaderScopeState {
-            mode: "invalid".into(),
-            entries: Vec::new(),
-            error: Some(format!(
-                "下载器固定搜索范围配置无效（缺少或未知 mode: {}），已拒绝搜索；请在下载器设置中重新保存固定搜索范围",
-                raw_mode.unwrap_or_default()
-            )),
-        };
-    }
-    match normalize_match_scope(&stored) {
-        Ok(scope) => {
-            let mode = scope
-                .get("mode")
-                .and_then(Value::as_str)
-                .unwrap_or("global")
-                .to_string();
-            let entries = match mode.as_str() {
-                "volume" => scope_volume_entries(&scope),
-                "pool" => scope_pool_entries(&scope),
-                _ => Vec::new(),
-            };
-            DownloaderScopeState {
-                mode,
-                entries,
-                error: None,
-            }
-        }
-        Err(e) => DownloaderScopeState {
-            mode: "invalid".into(),
-            entries: Vec::new(),
-            error: Some(format!(
-                "下载器固定搜索范围配置无效（{e}），已拒绝搜索；请在下载器设置中重新保存固定搜索范围"
-            )),
-        },
-    }
-}
-
 fn current_match_scope(st: &AppState) -> Value {
-    let parsed = parse_downloader_scope(st);
-    if let Some(err) = parsed.error {
-        return invalid_scope_value(&err);
-    }
-    if parsed.mode == "global" {
-        return global_scope_value();
-    }
-    let stored = st.state.get_setting(DOWNLOADER_SCOPE_SETTING, Value::Null);
-    normalize_match_scope(&stored).unwrap_or_else(|e| invalid_scope_value(&e))
-}
-
-/// 搜索接口实际生效的范围。
-/// - 后端固定范围为 global 时：显式 global → Global；显式目录（scope:"dir"/"dirs" + path/paths）→ Paths。
-/// - 后端固定范围为 volume/pool 时：固定范围强制生效；显式目录必须落在固定范围内（FixedPaths）；
-///   global/scope=global 一律 Invalid（拒绝绕过）；配置损坏同样 Invalid（fail-closed）。
-#[derive(Clone, Debug)]
-enum EffectiveSearchScope {
-    Global,
-    Fixed(Vec<(i64, String)>),
-    Paths(Vec<String>),
-    FixedPaths {
-        entries: Vec<(i64, String)>,
-        paths: Vec<String>,
-    },
-    Invalid(String),
-}
-
-fn scope_str_global(v: &Value) -> bool {
-    json_bool(v, "global", false)
-        || matches!(json_str(v, "scope").trim(), "global" | "all")
-}
-
-fn collect_request_paths(v: &Value) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for key in ["paths", "dirs", "directories", "search_paths"] {
-        if let Some(arr) = v.get(key).and_then(Value::as_array) {
-            for p in arr {
-                if let Some(raw) = p.as_str() {
-                    let norm = norm_scope_path(raw);
-                    if !norm.is_empty() && !out.contains(&norm) {
-                        out.push(norm);
-                    }
-                }
-            }
+    let stored = st.state.get_setting("downloader_match_scope", Value::Null);
+    if stored.is_object() {
+        if let Ok(v) = normalize_match_scope(&stored) {
+            return v;
         }
     }
-    if let Some(raw) = v.get("path").and_then(Value::as_str) {
-        let norm = norm_scope_path(raw);
-        if !norm.is_empty() && !out.contains(&norm) {
-            out.push(norm);
-        }
-    }
-    out
-}
-
-fn norm_scope_path(raw: &str) -> String {
-    raw.replace('\\', "/")
-        .trim_matches('/')
-        .trim()
-        .to_string()
-}
-
-/// path 是否在 scope 目录内（自动兼容 Zpool/ 前缀差异；scope 为空表示账号根目录）。
-fn scope_path_within(path: &str, scope: &str) -> bool {
-    let p = norm_scope_path(path);
-    let s = norm_scope_path(scope);
-    if s.is_empty() {
-        return !p.is_empty();
-    }
-    if p == s || p.starts_with(&format!("{s}/")) {
-        return true;
-    }
-    let p_rel = p.strip_prefix("Zpool/").unwrap_or(&p);
-    let s_rel = s.strip_prefix("Zpool/").unwrap_or(&s);
-    if s_rel.is_empty() {
-        return !p_rel.is_empty();
-    }
-    p_rel == s_rel || p_rel.starts_with(&format!("{s_rel}/"))
-}
-
-fn resolve_effective_search_scope(st: &AppState, v: &Value) -> EffectiveSearchScope {
-    let parsed = parse_downloader_scope(st);
-    if let Some(err) = parsed.error {
-        return EffectiveSearchScope::Invalid(err);
-    }
-    let stored_fixed = parsed.mode != "global";
-    let scope_str = json_str(v, "scope");
-    let wants_dirs = matches!(scope_str.trim(), "dir" | "dirs");
-    let has_paths_array = v.get("paths").map(|x| x.is_array()).unwrap_or(false);
-    let explicit_paths = if wants_dirs || has_paths_array {
-        collect_request_paths(v)
-    } else {
-        Vec::new()
-    };
-    if scope_str_global(v) {
-        return if stored_fixed {
-            EffectiveSearchScope::Invalid(
-                "下载器已启用固定搜索范围，禁止使用 global / scope=global 跳过固定范围；请在下载器设置中调整固定搜索范围，或走手动搜索入口".to_string(),
-            )
-        } else {
-            EffectiveSearchScope::Global
-        };
-    }
-    match (stored_fixed, explicit_paths.is_empty()) {
-        (false, true) => EffectiveSearchScope::Global,
-        (false, false) => EffectiveSearchScope::Paths(explicit_paths),
-        (true, true) => EffectiveSearchScope::Fixed(parsed.entries),
-        (true, false) => EffectiveSearchScope::FixedPaths {
-            entries: parsed.entries,
-            paths: explicit_paths,
-        },
-    }
-}
-
-/// 单个账号在固定范围里的约束。
-#[derive(Clone, Debug)]
-enum AccountPathScope {
-    All,
-    Paths(Vec<String>),
-    Denied,
-}
-
-fn account_scope_for(entries: &[(i64, String)], aid: i64) -> AccountPathScope {
-    let mut found = false;
-    let mut paths: Vec<String> = Vec::new();
-    for (entry_aid, path) in entries {
-        if *entry_aid != aid {
-            continue;
-        }
-        found = true;
-        let norm = norm_scope_path(path);
-        if norm.is_empty() {
-            return AccountPathScope::All;
-        }
-        if !paths.contains(&norm) {
-            paths.push(norm);
-        }
-    }
-    if !found {
-        AccountPathScope::Denied
-    } else {
-        AccountPathScope::Paths(paths)
-    }
-}
-
-/// 把范围解析结果落到某个账号：显式目录必须同时落在固定范围内的该账号目录里。
-fn account_scope_for_spec(spec: &EffectiveSearchScope, aid: i64) -> AccountPathScope {
-    match spec {
-        EffectiveSearchScope::Global => AccountPathScope::All,
-        EffectiveSearchScope::Fixed(entries) => account_scope_for(entries, aid),
-        EffectiveSearchScope::Paths(paths) => AccountPathScope::Paths(paths.clone()),
-        EffectiveSearchScope::FixedPaths { entries, paths } => {
-            let fixed = account_scope_for(entries, aid);
-            match fixed {
-                AccountPathScope::Denied => AccountPathScope::Denied,
-                AccountPathScope::All => AccountPathScope::Paths(paths.clone()),
-                AccountPathScope::Paths(fixed_paths) => {
-                    let mut out: Vec<String> = Vec::new();
-                    for p in paths {
-                        if fixed_paths
-                            .iter()
-                            .any(|f| f.is_empty() || scope_path_within(p, f))
-                            && !out.contains(p)
-                        {
-                            out.push(p.clone());
-                        }
-                    }
-                    if out.is_empty() {
-                        AccountPathScope::Denied
-                    } else {
-                        AccountPathScope::Paths(out)
-                    }
-                }
-            }
-        }
-        EffectiveSearchScope::Invalid(_) => AccountPathScope::Denied,
-    }
-}
-
-fn path_in_account_scope(path: &str, scope: &AccountPathScope) -> bool {
-    match scope {
-        AccountPathScope::All => true,
-        AccountPathScope::Denied => false,
-        AccountPathScope::Paths(paths) => {
-            let norm = norm_scope_path(path);
-            if norm.is_empty() {
-                return false;
-            }
-            paths.iter().any(|p| scope_path_within(&norm, p))
-        }
-    }
-}
-
-/// 本地 STRM 命中项受固定范围约束：None 表示全局不限；Some(空) 表示全部不允许。
-fn local_scope_filter(spec: &EffectiveSearchScope) -> Option<Vec<String>> {
-    match spec {
-        EffectiveSearchScope::Global => None,
-        EffectiveSearchScope::Paths(paths) => Some(paths.clone()),
-        EffectiveSearchScope::Fixed(entries) => Some(
-            local_scope_dirs(entries)
-                .into_iter()
-                .map(|(p, _)| p)
-                .collect(),
-        ),
-        EffectiveSearchScope::FixedPaths { entries, paths } => {
-            let dirs: Vec<String> = local_scope_dirs(entries)
-                .into_iter()
-                .map(|(p, _)| p)
-                .collect();
-            if dirs.is_empty() {
-                return Some(Vec::new());
-            }
-            Some(
-                paths
-                    .iter()
-                    .filter(|p| dirs.iter().any(|d| scope_path_within(p, d)))
-                    .cloned()
-                    .collect(),
-            )
-        }
-        EffectiveSearchScope::Invalid(_) => Some(Vec::new()),
-    }
-}
-
-fn local_strm_in_scope(it: &Value, scope: &Option<Vec<String>>) -> bool {
-    let Some(paths) = scope else {
-        return true;
-    };
-    if paths.is_empty() {
-        return false;
-    }
-    let mut rel = json_str(it, "local_rel");
-    if rel.is_empty() {
-        rel = json_str(it, "path");
-    }
-    let rel = rel.replace('\\', "/");
-    let rel = rel.trim_matches('/');
-    paths.iter().any(|p| p.is_empty() || scope_path_within(rel, p))
-}
-
-fn local_scope_dirs(entries: &[(i64, String)]) -> Vec<(String, bool)> {
-    let mut out: Vec<(String, bool)> = Vec::new();
-    for (aid, path) in entries {
-        if *aid != LOCAL_ACCOUNT_ID {
-            continue;
-        }
-        let norm = norm_scope_path(path);
-        if !out.iter().any(|(p, _)| p == &norm) {
-            out.push((norm, true));
-        }
-    }
-    out
+    json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": []})
 }
 
 #[cfg(test)]
@@ -16927,67 +15752,6 @@ mod match_scope_tests {
         assert!(!path_within_any_scope("mswu/mov-910/演员甲", &scopes));
         assert!(!path_within_any_scope("电影/动作2/演员乙", &scopes));
         assert!(path_within_any_scope("任意/目录", &[]));
-    }
-
-    #[test]
-    fn effective_scope_account_filtering() {
-        let entries = vec![
-            (-2, "mswu/mov-91".to_string()),
-            (7, "电影/动作".to_string()),
-        ];
-        let fixed = EffectiveSearchScope::Fixed(entries.clone());
-        assert!(matches!(account_scope_for_spec(&fixed, -2), AccountPathScope::Paths(_)));
-        assert!(matches!(account_scope_for_spec(&fixed, 7), AccountPathScope::Paths(_)));
-        assert!(matches!(account_scope_for_spec(&fixed, 8), AccountPathScope::Denied));
-        assert!(matches!(account_scope_for_spec(&fixed, 0), AccountPathScope::Denied));
-        let a7 = account_scope_for_spec(&fixed, 7);
-        assert!(path_in_account_scope("电影/动作/演员", &a7));
-        assert!(!path_in_account_scope("电影/动作2/演员", &a7));
-        assert!(!path_in_account_scope("其他/动作", &a7));
-        // 显式目录与固定范围取交集：范围外的显式目录被拒绝
-        let fixed_paths = EffectiveSearchScope::FixedPaths {
-            entries: entries.clone(),
-            paths: vec!["电影/动作/子目录".into(), "范围外/目录".into()],
-        };
-        let fp = account_scope_for_spec(&fixed_paths, 7);
-        assert!(path_in_account_scope("电影/动作/子目录/a", &fp));
-        assert!(!path_in_account_scope("电影/动作/其他", &fp));
-        assert!(!path_in_account_scope("范围外/目录/a", &fp));
-        assert!(matches!(account_scope_for_spec(&fixed_paths, 8), AccountPathScope::Denied));
-
-        // pool 模式：path 为空 = 整个账号
-        let pool = EffectiveSearchScope::Fixed(vec![(7, String::new()), (8, "a".into())]);
-        assert!(matches!(account_scope_for_spec(&pool, 7), AccountPathScope::All));
-        assert!(path_in_account_scope("任意/目录", &account_scope_for_spec(&pool, 7)));
-        assert!(matches!(account_scope_for_spec(&pool, 9), AccountPathScope::Denied));
-
-        // 本地过滤：全局 None；固定范围只留本地目录；不包含本地则为空（全部拒绝）
-        assert!(local_scope_filter(&EffectiveSearchScope::Global).is_none());
-        assert_eq!(
-            local_scope_filter(&fixed),
-            Some(vec!["mswu/mov-91".to_string()])
-        );
-        let cloud_only = EffectiveSearchScope::Fixed(vec![(7, "电影".into())]);
-        assert_eq!(local_scope_filter(&cloud_only), Some(Vec::<String>::new()));
-        let invalid = EffectiveSearchScope::Invalid("bad".into());
-        assert_eq!(local_scope_filter(&invalid), Some(Vec::<String>::new()));
-
-        // 本地 STRM 命中过滤
-        let hit = json!({"local_rel": "mswu/mov-91/演员/x.strm"});
-        assert!(local_strm_in_scope(&hit, &local_scope_filter(&fixed)));
-        let hit_out = json!({"local_rel": "mswu/其他/x.strm"});
-        assert!(!local_strm_in_scope(&hit_out, &local_scope_filter(&fixed)));
-        assert!(local_strm_in_scope(&hit_out, &None));
-    }
-
-    #[test]
-    fn scope_path_within_handles_zpool_prefix_and_boundaries() {
-        assert!(scope_path_within("Zpool/movies/a", "movies"));
-        assert!(scope_path_within("movies/a", "Zpool/movies"));
-        assert!(scope_path_within("movies", "movies"));
-        assert!(!scope_path_within("movies2/a", "movies"));
-        assert!(scope_path_within("任意/a", ""));
-        assert!(!scope_path_within("", ""));
     }
 }
 
@@ -17147,10 +15911,9 @@ mod local_search_tests {
         let root_real = std::fs::canonicalize(&base).unwrap();
         let mounts = vec![(root_real.clone(), "ext4".to_string())];
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let walk =
+        let (items, truncated) =
             local_search_walk(&root_real, "", "妈妈的点点滴滴", &root_real, &mounts, deadline);
-        assert!(!walk.truncated);
-        let items = walk.items;
+        assert!(!truncated);
         let dirs = paths_of(&items, true);
         assert!(
             dirs.contains(&"mswu/mov-91/L-L/妈妈的点点滴滴".to_string()),
@@ -17179,10 +15942,9 @@ mod local_search_tests {
         let start = std::fs::canonicalize(base.join("mswu")).unwrap();
         let mounts = vec![(root_real.clone(), "ext4".to_string())];
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let walk =
+        let (items, truncated) =
             local_search_walk(&start, "mswu", "恋母小王", &root_real, &mounts, deadline);
-        assert!(!walk.truncated);
-        let items = walk.items;
+        assert!(!truncated);
         let dirs = paths_of(&items, true);
         assert_eq!(dirs, vec!["mswu/恋母小王".to_string()]);
         let _ = std::fs::remove_dir_all(&base);
@@ -17200,67 +15962,6 @@ mod local_search_tests {
             "strm/litepan/movies/a.strm"
         );
         assert_eq!(local_strm_local_rel("strm/litepan", ""), "");
-    }
-
-    #[test]
-    fn scoped_search_expands_hit_dir_to_video_files() {
-        let base = temp_dir("expand");
-        std::fs::create_dir_all(base.join("mswu/订阅下载/爱意随风/作品A")).unwrap();
-        std::fs::create_dir_all(base.join("mswu/订阅下载/其他作者")).unwrap();
-        std::fs::write(base.join("mswu/订阅下载/爱意随风/作品A/IPX-001.mp4"), b"v").unwrap();
-        std::fs::write(base.join("mswu/订阅下载/爱意随风/cover.jpg"), b"j").unwrap();
-        std::fs::write(base.join("mswu/订阅下载/爱意随风/作品A/IPX-001.strm"), b"s").unwrap();
-        let root_real = std::fs::canonicalize(&base).unwrap();
-        let mounts = vec![(root_real.clone(), "ext4".to_string())];
-        let (start, start_rel, walk_rel) =
-            local_search_resolve_dir(&root_real, "mswu/订阅下载").expect("resolve dir");
-        assert_eq!(start_rel, "mswu/订阅下载");
-        assert_eq!(walk_rel, "mswu/订阅下载");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let walk = local_search_walk(&start, &walk_rel, "爱意随风", &root_real, &mounts, deadline);
-        assert!(walk.dir_hits.contains(&"mswu/订阅下载/爱意随风".to_string()), "{:?}", walk.dir_hits);
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut out: Vec<Value> = Vec::new();
-        let mut truncated = false;
-        local_search_expand_dirs(
-            "爱意随风",
-            &walk.dir_hits,
-            &root_real,
-            &mounts,
-            &mut seen,
-            &mut out,
-            &mut truncated,
-        );
-        let files = paths_of(&out, false);
-        assert!(
-            files.contains(&"mswu/订阅下载/爱意随风/作品A/IPX-001.mp4".to_string()),
-            "{files:?}"
-        );
-        assert!(!files.iter().any(|f| f.ends_with(".strm")), "{files:?}");
-        assert!(!files.iter().any(|f| f.ends_with(".jpg")), "{files:?}");
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn resolve_dir_reports_explicit_errors() {
-        let base = temp_dir("resolve");
-        std::fs::create_dir_all(base.join("mov-91")).unwrap();
-        std::fs::write(base.join("mov-91/a.txt"), b"x").unwrap();
-        let root_real = std::fs::canonicalize(&base).unwrap();
-        let (start, rel, walk) = local_search_resolve_dir(&root_real, "").expect("empty start = root");
-        assert_eq!(start, root_real);
-        assert_eq!(rel, "");
-        assert_eq!(walk, "");
-        let (_, rel2, walk2) = local_search_resolve_dir(&root_real, "mov-91").expect("existing dir");
-        assert_eq!(rel2, "mov-91");
-        assert_eq!(walk2, "mov-91");
-        let err = local_search_resolve_dir(&root_real, "MOV-91/no-such").unwrap_err();
-        assert!(err.contains("不存在") || err.contains("不可访问"), "{err}");
-        let err = local_search_resolve_dir(&root_real, "mov-91/a.txt").unwrap_err();
-        assert!(err.contains("不是目录"), "{err}");
-        let err = local_search_resolve_dir(&root_real, "../outside").unwrap_err();
-        assert!(err.contains("非法") || err.contains("不在本地存储根目录内"), "{err}");
-        let _ = std::fs::remove_dir_all(&base);
     }
 }
 
@@ -17419,7 +16120,7 @@ fn folder_candidate_score(name: &str, path: &str, prefixes: &[String], fallback_
     (matched, score)
 }
 
-async fn downloader_match_folders_impl(st: Arc<AppState>, body: Bytes, manual: bool) -> ApiResult {
+async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let mut prefixes: Vec<String> = Vec::new();
     if let Some(arr) = v.get("prefixes").and_then(Value::as_array) {
@@ -17443,32 +16144,12 @@ async fn downloader_match_folders_impl(st: Arc<AppState>, body: Bytes, manual: b
     }
     let want_account = json_i64(&v, "account_id", 0);
     let limit = json_i64(&v, "limit", 40).clamp(1, 100) as usize;
-    let mut ignored_overrides: Vec<&str> = Vec::new();
-    let (ignore_scope, scope_mode, volume) = if manual {
-        let ignore_scope = json_bool(&v, "ignore_scope", false);
-        let scope_mode = v.get("scope_mode").and_then(Value::as_str).unwrap_or("").to_string();
-        let volume = v
-            .get("volumes")
-            .cloned()
-            .or_else(|| v.get("volume").cloned());
-        (ignore_scope, scope_mode, volume)
-    } else {
-        // 自动匹配入口不接受任何范围覆盖参数，固定范围由服务端强制生效。
-        if json_bool(&v, "ignore_scope", false) {
-            ignored_overrides.push("ignore_scope");
-        }
-        if v.get("scope_mode")
-            .and_then(Value::as_str)
-            .map(|x| !x.trim().is_empty())
-            .unwrap_or(false)
-        {
-            ignored_overrides.push("scope_mode");
-        }
-        if v.get("volumes").is_some() || v.get("volume").is_some() {
-            ignored_overrides.push("volumes");
-        }
-        (false, String::new(), None)
-    };
+    let ignore_scope = json_bool(&v, "ignore_scope", false);
+    let scope_mode = v.get("scope_mode").and_then(Value::as_str).unwrap_or("").to_string();
+    let volume = v
+        .get("volumes")
+        .cloned()
+        .or_else(|| v.get("volume").cloned());
     let (items, errors) = match_folders_core(
         &st,
         &prefixes,
@@ -17479,25 +16160,7 @@ async fn downloader_match_folders_impl(st: Arc<AppState>, body: Bytes, manual: b
         volume.as_ref(),
     )
     .await;
-    Ok(ok(json!({
-        "ok": true, "items": items, "errors": errors,
-        "manual": manual, "scope_enforced": !manual,
-        "ignored_overrides": ignored_overrides,
-    })))
-}
-
-async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
-    downloader_match_folders_impl(st, body, false).await
-}
-
-async fn downloader_match_folders_manual(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
-    {
-        let v = parse_body(&body)?;
-        if !json_bool(&v, "manual", false) {
-            return Err(bad("手动搜索入口需在请求体中显式传 manual:true"));
-        }
-    }
-    downloader_match_folders_impl(st, body, true).await
+    Ok(ok(json!({"ok": true, "items": items, "errors": errors})))
 }
 
 fn m3u8_cache_policy(st: &AppState) -> CachePolicy {
@@ -17646,10 +16309,6 @@ fn walk_local_pool_folders(
             continue;
         };
         for entry in entries.flatten() {
-            if std::time::Instant::now() >= deadline {
-                scan.truncated = true;
-                break;
-            }
             let Ok(ft) = entry.file_type() else {
                 continue;
             };
@@ -18733,38 +17392,13 @@ pub(crate) fn cache_watch_paths_deleted(
     total
 }
 
-const LOCAL_CACHE_WATCH_NET_MAX_CHECKS: usize = 64;
-
-/// 本地缓存记录存活检查：网络挂载（NAS）上限制单次检查的元数据请求数并轮转，
-/// 避免每 10 秒对大量目录同步 stat 造成周期性 CPU/IO 尖峰；本地磁盘仍全量检查。
-fn local_cache_watch_events(root: &FsPath, records: &[CacheRecord]) -> Vec<(String, String)> {
+async fn run_local_cache_watch(st: &AppState) {
+    let Ok(root) = local_root_path(st) else {
+        return;
+    };
+    let records = st.match_cache.snapshot();
     let mut events: Vec<(String, String)> = Vec::new();
-    if records.is_empty() {
-        return events;
-    }
-    let mounts = crate::util::read_self_mounts();
-    let root_real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let root_is_network = !crate::util::network_fs_scan_allowed()
-        && crate::util::enclosing_mount(&root_real, &mounts)
-            .map(|(_, fstype)| crate::util::fstype_is_network(fstype))
-            .unwrap_or(false);
-    let mut budget = if root_is_network {
-        LOCAL_CACHE_WATCH_NET_MAX_CHECKS
-    } else {
-        usize::MAX
-    };
-    let total = records.len();
-    let start = if root_is_network {
-        static CURSOR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let pos = CURSOR.fetch_add(LOCAL_CACHE_WATCH_NET_MAX_CHECKS, std::sync::atomic::Ordering::Relaxed);
-        pos % total
-    } else {
-        0
-    };
-    let mut checked: HashMap<String, bool> = HashMap::new();
-    let mut seen_events: HashSet<String> = HashSet::new();
-    'records: for offset in 0..total {
-        let rec = &records[(start + offset) % total];
+    for rec in &records {
         let local_target = rec
             .targets
             .iter()
@@ -18774,19 +17408,11 @@ fn local_cache_watch_events(root: &FsPath, records: &[CacheRecord]) -> Vec<(Stri
         };
         let rel = target.norm_path();
         if !rel.is_empty() {
-            if budget == 0 {
-                break 'records;
-            }
-            let exists = if let Some(hit) = checked.get(&rel) {
-                *hit
-            } else {
-                budget -= 1;
-                let hit = safe_join(root, &rel).map(|p| p.exists()).unwrap_or(false);
-                checked.insert(rel.clone(), hit);
-                hit
-            };
-            if !exists && seen_events.insert(rel.clone()) {
-                events.push((rel.clone(), target.name.clone()));
+            if let Some(p) = safe_join(&root, &rel) {
+                if !p.exists() {
+                    events.push((rel.clone(), target.name.clone()));
+                    continue;
+                }
             }
         }
         let sample = rec
@@ -18795,37 +17421,14 @@ fn local_cache_watch_events(root: &FsPath, records: &[CacheRecord]) -> Vec<(Stri
             .trim_matches('/')
             .to_string();
         if !sample.is_empty() {
-            if budget == 0 {
-                break 'records;
-            }
-            let exists = if let Some(hit) = checked.get(&sample) {
-                *hit
-            } else {
-                budget -= 1;
-                let hit = safe_join(root, &sample).map(|p| p.exists()).unwrap_or(false);
-                checked.insert(sample.clone(), hit);
-                hit
-            };
-            if !exists && seen_events.insert(sample.clone()) {
-                let name = sample.rsplit('/').next().unwrap_or("").to_string();
-                events.push((sample, name));
+            if let Some(p) = safe_join(&root, &sample) {
+                if !p.exists() {
+                    let name = sample.rsplit('/').next().unwrap_or("").to_string();
+                    events.push((sample, name.to_string()));
+                }
             }
         }
     }
-    events
-}
-
-async fn run_local_cache_watch(st: &AppState) {
-    let Ok(root) = local_root_path(st) else {
-        return;
-    };
-    let records = st.match_cache.snapshot();
-    if records.is_empty() {
-        return;
-    }
-    let events = tokio::task::spawn_blocking(move || local_cache_watch_events(&root, &records))
-        .await
-        .unwrap_or_default();
     for (path, name) in events {
         cache_watch_deleted(
             st,
@@ -19249,99 +17852,50 @@ pub(crate) async fn match_folders_core(
     let mut cache_hits: u64 = 0;
     let mut cache_misses: u64 = 0;
 
-    // 固定搜索范围（downloader_match_scope）默认强制生效；只有显式手动入口
-    // 才允许临时覆盖范围。配置损坏时拒绝搜索（fail-closed），不再静默退回全局。
-    let parsed_scope = parse_downloader_scope(st);
-    let manual_global = ignore_scope_flag
+    // Saved match scope: volume mode pins matching to the configured list of
+    // storage volumes / directories (multiple directories and mixed accounts allowed);
+    // global mode searches every account + local disk. Manual searches pass ignore_scope
+    // (or scope_mode:"global") to search outside the fixed directories temporarily.
+    let stored_scope = current_match_scope(st);
+    let ignore_scope = ignore_scope_flag
         || scope_mode_str.trim().eq_ignore_ascii_case("global")
         || scope_mode_str.trim().eq_ignore_ascii_case("all");
-    if let Some(err) = parsed_scope.error.as_ref() {
-        if !manual_global {
-            return (Vec::new(), vec![err.clone()]);
-        }
-    }
-    let stored_scope: Option<Value> = if parsed_scope.error.is_some() {
-        None
-    } else if parsed_scope.mode == "global" {
-        Some(json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": []}))
-    } else {
-        normalize_match_scope(&st.state.get_setting(DOWNLOADER_SCOPE_SETTING, Value::Null)).ok()
-    };
-    let manual_override = ignore_scope_flag
-        || !scope_mode_str.trim().is_empty()
-        || volume_override.is_some();
-    let invalid_manual_err = |msg: &str| -> (Vec<Value>, Vec<String>) {
-        (Vec::new(), vec![msg.to_string()])
-    };
-    let requested_scope = if manual_override {
-        if manual_global {
-            json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": []})
-        } else if scope_mode_str.trim().eq_ignore_ascii_case("pool") {
-            let override_pools: Vec<Value> = match volume_override {
-                Some(v) if v.is_array() => normalize_scope_pools(&json!({"pools": v.clone()}))
-                    .unwrap_or_default(),
-                _ => Vec::new(),
-            };
-            if override_pools.is_empty() {
-                match stored_scope.clone() {
-                    Some(s) => s,
-                    None => {
-                        return invalid_manual_err(
-                            "手动搜索的范围参数无效，且后端固定搜索范围配置损坏，已拒绝搜索",
-                        );
-                    }
-                }
-            } else {
-                json!({
-                    "mode": "pool",
-                    "volume": Value::Null,
-                    "volumes": [],
-                    "pools": override_pools,
-                })
-            }
-        } else if scope_mode_str.trim().eq_ignore_ascii_case("volume") {
-            let override_volumes: Vec<Value> = match volume_override {
-                Some(v) if v.is_array() => normalize_scope_volumes(&json!({"volumes": v.clone()}))
-                    .unwrap_or_default(),
-                Some(v) if v.is_object() => normalize_scope_volume(v).into_iter().collect(),
-                _ => Vec::new(),
-            };
-            if override_volumes.is_empty() {
-                match stored_scope.clone() {
-                    Some(s) => s,
-                    None => {
-                        return invalid_manual_err(
-                            "手动搜索的范围参数无效，且后端固定搜索范围配置损坏，已拒绝搜索",
-                        );
-                    }
-                }
-            } else {
-                json!({
-                    "mode": "volume",
-                    "volume": override_volumes.first().cloned().unwrap_or(Value::Null),
-                    "volumes": override_volumes,
-                })
-            }
+    let requested_scope = if ignore_scope {
+        json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": []})
+    } else if scope_mode_str.trim().eq_ignore_ascii_case("pool") {
+        let override_pools: Vec<Value> = match volume_override {
+            Some(v) if v.is_array() => normalize_scope_pools(&json!({"pools": v.clone()}))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        if override_pools.is_empty() {
+            stored_scope.clone()
         } else {
-            match stored_scope.clone() {
-                Some(s) => s,
-                None => {
-                    return invalid_manual_err("后端固定搜索范围配置损坏，已拒绝搜索");
-                }
-            }
+            json!({
+                "mode": "pool",
+                "volume": Value::Null,
+                "volumes": [],
+                "pools": override_pools,
+            })
+        }
+    } else if scope_mode_str.trim().eq_ignore_ascii_case("volume") {
+        let override_volumes: Vec<Value> = match volume_override {
+            Some(v) if v.is_array() => normalize_scope_volumes(&json!({"volumes": v.clone()}))
+                .unwrap_or_default(),
+            Some(v) if v.is_object() => normalize_scope_volume(v).into_iter().collect(),
+            _ => Vec::new(),
+        };
+        if override_volumes.is_empty() {
+            stored_scope.clone()
+        } else {
+            json!({
+                "mode": "volume",
+                "volume": override_volumes.first().cloned().unwrap_or(Value::Null),
+                "volumes": override_volumes,
+            })
         }
     } else {
-        match stored_scope.clone() {
-            Some(s) => s,
-            None => {
-                return (
-                    Vec::new(),
-                    vec![parsed_scope
-                        .error
-                        .unwrap_or_else(|| "下载器固定搜索范围配置无效，已拒绝搜索".to_string())],
-                );
-            }
-        }
+        stored_scope.clone()
     };
     let scope_vols: Vec<(i64, String)> =
         match requested_scope.get("mode").and_then(Value::as_str) {
@@ -19695,32 +18249,22 @@ pub(crate) async fn match_folders_core(
                         }
                         if !call_list.is_empty() {
                             let net_limit = if engine_scoped { 200 } else { 80 };
-                            // 串行实时搜索并遵守全局限速/风控冷却，避免同时并发请求打爆网盘接口。
-                            let mut results: Vec<(String, Vec<Value>)> = Vec::new();
-                            let mut skipped_cooling = false;
-                            for p in call_list.iter() {
-                                if crate::cloud_guard::in_cooldown().await {
-                                    skipped_cooling = true;
-                                    break;
-                                }
-                                let items = client
-                                    .net_search(p, aid, net_limit, true, Some(4))
-                                    .await
-                                    .unwrap_or_default();
-                                results.push((p.clone(), items));
-                                if crate::cloud_guard::in_cooldown().await {
-                                    skipped_cooling = true;
-                                    break;
-                                }
-                            }
-                            if skipped_cooling && !errors.iter().any(|e| e.contains("风控冷却")) {
-                                errors.push(
-                                    "云盘接口风控冷却中，已跳过部分实时文件夹搜索，请稍后重试".to_string(),
-                                );
-                            }
+                            let tasks: Vec<_> = call_list
+                                .iter()
+                                .map(|p| {
+                                    let c = client.clone();
+                                    let p = p.clone();
+                                    async move {
+                                        c.net_search(&p, aid, net_limit, true, Some(4))
+                                            .await
+                                            .unwrap_or_default()
+                                    }
+                                })
+                                .collect();
+                            let results = futures::future::join_all(tasks).await;
                             if let Some(snap_mut) = snap.as_mut() {
-                                for (p, items) in results {
-                                    let p = &p;
+                                for (idx, items) in results.into_iter().enumerate() {
+                                    let p = &call_list[idx];
                                     let mut found = false;
                                     for it in items {
                                         if !json_bool(&it, "is_dir", false) {
@@ -21418,6 +19962,7 @@ async fn downloader_settings_get(State(st): State<Arc<AppState>>) -> Response {
         "max_retries": st.downloader.max_retries(),
         "match_scope": current_match_scope(&st),
         "record_retention": st.downloader.record_retention().to_value(),
+        "record_retention": st.downloader.record_retention().to_value(),
         "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(),
     }))
 }
@@ -21503,12 +20048,6 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
         };
         prune_m3u8_cache_for_scope(&st, &scope);
         st.state.set_setting("downloader_match_scope", scope);
-        // 搜索范围变化后，旧目录/演员路径/桶缓存与本地搜索缓存可能属于范围外，统一清理。
-        st.dir_cache.clear();
-        st.actor_paths.clear_all();
-        st.bucket_cache.clear_all();
-        st.match_cache.clear_owner(OWNER_CLOUD);
-        clear_local_search_cache(&st);
         saved_scope = true;
     }
     if let Some(raw) = v.get("concurrency") {
