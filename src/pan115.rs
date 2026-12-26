@@ -28,6 +28,14 @@ const ANDROID_UA: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/5
 const TOKEN_LIFETIME_SECS: i64 = 2 * 60 * 60;
 const REFRESH_ADVANCE_SECS: i64 = 15 * 60;
 const PROFILE_TTL_SECS: i64 = 5 * 60;
+/// 115 原生搜索结果缓存：同一关键词短时间内重复搜索不再请求 115，降低风控概率。
+const SEARCH_CACHE_TTL_SECS: i64 = 10 * 60;
+/// 搜索失败（含登录失效）只做短暂负缓存，避免连续失败刷接口。
+const SEARCH_ERROR_CACHE_TTL_SECS: i64 = 60;
+/// 父目录路径缓存；成功结果同时写入 fileindex 做持久缓存。
+const CATEGORY_PATH_CACHE_TTL_SECS: i64 = 30 * 60;
+const CATEGORY_PATH_ERROR_CACHE_TTL_SECS: i64 = 60;
+const SEARCH_CACHE_MAX_ENTRIES: usize = 256;
 /// 与存储引擎的「智能主动认证刷新」共用同一个开关。
 pub const AUTH_REFRESH_SETTING: &str = "auth_active_refresh_enabled";
 const DEFAULT_COOKIE_CHECK_INTERVAL_SECS: i64 = 6 * 60 * 60;
@@ -102,6 +110,21 @@ pub struct Pan115Download {
     pub expires_at: i64,
 }
 
+#[derive(Debug, Clone)]
+struct Pan115CachedSearch {
+    expires_at: i64,
+    rows: Vec<Value>,
+    error: Option<String>,
+    auth_error: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Pan115CachedPath {
+    expires_at: i64,
+    path: String,
+    error: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct Pan115Store {
     state: Arc<StateStore>,
@@ -109,6 +132,9 @@ pub struct Pan115Store {
     auth: Arc<RwLock<Option<Pan115Auth>>>,
     profile_cache: Arc<RwLock<Option<(i64, Value)>>>,
     offline_cache: Arc<RwLock<Option<(i64, Value)>>>,
+    search_cache: Arc<RwLock<HashMap<String, Pan115CachedSearch>>>,
+    category_path_cache: Arc<RwLock<HashMap<String, Pan115CachedPath>>>,
+    search_lock: Arc<tokio::sync::Mutex<()>>,
     refresh_lock: Arc<tokio::sync::Mutex<()>>,
     qr_sessions: Arc<Mutex<HashMap<String, Pan115QrSession>>>,
     last_activity_at: Arc<AtomicI64>,
@@ -128,6 +154,9 @@ impl Pan115Store {
             auth: Arc::new(RwLock::new(None)),
             profile_cache: Arc::new(RwLock::new(None)),
             offline_cache: Arc::new(RwLock::new(None)),
+            search_cache: Arc::new(RwLock::new(HashMap::new())),
+            category_path_cache: Arc::new(RwLock::new(HashMap::new())),
+            search_lock: Arc::new(tokio::sync::Mutex::new(())),
             refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
             qr_sessions: Arc::new(Mutex::new(HashMap::new())),
             last_activity_at: Arc::new(AtomicI64::new(0)),
@@ -273,6 +302,7 @@ impl Pan115Store {
         self.save_auth(&auth);
         *self.profile_cache.write() = None;
         *self.offline_cache.write() = None;
+        self.clear_search_cache();
         true
     }
 
@@ -347,6 +377,88 @@ impl Pan115Store {
         Some((cookie.to_string(), app_user_agent(&a.app)))
     }
 
+    fn clear_search_cache(&self) {
+        self.search_cache.write().clear();
+        self.category_path_cache.write().clear();
+    }
+
+    fn cached_search(&self, key: &str) -> Option<Pan115Result<Vec<Value>>> {
+        let cache = self.search_cache.read();
+        let entry = cache.get(key)?;
+        if now() >= entry.expires_at {
+            return None;
+        }
+        Some(match &entry.error {
+            Some(message) if entry.auth_error => Err(Pan115Error::Auth(message.clone())),
+            Some(message) => Err(Pan115Error::Message(message.clone())),
+            None => Ok(entry.rows.clone()),
+        })
+    }
+
+    fn store_search_cache(
+        &self,
+        key: String,
+        rows: Vec<Value>,
+        error: Option<String>,
+        auth_error: bool,
+        ttl_secs: i64,
+    ) {
+        let now_ts = now();
+        let mut cache = self.search_cache.write();
+        if cache.len() >= SEARCH_CACHE_MAX_ENTRIES {
+            cache.retain(|_, entry| entry.expires_at > now_ts);
+        }
+        if cache.len() >= SEARCH_CACHE_MAX_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(
+            key,
+            Pan115CachedSearch {
+                expires_at: now_ts.saturating_add(ttl_secs),
+                rows,
+                error,
+                auth_error,
+            },
+        );
+    }
+
+    fn cached_category_path(&self, cid: &str) -> Option<Pan115Result<String>> {
+        let cache = self.category_path_cache.read();
+        let entry = cache.get(cid)?;
+        if now() >= entry.expires_at {
+            return None;
+        }
+        Some(match &entry.error {
+            Some(message) => Err(Pan115Error::Message(message.clone())),
+            None => Ok(entry.path.clone()),
+        })
+    }
+
+    fn store_category_path_cache(
+        &self,
+        cid: String,
+        path: String,
+        error: Option<String>,
+        ttl_secs: i64,
+    ) {
+        let now_ts = now();
+        let mut cache = self.category_path_cache.write();
+        if cache.len() >= SEARCH_CACHE_MAX_ENTRIES {
+            cache.retain(|_, entry| entry.expires_at > now_ts);
+        }
+        if cache.len() >= SEARCH_CACHE_MAX_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(
+            cid,
+            Pan115CachedPath {
+                expires_at: now_ts.saturating_add(ttl_secs),
+                path,
+                error,
+            },
+        );
+    }
+
     pub async fn profile(&self, force: bool) -> Pan115Result<Value> {
         if !force {
             if let Some((fetched_at, value)) = self.profile_cache.read().clone() {
@@ -418,6 +530,7 @@ impl Pan115Store {
         self.last_activity_at.store(now_ts, Ordering::Relaxed);
         *self.profile_cache.write() = None;
         self.save_auth(&auth);
+        self.clear_search_cache();
         self.state
             .set_setting("storage_driver", Value::String("115".into()));
         Ok(self.status())
@@ -428,6 +541,7 @@ impl Pan115Store {
         *self.auth.write() = None;
         *self.profile_cache.write() = None;
         *self.offline_cache.write() = None;
+        self.clear_search_cache();
         self.qr_sessions.lock().clear();
     }
 
@@ -675,6 +789,7 @@ impl Pan115Store {
         self.last_activity_at.store(now_ts, Ordering::Relaxed);
         *self.profile_cache.write() = Some((now_ts, profile.clone()));
         self.save_auth(&auth);
+        self.clear_search_cache();
         self.state
             .set_setting("storage_driver", Value::String("115".into()));
         Ok(())
@@ -892,6 +1007,67 @@ impl Pan115Store {
             .or_else(|| payload.get("data").cloned())
             .unwrap_or(Value::Null);
         normalize_item(&raw).ok_or_else(|| Pan115Error::Message("115 文件信息为空".into()))
+    }
+
+    async fn search_files_cookie(
+        &self,
+        cookie: &str,
+        ua: &str,
+        keyword: &str,
+        limit: usize,
+    ) -> Pan115Result<Vec<Value>> {
+        let keyword = keyword.trim();
+        if keyword.is_empty() {
+            return Ok(Vec::new());
+        }
+        let limit = limit.clamp(1, 100);
+        let payload = self
+            .web_json(
+                Method::GET,
+                WEB_API_BASE,
+                "/files/search",
+                &[
+                    ("aid", "7".to_string()),
+                    ("cid", "0".to_string()),
+                    ("format", "json".to_string()),
+                    ("offset", "0".to_string()),
+                    ("limit", limit.to_string()),
+                    ("search_value", keyword.to_string()),
+                    ("type", "0".to_string()),
+                    ("count_folders", "1".to_string()),
+                    ("o", "file_name".to_string()),
+                    ("asc", "1".to_string()),
+                ],
+                None,
+                cookie,
+                ua,
+            )
+            .await?;
+        Ok(parse_search_payload(&payload))
+    }
+
+    async fn category_path_cookie(
+        &self,
+        cookie: &str,
+        ua: &str,
+        category_id: &str,
+    ) -> Pan115Result<String> {
+        let cid = normalize_id(category_id);
+        if cid == "0" {
+            return Ok(String::new());
+        }
+        let payload = self
+            .web_json(
+                Method::GET,
+                WEB_API_BASE,
+                "/category/get",
+                &[("cid", cid.clone())],
+                None,
+                cookie,
+                ua,
+            )
+            .await?;
+        Ok(parse_category_path(&payload, &cid))
     }
 
     async fn create_folder_cookie(
@@ -1962,6 +2138,137 @@ impl Pan115Store {
             }
         }
         Ok(out)
+    }
+
+    async fn search_files_token(
+        &self,
+        keyword: &str,
+        limit: usize,
+    ) -> Pan115Result<Vec<Value>> {
+        let keyword = keyword.trim();
+        if keyword.is_empty() {
+            return Ok(Vec::new());
+        }
+        let limit = limit.clamp(1, 100);
+        let mut data = Value::Null;
+        self.api_call(
+            Method::GET,
+            "/open/ufile/search",
+            &[
+                ("search_value", keyword.to_string()),
+                ("limit", limit.to_string()),
+                ("offset", "0".to_string()),
+            ],
+            None,
+            None,
+            Some(&mut data),
+        )
+        .await?;
+        Ok(parse_open_search_payload(&data))
+    }
+
+    pub async fn search_files(&self, keyword: &str, limit: usize) -> Pan115Result<Vec<Value>> {
+        let keyword = keyword.trim();
+        if keyword.is_empty() {
+            return Ok(Vec::new());
+        }
+        let limit = limit.clamp(1, 100);
+        let cache_key = format!("{}|{}", keyword.to_lowercase(), limit);
+        if let Some(cached) = self.cached_search(&cache_key) {
+            return cached;
+        }
+        // 同一关键词并发的多个搜索只放行一个真正请求 115，其余等待后直接读缓存。
+        let _guard = self.search_lock.lock().await;
+        if let Some(cached) = self.cached_search(&cache_key) {
+            return cached;
+        }
+        // 有网页 Cookie 时走原网页搜索；仅 OAuth 授权（无 Cookie）时走开放平台搜索接口。
+        let result = if let Some((cookie, ua)) = self.auth_cookie() {
+            self.search_files_cookie(&cookie, ua, keyword, limit).await
+        } else {
+            self.search_files_token(keyword, limit).await
+        };
+        let (rows, error, auth_error, ttl_secs) = match &result {
+            Ok(rows) => (rows.clone(), None, false, SEARCH_CACHE_TTL_SECS),
+            Err(Pan115Error::Auth(message)) => (
+                Vec::new(),
+                Some(message.clone()),
+                true,
+                SEARCH_ERROR_CACHE_TTL_SECS,
+            ),
+            Err(e) => (
+                Vec::new(),
+                Some(e.to_string()),
+                false,
+                SEARCH_ERROR_CACHE_TTL_SECS,
+            ),
+        };
+        self.store_search_cache(cache_key, rows, error, auth_error, ttl_secs);
+        result
+    }
+
+    async fn category_path_token(&self, category_id: &str) -> Pan115Result<String> {
+        let cid = normalize_id(category_id);
+        if cid == "0" {
+            return Ok(String::new());
+        }
+        let mut data = Value::Null;
+        self.api_call(
+            Method::GET,
+            "/open/folder/get_info",
+            &[("file_id", cid.clone())],
+            None,
+            None,
+            Some(&mut data),
+        )
+        .await?;
+        Ok(parse_open_folder_path(&data, &cid))
+    }
+
+    pub async fn category_path(&self, category_id: &str) -> Pan115Result<String> {
+        let cid = normalize_id(category_id);
+        if cid == "0" {
+            return Ok(String::new());
+        }
+        if let Some(cached) = self.cached_category_path(&cid) {
+            return cached;
+        }
+        let _guard = self.search_lock.lock().await;
+        if let Some(cached) = self.cached_category_path(&cid) {
+            return cached;
+        }
+        let result = if let Some((cookie, ua)) = self.auth_cookie() {
+            self.category_path_cookie(&cookie, ua, &cid).await
+        } else {
+            self.category_path_token(&cid).await
+        };
+        match &result {
+            Ok(path) => {
+                let ttl_secs = if path.is_empty() {
+                    CATEGORY_PATH_ERROR_CACHE_TTL_SECS
+                } else {
+                    CATEGORY_PATH_CACHE_TTL_SECS
+                };
+                self.store_category_path_cache(cid, path.clone(), None, ttl_secs);
+            }
+            Err(Pan115Error::Auth(message)) => {
+                self.store_category_path_cache(
+                    cid,
+                    String::new(),
+                    Some(message.clone()),
+                    CATEGORY_PATH_ERROR_CACHE_TTL_SECS,
+                );
+            }
+            Err(e) => {
+                self.store_category_path_cache(
+                    cid,
+                    String::new(),
+                    Some(e.to_string()),
+                    CATEGORY_PATH_ERROR_CACHE_TTL_SECS,
+                );
+            }
+        }
+        result
     }
 
     pub async fn get_file_info(&self, file_id: &str) -> Pan115Result<Value> {
@@ -3093,6 +3400,147 @@ fn normalize_item(raw: &Value) -> Option<Value> {
     }))
 }
 
+fn parse_search_payload(payload: &Value) -> Vec<Value> {
+    let rows = payload
+        .get("data")
+        .and_then(Value::as_array)
+        .or_else(|| {
+            payload
+                .get("data")
+                .and_then(|d| d.get("data"))
+                .and_then(Value::as_array)
+        });
+    rows.map(|rows| rows.iter().filter_map(normalize_search_item).collect())
+        .unwrap_or_default()
+}
+
+/// 开放平台 `/open/ufile/search` 的 `data` 是数组，字段与网页搜索不同
+/// （file_id/file_name/parent_id/file_category/file_size/pick_code）。
+fn parse_open_search_payload(data: &Value) -> Vec<Value> {
+    let rows = data
+        .as_array()
+        .or_else(|| data.get("data").and_then(Value::as_array));
+    rows.map(|rows| rows.iter().filter_map(normalize_search_item).collect())
+        .unwrap_or_default()
+}
+
+/// 开放平台 `/open/folder/get_info` 返回目录详情（含 paths 祖先链），
+/// 归一为不带开头斜杠的路径，供搜索结果补齐父目录路径。
+fn parse_open_folder_path(data: &Value, category_id: &str) -> String {
+    let target = normalize_id(category_id);
+    if target == "0" {
+        return String::new();
+    }
+    let raw = if let Some(items) = data.as_array() {
+        items
+            .iter()
+            .find(|item| first_str(item, &["file_id", "id"]) == target)
+            .or_else(|| items.first())
+            .cloned()
+            .unwrap_or(Value::Null)
+    } else {
+        data.clone()
+    };
+    if !raw.is_object() {
+        return String::new();
+    }
+    parse_category_path(&raw, &target)
+}
+
+fn normalize_search_item(raw: &Value) -> Option<Value> {
+    let mut fid = first_str(raw, &["fid", "file_id", "id"]);
+    if fid == "0" {
+        fid.clear();
+    }
+    let cid = first_str(raw, &["cid"]);
+    let pid = first_str(raw, &["pid", "parent_id"]);
+    let name = first_str(raw, &["n", "fn", "file_name", "name"]);
+    if name.is_empty() {
+        return None;
+    }
+    let is_dir = truthy(raw.get("is_dir"))
+        || first_str(raw, &["file_category"]) == "0"
+        || first_str(raw, &["fc"]) == "0"
+        || (fid.is_empty() && !cid.is_empty());
+    let id = if !fid.is_empty() {
+        fid
+    } else if is_dir {
+        cid.clone()
+    } else {
+        return None;
+    };
+    if id.is_empty() || id == "0" {
+        return None;
+    }
+    let parent_id = if is_dir {
+        if !pid.is_empty() {
+            pid
+        } else if !cid.is_empty() && cid != id {
+            cid
+        } else {
+            "0".to_string()
+        }
+    } else if !cid.is_empty() {
+        cid
+    } else if !pid.is_empty() {
+        pid
+    } else {
+        "0".to_string()
+    };
+    let size = first_i64(raw, &["s", "size", "file_size", "fs", "size_byte"]).max(0);
+    let modified = first_str(raw, &["t", "upt", "uetime", "utime", "ptime", "user_ptime"]);
+    let pick_code = first_str(raw, &["pc", "pick_code", "pickcode", "code"]);
+    let path = first_str(raw, &["path"]);
+    Some(json!({
+        "id": id,
+        "name": name,
+        "is_dir": is_dir,
+        "size": size,
+        "modified": modified,
+        "pick_code": pick_code,
+        "parent_id": parent_id,
+        "path": path,
+    }))
+}
+
+fn parse_category_path(payload: &Value, category_id: &str) -> String {
+    let target = normalize_id(category_id);
+    let paths = payload
+        .get("paths")
+        .or_else(|| payload.get("data").and_then(|d| d.get("paths")))
+        .and_then(Value::as_array);
+    let mut parts = Vec::new();
+    let mut last_id = String::new();
+    if let Some(paths) = paths {
+        for entry in paths {
+            let id = first_str(entry, &["file_id", "id", "cid"]);
+            if id == "0" {
+                continue;
+            }
+            let name = first_str(entry, &["file_name", "name", "n"]);
+            if !name.is_empty() {
+                last_id = id;
+                parts.push(name);
+            }
+        }
+    }
+    // /category/get 的 paths 在部分账号/版本里只返回父级链，不含目标目录本身；
+    // 用目标 cid 对比最后一项，缺少时补上顶层的 file_name。
+    if last_id != target {
+        let mut name = first_str(payload, &["file_name", "name", "n"]);
+        if name.is_empty() {
+            name = payload
+                .get("data")
+                .map(|d| first_str(d, &["file_name", "name", "n"]))
+                .unwrap_or_default();
+        }
+        if !name.is_empty() {
+            parts.push(name);
+        }
+    }
+    parts.join("/")
+}
+
 fn find_http_url(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => {
@@ -3320,6 +3768,217 @@ mod cookie_tests {
         assert!(!reopened.active_refresh_enabled());
         reopened.set_active_refresh_enabled(true);
         assert!(reopened.active_refresh_enabled());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_payload_parses_files_folders_and_parent_ids() {
+        let rows = parse_search_payload(&json!({
+            "state": true,
+            "count": 3,
+            "data": [
+                {"fid": "f1", "cid": "d1", "n": "START-001.mp4", "s": 123, "pc": "pc1", "t": "2026-12-25 10:00"},
+                {"cid": "d2", "pid": "d1", "n": "START folder", "fc": 0, "s": "0"},
+                {"fid": "", "cid": "d3", "pid": "0", "n": "Top folder", "fc": "0"}
+            ]
+        }));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["id"], "f1");
+        assert_eq!(rows[0]["name"], "START-001.mp4");
+        assert_eq!(rows[0]["is_dir"], false);
+        assert_eq!(rows[0]["parent_id"], "d1");
+        assert_eq!(rows[0]["size"], 123);
+        assert_eq!(rows[0]["pick_code"], "pc1");
+        assert_eq!(rows[1]["id"], "d2");
+        assert_eq!(rows[1]["is_dir"], true);
+        assert_eq!(rows[1]["parent_id"], "d1");
+        assert_eq!(rows[2]["id"], "d3");
+        assert_eq!(rows[2]["parent_id"], "0");
+        assert_eq!(rows[2]["is_dir"], true);
+    }
+
+    #[test]
+    fn search_payload_handles_fc_flag_and_raw_path() {
+        let rows = parse_search_payload(&json!({
+            "state": true,
+            "data": [
+                {"fid": "d2", "cid": "d1", "n": "Old folder shape", "fc": "0"},
+                {"fid": "f2", "cid": "d1", "n": "movie.mkv", "fc": "1", "path": "Zpool/movies/movie.mkv"}
+            ]
+        }));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["id"], "d2");
+        assert_eq!(rows[0]["is_dir"], true);
+        assert_eq!(rows[0]["parent_id"], "d1");
+        assert_eq!(rows[1]["is_dir"], false);
+        assert_eq!(rows[1]["path"], "Zpool/movies/movie.mkv");
+    }
+
+    #[test]
+    fn category_path_joins_non_root_entries() {
+        // paths 已包含目标目录时不要重复追加 file_name。
+        let path = parse_category_path(
+            &json!({
+                "state": true,
+                "file_name": "movies",
+                "paths": [
+                    {"file_id": 0, "file_name": "根目录"},
+                    {"file_id": "10", "file_name": "Zpool"},
+                    {"file_id": "20", "file_name": "movies"}
+                ]
+            }),
+            "20",
+        );
+        assert_eq!(path, "Zpool/movies");
+        // paths 只有父级链时补上目标目录名。
+        let path = parse_category_path(
+            &json!({
+                "state": true,
+                "file_name": "movies",
+                "paths": [
+                    {"file_id": 0, "file_name": "根目录"},
+                    {"file_id": "10", "file_name": "Zpool"}
+                ]
+            }),
+            "20",
+        );
+        assert_eq!(path, "Zpool/movies");
+        assert_eq!(
+            parse_category_path(&json!({"state": true, "data": {"paths": []}}), "99"),
+            ""
+        );
+    }
+
+    #[test]
+    fn open_search_payload_parses_token_search_rows() {
+        // 开放平台 /open/ufile/search 返回的 data 是数组，字段与网页搜索不同。
+        let rows = parse_open_search_payload(&json!([
+            {
+                "file_id": "f1",
+                "file_name": "START-001.mp4",
+                "file_size": "123456",
+                "pick_code": "pc1",
+                "parent_id": "20",
+                "file_category": "1",
+                "user_ptime": 1766640000
+            },
+            {
+                "file_id": "30",
+                "file_name": "START folder",
+                "file_size": 0,
+                "parent_id": "0",
+                "file_category": 0
+            }
+        ]));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["id"], "f1");
+        assert_eq!(rows[0]["name"], "START-001.mp4");
+        assert_eq!(rows[0]["is_dir"], false);
+        assert_eq!(rows[0]["parent_id"], "20");
+        assert_eq!(rows[0]["size"], 123456);
+        assert_eq!(rows[0]["pick_code"], "pc1");
+        assert_eq!(rows[0]["modified"], "1766640000");
+        assert_eq!(rows[1]["id"], "30");
+        assert_eq!(rows[1]["is_dir"], true);
+        assert_eq!(rows[1]["parent_id"], "0");
+
+        let wrapped = parse_open_search_payload(&json!({
+            "data": [{"file_id": "f2", "file_name": "abc.mkv", "parent_id": "20", "file_category": "1"}]
+        }));
+        assert_eq!(wrapped.len(), 1);
+        assert_eq!(wrapped[0]["id"], "f2");
+    }
+
+    #[test]
+    fn open_folder_info_path_parses_paths_array() {
+        let path = parse_open_folder_path(
+            &json!([{
+                "file_id": "20",
+                "file_name": "movies",
+                "file_category": "0",
+                "paths": [
+                    {"file_id": "0", "file_name": "根目录"},
+                    {"file_id": "10", "file_name": "Zpool"},
+                    {"file_id": "20", "file_name": "movies"}
+                ]
+            }]),
+            "20",
+        );
+        assert_eq!(path, "Zpool/movies");
+
+        let object_shape = parse_open_folder_path(
+            &json!({
+                "paths": [
+                    {"file_id": 0, "file_name": "根目录"},
+                    {"file_id": "311003", "file_name": "资源片"}
+                ]
+            }),
+            "311003",
+        );
+        assert_eq!(object_shape, "资源片");
+
+        assert_eq!(parse_open_folder_path(&json!([]), "20"), "");
+        assert_eq!(parse_open_folder_path(&json!(null), "20"), "");
+    }
+
+    #[test]
+    fn search_and_category_caches_hit_expire_and_clear() {
+        let dir = std::env::temp_dir().join(format!(
+            "ark-pan115-cache-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let state = Arc::new(StateStore::new(dir.to_str().unwrap()));
+        let store = Pan115Store::new(state);
+        assert!(store.cached_search("abc|50").is_none());
+
+        store.store_search_cache(
+            "abc|50".into(),
+            vec![json!({"id": "f1", "name": "abc.mp4"})],
+            None,
+            false,
+            60,
+        );
+        let hit = store.cached_search("abc|50").expect("cached hit");
+        assert_eq!(hit.unwrap().len(), 1);
+
+        store.store_search_cache(
+            "expired|50".into(),
+            Vec::new(),
+            Some("old error".into()),
+            false,
+            -1,
+        );
+        assert!(store.cached_search("expired|50").is_none());
+
+        store.store_search_cache(
+            "auth|50".into(),
+            Vec::new(),
+            Some("登录已失效".into()),
+            true,
+            60,
+        );
+        match store.cached_search("auth|50").expect("cached auth error") {
+            Err(Pan115Error::Auth(msg)) => assert_eq!(msg, "登录已失效"),
+            other => panic!("expected cached auth error, got {:?}", other),
+        }
+
+        store.store_category_path_cache("20".into(), "Zpool/movies".into(), None, 60);
+        assert_eq!(
+            store.cached_category_path("20").expect("cached path").unwrap(),
+            "Zpool/movies"
+        );
+        store.store_category_path_cache(
+            "21".into(),
+            String::new(),
+            Some("timeout".into()),
+            -1,
+        );
+        assert!(store.cached_category_path("21").is_none());
+
+        store.clear_search_cache();
+        assert!(store.cached_search("abc|50").is_none());
+        assert!(store.cached_category_path("20").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

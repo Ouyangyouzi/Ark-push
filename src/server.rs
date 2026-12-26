@@ -6197,6 +6197,124 @@ async fn local_search_blocking(
         .unwrap_or_else(|_| (Vec::new(), false))
 }
 
+const NATIVE_SEARCH_LIMIT: usize = 50;
+const NATIVE_SEARCH_PATH_LOOKUPS: usize = 4;
+
+/// 把 115 原生搜索（网页 Cookie 或开放平台 Token）的结果合并进原生直连搜索。
+/// 115 搜索响应只有文件 ID 和父目录 ID，路径先查本地 fileindex，
+/// 未收录的父目录最多补查 4 个并写回缓存，避免一次搜索触发大量 115 请求。
+async fn merge_native_115_search(
+    st: &AppState,
+    keyword: &str,
+    anchors: &[String],
+    out: &mut Vec<Value>,
+    seen: &mut HashSet<String>,
+) -> Result<usize, String> {
+    let rows = st
+        .pan115
+        .search_files(keyword, NATIVE_SEARCH_LIMIT)
+        .await
+        .map_err(|e| e.to_string())?;
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let mut parent_paths: HashMap<String, String> = HashMap::new();
+    parent_paths.insert(String::new(), String::new());
+    parent_paths.insert("0".to_string(), String::new());
+    let mut missing: Vec<String> = Vec::new();
+    for row in &rows {
+        if !json_str(row, "path").is_empty() {
+            continue;
+        }
+        let pid = json_str(row, "parent_id");
+        if parent_paths.contains_key(&pid) {
+            continue;
+        }
+        if let Some(path) = st.fileindex.path_for_file_id(0, &pid) {
+            parent_paths.insert(pid, path);
+        } else if !missing.contains(&pid) {
+            missing.push(pid);
+        }
+    }
+    let mut parent_rows = Vec::new();
+    for pid in missing.into_iter().take(NATIVE_SEARCH_PATH_LOOKUPS) {
+        if let Ok(path) = st.pan115.category_path(&pid).await {
+            if !path.is_empty() {
+                let name = path.rsplit('/').next().unwrap_or("").to_string();
+                parent_rows.push(json!({
+                    "id": pid, "name": name, "path": path.clone(),
+                    "is_dir": true, "size": 0,
+                    "account_id": NATIVE_ACCOUNT_ID,
+                }));
+                parent_paths.insert(pid, path);
+            }
+        }
+    }
+    if !parent_rows.is_empty() {
+        let _ = st.fileindex.upsert(0, &parent_rows);
+    }
+
+    let mut added = 0usize;
+    let mut upsert_rows = Vec::new();
+    for row in rows {
+        let name = json_str(&row, "name");
+        let is_dir = json_bool(&row, "is_dir", false);
+        if name.is_empty() {
+            continue;
+        }
+        let raw_path = json_str(&row, "path");
+        let raw_full = if !raw_path.is_empty() {
+            raw_path
+        } else {
+            let pid = json_str(&row, "parent_id");
+            let Some(parent) = parent_paths.get(&pid) else {
+                continue;
+            };
+            if parent.is_empty() {
+                name.clone()
+            } else {
+                format!("{parent}/{name}")
+            }
+        };
+        let full = canonical_actor_dir_path(&raw_full, anchors);
+        if full.is_empty()
+            || !search_item_hit(keyword, &name, &full, is_dir)
+            || !seen.insert(actor_path_identity(&full))
+        {
+            continue;
+        }
+        let id = json_str(&row, "id");
+        let size = json_i64(&row, "size", 0);
+        let modified = json_str(&row, "modified");
+        out.push(json!({
+            "id": id.clone(),
+            "name": name.clone(),
+            "path": full.clone(),
+            "is_dir": is_dir,
+            "size": size,
+            "modified": modified.clone(),
+            "account_id": NATIVE_ACCOUNT_ID,
+            "account": "115 直连",
+            "account_label": "115 直连",
+        }));
+        upsert_rows.push(json!({
+            "id": id,
+            "name": name,
+            "path": full,
+            "is_dir": is_dir,
+            "size": size,
+            "modified": modified,
+            "account_id": NATIVE_ACCOUNT_ID,
+        }));
+        added += 1;
+    }
+    if !upsert_rows.is_empty() {
+        let _ = st.fileindex.upsert(0, &upsert_rows);
+    }
+    Ok(added)
+}
+
 async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
     let keyword = json_str(&v, "keyword");
@@ -6238,6 +6356,7 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     if native_active_payload(&st, &v) {
         st.fileindex.ensure_known();
         let anchors = canonical_actor_anchors(&[]);
+        let mut native_errors: Vec<String> = Vec::new();
         // 文件夹单独优先查一次，避免同名文件把文件夹挤出 limit。
         let mut hits = st.fileindex.search_dirs(&keyword, 200, -1);
         hits.extend(st.fileindex.search(&keyword, 500, -1));
@@ -6343,6 +6462,10 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 }
             }
         }
+        if let Err(e) = merge_native_115_search(&st, &keyword, &anchors, &mut out, &mut seen).await {
+            tracing::debug!(error = %e, "115 原生搜索失败，回退本地索引与目录扫描");
+            native_errors.push(e);
+        }
         // 索引只有几百条时，演员名通常还不在索引里。和 LitePan 搜索一样，
         // 对中文/日文关键词做一次“演员桶目录”实时兜底，避免原生模式搜不到文件夹。
         let indexed_actor_dirs = if out.is_empty() && looks_like_actor_query(&keyword) {
@@ -6415,7 +6538,12 @@ async fn lp_search(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             out.push(it);
         }
         sort_search_items(&mut out);
-        return Ok(ok(json!({"ok": true, "items": out, "native": true})));
+        if native_errors.is_empty() {
+            return Ok(ok(json!({"ok": true, "items": out, "native": true})));
+        }
+        return Ok(ok(json!({
+            "ok": true, "items": out, "native": true, "errors": native_errors,
+        })));
     }
     let client = match st.pool.client_for(&v).await {
         Ok(c) => c,
