@@ -510,6 +510,42 @@ pub struct CrawlerStore {
     state: RwLock<CrawlerRegistry>,
     last_request: Mutex<HashMap<String, Instant>>,
     semaphores: RwLock<HashMap<String, std::sync::Arc<tokio::sync::Semaphore>>>,
+    /// 站点下发的前端 SHA-256 工作量证明 Cookie（如海角网的 `hjv`），按站点 origin 缓存。
+    pow_cookies: Mutex<HashMap<String, (String, i64)>>,
+}
+
+/// 解析 403 页面里的前端 PoW 挑战：`var c="<16 位十六进制>"` + `document.cookie="<name>="+n`，
+/// 找到满足 `sha256("<c>:<n>").starts_with("000")` 的最小 n（浏览器里通常几十毫秒~几百毫秒）。
+fn parse_pow_challenge(html: &str) -> Option<(String, String)> {
+    let re_c = Regex::new(r#"var\s+c\s*=\s*\"([0-9a-fA-F]{8,64})\""#).ok()?;
+    let re_cookie = Regex::new(r#"document\.cookie\s*=\s*\"([A-Za-z0-9_]+)\s*=\""#).ok()?;
+    let c = re_c.captures(html)?.get(1)?.as_str().to_string();
+    let name = re_cookie.captures(html)?.get(1)?.as_str().to_string();
+    if c.is_empty() || name.is_empty() {
+        return None;
+    }
+    Some((c, name))
+}
+
+fn solve_pow_cookie(challenge: &str, cookie_name: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    for n in 0..50_000_000u64 {
+        let mut hasher = Sha256::new();
+        hasher.update(format!("{challenge}:{n}").as_bytes());
+        let digest = hasher.finalize();
+        if digest[0] == 0 && digest[1] == 0 && (digest[2] >> 5) == 0 {
+            return Some(format!("{cookie_name}={n}"));
+        }
+    }
+    None
+}
+
+fn pow_origin(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    if u.scheme() != "http" && u.scheme() != "https" {
+        return None;
+    }
+    Some(format!("{}://{}", u.scheme(), u.host_str()?))
 }
 
 fn decode_html_entities(s: &str) -> String {
@@ -965,10 +1001,16 @@ fn validate_manifest(mut m: CrawlerManifest) -> Result<CrawlerManifest, String> 
     m.search.page_url = m.search.page_url.trim().to_string();
     m.search.next_page_regex = m.search.next_page_regex.trim().to_string();
     m.search.item_regex = m.search.item_regex.trim().to_string();
-    // 兼容已安装的旧版海角网爬虫：搜索分页实际是 /search/{keyword}/{page}/，
-    // 旧版误写成 /search/{keyword}/page/{page}/ 且 next_page_regex 匹配不到真实页面，
-    // 会导致只抓到第 1 页、把第 1 页最后一条误当成“第一条”。加载时在内存中自动修正。
+    // 兼容已安装的旧版海角网爬虫：作者/搜索真实分页分别是 /author/{id}/new/page/{page}/
+    // 与 /search/{keyword}/{page}/；旧版两者都写成 /page/{page}/ 且 next_page_regex 匹配不到，
+    // 导致只抓到第 1 页、把第 1 页最后一条误当成「第一条」。加载时自动修正。
     if m.id == "hjw01" {
+        if m.url.page_url == "{author_url}/page/{page}/" {
+            m.url.page_url = "{author_url}page/{page}/".to_string();
+        }
+        if m.url.next_page_regex == "/page/{next_page}/" {
+            m.url.next_page_regex.clear();
+        }
         if m.search.page_url.contains("/search/{keyword}/page/{page}") {
             m.search.page_url = m
                 .search
@@ -1937,6 +1979,7 @@ impl CrawlerStore {
             state: RwLock::new(CrawlerRegistry::default()),
             last_request: Mutex::new(HashMap::new()),
             semaphores: RwLock::new(HashMap::new()),
+            pow_cookies: Mutex::new(HashMap::new()),
         };
         store.reload();
         store
@@ -2029,7 +2072,7 @@ impl CrawlerStore {
         json!({
             "items": items,
             "errors": errors,
-            "guide_version": 4,
+            "guide_version": 5,
         })
     }
 
@@ -2596,6 +2639,21 @@ impl CrawlerStore {
             let value = reqwest::header::HeaderValue::from_str(entry.manifest.cookie.trim())
                 .map_err(|e| format!("Cookie 无效：{e}"))?;
             headers.insert(reqwest::header::COOKIE, value);
+        } else if let Some(origin) = pow_origin(url) {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            let mut map = self.pow_cookies.lock();
+            if let Some((cookie, exp)) = map.get(&origin) {
+                if *exp > now {
+                    if let Ok(v) = reqwest::header::HeaderValue::from_str(cookie) {
+                        headers.insert(reqwest::header::COOKIE, v);
+                    }
+                } else {
+                    map.remove(&origin);
+                }
+            }
         }
         let attempts: usize = if entry.manifest.override_retries {
             entry.manifest.retry_count.clamp(1, 20) as usize
@@ -2625,13 +2683,77 @@ impl CrawlerStore {
                     return Err(last_error);
                 }
             };
-            let status = resp.status();
+            let mut status = resp.status();
             if status == reqwest::StatusCode::NOT_FOUND {
                 self.mark_pace_slot(&pace_key, pace_base_ms, pace_jitter_max_ms);
                 return Ok(None);
             }
+            // retry_after 必须在读取响应体前解析（resp.text() 会消费 resp）
+            let retry_after = parse_retry_after(resp.headers());
             if !status.is_success() {
-                let retry_after = parse_retry_after(resp.headers());
+                let origin = pow_origin(url).unwrap_or_default();
+                // 部分站点（海角网等）在边缘用 JS SHA-256 工作量证明 Cookie 拦截非浏览器请求：
+                // 403 页面给出 `var c="..."` 与 `document.cookie="hjv="+n; ...`，
+                // 前端算到 sha256(c:n) 前 3 个十六进制位为 0 后写 Cookie 并 reload。
+                // 后端直接解同一个哈希并缓存 Cookie，下一次请求自动带上，无需用户手填 Cookie。
+                if status == reqwest::StatusCode::FORBIDDEN && !origin.is_empty() {
+                    if let Ok(body_text) = resp.text().await {
+                        if let Some((challenge, cookie_name)) = parse_pow_challenge(&body_text) {
+                            if let Some(cookie) = solve_pow_cookie(&challenge, &cookie_name) {
+                                self.pow_cookies.lock().insert(
+                                    origin.clone(),
+                                    (
+                                        cookie.clone(),
+                                        std::time::SystemTime::now()
+                                            .duration_since(std::time::UNIX_EPOCH)
+                                            .unwrap_or_default()
+                                            .as_secs() as i64
+                                            + 86400,
+                                    ),
+                                );
+                                let mut retry_headers = headers.clone();
+                                if let Ok(v) = reqwest::header::HeaderValue::from_str(&cookie) {
+                                    retry_headers.insert(reqwest::header::COOKIE, v);
+                                    let retry = client.get(url).headers(retry_headers).send().await;
+                                    self.mark_pace_slot(&pace_key, pace_base_ms, pace_jitter_max_ms);
+                                    match retry {
+                                        Ok(retry_resp) if retry_resp.status().is_success() => {
+                                            match retry_resp.text().await {
+                                                Ok(text) => return Ok(Some(text)),
+                                                Err(e) => {
+                                                    last_error = format!("读取{label}失败: {}", error_chain(&e));
+                                                    if attempt + 1 < attempts {
+                                                        tokio::time::sleep(retry_delay(attempt, None)).await;
+                                                        continue;
+                                                    }
+                                                    return Err(last_error);
+                                                }
+                                            }
+                                        }
+                                        Ok(bad_resp) => {
+                                            status = bad_resp.status();
+                                            tracing::warn!(
+                                                "crawler pow cookie solved for {origin} but retry got {status}"
+                                            );
+                                        }
+                                        Err(e) => {
+                                            tracing::warn!(
+                                                "crawler pow cookie retry failed for {origin}: {}",
+                                                error_chain(&e)
+                                            );
+                                        }
+                                        Err(e) => {
+                                            tracing::warn!(
+                                                "crawler pow cookie retry failed for {origin}: {}",
+                                                error_chain(&e)
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 self.mark_pace_slot(&pace_key, pace_base_ms, pace_jitter_max_ms);
                 last_error = if status == reqwest::StatusCode::FORBIDDEN {
                     format!(
@@ -3078,10 +3200,11 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
    - `url.match` 与 `url.author_url`：识别该网站作者主页链接并生成标准作者页链接；
    - `author_name` / `posts` / `article`：抓作者名、作品列表、分页、文章页 m3u8 视频；
    - `modes`：这个网站的订阅模式选项（值只能是 full / resume，标签和说明可按该网站语义自定义，可只开放其中一个）；
-   - `folder_match`：这个网站专用的「自动匹配文件夹」规则（含中文 description 与 rules）；
+   - `folder_match`：这个网站专用的「自动匹配文件夹」规则，必须作者名优先、作品标题前缀兜底（含中文 description 与 rules）；
    - `search`（推荐）：关键词搜索订阅配置，让用户在「添加订阅 → 关键词订阅」中只输入关键词（如演员名）就能搜索并订阅该关键词的结果。
-   - 运行时设置（`site` / `cookie` / `user_agent` / `cooldown_secs` / `max_concurrency` / `override_retries` / `retry_count` / `proxy`）均为可选字段：可以在 JSON 中给出合理默认值，也可以省略，之后由用户在「爬虫设置」弹窗中配置并自动保存。若目标网站有 Cloudflare/登录限制，请在 `description` 中提醒用户导入后到「爬虫设置」填写 Cookie 和 User-Agent。
-7. 写完后自查：JSON 能被解析；所有正则能编译；所有 `{占位符}` 都在本文档列出的可用范围内；`url.match` 与 `author_url` 生成的标准链接都能匹配；用目标网址走一遍能解析出作者名、作品列表、标题和文章页 m3u8 地址。
+   - 运行时设置（`site` / `cookie` / `user_agent` / `cooldown_secs` / `max_concurrency` / `override_retries` / `retry_count` / `proxy`）均为可选字段：可以在 JSON 中给出合理默认值，也可以省略，之后由用户在「爬虫设置」弹窗中配置并自动保存。
+   - 站点若带 Cloudflare 的 JS 工作量证明（PoW）Cookie 挑战（例如返回 403 页面里有 `var c="..."` 与 `document.cookie="hjv="+n`，要求 `sha256(c + ":" + n)` 前 3 位为 0），后端已内置自动求解并缓存该 Cookie，无需在 `description` 里要求用户手填，也不要把挑战页误判成登录墙。只有确需登录态或人工验证码时才在 `description` 里提醒填写 Cookie / User-Agent 或代理。
+7. 写完后自查：JSON 能被解析；所有正则能编译；所有 `{占位符}` 都在本文档列出的可用范围内；`url.match` 与 `author_url` 生成的标准链接都能匹配；用目标网址走一遍能解析出作者名、作品列表、标题和文章页 m3u8 地址；实际请求作者页第 2 页、搜索页第 2 页确认分页模板正确。
 
 ==============================
 二、完整字段规范
@@ -3096,10 +3219,10 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
 - `url`: 链接识别与分页配置（见下）
 - `headers`: 可选，额外 HTTP 请求头对象，例如 `{"Referer": "https://example.com/"}`；不写则用默认浏览器 UA。Cookie 与 User-Agent 推荐改用下面的 `cookie` / `user_agent` 字段（旧文件中的 headers.Cookie / headers.User-Agent 会自动迁移）
 - `site`: 可选，网站根地址（例如 `https://www.example.com`）；不写时取 `search.site`，用于「爬虫设置」面板展示，也可作为 `search.site` 的默认值
-- `cookie`: 可选，请求 Cookie 字符串（遇到 Cloudflare 验证、登录墙或访问不稳定时由用户在「爬虫设置」中填写；也可直接写在爬虫 JSON 里）
+- `cookie`: 可选，请求 Cookie 字符串（遇到登录墙或访问不稳定时由用户在「爬虫设置」中填写；也可直接写在爬虫 JSON 里；JS PoW 挑战页由后端自动求解，不需要填）
 - `user_agent`: 可选，自定义 User-Agent；留空使用默认浏览器 UA
 - `cooldown_secs`: 可选，每次请求前的冷却秒数（0~3600，默认 0）。运行时对订阅后台检查、分页补全历史、文章页抓取在未配置冷却时也会自动加 0.45~1.2 秒随机间隔；如需更保守可设为 2~5 秒，实际等待会在冷却基础上再加最多 50% 的随机抖动，避免固定节奏触发风控
-- `max_concurrency`: 可选，同一爬虫最大并发请求数（0 表示使用默认防风控值 1，范围 1~16；建议保持 0 或 1，避免并发请求触发站点风控）
+- `max_concurrency`: 可选，同一爬虫最大并发请求数（0 表示使用默认值 1，范围 1~16；建议保持 0 或 1，避免并发请求触发站点风控）。后端没有全局云盘排队机制，站点防风控靠单爬虫串行间隔 + 接口缓存减少实际请求次数
 - `override_retries`: 可选，是否覆盖全局失败重试次数（默认 false）
 - `retry_count`: 可选，覆盖全局时的总尝试次数（1~20；`override_retries=true` 且为 0 时按 3 次）；运行时会自动使用指数退避 + 随机抖动，遇到 HTTP 429/503 会遵守 `Retry-After`，无需在爬虫里写重试逻辑
 - `proxy`: 可选，该爬虫独立代理地址（例如 `http://127.0.0.1:7890`；填 `null` 表示该爬虫不使用代理）
@@ -3119,6 +3242,7 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
 - `new_max_pages`: 每次检查更新最多抓多少页，默认 30
 - `next_page_regex`: 可选，正则；在页面 HTML 中匹配到才算还有下一页，例如 `"/page/{next_page}/"` 或 `rel="next"`。只支持替换 `{next_page}` / `{page}`（当前页页码，替换成下一页页码）；其他 `{2}` 之类会按正则量词原样保留。留空时运行时会一直翻到某页没有新作品/没有内容或达到 max_pages。
 - 重要：`url.match` 里使用 `^https?://...`，普通域名前若有 www 可选，用 `(?:www\\.)?`；路径末尾用 `(?:/|$)` 兼容带/不带斜杠。
+- 分页必须实测：用 `url.page_url` 实际请求第 2 页和第 3 页，确认返回的是对应页的作品列表而不是 404/第 1 页；例如海角网作者页第 2 页是 `{author_url}page/2/`（即 `/author/{id}/new/page/2/`，不是 `/author/{id}/new/2/`）。
 
 2) author_name 对象
 - `regexes`: 数组，按顺序尝试，取第一个非空结果：
@@ -3164,24 +3288,24 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
   - 因此爬虫需要保证作品列表完整、顺序为最新→最旧、作品标题与文章页/下载记录中的标题尽量一致，才能让进度识别准确。
 - 例如某网站首次抓取历史分页不稳定，可以只保留 resume；但通常两个都给。
 
-6) folder_match 对象（该网站专用的自动匹配文件夹规则）
-- `description`（必填）: 中文说明，≤240 字，描述这个网站的作品标题/作者名如何转成文件夹匹配关键词，以及匹配优先级；它会显示在添加订阅弹窗的“自动匹配文件夹”提示中。
-- `rules`（必填，至少 1 条）: 按优先级从高到低排列。每条规则生成一组候选关键词；后台先用第 1 组关键词搜索目录，找不到再用第 2 组，以此类推；同一组内任意关键词命中文件夹名即可（文件夹名包含关键词；匹配会自动归一化大小写、符号和中文拼音）。所有规则都没匹配到时才使用默认订阅下载文件夹。
+6) folder_match 对象（该网站专用的自动匹配文件夹规则，必须作者名优先）
+- `description`（必填）: 中文说明，≤240 字，描述这个网站的作品标题/作者名如何转成文件夹匹配关键词以及严格优先级：先按作者名（含作者名+数字后缀等变体）精确命中，作者名找不到时才按作品标题前 2~5 个字的前缀兜底，绝不因为标题前缀相近就把别的作者文件夹算作命中；匹配不到时使用默认订阅下载文件夹。
+- `rules`（必填，至少 1 条）: 按优先级从高到低排列。后台先用第 1 组关键词搜索目录，只有第 1 组完全没命中时才用第 2 组，以此类推；同一组内任意关键词命中文件夹名即可（文件夹名包含关键词；匹配会自动归一化大小写、符号和中文拼音）。所有规则都没匹配到时才使用默认订阅下载文件夹。
 - 规则公共字段：
   - `type`: 必填，`"author"`（从作者名生成）、`"title_prefix"`（从作品标题生成前缀）、`"title_regex"`（用正则从作品标题提取关键词）
   - `regex`: 可选（`title_regex` 必填；author/title_prefix 填了就先从源文本提取捕获组再处理）。必须带捕获组，推荐 `(?P<keyword>...)`
   - `group`: `regex` 使用的捕获组名；留空时依次尝试 keyword、name、第 1 个捕获组
   - `all_matches`: 默认 false；true 时提取正则所有匹配（如标题里多个演员），false 只取第一个匹配
   - `cut_before` / `cut_after`: 可选字符串数组，先按标记截断文本（同 author_name）
-  - `strip_leading_regex` / `strip_trailing_regex`: 可选正则，取关键词前删掉标题前缀/后缀；请用 ^ 或 $ 锚定，例如 `^\\[[^\\]]+\\]\\s*` 去掉 `[字幕组] `
+  - `strip_leading_regex` / `strip_trailing_regex`: 可选正则，取关键词前删掉标题前缀/后缀；请用 ^ 或 $ 锚定，例如 `^\[[^\]]+\]\s*` 去掉 `[字幕组] `
   - `split_regex`: 可选正则，把文本拆成多段分别作为关键词，例如 `[/、,，|]+`
   - `trim_chars`: 可选，两端要修剪掉的字符集合，默认会去掉空白和 `"'“”‘’【】[]()（）《》<>·.,，。:：!！?？-_|/\\` 等标点；设为 `""` 可关闭标点修剪
   - `collapse_whitespace`: 默认 true，把连续空白合并成一个空格
   - `lengths`: 前缀长度数组，只对 title_prefix 有意义，默认 `[2,3,4,5]`；表示取处理后标题的前 2/3/4/5 个字分别作为关键词（依次生成）
-  - `min_length`: 关键词最短字数，默认 1；用于避免过短误匹配，建议 title_prefix 设为 2
+  - `min_length`: 关键词最短字数，默认 1；用于避免过短误匹配，title_prefix 建议设为 2
   - `max_keywords`: 单条规则最多保留几个关键词，默认 8，最大 8
 - 推荐写法示例（按网站选择/组合）：
-  A. 作者名优先 + 标题前 2~5 字兜底（常见）：
+  A. 作者名优先 + 标题前 2~5 字兜底（默认推荐）：
      `{"type":"author"}` 然后 `{"type":"title_prefix","lengths":[2,3,4,5],"min_length":2}`
   B. 标题带 `[系列]` 前缀，先去前缀再取前 3~6 字：
      `{"type":"title_prefix","strip_leading_regex":"^\\[[^\\]]+\\]\\s*","lengths":[3,4,5,6],"min_length":2}`
@@ -3197,21 +3321,21 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
 - 用于「添加订阅 → 关键词订阅」：用户只输入关键词（例如演员名），系统按 `search.site` + `search.url` 访问站点搜索页，用 `posts` 规则（或 `search.item_regex`）解析搜索结果并作为订阅持续更新。
 - 字段：
   - `site`: 站点根地址（例如 `https://www.example.com`）；`url` 里用 `{origin}` / `{host}` / `{base}` 时必填，`url` 是完整绝对链接时可留空。
-  - `url`（必填才启用关键词订阅）: 第 1 页搜索链接模板，必须是 http(s) 绝对链接或配合 `site`/`{origin}`。可用占位符：`{origin}`（站点根，如 `https://www.example.com`）、`{host}`、`{base}`（同 origin）、`{keyword}`（UTF-8 URL 编码后的关键词）、`{keyword_raw}`（原始关键词）、`{keyword_query}`（form 查询编码，空格为 `+`）、`{page}`（页码，默认替第 1 页为 1）。模板必须包含 `{keyword}`、`{keyword_raw}` 或 `{keyword_query}` 之一。
+  - `url`（必填才启用关键词订阅）: 第 1 页搜索链接模板，必须是 http(s) 绝对链接或配合 `site`/`{origin}`。可用占位符：`{origin}`（站点根，如 https://www.example.com）、`{host}`、`{base}`（同 origin）、`{keyword}`（UTF-8 URL 编码后的关键词）、`{keyword_raw}`（原始关键词）、`{keyword_query}`（form 查询编码，空格为 `+`）、`{page}`（页码，默认替第 1 页为 1）。模板必须包含 `{keyword}`、`{keyword_raw}` 或 `{keyword_query}` 之一。
   - `page_url`: 第 2 页起的翻页模板，可用上面所有占位符以及 `{search_url}`（第 1 页完整搜索链接）、`{page}`、`{next_page}`；留空时：若 `url` 含 `{page}` 就用 `url`，否则只抓第 1 页。
   - `page_start`: 可分页起始页，默认 2（第 1 页用 `url`，从该页起用 `page_url`）。
   - `max_pages`: 完整订阅最多抓多少页搜索，默认 10；`new_max_pages`: 每次更新检查最多抓多少页，默认 5。关键词结果很多时（例如 20 页）请把 `max_pages` 调大（如 60），否则「第一条」只会是第 10 页最后一条而不是全站最早一条。
   - `next_page_regex`: 可选，同 `url.next_page_regex` 的写法（支持 `{next_page}`、`{page}`，以及 `{keyword}`/`{keyword_raw}`/`{keyword_query}`）；留空时程序会一直翻页直到某页没有作品（空结果页 / 404 / 标题为未找到）或达到 `max_pages`。**重要**：不要把作者页的分页规则直接套到搜索页；搜索页路径可能是 `/search/{keyword}/{page}/` 而不是 `/search/{keyword}/page/{page}/`，必须实际请求第 2 页确认返回的是第 2 页结果而不是 404 页。若翻页链接由 JS 渲染、原始 HTML 中没有下一页链接，请把 `next_page_regex` 留空并确保最后一页之后返回空结果；不要写一个永远匹配不到的 `next_page_regex`，否则只会抓第 1 页，导致「第一条」识别成第 1 页最后一条。
-  - `page_url` / 分页自查（必做）：用 `search.page_url` 规则实际请求第 2 页和第 3 页，确认第 2 页 HTML 的标题/列表确实是第 2 页；再翻到最后一页，确认 `first` 应该是最后一页的最后一条（全站最早作品），而不是第 1 页最后一条。
+  - `page_url` / 分页自查（必做）：用 `search.page_url` 规则实际请求第 2 页和第 3 页，确认第 2 页 HTML 的标题/列表确实是第 2 页；再翻到最后一页，确认「第一条」应该是最后一页的最后一条（全站最早作品），而不是第 1 页最后一条。
   - `item_regex`: 可选；搜索结果列表 HTML 与作者页不同时填这里，捕获组规则（`id_group`、`id_regex`、`url_group`、`url_template`、`title_group`、`date_group`）沿用 `posts` 的定义；留空则复用 `posts.item_regex`。
   - 关键词订阅会把关键词本身当作作者名（用于「作者文件夹」命名和自动匹配文件夹），默认保存文件夹名也是该关键词。
   - 提示：如果搜索页分页参数是查询参数（如 `?search=关键词&page=2`），可写 `page_url: "{origin}/video/search?search={keyword_query}&page={page}"`；如果分页是路径末尾数字（如 `/search/关键词/2/`），必须写成 `{origin}/search/{keyword}/{page}/`，不要凭空猜成 `/page/{page}/`；如果搜索结果是相对链接，`posts.url_template` 建议用 `{origin}` 拼成绝对地址。
 
 8) 防风控与稳定性要求（生成爬虫时必须考虑）
-- 默认保持 `max_concurrency` 为 0 或 1，不要为了快把并发调高；订阅后台检查和文章抓取会自动串行并带随机间隔。
+- 后端已取消全局云盘/站点请求排队与冷却机制；降低站点风控靠三件事：单爬虫串行（`max_concurrency` 0 或 1）+ 自动随机间隔、接口缓存减少重复调用、以及正确解析分页避免重复翻页。
 - 即使不写 `cooldown_secs`，运行时也会对分页抓取/文章抓取自动加入 0.45~1.2 秒随机间隔；对容易风控的站点建议在 JSON 里写 `"cooldown_secs": 2`（或提醒用户在爬虫设置里配置），实际等待会带随机抖动。
 - `next_page_regex` 必须基于真实页面 HTML 测试；如果站点靠 JS 渲染分页按钮而原始 HTML 无翻页链接，就留空并依赖「空结果页停止」，同时把 `max_pages` 设得足够覆盖全部历史页。
-- 请求头使用默认浏览器 UA/Accept-Language 即可；遇到 Cloudflare 403/验证码时，不要试图用更高并发重试，应在 `description` 里说明需要在爬虫设置中填写 Cookie / User-Agent 或配置代理。
+- 请求头使用默认浏览器 UA/Accept-Language 即可；若 403 页面是 Cloudflare 的 JS SHA-256 PoW 挑战，后端会自动求解并缓存 Cookie 后重试，不需要用户操作；若确需登录态或人工验证码，在 `description` 里说明需要在爬虫设置中填写 Cookie / User-Agent 或配置代理，不要试图用更高并发重试。
 - 运行时已内置指数退避、随机抖动与 `Retry-After` 支持，爬虫 JSON 不需要写任何延时或重试脚本。
 
 ==============================
@@ -3282,11 +3406,11 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
   "search": {
     "site": "https://example.com",
     "url": "{origin}/search/{keyword}/",
-    "page_url": "{origin}/search/{keyword}/page/{page}/",
+    "page_url": "{origin}/search/{keyword}/{page}/",
     "page_start": 2,
-    "max_pages": 10,
-    "new_max_pages": 5,
-    "next_page_regex": "/page/{next_page}/",
+    "max_pages": 60,
+    "new_max_pages": 30,
+    "next_page_regex": "",
     "item_regex": ""
   },
   "modes": [
@@ -3302,7 +3426,7 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
     }
   ],
   "folder_match": {
-    "description": "优先按作者名匹配文件夹；作者名匹配不到时，按作品标题前 2~5 个字的前缀匹配；匹配不到时使用默认订阅下载文件夹。",
+    "description": "优先按作者名匹配文件夹（含作者名后带数字后缀等变体）；作者名找不到时，才按作品标题前 2~5 个字的前缀兜底；匹配不到时使用默认订阅下载文件夹。",
     "rules": [
       {
         "type": "author"
@@ -3322,15 +3446,16 @@ pub const CRAWLER_AUTHORING_GUIDE: &str = r####"你是「Ark-push」的订阅爬
 ==============================
 - [ ] `schema` = 1；`id` 唯一；`name`/`version`/`description` 已填写。
 - [ ] `url.match` 能匹配目标网址，且包含 `(?P<author_id>...)`；`url.author_url` 生成的标准链接也能被 `url.match` 匹配。
-- [ ] `url.page_url` 与 `next_page_regex` 对应真实分页规则（或确认网站没有下一页标记时留空）。
+- [ ] `url.page_url` 与 `next_page_regex` 对应真实分页规则（或确认网站没有下一页标记时留空）；已实测第 2、3 页。
 - [ ] `posts.item_regex` 能从真实列表 HTML 抓到 `id`（或 `id_regex`）和 `title`，能拼出可访问的文章 URL；列表顺序为网站默认的最新→最旧，历史分页完整，便于续接订阅的「检查已下载并续下」识别进度。
 - [ ] `article.video_regexes` 能从真实文章页抓到 `.m3u8` 地址，并注意 JSON 反斜杠转义；文章页有多档清晰度时已配置 `all_matches` / `resolution_group`（或 `resolution`），可配合「保存分辨率」选择。
 - [ ] 若网站提供搜索页，已写 `search.site` + `search.url`（含 `{keyword}` 或 `{keyword_query}`），并实际抓取搜索页第 1、2 页和最后一页确认真实 HTML 结构、分页 URL 与作品顺序；`search.item_regex` 留空时 `posts` 规则也能解析搜索结果；确认最后一页最后一条才是「第一条（最早作品）」。
-- [ ] 防风控：`max_concurrency` 保持 0 或 1；`cooldown_secs` 按站点风控强度设置或留 0 使用运行时自动随机间隔；分页规则不会导致提前停止翻页。
+- [ ] 防风控：后端没有全局排队机制；`max_concurrency` 保持 0 或 1；`cooldown_secs` 按站点风控强度设置或留 0 使用运行时自动随机间隔；分页规则不会导致提前停止翻页；若 403 为 JS PoW 挑战则无需手填 Cookie。
+- [ ] `folder_match`：第 1 条规则必须是 `{"type":"author"}`（作者名优先，容忍作者名后带数字/日期后缀的文件夹），第 2 条才是 `title_prefix` 兜底，并已在 description 中说明优先级与避免前缀误匹配。
 - [ ] `modes` 至少包含 full 或 resume，label/description 写清该网站模式行为。
-- [ ] `folder_match.description` 与 `rules` 按该网站标题/作者格式设计，并说明优先级。
 - [ ] 没有字段拼写错误或未列出的字段（校验会拒绝未知字段）。
-- [ ] 最终只给一个可导入的 JSON 代码块。"####;
+- [ ] 最终只给一个可导入的 JSON 代码块。
+"####;
 
 #[cfg(test)]
 mod tests {
@@ -3492,6 +3617,8 @@ mod tests {
     fn legacy_hjw_search_paging_is_migrated_on_load() {
         let mut v: Value = serde_json::from_str(&sample_custom()).unwrap();
         v["id"] = json!("hjw01");
+        v["url"]["page_url"] = json!("{author_url}/page/{page}/");
+        v["url"]["next_page_regex"] = json!("/page/{next_page}/");
         v["search"] = json!({
             "site": "https://www.hjw01.com",
             "url": "{origin}/search/{keyword}/",
@@ -3503,6 +3630,8 @@ mod tests {
             "item_regex": ""
         });
         let m = parse_manifest_content(&v.to_string()).unwrap();
+        assert_eq!(m.url.page_url, "{author_url}page/{page}/");
+        assert_eq!(m.url.next_page_regex, "");
         assert_eq!(m.search.page_url, "{origin}/search/{keyword}/{page}/");
         assert_eq!(m.search.next_page_regex, "");
         assert_eq!(m.search.max_pages, 60);

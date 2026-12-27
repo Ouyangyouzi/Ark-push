@@ -444,7 +444,7 @@ impl LitePanClient {
         crate::cloud_guard::wait_slot()
             .await
             .map_err(|e| LitePanError::Message(e.to_string()))?;
-        // 排队后再按剩余预算计算请求超时，避免「排队耗时 + 请求超时」叠加超过交互截止点。
+        // 按剩余交互预算计算单次请求超时，避免挂到反向代理 504。
         let mut req_timeout = Duration::from_secs(timeout.unwrap_or(30));
         if let Some(rem) = crate::cloud_guard::deadline_remaining() {
             if rem.is_zero() {
@@ -733,13 +733,13 @@ impl LitePanClient {
             }
         }
         let base_timeout = Duration::from_secs(timeout.unwrap_or(30));
-        let busy_msg = || "云盘接口繁忙（防风控排队中），请稍后重试".to_string();
+        let busy_msg = || "云盘接口繁忙，请稍后重试".to_string();
         let mut last_error = String::new();
         for attempt in 0..3u32 {
             if let Err(e) = crate::cloud_guard::wait_slot().await {
                 return Err(LitePanError::Message(e.to_string()));
             }
-            // 排队后再按剩余预算计算本次请求超时，避免排队时间与请求超时叠加。
+            // 按剩余交互预算计算单次请求超时。
             let attempt_timeout = match crate::cloud_guard::deadline_remaining() {
                 Some(rem) if rem.is_zero() => return Err(LitePanError::Message(busy_msg())),
                 Some(rem) => base_timeout.min(rem.max(Duration::from_millis(500))),

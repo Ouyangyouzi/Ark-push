@@ -1642,10 +1642,9 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .with_state(st)
 }
 
-/// 交互式 API 的云盘等待预算。前端经过 1Panel/OpenResty 等反向代理访问（默认 60 秒
-/// 超时），云盘防风控排队或冷却不能把同步请求挂到代理超时返回 504。这里给所有
-/// `/api/` 请求设置一个 35 秒预算，超出预算的云盘槽位等待会立即转成友好错误；
-/// 后台任务（tokio::spawn）不经过该中间件，仍可等待完整冷却。
+/// 交互式 API 的单次请求预算。前端经过 1Panel/OpenResty 等反向代理访问（默认 60 秒
+/// 超时），这里给所有 `/api/` 请求设置一个 35 秒预算，用于限制单次上游请求的最长耗时，
+/// 避免响应挂到反向代理超时返回 504；后台任务不经过该中间件。
 const INTERACTIVE_CLOUD_BUDGET: Duration = Duration::from_secs(35);
 
 async fn interactive_budget_middleware(req: Request, next: Next) -> Response {
@@ -6554,7 +6553,7 @@ async fn lp_search_cached(st: Arc<AppState>, v: Value) -> Result<Value, ApiError
         "ok": true,
         "keyword": keyword,
         "items": [],
-        "errors": ["搜索请求超时（云盘防风控排队中），请稍后重试"],
+        "errors": ["搜索请求超时，请稍后重试"],
         "fallback": [],
         "timed_out": true,
     });
@@ -14660,7 +14659,7 @@ async fn ark_find_by_code_cached(st: Arc<AppState>, v: Value) -> Result<Value, A
         "items": [],
         "source": "timeout",
         "timed_out": true,
-        "errors": ["匹配请求超时（云盘防风控排队中），请稍后重试"],
+        "errors": ["匹配请求超时，请稍后重试"],
     });
     let st_inner = st.clone();
     let v_inner = v.clone();

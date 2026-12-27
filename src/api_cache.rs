@@ -264,7 +264,7 @@ impl ApiCache {
             }
             Err(_elapsed) => {
                 // 计算超时：优先返回过期兜底，否则写入一个短 TTL 的超时占位并返回
-                // 调用方给的友好错误；排队中的同 key 请求直接复用它，不会继续叠加重算。
+                // 调用方给的友好错误；单飞中的同 key 请求直接复用它，不会继续叠加重算。
                 let mut store = self.store.lock();
                 if let Some((body, outcome)) = Self::lookup(&mut store, &key, Instant::now()) {
                     if store

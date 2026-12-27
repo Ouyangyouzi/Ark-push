@@ -889,7 +889,7 @@ impl Pan115Store {
         if crate::cloud_guard::risk_signal(status.as_u16(), &text) {
             crate::cloud_guard::report_risk("115 web api").await;
             return Err(Pan115Error::Message(format!(
-                "115 触发访问保护/风控，已全局降速冷却: {}",
+                "115 触发访问保护/风控: {}",
                 truncate(&text, 240)
             )));
         }
@@ -1652,7 +1652,7 @@ impl Pan115Store {
             if crate::cloud_guard::risk_signal(status.as_u16(), &text) {
                 crate::cloud_guard::report_risk("115 open api").await;
                 return Err(Pan115Error::Message(format!(
-                    "115 触发访问保护/风控，已全局降速冷却: {}",
+                    "115 触发访问保护/风控: {}",
                     truncate(&text, 240)
                 )));
             }
