@@ -350,6 +350,11 @@ impl NetCache {
         items: &[Value],
     ) -> (usize, Vec<String>) {
         let parent_path = clean_path(parent_path);
+        // 非根目录但不知道父目录 id 时绝不写缓存：历史上网盘列表接口按 path 查询失效时
+        // 会返回根目录列表，直接写入会把根目录项错写进深层目录并删除原有子树。
+        if !parent_path.is_empty() && parent_id.trim().is_empty() {
+            return (0, Vec::new());
+        }
         let now = now_ts();
         let mut conn = self.conn.lock();
         let Ok(tx) = conn.transaction() else {
@@ -738,7 +743,9 @@ impl NetCache {
             "SELECT i.path, COALESCE(NULLIF(d.dir_id,''), i.file_id)
              FROM items i
              LEFT JOIN dir_sync d ON d.account_id=i.account_id AND d.path=i.path
-             WHERE i.account_id=? AND i.is_dir=1 AND i.path<>'' AND COALESCE(d.last_scan,0) < ?
+             WHERE i.account_id=? AND i.is_dir=1 AND i.path<>''
+               AND COALESCE(d.last_scan,0) < ?
+               AND COALESCE(NULLIF(d.dir_id,''), i.file_id) <> ''
              ORDER BY (length(i.path) - length(replace(i.path,'/',''))) ASC, COALESCE(d.last_scan,0) ASC
              LIMIT ?",
         ) else {
@@ -799,6 +806,139 @@ impl NetCache {
             })
             .ok()?;
         Some((rows.flatten().collect(), last_scan))
+    }
+
+    /// 读取目录下已缓存的子项（不要求该目录有 dir_sync 记录）。
+    /// 仅用于非根目录的“降级返回”，空路径（根目录）返回空，避免把根目录项错配到深层路径。
+    pub fn children_any(&self, account_id: i64, parent_path: &str) -> Vec<Value> {
+        let parent_path = clean_path(parent_path);
+        if parent_path.is_empty() {
+            return Vec::new();
+        }
+        let conn = self.conn.lock();
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT name, is_dir, size, file_id, modified FROM items
+             WHERE account_id=? AND parent_path=?
+             ORDER BY is_dir DESC, name_low ASC",
+        ) else {
+            return Vec::new();
+        };
+        let rows = stmt.query_map(params![account_id, parent_path], |r| {
+            let name: String = r.get(0)?;
+            let is_dir: i64 = r.get(1)?;
+            let size: i64 = r.get(2)?;
+            let id: String = r.get(3)?;
+            let modified: String = r.get(4)?;
+            Ok(json!({
+                "id": id,
+                "name": name,
+                "is_dir": is_dir != 0,
+                "size": size,
+                "modified": modified,
+            }))
+        });
+        match rows {
+            Ok(it) => it.flatten().collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// 已知路径 → 目录/文件 id（只返回非空 id）。
+    pub fn id_for_path(&self, account_id: i64, path: &str) -> Option<String> {
+        let path = clean_path(path);
+        if path.is_empty() {
+            return None;
+        }
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT file_id FROM items WHERE account_id=? AND path=? AND COALESCE(file_id,'')<>'' LIMIT 1",
+            params![account_id, path],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+    }
+
+    /// 修复被“根目录列表错写到深层路径”污染的缓存：
+    /// 1) 非根目录但 id 为空的目录项；2) 与根目录子项同 id 的深层项（根目录列表的副本）；
+    /// 3) dir_sync 中非根目录但 dir_id 为空的记录。
+    /// 命中路径整棵子树删除，并把其父目录标记为待重新扫描。返回清理的污染路径数。
+    pub fn repair_corrupt_dirs(&self) -> usize {
+        let mut conn = self.conn.lock();
+        let Ok(tx) = conn.transaction() else {
+            return 0;
+        };
+        let mut corrupt: Vec<(i64, String)> = Vec::new();
+        let mut seen: HashSet<(i64, String)> = HashSet::new();
+        let mut add = |a: i64, p: String| {
+            let p = clean_path(&p);
+            if !p.is_empty() && seen.insert((a, p.clone())) {
+                corrupt.push((a, p));
+            }
+        };
+        if let Ok(mut stmt) = tx.prepare(
+            "SELECT account_id, path FROM items
+             WHERE is_dir=1 AND path<>'' AND COALESCE(file_id,'')=''",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            }) {
+                for (a, p) in rows.flatten() {
+                    add(a, p);
+                }
+            }
+        }
+        if let Ok(mut stmt) = tx.prepare(
+            "SELECT c.account_id, c.path FROM items c
+             JOIN items r ON r.account_id=c.account_id AND r.parent_path=''
+              AND r.file_id<>'' AND r.file_id=c.file_id
+             WHERE c.parent_path<>''",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            }) {
+                for (a, p) in rows.flatten() {
+                    add(a, p);
+                }
+            }
+        }
+        if let Ok(mut stmt) = tx.prepare(
+            "SELECT account_id, path FROM dir_sync WHERE path<>'' AND COALESCE(dir_id,'')=''",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            }) {
+                for (a, p) in rows.flatten() {
+                    add(a, p);
+                }
+            }
+        }
+        if corrupt.is_empty() {
+            return 0;
+        }
+        // 先删最深层，避免同一子树重复删除；父目录最后重置 last_scan。
+        corrupt.sort_by_key(|(_, p)| std::cmp::Reverse(p.matches('/').count()));
+        let mut reset_parents: HashSet<(i64, String)> = HashSet::new();
+        for (a, p) in &corrupt {
+            let _ = tx.execute(
+                "DELETE FROM items WHERE account_id=? AND (path=? OR substr(path,1,length(?)+1)=?||'/')",
+                params![a, p, p, p],
+            );
+            let _ = tx.execute(
+                "DELETE FROM dir_sync WHERE account_id=? AND (path=? OR substr(path,1,length(?)+1)=?||'/')",
+                params![a, p, p, p],
+            );
+            let parent = p.rsplit_once('/').map(|(x, _)| x.to_string()).unwrap_or_default();
+            reset_parents.insert((*a, parent));
+        }
+        for (a, parent) in reset_parents {
+            let _ = tx.execute(
+                "UPDATE dir_sync SET last_scan=0 WHERE account_id=? AND path=?",
+                params![a, parent],
+            );
+        }
+        let n = corrupt.len();
+        let _ = tx.commit();
+        n
     }
 
     pub fn path_for_file_id(&self, account_id: i64, file_id: &str) -> Option<String> {
