@@ -7075,23 +7075,124 @@ async function api(path, body, signal){
   const opt = { method: body ? "POST" : "GET", headers: {} };
   if (signal) opt.signal = signal;
   if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
-  let r = await fetch(path, opt);
+  return arkFetch(path, opt);
+}
+
+// 旧接口路径 -> /api/ark/v1/* 统一接口：整站只保留这一张重定向表，
+// 老页面代码里的 /api/subscriptions/* 等写法不用逐处改动。
+
+// 旧接口路径 -> /api/ark/v1/* 统一接口：整站只保留这一张重定向表，
+// 老页面代码里的 /api/subscriptions/*、/api/downloader/tasks 等写法不用逐处改动。
+function arkV1Path(path, method){
+  const verb = String(method || "GET").toUpperCase();
+  const p = String(path || "");
+  if (!p.startsWith("/api/")) return p;
+  const qIdx = p.indexOf("?");
+  const base = qIdx >= 0 ? p.slice(0, qIdx) : p;
+  const query = qIdx >= 0 ? p.slice(qIdx) : "";
+  if (base.startsWith("/api/ark/v1/")) return p;
+  const qs = query ? query.slice(1) : "";
+  const withKind = (kind) => {
+    const parts = qs ? qs.split("&").filter(Boolean) : [];
+    parts.push("kind=" + kind);
+    return "?" + parts.join("&");
+  };
+  const table = {
+    "/api/litepan/list": "/api/ark/v1/list",
+    "/api/litepan/dirs": "/api/ark/v1/dirs",
+    "/api/litepan/accounts": "/api/ark/v1/accounts",
+    "/api/litepan/create-folder": "/api/ark/v1/create-folder",
+    "/api/litepan/media-info": "/api/ark/v1/media-info",
+    "/api/litepan/play": "/api/ark/v1/play",
+    "/api/actor/dirs": "/api/ark/v1/actor/dirs",
+    "/api/actor/by-code": "/api/ark/v1/actor/by-code",
+    "/api/match": "/api/ark/v1/match-dir",
+    "/api/ark/search": "/api/ark/v1/search",
+    "/api/ark/match-dir": "/api/ark/v1/match-dir",
+    "/api/ark/play": "/api/ark/v1/play",
+    "/api/ark/rename": "/api/ark/v1/rename",
+    "/api/ark/delete": "/api/ark/v1/delete",
+    "/api/downloader/settings": "/api/ark/v1/settings/downloader",
+    "/api/cloud-push/settings": "/api/ark/v1/settings/cloud-push",
+    "/api/match-cache/settings": "/api/ark/v1/cache/settings",
+    "/api/match-cache/clear": "/api/ark/v1/cache/clear",
+    "/api/match-cache/reset-stats": "/api/ark/v1/cache/reset-stats",
+    "/api/downloader/match-folders": "/api/ark/v1/match-folders",
+    "/api/local/status": "/api/ark/v1/local/status",
+    "/api/local/config": "/api/ark/v1/local/config",
+    "/api/local/file": "/api/ark/v1/local/file",
+    "/api/storage/drivers": "/api/ark/v1/storage/drivers",
+    "/api/storage/accounts": "/api/ark/v1/storage/accounts",
+    "/api/storage/settings": "/api/ark/v1/storage/settings",
+    "/api/storage/overview": "/api/ark/v1/storage/overview",
+    "/api/storage/cache/clear": "/api/ark/v1/storage/cache/clear",
+    "/api/storage/oauth/start": "/api/ark/v1/storage/oauth/start",
+    "/api/storage/qr/start": "/api/ark/v1/storage/qr/start",
+    "/api/storage/qr/poll": "/api/ark/v1/storage/qr/poll",
+    "/api/subscriptions": "/api/ark/v1/subscriptions",
+    "/api/subscriptions/preview": "/api/ark/v1/subscriptions/preview",
+    "/api/subscriptions/batch-delete": "/api/ark/v1/subscriptions/batch-delete",
+    "/api/subscriptions/settings": "/api/ark/v1/subscriptions/settings",
+    "/api/subscriptions/folders": "/api/ark/v1/subscriptions/folders",
+    "/api/subscriptions/styles": "/api/ark/v1/subscriptions/styles",
+    "/api/subscriptions/records": "/api/ark/v1/subscriptions/records",
+    "/api/crawlers": "/api/ark/v1/crawlers",
+    "/api/crawlers/guide": "/api/ark/v1/crawlers/guide",
+    "/api/crawlers/validate": "/api/ark/v1/crawlers/validate",
+    "/api/crawlers/batch-import": "/api/ark/v1/crawlers/batch-import",
+    "/api/crawlers/test": "/api/ark/v1/crawlers/test"
+  };
+  if (table[base]) return table[base] + query;
+  if (base === "/api/downloader/tasks") return verb === "POST" ? "/api/ark/v1/push" : ("/api/ark/v1/tasks" + withKind("downloader"));
+  if (base === "/api/downloader/tasks/delete") return "/api/ark/v1/tasks/delete";
+  if (base === "/api/litepan/offline") return "/api/ark/v1/offline";
+  if (base === "/api/litepan/offline/tasks") return "/api/ark/v1/tasks" + withKind("offline");
+  if (base === "/api/litepan/offline/tasks/delete") return "/api/ark/v1/tasks/delete";
+  if (base === "/api/push") return verb === "POST" ? "/api/ark/v1/push" : ("/api/ark/v1/jobs" + query);
+  let m = base.match(/^\/api\/downloader\/tasks\/([^/]+)\/(cancel|file)$/);
+  if (m) return "/api/ark/v1/tasks/" + m[1] + "/" + m[2] + (m[2] === "file" ? query : "");
+  m = base.match(/^\/api\/downloader\/tasks\/([^/]+)$/);
+  if (m) return "/api/ark/v1/tasks/" + m[1] + query;
+  m = base.match(/^\/api\/litepan\/offline\/tasks\/([^/]+)\/cancel$/);
+  if (m) return "/api/ark/v1/tasks/" + m[1] + "/cancel";
+  m = base.match(/^\/api\/litepan\/offline\/tasks\/([^/]+)$/);
+  if (m) return "/api/ark/v1/tasks/" + m[1] + query;
+  m = base.match(/^\/api\/push\/([^/]+)$/);
+  if (m) return "/api/ark/v1/jobs/" + m[1] + query;
+  m = base.match(/^\/api\/storage\/accounts\/([^/]+)\/(toggle|set-default|refresh-profile|refresh-auth)$/);
+  if (m) return "/api/ark/v1/storage/accounts/" + m[1] + "/" + m[2];
+  m = base.match(/^\/api\/storage\/accounts\/([^/]+)$/);
+  if (m) return "/api/ark/v1/storage/accounts/" + m[1] + query;
+  m = base.match(/^\/api\/storage\/oauth\/status\/([^/]+)$/);
+  if (m) return "/api/ark/v1/storage/oauth/status/" + m[1] + query;
+  m = base.match(/^\/api\/storage\/oauth\/confirm\/([^/]+)$/);
+  if (m) return "/api/ark/v1/storage/oauth/confirm/" + m[1];
+  m = base.match(/^\/api\/subscriptions\/([^/]+)\/records\/([^/]+)\/(retry|file)$/);
+  if (m) return "/api/ark/v1/subscriptions/" + m[1] + "/records/" + m[2] + "/" + m[3] + (m[3] === "file" ? query : "");
+  m = base.match(/^\/api\/subscriptions\/([^/]+)\/(records\/delete|update|toggle|start|stop|check)$/);
+  if (m) return "/api/ark/v1/subscriptions/" + m[1] + "/" + m[2];
+  m = base.match(/^\/api\/subscriptions\/([^/]+)$/);
+  if (m) return "/api/ark/v1/subscriptions/" + m[1] + query;
+  m = base.match(/^\/api\/crawlers\/([^/]+)\/(toggle|config)$/);
+  if (m) return "/api/ark/v1/crawlers/" + m[1] + "/" + m[2];
+  m = base.match(/^\/api\/crawlers\/([^/]+)$/);
+  if (m) return "/api/ark/v1/crawlers/" + m[1] + query;
+  m = base.match(/^\/api\/actor\/([^/]+)$/);
+  if (m) return "/api/ark/v1/actor/" + m[1] + query;
+  return p;
+}
+
+// 所有请求的统一出口：先打统一接口，旧后端返回 404/405（且不是 V1 明确拒绝）时
+// 自动回退到旧路径，保证老版本后端也能用。
+async function arkFetch(path, opt){
+  const v1 = arkV1Path(path, opt && opt.method);
+  let r = await fetch(v1, opt);
   let data = {};
   try { data = await r.json(); } catch(e){}
-  // 统一接口优先：旧后端没有 /api/ark/v1/* 路由（404/405）时自动回退旧接口，
-  // 新后端下云推送/M3U8 推送/缓存设置/任务操作都收口到 /api/ark/v1/*。
-  if (!r.ok && (r.status === 404 || r.status === 405) && !(data && data.api === "ark-v1")) {
-    const legacy = legacyApiPath(path);
-    if (legacy) {
-      const r2 = await fetch(legacy, opt);
-      let data2 = {};
-      try { data2 = await r2.json(); } catch(e){}
-      if (!r2.ok || data2.ok === false) {
-        if (r2.status === 401 && data2.login_required) showLogin();
-        throw new Error(data2.error || ("HTTP " + r2.status));
-      }
-      return data2;
-    }
+  if (v1 !== path && !r.ok && (r.status === 404 || r.status === 405) && !(data && data.api === "ark-v1")) {
+    r = await fetch(path, opt);
+    data = {};
+    try { data = await r.json(); } catch(e){}
   }
   if (!r.ok || data.ok === false) {
     if (r.status === 401 && data.login_required) showLogin();
@@ -7099,38 +7200,7 @@ async function api(path, body, signal){
   }
   return data;
 }
-function legacyApiPath(path){
-  const p = String(path || "");
-  const qIdx = p.indexOf("?");
-  const base = qIdx >= 0 ? p.slice(0, qIdx) : p;
-  const query = qIdx >= 0 ? p.slice(qIdx) : "";
-  if (base === "/api/ark/v1/settings/cloud-push") return "/api/cloud-push/settings";
-  if (base === "/api/ark/v1/settings/downloader" || base === "/api/ark/v1/settings/m3u8") return "/api/downloader/settings";
-  if (base === "/api/ark/v1/cache/settings") return "/api/match-cache/settings" + query;
-  if (base === "/api/ark/v1/cache/clear") return "/api/match-cache/clear";
-  if (base === "/api/ark/v1/cache/reset-stats") return "/api/match-cache/reset-stats";
-  if (base === "/api/ark/v1/match-folders") return "/api/downloader/match-folders";
-  if (base === "/api/ark/v1/tasks") return "/api/downloader/tasks" + query;
-  if (base === "/api/ark/v1/push") return "/api/downloader/tasks";
-  if (base === "/api/ark/v1/offline") return "/api/litepan/offline";
-  if (base === "/api/ark/v1/accounts") return "/api/litepan/accounts";
-  if (base === "/api/ark/v1/list") return "/api/litepan/list";
-  if (base === "/api/ark/v1/dirs") return "/api/litepan/dirs";
-  if (base === "/api/ark/v1/create-folder") return "/api/litepan/create-folder";
-  if (base === "/api/ark/v1/actor/dirs") return "/api/actor/dirs";
-  if (base === "/api/ark/v1/actor/by-code") return "/api/actor/by-code";
-  if (base === "/api/ark/v1/play") return "/api/ark/play";
-  if (base === "/api/ark/v1/rename") return "/api/ark/rename";
-  if (base === "/api/ark/v1/delete") return "/api/ark/delete";
-  if (base === "/api/ark/v1/search") return "/api/ark/search";
-  const mTask = base.match(/^\/api\/ark\/v1\/tasks\/([^/]+)\/cancel$/);
-  if (mTask) return "/api/downloader/tasks/" + mTask[1] + "/cancel";
-  const mTaskId = base.match(/^\/api\/ark\/v1\/tasks\/([^/]+)$/);
-  if (mTaskId) return "/api/downloader/tasks/" + mTaskId[1];
-  const mActor = base.match(/^\/api\/ark\/v1\/actor\/([^/]+)$/);
-  if (mActor) return "/api/actor/" + mActor[1];
-  return "";
-}
+
 function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function hlKeyword(text, kw){
   const raw = String(text ?? "");
@@ -22398,36 +22468,14 @@ async function copyText(text){
   }
 }
 async function apiDelete(path){
-  let r = await fetch(path, { method: "DELETE" });
-  let data = {};
-  try { data = await r.json(); } catch(e){}
-  if (!r.ok && (r.status === 404 || r.status === 405) && !(data && data.api === "ark-v1")) {
-    const legacy = legacyApiPath(path);
-    if (legacy) {
-      r = await fetch(legacy, { method: "DELETE" });
-      data = {};
-      try { data = await r.json(); } catch(e){}
-    }
-  }
-  if (!r.ok || data.ok === false){
-    if (r.status === 401 && data.login_required) showLogin();
-    throw new Error(data.error || ("HTTP " + r.status));
-  }
-  return data;
+  return arkFetch(path, { method: "DELETE" });
 }
 async function apiPut(path, body){
-  const r = await fetch(path, {
+  return arkFetch(path, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body || {})
   });
-  let data = {};
-  try { data = await r.json(); } catch(e){}
-  if (!r.ok || data.ok === false){
-    if (r.status === 401 && data.login_required) showLogin();
-    throw new Error(data.error || ("HTTP " + r.status));
-  }
-  return data;
 }
 
 async function loadEnhance(){

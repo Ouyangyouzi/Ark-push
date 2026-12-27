@@ -606,6 +606,28 @@ impl IntoResponse for ApiError {
 
 type ApiResult = Result<Response, ApiError>;
 
+/// 统一结果类型：legacy 路由与 V1 路由共用同一份核心实现。
+/// 处理器里直接用 `ok(值)` / `ok_status(状态, 值)` / `Err(错误)`，Axum 只在响应边界序列化一次；
+/// V1 处理器在同一个 JSON 值上补字段，不重复序列化、不缓冲响应体。
+pub struct JsonOk(pub Value);
+
+impl IntoResponse for JsonOk {
+    fn into_response(self) -> Response {
+        json_response(StatusCode::OK, self.0)
+    }
+}
+
+pub type ApiJson = Result<(StatusCode, JsonOk), ApiError>;
+
+/// 构造 JSON 结果（处理器返回用）。
+pub fn json_ok(v: Value) -> ApiJson {
+    Ok((StatusCode::OK, JsonOk(v)))
+}
+
+pub fn json_status(status: StatusCode, v: Value) -> ApiJson {
+    Ok((status, JsonOk(v)))
+}
+
 fn ok(v: Value) -> Response {
     json_response(StatusCode::OK, v)
 }
@@ -1481,6 +1503,52 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/ark/v1/cache/clear", post(ark_v1_cache_clear))
         .route("/api/ark/v1/cache/reset-stats", post(ark_v1_cache_reset_stats))
         .route("/api/ark/v1/tasks/{id}/file", get(ark_v1_task_file))
+        .route("/api/ark/v1/stream", get(ark_v1_stream).head(ark_v1_stream))
+        .route("/api/ark/v1/jobs", get(ark_v1_jobs_list))
+        .route("/api/ark/v1/jobs/clear", post(ark_v1_jobs_clear))
+        .route("/api/ark/v1/jobs/{id}", get(ark_v1_job_get).delete(ark_v1_job_delete))
+        .route("/api/ark/v1/local/status", get(ark_v1_local_status))
+        .route("/api/ark/v1/local/file", get(ark_v1_local_file))
+        .route("/api/ark/v1/local/config", post(ark_v1_local_config_save).delete(ark_v1_local_config_delete))
+        .route("/api/ark/v1/storage/drivers", get(ark_v1_storage_drivers))
+        .route("/api/ark/v1/storage/accounts", get(ark_v1_storage_accounts).post(ark_v1_storage_account_create))
+        .route("/api/ark/v1/storage/accounts/{id}", put(ark_v1_storage_account_update).delete(ark_v1_storage_account_delete))
+        .route("/api/ark/v1/storage/accounts/{id}/toggle", post(ark_v1_storage_account_toggle))
+        .route("/api/ark/v1/storage/accounts/{id}/set-default", post(ark_v1_storage_account_default))
+        .route("/api/ark/v1/storage/accounts/{id}/refresh-profile", post(ark_v1_storage_account_refresh_profile))
+        .route("/api/ark/v1/storage/accounts/{id}/refresh-auth", post(ark_v1_storage_account_refresh_auth))
+        .route("/api/ark/v1/storage/settings", get(ark_v1_storage_settings_get).put(ark_v1_storage_settings_update))
+        .route("/api/ark/v1/storage/overview", get(ark_v1_storage_overview))
+        .route("/api/ark/v1/storage/cache/clear", post(ark_v1_storage_cache_clear))
+        .route("/api/ark/v1/storage/oauth/start", post(ark_v1_storage_oauth_start))
+        .route("/api/ark/v1/storage/oauth/status/{id}", get(ark_v1_storage_oauth_status))
+        .route("/api/ark/v1/storage/oauth/confirm/{id}", post(ark_v1_storage_oauth_confirm))
+        .route("/api/ark/v1/storage/qr/start", post(ark_v1_storage_qr_start))
+        .route("/api/ark/v1/storage/qr/poll", post(ark_v1_storage_qr_poll))
+        .route("/api/ark/v1/subscriptions", get(ark_v1_subscriptions_list).post(ark_v1_subscriptions_create))
+        .route("/api/ark/v1/subscriptions/preview", post(ark_v1_subscriptions_preview))
+        .route("/api/ark/v1/subscriptions/batch-delete", post(ark_v1_subscriptions_batch_delete))
+        .route("/api/ark/v1/subscriptions/settings", get(ark_v1_subscription_settings_get).post(ark_v1_subscription_settings_post))
+        .route("/api/ark/v1/subscriptions/folders", get(ark_v1_subscription_folders_get).post(ark_v1_subscription_folders_post))
+        .route("/api/ark/v1/subscriptions/styles", get(ark_v1_subscription_styles_get).post(ark_v1_subscription_styles_post))
+        .route("/api/ark/v1/subscriptions/records", get(ark_v1_subscription_records))
+        .route("/api/ark/v1/subscriptions/{id}/records/delete", post(ark_v1_subscription_records_delete))
+        .route("/api/ark/v1/subscriptions/{id}/records/{post_id}/retry", post(ark_v1_subscription_record_retry))
+        .route("/api/ark/v1/subscriptions/{id}/records/{post_id}/file", get(ark_v1_subscription_record_file))
+        .route("/api/ark/v1/subscriptions/{id}", delete(ark_v1_subscription_delete))
+        .route("/api/ark/v1/subscriptions/{id}/toggle", post(ark_v1_subscription_toggle))
+        .route("/api/ark/v1/subscriptions/{id}/start", post(ark_v1_subscription_start))
+        .route("/api/ark/v1/subscriptions/{id}/stop", post(ark_v1_subscription_stop))
+        .route("/api/ark/v1/subscriptions/{id}/check", post(ark_v1_subscription_check))
+        .route("/api/ark/v1/subscriptions/{id}/update", post(ark_v1_subscription_update))
+        .route("/api/ark/v1/crawlers", get(ark_v1_crawlers_list).post(ark_v1_crawlers_create))
+        .route("/api/ark/v1/crawlers/guide", get(ark_v1_crawlers_guide))
+        .route("/api/ark/v1/crawlers/validate", post(ark_v1_crawlers_validate))
+        .route("/api/ark/v1/crawlers/batch-import", post(ark_v1_crawlers_batch_import))
+        .route("/api/ark/v1/crawlers/test", post(ark_v1_crawlers_test))
+        .route("/api/ark/v1/crawlers/{id}", get(ark_v1_crawlers_get).put(ark_v1_crawlers_update).delete(ark_v1_crawlers_delete))
+        .route("/api/ark/v1/crawlers/{id}/toggle", post(ark_v1_crawlers_toggle))
+        .route("/api/ark/v1/crawlers/{id}/config", post(ark_v1_crawlers_config))
         .route("/api/actor", get(actor_info))
         .route("/api/actors", get(actors_list))
         .route("/api/actors/favorite", post(actor_favorite))
@@ -3071,14 +3139,21 @@ fn urls_from(payload: &Value) -> Vec<String> {
 }
 
 pub async fn run_push(st: Arc<AppState>, job_id: &str, payload: Value) {
+    if st.jobs.is_cancelled(job_id) {
+        return;
+    }
     st.jobs.update(job_id, json!({"state": "running"}));
     match push_chain(&st, job_id, &payload).await {
         Ok(result) => {
-            st.jobs.update(job_id, json!({"state": "done", "result": result}));
+            st.jobs.finish(job_id, json!({"state": "done", "result": result}));
             tracing::info!("[job {job_id}] done");
         }
         Err(e) => {
-            st.jobs.update(job_id, json!({"state": "error", "error": e.to_string()}));
+            if st.jobs.is_cancelled(job_id) {
+                tracing::info!("[job {job_id}] cancelled: {e}");
+                return;
+            }
+            st.jobs.finish(job_id, json!({"state": "error", "error": e.to_string()}));
             tracing::error!("[job {job_id}] failed: {e}");
         }
     }
@@ -3088,6 +3163,9 @@ async fn push_chain(st: &Arc<AppState>, job_id: &str, payload: &Value) -> Result
     let urls = urls_from(payload);
     if urls.is_empty() {
         return Err("urls 为空".into());
+    }
+    if st.jobs.is_cancelled(job_id) {
+        return Err("已取消".into());
     }
     if native_active_payload(st, payload) {
         return push_chain_native(st, job_id, payload, urls).await;
@@ -3140,6 +3218,9 @@ async fn push_chain(st: &Arc<AppState>, job_id: &str, payload: &Value) -> Result
         }
     }
 
+    if st.jobs.is_cancelled(job_id) {
+        return Err("已取消".into());
+    }
     let submitted = client
         .add_offline_urls(
             &urls,
@@ -3264,6 +3345,9 @@ async fn push_chain_native(
         }
     }
     st.jobs.step(job_id, "resolve", "ok", &format!("{} -> {}", target_path, parent_id));
+    if st.jobs.is_cancelled(job_id) {
+        return Err("已取消".into());
+    }
     let submitted = st
         .pan115
         .offline_add(&urls, &parent_id)
@@ -4619,7 +4703,7 @@ fn pan115_profile_ready(profile: &Value) -> bool {
             || profile.get("total_bytes").and_then(Value::as_i64).unwrap_or(0) > 0)
 }
 
-async fn lp_accounts(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn lp_accounts(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let mut out = Vec::new();
     if st.pan115.is_connected() {
@@ -4662,7 +4746,7 @@ async fn lp_accounts(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
             }
         }
     }
-    Ok(ok(json!({"ok": true, "accounts": out})))
+    json_ok(json!({"ok": true, "accounts": out}))
 }
 
 async fn storage_client(st: &AppState) -> Result<Arc<crate::litepan::LitePanClient>, ApiError> {
@@ -4672,140 +4756,76 @@ async fn storage_client(st: &AppState) -> Result<Arc<crate::litepan::LitePanClie
         .map_err(|e| bad(format!("多平台账号引擎不可用: {e}")))
 }
 
-async fn storage_drivers(State(st): State<Arc<AppState>>) -> ApiResult {
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(Method::GET, "/api/admin/drivers", None, None)
+/// 存储引擎请求的公共入口：legacy 与 /api/ark/v1/storage/* 共用，避免每个处理器重复取 client。
+async fn storage_request(
+    st: &AppState,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, ApiError> {
+    let client = storage_client(st).await?;
+    client
+        .request(method, path, None, body)
         .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
+        .map_err(|e| bad(e.to_string()))
 }
 
-async fn storage_accounts(State(st): State<Arc<AppState>>) -> ApiResult {
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(Method::GET, "/api/admin/accounts", None, None)
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
+macro_rules! storage_nobody {
+    ($name:ident, $method:ident, $path:literal) => {
+        async fn $name(State(st): State<Arc<AppState>>) -> ApiJson {
+            let data = storage_request(&st, Method::$method, $path, None).await?;
+            json_ok(json!({"ok": true, "data": data}))
+        }
+    };
+}
+macro_rules! storage_with_body {
+    ($name:ident, $method:ident, $path:literal) => {
+        async fn $name(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
+            let v = parse_body(&body)?;
+            let data = storage_request(&st, Method::$method, $path, Some(v)).await?;
+            json_ok(json!({"ok": true, "data": data}))
+        }
+    };
+}
+macro_rules! storage_id {
+    ($name:ident, $method:ident, $path:literal) => {
+        async fn $name(State(st): State<Arc<AppState>>, Path(id): Path<i64>) -> ApiJson {
+            let data = storage_request(&st, Method::$method, &format!($path, id), None).await?;
+            json_ok(json!({"ok": true, "data": data}))
+        }
+    };
+}
+macro_rules! storage_id_body {
+    ($name:ident, $method:ident, $path:literal) => {
+        async fn $name(
+            State(st): State<Arc<AppState>>,
+            Path(id): Path<i64>,
+            body: Bytes,
+        ) -> ApiJson {
+            let v = parse_body(&body)?;
+            let data = storage_request(&st, Method::$method, &format!($path, id), Some(v)).await?;
+            json_ok(json!({"ok": true, "data": data}))
+        }
+    };
+}
+macro_rules! storage_str_id {
+    ($name:ident, $method:ident, $path:literal) => {
+        async fn $name(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> ApiJson {
+            let data = storage_request(&st, Method::$method, &format!($path, id), None).await?;
+            json_ok(json!({"ok": true, "data": data}))
+        }
+    };
 }
 
-async fn storage_account_create(
-    State(st): State<Arc<AppState>>,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(Method::POST, "/api/admin/accounts", None, Some(v))
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
-
-async fn storage_account_update(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<i64>,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(
-            Method::PUT,
-            &format!("/api/admin/accounts/{id}"),
-            None,
-            Some(v),
-        )
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
-
-async fn storage_account_delete(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<i64>,
-) -> ApiResult {
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(
-            Method::DELETE,
-            &format!("/api/admin/accounts/{id}"),
-            None,
-            None,
-        )
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
-
-async fn storage_account_toggle(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<i64>,
-) -> ApiResult {
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(
-            Method::POST,
-            &format!("/api/admin/accounts/{id}/toggle"),
-            None,
-            None,
-        )
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
-
-async fn storage_account_default(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<i64>,
-) -> ApiResult {
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(
-            Method::POST,
-            &format!("/api/admin/accounts/{id}/set-default"),
-            None,
-            None,
-        )
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
-
-async fn storage_account_refresh_profile(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<i64>,
-) -> ApiResult {
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(
-            Method::POST,
-            &format!("/api/admin/accounts/{id}/refresh-profile"),
-            None,
-            None,
-        )
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
-
-async fn storage_account_refresh_auth(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<i64>,
-) -> ApiResult {
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(
-            Method::POST,
-            &format!("/api/admin/accounts/{id}/refresh-auth"),
-            None,
-            None,
-        )
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
+storage_nobody!(storage_drivers, GET, "/api/admin/drivers");
+storage_nobody!(storage_accounts, GET, "/api/admin/accounts");
+storage_with_body!(storage_account_create, POST, "/api/admin/accounts");
+storage_id_body!(storage_account_update, PUT, "/api/admin/accounts/{}");
+storage_id!(storage_account_delete, DELETE, "/api/admin/accounts/{}");
+storage_id!(storage_account_toggle, POST, "/api/admin/accounts/{}/toggle");
+storage_id!(storage_account_default, POST, "/api/admin/accounts/{}/set-default");
+storage_id!(storage_account_refresh_profile, POST, "/api/admin/accounts/{}/refresh-profile");
+storage_id!(storage_account_refresh_auth, POST, "/api/admin/accounts/{}/refresh-auth");
 
 fn parse_setting_bool(v: &Value) -> Option<bool> {
     if let Some(b) = v.as_bool() {
@@ -4834,7 +4854,7 @@ fn api_error_text(e: &ApiError) -> String {
         .unwrap_or_else(|| format!("{:?}", e))
 }
 
-async fn storage_settings(State(st): State<Arc<AppState>>) -> ApiResult {
+async fn storage_settings(State(st): State<Arc<AppState>>) -> ApiJson {
     let local_explicit = !st
         .state
         .get_setting(crate::pan115::AUTH_REFRESH_SETTING, Value::Null)
@@ -4890,18 +4910,18 @@ async fn storage_settings(State(st): State<Arc<AppState>>) -> ApiResult {
             obj.insert("engine_available".into(), json!(false));
         }
     }
-    Ok(ok(json!({
+    json_ok(json!({
         "ok": true,
         "data": data,
         "warning": warning,
         "native115": st.pan115.status(),
-    })))
+    }))
 }
 
 async fn storage_settings_update(
     State(st): State<Arc<AppState>>,
     body: Bytes,
-) -> ApiResult {
+) -> ApiJson {
     let v = parse_body(&body)?;
     let mut local_toggle: Option<bool> = None;
     if let Some(raw) = v.get(crate::pan115::AUTH_REFRESH_SETTING) {
@@ -4914,12 +4934,12 @@ async fn storage_settings_update(
         Ok(client) => client,
         Err(e) => {
             if local_toggle.is_some() {
-                return Ok(ok(json!({
+                return json_ok(json!({
                     "ok": true,
                     "data": {"items": [auth_refresh_item(local_toggle.unwrap_or(true))], "engine_available": false},
                     "warning": format!("已保存 115 原生认证保活设置；多平台存储引擎不可用，其余引擎设置未保存：{}", api_error_text(&e)),
                     "native115": st.pan115.status(),
-                })));
+                }));
             }
             return Err(bad(format!("多平台存储引擎不可用：{}", api_error_text(&e))));
         }
@@ -4928,104 +4948,30 @@ async fn storage_settings_update(
         .request(Method::PUT, "/api/admin/settings", None, Some(v))
         .await
     {
-        Ok(data) => Ok(ok(json!({
+        Ok(data) => json_ok(json!({
             "ok": true,
             "data": data,
             "native115": st.pan115.status(),
-        }))),
-        Err(e) if local_toggle.is_some() => Ok(ok(json!({
+        })),
+        Err(e) if local_toggle.is_some() => json_ok(json!({
             "ok": true,
             "data": {"items": [auth_refresh_item(local_toggle.unwrap_or(true))], "engine_available": false},
             "warning": format!("已保存 115 原生认证保活设置；多平台存储引擎设置保存失败：{e}"),
             "native115": st.pan115.status(),
-        }))),
+        })),
         Err(e) => Err(bad(format!("保存存储引擎设置失败：{e}"))),
     }
 }
 
-async fn storage_overview(State(st): State<Arc<AppState>>) -> ApiResult {
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(Method::GET, "/api/admin/overview", None, None)
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
+storage_nobody!(storage_overview, GET, "/api/admin/overview");
+storage_nobody!(storage_cache_clear, POST, "/api/admin/clear-cache");
+storage_with_body!(storage_oauth_start, POST, "/api/oauth/start");
+storage_str_id!(storage_oauth_status, GET, "/api/oauth/status/{}");
+storage_str_id!(storage_oauth_confirm, POST, "/api/oauth/confirm-received/{}");
+storage_with_body!(storage_qr_start, POST, "/api/qr/start");
+storage_with_body!(storage_qr_poll, POST, "/api/qr/poll");
 
-async fn storage_cache_clear(State(st): State<Arc<AppState>>) -> ApiResult {
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(Method::POST, "/api/admin/clear-cache", None, None)
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
-
-async fn storage_oauth_start(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
-    let v = parse_body(&body)?;
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(Method::POST, "/api/oauth/start", None, Some(v))
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
-
-async fn storage_oauth_status(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> ApiResult {
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(
-            Method::GET,
-            &format!("/api/oauth/status/{id}"),
-            None,
-            None,
-        )
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
-
-async fn storage_oauth_confirm(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> ApiResult {
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(
-            Method::POST,
-            &format!("/api/oauth/confirm-received/{id}"),
-            None,
-            None,
-        )
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
-
-async fn storage_qr_start(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
-    let v = parse_body(&body)?;
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(Method::POST, "/api/qr/start", None, Some(v))
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
-
-async fn storage_qr_poll(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
-    let v = parse_body(&body)?;
-    let client = storage_client(&st).await?;
-    let data = client
-        .request(Method::POST, "/api/qr/poll", None, Some(v))
-        .await
-        .map_err(|e| bad(e.to_string()))?;
-    Ok(ok(json!({"ok": true, "data": data})))
-}
-
-async fn lp_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn lp_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     if native_active_payload(&st, &v) {
         let depth = v.get("depth").and_then(Value::as_i64).unwrap_or(3).clamp(1, 5) as usize;
@@ -5056,10 +5002,10 @@ async fn lp_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 Some(it)
             })
             .collect();
-        return Ok(ok(json!({
+        return json_ok(json!({
             "ok": true, "roots": roots, "dirs": dirs, "scanned": 0,
             "cached": true, "native": true
-        })));
+        }));
     }
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
     let mut account_id = v.get("account_id").and_then(Value::as_i64).unwrap_or(0);
@@ -5108,7 +5054,7 @@ async fn lp_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             })
             .collect();
         if !idx_dirs.is_empty() {
-            return Ok(ok(json!({"ok": true, "roots": roots, "dirs": idx_dirs, "scanned": 0, "cached": true})));
+            return json_ok(json!({"ok": true, "roots": roots, "dirs": idx_dirs, "scanned": 0, "cached": true}));
         }
     }
     let anchors = canonical_actor_anchors(&roots);
@@ -5160,7 +5106,7 @@ async fn lp_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             }
         }
     }
-    Ok(ok(json!({"ok": true, "roots": roots, "dirs": dirs, "scanned": visited})))
+    json_ok(json!({"ok": true, "roots": roots, "dirs": dirs, "scanned": visited}))
 }
 
 async fn lp_organize(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
@@ -5178,10 +5124,10 @@ async fn lp_organize(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult 
     Ok(ok(json!({"ok": true, "path": path, "code": code, "items": items.len(), "plan": {"keep": [], "junk": [], "rename": []}})))
 }
 
-async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
+async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     if !ark_guard(&st, &headers, &v) {
-        return Ok(ok_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true, "error": "请先登录 Ark-push 或提供正确的 X-Ark-Key"})));
+        return json_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true, "error": "请先登录 Ark-push 或提供正确的 X-Ark-Key"}));
     }
     let requested_account = json_i64(&v, "account_id", 0);
     if requested_account == LOCAL_ACCOUNT_ID {
@@ -5190,7 +5136,7 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
             .and_then(Value::as_str)
             .or_else(|| v.get("parent_id").and_then(Value::as_str))
             .unwrap_or("");
-        return local_list_directory(&st, path).map(ok).map_err(|e| bad(e));
+        return local_list_directory(&st, path).map_err(bad).and_then(json_ok);
     }
     if native_active_for(&st, requested_account) {
         let parent_id = v.get("parent_id").and_then(Value::as_str).unwrap_or("");
@@ -5241,14 +5187,14 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
                         }
                     });
                 }
-                return Ok(ok(json!({
+                return json_ok(json!({
                     "ok": true,
                     "account_id": NATIVE_ACCOUNT_ID,
                     "parent_id": resp_pid,
                     "items": items,
                     "native": true,
                     "cached": true,
-                })));
+                }));
             }
         }
         // 点击子目录时前端已带 parent_id，直接按 parent_id 列目录，避免从根逐级 resolve 造成每次打开都等很久。
@@ -5278,12 +5224,12 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
                 cache_watch_paths_deleted(&st, "cloud_sync", NATIVE_CACHE_ACCOUNT, &removed, &[], "网盘目录列表发现已删除项");
             }
         }
-        return Ok(ok(json!({
+        return json_ok(json!({
             "ok": true, "account_id": NATIVE_ACCOUNT_ID,
             "parent_id": data.get("parent_id").cloned().unwrap_or(json!(parent_id)),
             "items": data.get("items").cloned().unwrap_or(json!([])),
             "native": true,
-        })));
+        }));
     }
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
     let mut account_id = v.get("account_id").and_then(Value::as_i64).unwrap_or(0);
@@ -5310,13 +5256,13 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
             if stale {
                 spawn_litepan_dir_refresh(st.clone(), client.clone(), account_id, base.clone(), resp_pid.clone());
             }
-            return Ok(ok(json!({
+            return json_ok(json!({
                 "ok": true,
                 "account_id": account_id,
                 "parent_id": resp_pid,
                 "items": items,
                 "cached": true,
-            })));
+            }));
         }
     }
     // LitePan 的 /api/files/list 只认 parent_id：parent_id 为空时带 path 会返回根目录列表。
@@ -5342,10 +5288,10 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
                 let fallback = st.fileindex.children_any(account_id, &base);
                 if !fallback.is_empty() {
                     let resp_pid = st.fileindex.id_for_path(account_id, &base).unwrap_or_default();
-                    return Ok(ok(json!({
+                    return json_ok(json!({
                         "ok": true, "account_id": account_id, "parent_id": resp_pid,
                         "items": fallback, "cached": true, "partial": true,
-                    })));
+                    }));
                 }
                 return Err(bad(e.to_string()));
             }
@@ -5354,10 +5300,10 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
     if resolved_pid.is_empty() && !base.is_empty() {
         let fallback = st.fileindex.children_any(account_id, &base);
         if !fallback.is_empty() {
-            return Ok(ok(json!({
+            return json_ok(json!({
                 "ok": true, "account_id": account_id, "parent_id": "",
                 "items": fallback, "cached": true, "partial": true,
-            })));
+            }));
         }
         return Err(bad("无法解析目录：目录可能已被移动/删除，或网盘账号不可用"));
     }
@@ -5386,7 +5332,7 @@ async fn lp_list(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Byte
             }
         }
     }
-    Ok(ok(json!({"ok": true, "account_id": account_id, "parent_id": data.get("parent_id").cloned().unwrap_or(json!(resolved_pid)), "items": data.get("items").cloned().unwrap_or(json!([]))})))
+    json_ok(json!({"ok": true, "account_id": account_id, "parent_id": data.get("parent_id").cloned().unwrap_or(json!(resolved_pid)), "items": data.get("items").cloned().unwrap_or(json!([]))}))
 }
 
 /// 后台刷新 LitePan 目录缓存：只按 parent_id 列目录；路径未知时先解析真实 id，绝不把根目录列表写进深层路径。
@@ -5560,10 +5506,10 @@ async fn probe_media_info_item(
     result
 }
 
-async fn lp_media_info(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
+async fn lp_media_info(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     if !ark_guard(&st, &headers, &v) {
-        return Ok(ok_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true, "error": "请先登录 Ark-push 或提供正确的 X-Ark-Key"})));
+        return json_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true, "error": "请先登录 Ark-push 或提供正确的 X-Ark-Key"}));
     }
     let account_id = json_i64(&v, "account_id", 0);
     let mut items: Vec<Value> = v
@@ -5580,7 +5526,7 @@ async fn lp_media_info(State(st): State<Arc<AppState>>, headers: HeaderMap, body
     }
     items.truncate(40);
     if items.is_empty() {
-        return Ok(ok(json!({"ok": true, "items": []})));
+        return json_ok(json!({"ok": true, "items": []}));
     }
     let http = crate::media_info::http_client();
     let payload = json!({
@@ -5599,7 +5545,7 @@ async fn lp_media_info(State(st): State<Arc<AppState>>, headers: HeaderMap, body
         .buffer_unordered(2)
         .collect()
         .await;
-    Ok(ok(json!({"ok": true, "items": results})))
+    json_ok(json!({"ok": true, "items": results}))
 }
 
 async fn lp_resolve(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
@@ -8413,13 +8359,7 @@ pub(crate) async fn delete_cloud_target(
         json!({"account_id": account_id, "file_ids": [file_id]}).to_string(),
     );
     match lp_delete(State(st.clone()), body).await {
-        Ok(resp) => {
-            let status = resp.status();
-            let bytes = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024)
-                .await
-                .unwrap_or_default();
-            let val: Value = serde_json::from_slice(&bytes)
-                .unwrap_or_else(|_| json!({"ok": status.is_success()}));
+        Ok((_status, JsonOk(val))) => {
             if val.get("ok").and_then(Value::as_bool) == Some(false) {
                 return Err(val
                     .get("error")
@@ -8441,7 +8381,7 @@ pub(crate) async fn delete_cloud_target(
     }
 }
 
-async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let ids = string_array(&v, "file_ids");
     if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
@@ -8451,7 +8391,7 @@ async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         st.dir_cache.clear();
         invalidate_m3u8_cache_for_account(&st, LOCAL_ACCOUNT_ID);
         clear_cloud_actor_records_for_account(&st, LOCAL_ACCOUNT_ID);
-        return Ok(ok(json!({"ok": true, "deleted": deleted, "native_local": true})));
+        return json_ok(json!({"ok": true, "deleted": deleted, "native_local": true}));
     }
     if ids.is_empty() {
         return Err(bad("缺少 file_ids"));
@@ -8477,7 +8417,7 @@ async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         cache_watch_paths_deleted(&st, "backend", NATIVE_CACHE_ACCOUNT, &path_list, &ids, "后端删除 115 网盘文件/目录");
         invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
         wake_netcache(&st);
-        return Ok(ok(json!({"ok": true, "deleted": ids.len(), "native": true})));
+        return json_ok(json!({"ok": true, "deleted": ids.len(), "native": true}));
     }
     let requested_aid = json_i64(&v, "account_id", 0);
     let removed_paths: HashSet<String> = st
@@ -8522,7 +8462,7 @@ async fn lp_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         st.dir_cache.clear();
     }
     wake_netcache(&st);
-    Ok(ok(json!({"ok": true, "result": res, "deleted": ids.len()})))
+    json_ok(json!({"ok": true, "result": res, "deleted": ids.len()}))
 }
 
 async fn lp_move(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
@@ -8616,13 +8556,13 @@ async fn lp_copy(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     Ok(ok(json!({"ok": true, "result": res, "copied": ids.len()})))
 }
 
-async fn lp_rename(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn lp_rename(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let file_id = json_str(&v, "file_id");
     let new_name = json_str(&v, "new_name");
     if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
         let path = local_rename_path(&st, &file_id, &new_name).map_err(bad)?;
-        return Ok(ok(json!({"ok": true, "new_name": new_name, "path": path, "native_local": true})));
+        return json_ok(json!({"ok": true, "new_name": new_name, "path": path, "native_local": true}));
     }
     if file_id.is_empty() || new_name.is_empty() {
         return Err(bad("缺少 file_id 或 new_name"));
@@ -8635,7 +8575,7 @@ async fn lp_rename(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             .map_err(|e| bad(e.to_string()))?;
         invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
         st.fileindex.rename_file_id(cache_aid, &file_id, &new_name);
-        return Ok(ok(json!({"ok": true, "new_name": new_name, "native": true})));
+        return json_ok(json!({"ok": true, "new_name": new_name, "native": true}));
     }
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
     let res = client
@@ -8644,10 +8584,10 @@ async fn lp_rename(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         .map_err(|e| bad(e.to_string()))?;
     invalidate_actor_caches_for_payload(&st, &v);
     st.fileindex.rename_file_id(cache_aid, &file_id, &new_name);
-    Ok(ok(json!({"ok": true, "result": res, "new_name": new_name})))
+    json_ok(json!({"ok": true, "result": res, "new_name": new_name}))
 }
 
-async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let name = json_str(&v, "name");
     if json_i64(&v, "account_id", 0) == LOCAL_ACCOUNT_ID {
@@ -8661,7 +8601,7 @@ async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
         invalidate_m3u8_cache_for_account(&st, LOCAL_ACCOUNT_ID);
         clear_cloud_actor_records_for_account(&st, LOCAL_ACCOUNT_ID);
         st.dir_cache.clear();
-        return Ok(ok(json!({"ok": true, "result": result, "name": name, "native_local": true})));
+        return json_ok(json!({"ok": true, "result": result, "name": name, "native_local": true}));
     }
     if name.is_empty() {
         return Err(bad("缺少 name"));
@@ -8682,7 +8622,7 @@ async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
         invalidate_actor_caches(&st, NATIVE_CACHE_ACCOUNT);
         st.fileindex.invalidate_dir(cache_aid, &parent_cache_path);
         wake_netcache(&st);
-        return Ok(ok(json!({"ok": true, "result": res, "name": name, "native": true})));
+        return json_ok(json!({"ok": true, "result": res, "name": name, "native": true}));
     }
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
     let res = client
@@ -8692,7 +8632,7 @@ async fn lp_create_folder(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
     invalidate_actor_caches_for_payload(&st, &v);
     st.fileindex.invalidate_dir(cache_aid, &parent_cache_path);
     wake_netcache(&st);
-    Ok(ok(json!({"ok": true, "result": res, "name": name})))
+    json_ok(json!({"ok": true, "result": res, "name": name}))
 }
 
 fn save_upload_record(
@@ -9645,7 +9585,7 @@ fn string_array(v: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-async fn lp_play(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn lp_play(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let account_id = json_i64(&v, "account_id", 0);
     let file_id = json_str(&v, "file_id");
@@ -9659,14 +9599,14 @@ async fn lp_play(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             let text = tokio::fs::read_to_string(&path).await.map_err(|e| bad(e.to_string()))?;
             let url = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
             if !url.starts_with("http://") && !url.starts_with("https://") {
-                return Ok(ok(json!({"ok": false, "error": "strm 内容不是可播放的直链"})));
+                return json_ok(json!({"ok": false, "error": "strm 内容不是可播放的直链"}));
             }
-            return Ok(ok(json!({"ok": true, "kind": "redirect", "url": url, "name": name})));
+            return json_ok(json!({"ok": true, "kind": "redirect", "url": url, "name": name}));
         }
         let qs = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("path", file_id.trim_matches('/'))
             .finish();
-        return Ok(ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/local/file?{qs}"), "name": name})));
+        return json_ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/local/file?{qs}"), "name": name}));
     }
     if native_active_for(&st, account_id) {
         if indexer::is_video(&name) {
@@ -9675,13 +9615,13 @@ async fn lp_play(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
                 .append_pair("file_id", &file_id)
                 .append_pair("file_name", &name)
                 .finish();
-            return Ok(ok(json!({
+            return json_ok(json!({
                 "ok": true, "kind": "proxy",
                 "url": format!("/api/play/stream?{qs}"),
                 "name": name,
-            })));
+            }));
         }
-        return Ok(ok(json!({"ok": false, "error": "原生 115 模式暂不支持直接播放该类型文件"})));
+        return json_ok(json!({"ok": false, "error": "原生 115 模式暂不支持直接播放该类型文件"}));
     }
     let client = st.pool.client_for(&v).await.map_err(|e| bad(e.to_string()))?;
     if name.to_lowercase().ends_with(".strm") {
@@ -9689,9 +9629,9 @@ async fn lp_play(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
         let text = String::from_utf8_lossy(&raw);
         let url = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
         if !url.starts_with("http://") && !url.starts_with("https://") {
-            return Ok(ok(json!({"ok": false, "error": format!("strm 内容不是可播放的直链:{url}")})));
+            return json_ok(json!({"ok": false, "error": format!("strm 内容不是可播放的直链:{url}")}));
         }
-        return Ok(ok(json!({"ok": true, "kind": "redirect", "url": url, "name": name})));
+        return json_ok(json!({"ok": true, "kind": "redirect", "url": url, "name": name}));
     }
     if indexer::is_video(&name) {
         let qs = url::form_urlencoded::Serializer::new(String::new())
@@ -9702,9 +9642,9 @@ async fn lp_play(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             .append_pair("username", v.get("username").and_then(Value::as_str).unwrap_or(""))
             .append_pair("password", v.get("password").and_then(Value::as_str).unwrap_or(""))
             .finish();
-        return Ok(ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/play/stream?{qs}"), "name": name})));
+        return json_ok(json!({"ok": true, "kind": "proxy", "url": format!("/api/play/stream?{qs}"), "name": name}));
     }
-    Ok(ok(json!({"ok": false, "error": "不是视频或 strm 文件,无法播放"})))
+    json_ok(json!({"ok": false, "error": "不是视频或 strm 文件,无法播放"}))
 }
 
 async fn lp_open(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
@@ -11202,7 +11142,7 @@ async fn match_config_post(State(st): State<Arc<AppState>>, body: Bytes) -> ApiR
     Ok(ok(json!({"ok": true, "saved": true})))
 }
 
-async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let code = v.get("code").or_else(|| v.get("q")).and_then(Value::as_str).unwrap_or("").trim();
     if code.is_empty() {
@@ -11210,10 +11150,10 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     }
     let key: String = code.to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     if key.is_empty() {
-        return Ok(ok(json!({
+        return json_ok(json!({
             "ok": true, "matched": false, "dir": "", "dirs": [], "dir_items": [],
             "actor": "", "actors": [], "hits": 0
-        })));
+        }));
     }
     st.fileindex.ensure_known();
     let root_hint = v.get("root").and_then(Value::as_str).unwrap_or("").trim();
@@ -11364,14 +11304,14 @@ async fn match_dir(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             })
         })
         .collect();
-    Ok(ok(json!({
+    json_ok(json!({
         "ok": true, "matched": !dirs.is_empty(),
         "dir": dirs.first().cloned().unwrap_or_default(),
         "dirs": dirs, "dir_items": dir_items,
         "account_id": store_account_id, "account_label": store_label,
         "actor": actors.first().cloned().unwrap_or_default(),
         "actors": actors, "hits": 0, "source": if dirs.is_empty() { "" } else if cache_hit { "cache" } else { "fileindex" },
-    })))
+    }))
 }
 
 #[axum::debug_handler]
@@ -11400,13 +11340,13 @@ async fn actor_profiles(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResu
     Ok(ok(payload))
 }
 
-async fn actor_by_code(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn actor_by_code(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     st.fileindex.ensure_known();
     let code = json_str(&v, "code");
     let key: String = code.to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     if key.len() < 4 {
-        return Ok(ok(json!({"ok": true, "actors": [], "title": ""})));
+        return json_ok(json!({"ok": true, "actors": [], "title": ""}));
     }
     let mut actors = Vec::new();
     let actor_scope = ark_actor_scope(&st);
@@ -11427,7 +11367,7 @@ async fn actor_by_code(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
             actors.push(a);
         }
     }
-    Ok(ok(json!({"ok": true, "code": code, "actors": actors, "title": "", "source": "fileindex"})))
+    json_ok(json!({"ok": true, "code": code, "actors": actors, "title": "", "source": "fileindex"}))
 }
 
 fn lcs_len(a: &str, b: &str) -> usize {
@@ -11836,7 +11776,7 @@ async fn discover_actor_dirs(
     out
 }
 
-async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let mut names: Vec<String> = v.get("names").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).collect()).unwrap_or_default();
     if names.is_empty() {
@@ -11907,11 +11847,11 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             let dirs = merged_by_name.remove(name).unwrap_or_default();
             map.insert(name.clone(), json!(dirs));
         }
-        return Ok(ok(json!({
+        return json_ok(json!({
             "ok": true, "map": map, "candidates": candidates, "source": "scope",
             "scope": scope.iter().map(|(a, p)| json!({"account_id": a, "path": p})).collect::<Vec<_>>(),
             "tree": {"ready": true, "building": false, "age": 0, "scanned": 0}
-        })));
+        }));
     }
     let (store, store_label) = actor_store_for_with_label(&st, &v).await;
     if refresh {
@@ -12141,7 +12081,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     } else {
         -1
     };
-    Ok(ok(json!({
+    json_ok(json!({
         "ok": true, "map": map, "candidates": candidates,
         "account_id": store_account_id, "account_label": store_label,
         "source": "netcache+live",
@@ -12151,7 +12091,7 @@ async fn actor_dirs(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
             "age": age,
             "scanned": info.scanned,
         }
-    })))
+    }))
 }
 
 async fn actors_list(
@@ -14940,64 +14880,129 @@ async fn ark_resolve(State(st): State<Arc<AppState>>, headers: HeaderMap, body: 
     }))})))
 }
 
-async fn ark_play(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
+async fn ark_play(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     if !ark_guard(&st, &headers, &v) {
-        return Ok(ok_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true})));
+        return json_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true}));
     }
     lp_play(State(st), body).await
 }
 
 // ---------------------------------------------------------------- unified Ark API v1
-// 两个油猴脚本与 Docker 容器共用的统一接口层：搜索/匹配/播放/推送/任务查询都收口到
-// /api/ark/v1/*，内部复用原有的缓存、单飞、cloud_guard 风控与 legacy 处理器，保证旧
-// 路由（/api/litepan/*、/api/ark/*、/api/downloader/*、/api/push）行为不变。
+// 两个油猴脚本、Web UI 与 Docker 容器共用的统一接口层：搜索/匹配/播放/推送/任务/订阅/
+// 爬虫/本地存储/存储账号/推送历史全部收口到 /api/ark/v1/*。
+// 所有 V1 处理器直接调用与旧路由共用的核心实现（返回 `ApiJson`），在内存中补齐
+// `api`/`mode` 等字段后只序列化一次；不再把旧处理器的响应序列化后再读回重写（零转发层）。
+// 旧路由（/api/litepan/*、/api/ark/*、/api/downloader/*、/api/subscriptions/*、
+// /api/crawlers/*、/api/storage/*、/api/local/*、/api/push）原样保留。
 const ARK_V1: &str = "ark-v1";
 
-fn v1_unauthorized() -> Response {
-    ok_status(
-        StatusCode::UNAUTHORIZED,
-        json!({
-            "ok": false, "api": ARK_V1, "ark": true, "login_required": true,
-            "error": "请先登录 Ark-push(统一账号密码)或提供正确的 X-Ark-Key"
-        }),
-    )
+/// 给业务错误打上 `api:"ark-v1"` 标记，客户端据此区分“V1 明确拒绝”与“旧后端不支持 V1”。
+fn v1_error(mut e: ApiError) -> ApiError {
+    if let Some(obj) = e.body.as_object_mut() {
+        obj.insert("api".into(), json!(ARK_V1));
+        obj.insert("ok".into(), json!(false));
+    }
+    e
 }
 
-fn v1_guard(st: &AppState, headers: &HeaderMap, v: &Value) -> Option<Response> {
-    if ark_guard(st, headers, v) {
-        None
-    } else {
-        Some(v1_unauthorized())
+fn v1_fail(status: StatusCode, msg: impl Into<String>) -> ApiJson {
+    Err(v1_error(ApiError::new(status, msg)))
+}
+
+fn v1_not_found(msg: impl Into<String>) -> ApiJson {
+    v1_fail(StatusCode::NOT_FOUND, msg)
+}
+
+fn v1_unauthorized_value() -> Value {
+    json!({
+        "ok": false, "api": ARK_V1, "ark": true, "login_required": true,
+        "error": "请先登录 Ark-push(统一账号密码)或提供正确的 X-Ark-Key"
+    })
+}
+
+fn v1_unauthorized_response() -> Response {
+    json_response(StatusCode::UNAUTHORIZED, v1_unauthorized_value())
+}
+
+/// 直接给内存中的 JSON 值补 `api`/`mode` 等元字段，避免 Response 往返序列化。
+fn v1_stamp(mut value: Value, mode: &str, extra: Option<Value>) -> Value {
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("api".into(), json!(ARK_V1));
+        if !mode.is_empty() {
+            obj.insert("mode".into(), json!(mode));
+        }
+        if let Some(Value::Object(ext)) = extra {
+            for (k, val) in ext {
+                obj.insert(k, val);
+            }
+        }
+    }
+    value
+}
+
+/// 包装核心 ApiJson：补 `api`/`mode`/`extra`，错误打 V1 标记，全程只序列化一次。
+fn v1_wrap(result: ApiJson, mode: &str, extra: Option<Value>) -> ApiJson {
+    match result {
+        Ok((status, JsonOk(value))) => Ok((status, JsonOk(v1_stamp(value, mode, extra)))),
+        Err(e) => Err(v1_error(e)),
     }
 }
 
-/// 把补丁字段合并进已有 JSON 响应并保留状态码；非 JSON 响应原样返回。
-/// `patch` 只填补缺失字段，`force` 覆盖已有字段。
-async fn v1_patch_response(resp: Response, patch: Value, force: Value) -> Response {
-    let status = resp.status();
-    let (parts, body) = resp.into_parts();
-    let Ok(bytes) = axum::body::to_bytes(body, 16 * 1024 * 1024).await else {
-        return Response::from_parts(parts, Body::empty());
-    };
-    let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
-        return Response::from_parts(parts, Body::from(bytes));
-    };
-    let Some(obj) = value.as_object_mut() else {
-        return Response::from_parts(parts, Body::from(bytes));
-    };
-    if let Some(p) = patch.as_object() {
-        for (k, val) in p {
-            obj.entry(k.clone()).or_insert_with(|| val.clone());
+fn v1_value(value: Value, mode: &str) -> ApiJson {
+    json_ok(v1_stamp(value, mode, None))
+}
+
+fn v1_status_value(status: StatusCode, value: Value, mode: &str) -> ApiJson {
+    Ok((status, JsonOk(v1_stamp(value, mode, None))))
+}
+
+/// 把 query 中的 token/api_key 合并进 JSON 值，支持 <img>/<video>/EventSource 等无法带头的 GET。
+fn merge_query_auth(v: &mut Value, q: &HashMap<String, String>) {
+    let Some(obj) = v.as_object_mut() else { return };
+    for key in ["token", "api_key"] {
+        let missing = obj
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::is_empty)
+            .unwrap_or(true);
+        if missing {
+            if let Some(val) = q.get(key).filter(|s| !s.is_empty()) {
+                obj.insert(key.to_string(), json!(val));
+            }
         }
     }
-    if let Some(f) = force.as_object() {
-        for (k, val) in f {
-            obj.insert(k.clone(), val.clone());
+}
+
+fn v1_query_guard(st: &AppState, headers: &HeaderMap, q: &HashMap<String, String>) -> bool {
+    let mut v = json!({});
+    merge_query_auth(&mut v, q);
+    ark_guard(st, headers, &v)
+}
+
+/// V1 鉴权 + 请求体解析宏：解析失败与未鉴权都带 `api:"ark-v1"` 标记。
+macro_rules! v1_begin {
+    ($st:expr, $headers:expr, $body:expr) => {{
+        let v = match parse_body(&$body) {
+            Ok(v) => v,
+            Err(e) => return Err(v1_error(e)),
+        };
+        if !ark_guard(&$st, &$headers, &v) {
+            return json_status(StatusCode::UNAUTHORIZED, v1_unauthorized_value());
         }
-    }
-    obj.insert("api".into(), json!(ARK_V1));
-    json_response(status, value)
+        v
+    }};
+    ($st:expr, $headers:expr, $body:expr, $q:expr) => {{
+        let mut v = match parse_body(&$body) {
+            Ok(v) => v,
+            Err(e) => return Err(v1_error(e)),
+        };
+        merge_query_auth(&mut v, &$q);
+        if !ark_guard(&$st, &$headers, &v) {
+            return json_status(StatusCode::UNAUTHORIZED, v1_unauthorized_value());
+        }
+        v
+    }};
 }
 
 fn unified_task_value(kind: &str, raw: &Value) -> Value {
@@ -15021,42 +15026,94 @@ fn unified_task_value(kind: &str, raw: &Value) -> Value {
     out
 }
 
+// ---------------------------------------------------------------- V1 core: status / search / match / play / push
+
+/// V1 路由清单：/api/ark/v1/status 直接返回，作为脚本/UI 探测能力的事实来源。
+const V1_ENDPOINTS: &[(&str, &str)] = &[
+    ("status", "/api/ark/v1/status"),
+    ("search", "/api/ark/v1/search"),
+    ("match", "/api/ark/v1/match"),
+    ("match_dir", "/api/ark/v1/match-dir"),
+    ("play", "/api/ark/v1/play"),
+    ("stream", "/api/ark/v1/stream"),
+    ("push", "/api/ark/v1/push"),
+    ("offline", "/api/ark/v1/offline"),
+    ("tasks", "/api/ark/v1/tasks"),
+    ("tasks_delete", "/api/ark/v1/tasks/delete"),
+    ("task", "/api/ark/v1/tasks/{id}"),
+    ("task_cancel", "/api/ark/v1/tasks/{id}/cancel"),
+    ("task_file", "/api/ark/v1/tasks/{id}/file"),
+    ("jobs", "/api/ark/v1/jobs"),
+    ("jobs_clear", "/api/ark/v1/jobs/clear"),
+    ("job", "/api/ark/v1/jobs/{id}"),
+    ("list", "/api/ark/v1/list"),
+    ("dirs", "/api/ark/v1/dirs"),
+    ("accounts", "/api/ark/v1/accounts"),
+    ("actor_dirs", "/api/ark/v1/actor/dirs"),
+    ("actor_by_code", "/api/ark/v1/actor/by-code"),
+    ("match_folders", "/api/ark/v1/match-folders"),
+    ("create_folder", "/api/ark/v1/create-folder"),
+    ("media_info", "/api/ark/v1/media-info"),
+    ("rename", "/api/ark/v1/rename"),
+    ("delete", "/api/ark/v1/delete"),
+    ("settings_cloud_push", "/api/ark/v1/settings/cloud-push"),
+    ("settings_downloader", "/api/ark/v1/settings/downloader"),
+    ("settings_m3u8", "/api/ark/v1/settings/m3u8"),
+    ("cache_settings", "/api/ark/v1/cache/settings"),
+    ("cache_clear", "/api/ark/v1/cache/clear"),
+    ("cache_reset_stats", "/api/ark/v1/cache/reset-stats"),
+    ("subscriptions", "/api/ark/v1/subscriptions"),
+    ("subscription", "/api/ark/v1/subscriptions/{id}"),
+    ("subscription_preview", "/api/ark/v1/subscriptions/preview"),
+    ("subscription_batch_delete", "/api/ark/v1/subscriptions/batch-delete"),
+    ("subscription_settings", "/api/ark/v1/subscriptions/settings"),
+    ("subscription_folders", "/api/ark/v1/subscriptions/folders"),
+    ("subscription_styles", "/api/ark/v1/subscriptions/styles"),
+    ("subscription_records", "/api/ark/v1/subscriptions/records"),
+    ("subscription_record_delete", "/api/ark/v1/subscriptions/{id}/records/delete"),
+    ("subscription_record_retry", "/api/ark/v1/subscriptions/{id}/records/{post_id}/retry"),
+    ("subscription_record_file", "/api/ark/v1/subscriptions/{id}/records/{post_id}/file"),
+    ("subscription_update", "/api/ark/v1/subscriptions/{id}/update"),
+    ("local_status", "/api/ark/v1/local/status"),
+    ("local_file", "/api/ark/v1/local/file"),
+    ("local_config", "/api/ark/v1/local/config"),
+    ("storage_accounts", "/api/ark/v1/storage/accounts"),
+    ("storage_account", "/api/ark/v1/storage/accounts/{id}"),
+    ("storage_settings", "/api/ark/v1/storage/settings"),
+    ("storage_drivers", "/api/ark/v1/storage/drivers"),
+    ("storage_overview", "/api/ark/v1/storage/overview"),
+    ("storage_cache_clear", "/api/ark/v1/storage/cache/clear"),
+    ("storage_oauth_start", "/api/ark/v1/storage/oauth/start"),
+    ("storage_oauth_status", "/api/ark/v1/storage/oauth/status/{id}"),
+    ("storage_oauth_confirm", "/api/ark/v1/storage/oauth/confirm/{id}"),
+    ("storage_qr_start", "/api/ark/v1/storage/qr/start"),
+    ("storage_qr_poll", "/api/ark/v1/storage/qr/poll"),
+    ("crawlers", "/api/ark/v1/crawlers"),
+    ("crawler", "/api/ark/v1/crawlers/{id}"),
+    ("crawlers_guide", "/api/ark/v1/crawlers/guide"),
+    ("crawlers_validate", "/api/ark/v1/crawlers/validate"),
+    ("crawlers_batch_import", "/api/ark/v1/crawlers/batch-import"),
+    ("crawlers_test", "/api/ark/v1/crawlers/test"),
+    ("crawler_toggle", "/api/ark/v1/crawlers/{id}/toggle"),
+    ("crawler_config", "/api/ark/v1/crawlers/{id}/config"),
+];
+
 async fn ark_v1_status(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
     let snap = crate::cloud_guard::snapshot().await;
-    Ok(ok(json!({
+    let endpoints: serde_json::Map<String, Value> = V1_ENDPOINTS
+        .iter()
+        .map(|(k, p)| (k.to_string(), json!(p)))
+        .collect();
+    v1_value(json!({
         "ok": true,
-        "api": ARK_V1,
         "version": env!("CARGO_PKG_VERSION"),
         "auth": ["X-Auth-Token", "X-Api-Key", "X-Ark-Key"],
-        "endpoints": {
-            "status": "/api/ark/v1/status",
-            "search": "/api/ark/v1/search",
-            "match": "/api/ark/v1/match",
-            "match_dir": "/api/ark/v1/match-dir",
-            "play": "/api/ark/v1/play",
-            "push": "/api/ark/v1/push",
-            "offline": "/api/ark/v1/offline",
-            "tasks": "/api/ark/v1/tasks",
-            "list": "/api/ark/v1/list",
-            "dirs": "/api/ark/v1/dirs",
-            "accounts": "/api/ark/v1/accounts",
-            "actor_dirs": "/api/ark/v1/actor/dirs",
-            "actor_by_code": "/api/ark/v1/actor/by-code",
-            "match_folders": "/api/ark/v1/match-folders",
-            "settings_cloud_push": "/api/ark/v1/settings/cloud-push",
-            "settings_m3u8": "/api/ark/v1/settings/m3u8",
-            "cache_settings": "/api/ark/v1/cache/settings",
-            "cache_clear": "/api/ark/v1/cache/clear",
-            "cache_reset_stats": "/api/ark/v1/cache/reset-stats"
-        },
+        "endpoints": endpoints,
         "search": {
             "modes": ["auto", "live", "index"],
             "default": "auto",
@@ -15065,7 +15122,15 @@ async fn ark_v1_status(
         "match": {
             "cache": {"hit_ttl_secs": 2700, "empty_ttl_secs": 180, "error_ttl_secs": 120, "stale_secs": 7200}
         },
-        "push": {"modes": ["auto", "cloud", "m3u8"], "default": "auto"},
+        "task_kinds": ["all", "downloader", "offline"],
+        "push": {
+            "modes": ["auto", "cloud", "m3u8"],
+            "default": "auto",
+            "auto_detect": {
+                "cloud": ["magnet", "urls", "organize", "organize_opts"],
+                "m3u8": ["url", "audio_url", "resolution", "referer", "origin", "target"]
+            }
+        },
         "risk": {
             "controlled": snap.is_risk_controlled(),
             "strikes": snap.strikes,
@@ -15073,21 +15138,18 @@ async fn ark_v1_status(
             "retry_after_ms": snap.retry_after_ms,
             "min_interval_ms": snap.min_interval_ms,
         },
-    })))
+    }), "status")
 }
 
 async fn ark_v1_search(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
     let keyword = json_str(&v, "keyword");
     if keyword.trim().is_empty() {
-        return Err(bad("请填写搜索关键词"));
+        return v1_fail(StatusCode::BAD_REQUEST, "请填写搜索关键词");
     }
     let mode_raw = {
         let m = json_str(&v, "mode");
@@ -15099,41 +15161,31 @@ async fn ark_v1_search(
     };
     match mode_raw.trim().to_ascii_lowercase().as_str() {
         "index" | "netcache" | "cache" | "local_index" => {
-            let mut out = ark_search_index_value(&st, &v, &keyword);
-            out["api"] = json!(ARK_V1);
-            out["mode"] = json!("index");
-            Ok(ok(out))
+            v1_value(ark_search_index_value(&st, &v, &keyword), "index")
         }
         "live" | "lp" | "litepan" => {
-            let mut live = lp_search_cached(st, v).await?;
-            live["api"] = json!(ARK_V1);
-            live["mode"] = json!("live");
-            Ok(ok(live))
+            let live = lp_search_cached(st, v).await.map_err(v1_error)?;
+            v1_value(live, "live")
         }
         "" | "auto" | "hybrid" => {
             // 自动模式：先查纯本地索引（零云盘请求），命中直接返回；未命中再走带缓存与
             // 风控预算的实时搜索。
-            let mut index = ark_search_index_value(&st, &v, &keyword);
+            let index = ark_search_index_value(&st, &v, &keyword);
             let has_items = index
                 .get("items")
                 .and_then(Value::as_array)
                 .map(|items| !items.is_empty())
                 .unwrap_or(false);
             if has_items {
-                index["api"] = json!(ARK_V1);
-                index["mode"] = json!("index");
-                index["auto"] = json!(true);
-                return Ok(ok(index));
+                return json_ok(v1_stamp(index, "index", Some(json!({"auto": true}))));
             }
-            let mut live = lp_search_cached(st, v).await?;
-            live["api"] = json!(ARK_V1);
-            live["mode"] = json!("live");
-            live["auto"] = json!(true);
-            Ok(ok(live))
+            let live = lp_search_cached(st, v).await.map_err(v1_error)?;
+            json_ok(v1_stamp(live, "live", Some(json!({"auto": true}))))
         }
-        other => Err(bad(format!(
-            "不支持的搜索模式: {other}（可选 auto/live/index）"
-        ))),
+        other => v1_fail(
+            StatusCode::BAD_REQUEST,
+            format!("不支持的搜索模式: {other}（可选 auto/live/index）"),
+        ),
     }
 }
 
@@ -15141,52 +15193,48 @@ async fn ark_v1_match(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let mut out = ark_find_by_code_cached(st, v).await?;
-    out["api"] = json!(ARK_V1);
-    out["mode"] = json!("match");
-    Ok(ok(out))
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let out = ark_find_by_code_cached(st, v).await.map_err(v1_error)?;
+    v1_value(out, "match")
 }
 
 async fn ark_v1_match_dir(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = match_dir(State(st), body).await?;
-    Ok(v1_patch_response(resp, json!({"mode": "match-dir"}), json!({})).await)
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(match_dir(State(st), body).await, "match-dir", None)
 }
 
 async fn ark_v1_play(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(lp_play(State(st), body).await, "play", None)
+}
+
+async fn ark_v1_stream(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    method: Method,
+) -> Response {
+    if !v1_query_guard(&st, &headers, &q) {
+        return v1_unauthorized_response();
     }
-    let resp = lp_play(State(st), body).await?;
-    Ok(v1_patch_response(resp, json!({"mode": "play"}), json!({})).await)
+    play_stream(State(st), Query(q), headers, method).await
 }
 
 async fn ark_v1_push(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
     let mode_raw = {
         let m = json_str(&v, "mode");
         if m.is_empty() {
@@ -15196,100 +15244,91 @@ async fn ark_v1_push(
         }
     };
     let mode = mode_raw.trim().to_ascii_lowercase();
-    let has_cloud_fields = v.get("urls").is_some()
-        || v.get("magnet").is_some()
-        || v.get("target_path").is_some()
-        || v.get("file_name").is_some()
+    let str_present = |key: &str| {
+        v.get(key)
+            .and_then(Value::as_str)
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+    };
+    let has_m3u8_fields = str_present("url")
+        || str_present("audio_url")
+        || v.get("resolution").is_some()
+        || str_present("referer")
+        || str_present("origin")
+        || v.get("target").map(Value::is_object).unwrap_or(false);
+    let has_cloud_fields = v
+        .get("urls")
+        .map(|x| x.as_array().map(|a| !a.is_empty()).unwrap_or(true))
+        .unwrap_or(false)
+        || str_present("magnet")
         || v.get("organize").is_some()
         || v.get("organize_opts").is_some();
-    let has_download_fields = v.get("url").is_some()
-        || v.get("audio_url").is_some()
-        || v.get("resolution").is_some()
-        || v.get("referer").is_some()
-        || v.get("origin").is_some();
     let resolved = match mode.as_str() {
         "cloud" | "offline" | "pan" | "push" | "115" | "litepan" => "cloud",
         "m3u8" | "downloader" | "download" | "direct" | "hls" => "m3u8",
         "" | "auto" => {
-            if has_cloud_fields {
+            if has_cloud_fields && !has_m3u8_fields {
                 "cloud"
-            } else if has_download_fields
-                || v.get("target").map(Value::is_object).unwrap_or(false)
-            {
+            } else if has_m3u8_fields && !has_cloud_fields {
                 "m3u8"
+            } else if has_cloud_fields && has_m3u8_fields {
+                // 同时给了两类字段：magnet/urls 是离线云推送的明确信号，优先云推送；
+                // 否则（只有 url 等直链字段）走 m3u8 下载器。
+                if str_present("magnet") || v.get("urls").is_some() {
+                    "cloud"
+                } else {
+                    "m3u8"
+                }
             } else {
                 "cloud"
             }
         }
         other => {
-            return Err(bad(format!(
-                "不支持的推送模式: {other}（可选 auto/cloud/m3u8）"
-            )))
+            return v1_fail(
+                StatusCode::BAD_REQUEST,
+                format!("不支持的推送模式: {other}（可选 auto/cloud/m3u8）"),
+            );
         }
     };
     if resolved == "cloud" {
-        let (status, mut value) = submit_push_value(st, body, false).await?;
-        let legacy_poll = value
-            .get("poll")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let task_id = value
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let (status, mut value) = submit_push_value(st, body, false).await.map_err(v1_error)?;
+        let legacy_poll = json_str(&value, "poll");
+        let task_id = value.get("id").and_then(Value::as_str).map(str::to_string);
         if let Some(obj) = value.as_object_mut() {
-            obj.insert("api".into(), json!(ARK_V1));
-            obj.insert("mode".into(), json!("cloud"));
             obj.insert("task_kind".into(), json!("offline"));
             if !legacy_poll.is_empty() {
                 obj.insert("legacy_poll".into(), json!(legacy_poll));
             }
-            if let Some(id) = task_id {
+            if let Some(id) = &task_id {
                 obj.insert("task_id".into(), json!(id));
+                obj.insert("job_poll".into(), json!(format!("/api/ark/v1/jobs/{id}")));
                 obj.insert("poll".into(), json!(format!("/api/ark/v1/tasks/{id}")));
             }
         }
-        return Ok(ok_status(status, value));
+        return v1_status_value(status, value, "cloud");
     }
-    let (status, mut value) = downloader_create_value(st, body).await?;
-    let task_id = value
-        .get("id")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let (status, mut value) = downloader_create_value(st, body).await.map_err(v1_error)?;
+    let task_id = value.get("id").and_then(Value::as_str).map(str::to_string);
     if let Some(obj) = value.as_object_mut() {
-        obj.insert("api".into(), json!(ARK_V1));
-        obj.insert("mode".into(), json!("m3u8"));
         obj.insert("task_kind".into(), json!("downloader"));
         if let Some(id) = task_id {
+            let poll = format!("/api/ark/v1/tasks/{id}");
             obj.insert("task_id".into(), json!(id));
-            obj.insert("poll".into(), json!(format!("/api/ark/v1/tasks/{id}")));
+            obj.insert("poll".into(), json!(poll));
         }
     }
-    Ok(ok_status(status, value))
+    v1_status_value(status, value, "m3u8")
 }
+
+// ---------------------------------------------------------------- V1 tasks (downloader + offline jobs, unified)
 
 async fn ark_v1_tasks_list(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
     body: Bytes,
-) -> ApiResult {
-    let mut v = parse_body(&body)?;
-    for key in ["token", "api_key"] {
-        if v.get(key)
-            .and_then(Value::as_str)
-            .map(str::is_empty)
-            .unwrap_or(true)
-        {
-            if let Some(val) = q.get(key).filter(|s| !s.is_empty()) {
-                v[key] = json!(val);
-            }
-        }
-    }
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body, q);
     let kind_raw = q
         .get("kind")
         .cloned()
@@ -15300,13 +15339,20 @@ async fn ark_v1_tasks_list(
         "downloader" | "m3u8" | "download" => "downloader",
         "offline" | "cloud" | "push" | "job" | "jobs" => "offline",
         other => {
-            return Err(bad(format!(
-                "不支持的 kind: {other}（可选 all/downloader/offline）"
-            )))
+            return v1_fail(
+                StatusCode::BAD_REQUEST,
+                format!("不支持的 kind: {other}（可选 all/downloader/offline）"),
+            );
         }
     };
+    let limit = q
+        .get("limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .or_else(|| v.get("limit").and_then(Value::as_u64).map(|n| n as usize))
+        .unwrap_or(50)
+        .clamp(1, 500);
     let downloader = st.downloader.list();
-    let jobs = st.jobs.recent(50);
+    let jobs = st.jobs.recent(limit.min(200));
     let mut tasks: Vec<Value> = Vec::new();
     if kind == "all" || kind == "downloader" {
         for t in &downloader {
@@ -15325,10 +15371,11 @@ async fn ark_v1_tasks_list(
             .unwrap_or(0)
     };
     tasks.sort_by(|a, b| ts(b).cmp(&ts(a)));
-    Ok(ok(json!({
+    tasks.truncate(limit);
+    v1_value(json!({
         "ok": true,
-        "api": ARK_V1,
         "kind": kind,
+        "limit": limit,
         "tasks": tasks,
         "downloader": downloader,
         "jobs": jobs,
@@ -15337,373 +15384,147 @@ async fn ark_v1_tasks_list(
         "max_retries": st.downloader.max_retries(),
         "record_retention": st.downloader.record_retention().to_value(),
         "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(),
-    })))
-}
-
-async fn ark_v1_task_get(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    if let Some(task) = st.downloader.get(&id) {
-        let mut out = unified_task_value("downloader", &task);
-        out["ok"] = json!(true);
-        out["api"] = json!(ARK_V1);
-        return Ok(ok(out));
-    }
-    if let Some(job) = st.jobs.get(&id) {
-        let mut out = unified_task_value("offline", &job);
-        out["ok"] = json!(true);
-        out["api"] = json!(ARK_V1);
-        out["job"] = job;
-        return Ok(ok(out));
-    }
-    Ok(ok_status(
-        StatusCode::NOT_FOUND,
-        json!({"ok": false, "api": ARK_V1, "error": "任务不存在（离线任务在容器重启后会清空）"}),
-    ))
+    }), "tasks")
 }
 
 async fn ark_v1_tasks_delete_batch(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let raw_ids = v
+        .get("ids")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut ids: Vec<String> = Vec::new();
+    for item in raw_ids {
+        let raw = if let Some(s) = item.as_str() {
+            s.trim().to_string()
+        } else if let Some(n) = item.as_i64() {
+            n.to_string()
+        } else {
+            String::new()
+        };
+        if !raw.is_empty() && !ids.contains(&raw) {
+            ids.push(raw);
+        }
     }
-    let resp = downloader_delete_batch(State(st), body).await?;
-    Ok(v1_patch_response(resp, json!({"mode": "tasks-delete"}), json!({})).await)
+    if ids.is_empty() {
+        return v1_fail(StatusCode::BAD_REQUEST, "请提供要删除的任务 ids");
+    }
+    let mut downloader_deleted = 0usize;
+    let mut job_deleted = 0usize;
+    let mut deleted: Vec<String> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for id in &ids {
+        if st.downloader.get(id).is_some() {
+            if st.downloader.delete(id) {
+                downloader_deleted += 1;
+                deleted.push(id.clone());
+            } else {
+                missing.push(id.clone());
+            }
+        } else if st.jobs.get(id).is_some() {
+            if st.jobs.delete(id) {
+                job_deleted += 1;
+                deleted.push(id.clone());
+            } else {
+                missing.push(id.clone());
+            }
+        } else {
+            missing.push(id.clone());
+        }
+    }
+    v1_value(json!({
+        "ok": true,
+        "deleted": deleted.len(),
+        "ids": deleted,
+        "missing": missing,
+        "downloader_deleted": downloader_deleted,
+        "job_deleted": job_deleted,
+    }), "tasks-delete")
+}
+
+async fn ark_v1_task_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    if let Some(task) = st.downloader.get(&id) {
+        let mut out = unified_task_value("downloader", &task);
+        if let Some(o) = out.as_object_mut() {
+            o.insert("ok".into(), json!(true));
+        }
+        return v1_value(out, "task");
+    }
+    if let Some(job) = st.jobs.get(&id) {
+        let mut out = unified_task_value("offline", &job);
+        if let Some(o) = out.as_object_mut() {
+            o.insert("ok".into(), json!(true));
+            o.insert("job".into(), job);
+        }
+        return v1_value(out, "task");
+    }
+    v1_not_found("任务不存在（离线任务在容器重启后会清空）")
 }
 
 async fn ark_v1_task_cancel(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
     body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    if st.downloader.get(&id).is_none() && st.jobs.get(&id).is_none() {
-        return Ok(ok_status(
-            StatusCode::NOT_FOUND,
-            json!({"ok": false, "api": ARK_V1, "error": "任务不存在"}),
-        ));
-    }
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
     if let Some(task) = st.downloader.get(&id) {
         let cancelled = st.downloader.cancel(&id);
         let task = st.downloader.get(&id).unwrap_or(task);
         let mut out = unified_task_value("downloader", &task);
-        out["ok"] = json!(true);
-        out["api"] = json!(ARK_V1);
-        out["cancelled"] = json!(cancelled);
-        return Ok(ok(out));
+        if let Some(o) = out.as_object_mut() {
+            o.insert("ok".into(), json!(true));
+            o.insert("cancelled".into(), json!(cancelled));
+        }
+        return v1_value(out, "task-cancel");
     }
-    Ok(ok_status(
-        StatusCode::BAD_REQUEST,
-        json!({"ok": false, "api": ARK_V1, "error": "离线推送任务暂不支持取消，请等待完成"}),
-    ))
+    if let Some(job) = st.jobs.get(&id) {
+        let cancelled = st.jobs.cancel(&id).unwrap_or(false);
+        let job = st.jobs.get(&id).unwrap_or(job);
+        let mut out = unified_task_value("offline", &job);
+        if let Some(o) = out.as_object_mut() {
+            o.insert("ok".into(), json!(true));
+            o.insert("cancelled".into(), json!(cancelled));
+        }
+        return v1_value(out, "task-cancel");
+    }
+    v1_not_found("任务不存在")
 }
 
 async fn ark_v1_task_delete(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
     body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
     if st.downloader.get(&id).is_some() {
-        st.downloader.delete(&id);
-        return Ok(ok(json!({
-            "ok": true, "api": ARK_V1, "kind": "downloader", "id": id, "deleted": true
-        })));
+        let deleted = st.downloader.delete(&id);
+        return v1_value(json!({
+            "ok": true, "kind": "downloader", "id": id, "deleted": deleted
+        }), "task-delete");
     }
     if st.jobs.get(&id).is_some() {
-        return Ok(ok_status(
-            StatusCode::BAD_REQUEST,
-            json!({"ok": false, "api": ARK_V1, "error": "离线任务记录暂不支持删除"}),
-        ));
+        let deleted = st.jobs.delete(&id);
+        return v1_value(json!({
+            "ok": true, "kind": "offline", "id": id, "deleted": deleted
+        }), "task-delete");
     }
-    Ok(ok_status(
-        StatusCode::NOT_FOUND,
-        json!({"ok": false, "api": ARK_V1, "error": "任务不存在"}),
-    ))
-}
-
-async fn ark_v1_list(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = lp_list(State(st), headers, body).await?;
-    Ok(v1_patch_response(resp, json!({"mode": "list"}), json!({})).await)
-}
-
-async fn ark_v1_dirs(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = lp_dirs(State(st), body).await?;
-    Ok(v1_patch_response(resp, json!({"mode": "dirs"}), json!({})).await)
-}
-
-async fn ark_v1_accounts(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = lp_accounts(State(st), body).await?;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-async fn ark_v1_actor_dirs(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = actor_dirs(State(st), body).await?;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-async fn ark_v1_actor_by_code(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = actor_by_code(State(st), body).await?;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-async fn ark_v1_cloud_push_settings_get(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = cloud_push_settings_get(State(st)).await;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-async fn ark_v1_cloud_push_settings_post(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = cloud_push_settings_post(State(st), body).await?;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-async fn ark_v1_downloader_settings_get(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = downloader_settings_get(State(st)).await;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-async fn ark_v1_downloader_settings_post(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = downloader_settings_post(State(st), body).await?;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-fn v1_cache_owner(raw: &str) -> &'static str {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "cloud_push" | "cloud" | "cp" => OWNER_CLOUD,
-        _ => OWNER_M3U8,
-    }
-}
-
-async fn ark_v1_cache_settings_get(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Query(q): Query<HashMap<String, String>>,
-) -> ApiResult {
-    let mut v = json!({});
-    for key in ["token", "api_key"] {
-        if let Some(val) = q.get(key).filter(|s| !s.is_empty()) {
-            v[key] = json!(val);
-        }
-    }
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let owner = v1_cache_owner(q.get("owner").map(String::as_str).unwrap_or(""));
-    let mut payload = cache_settings_payload(&st, owner);
-    if let Some(obj) = payload.as_object_mut() {
-        obj.insert("api".into(), json!(ARK_V1));
-    }
-    Ok(ok(payload))
-}
-
-async fn ark_v1_cache_settings_post(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let mut v2 = v.clone();
-    if let Some(obj) = v2.as_object_mut() {
-        let owner = v1_cache_owner(json_str(&v, "owner").as_str());
-        obj.insert("owner".into(), json!(owner));
-    }
-    let resp = match_cache_settings_post(State(st), Bytes::from(v2.to_string())).await?;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-async fn ark_v1_cache_clear(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let mut v2 = v.clone();
-    if let Some(obj) = v2.as_object_mut() {
-        let owner = v1_cache_owner(json_str(&v, "owner").as_str());
-        obj.insert("owner".into(), json!(owner));
-    }
-    let resp = match_cache_clear(State(st), Bytes::from(v2.to_string())).await?;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-async fn ark_v1_cache_reset_stats(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let mut v2 = v.clone();
-    if let Some(obj) = v2.as_object_mut() {
-        let owner = v1_cache_owner(json_str(&v, "owner").as_str());
-        obj.insert("owner".into(), json!(owner));
-    }
-    let resp = match_cache_reset_stats(State(st), Bytes::from(v2.to_string())).await?;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-async fn ark_v1_match_folders(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = downloader_match_folders(State(st), body).await?;
-    Ok(v1_patch_response(resp, json!({"mode": "match-folders"}), json!({})).await)
-}
-
-async fn ark_v1_create_folder(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = lp_create_folder(State(st), body).await?;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-async fn ark_v1_media_info(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = lp_media_info(State(st), headers, body).await?;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-async fn ark_v1_rename(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = ark_rename(State(st), headers, body).await?;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
-}
-
-async fn ark_v1_delete(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let v = parse_body(&body)?;
-    if let Some(resp) = v1_guard(&st, &headers, &v) {
-        return Ok(resp);
-    }
-    let resp = ark_delete(State(st), headers, body).await?;
-    Ok(v1_patch_response(resp, json!({}), json!({})).await)
+    v1_not_found("任务不存在")
 }
 
 async fn ark_v1_task_file(
@@ -15712,30 +15533,842 @@ async fn ark_v1_task_file(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    let mut v = json!({});
-    for key in ["token", "api_key"] {
-        if let Some(val) = q.get(key).filter(|s| !s.is_empty()) {
-            v[key] = json!(val);
-        }
-    }
-    if !ark_guard(&st, &headers, &v) {
-        return v1_unauthorized();
+    if !v1_query_guard(&st, &headers, &q) {
+        return v1_unauthorized_response();
     }
     downloader_file(State(st), Path(id), Query(q), headers).await
 }
 
-async fn ark_rename(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
+// ---------------------------------------------------------------- V1 offline push history (jobs)
+
+async fn ark_v1_jobs_list(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    let limit = q
+        .get("limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(20)
+        .clamp(1, 200);
+    let jobs = st.jobs.recent(limit);
+    let tasks: Vec<Value> = jobs
+        .iter()
+        .map(|j| {
+            let mut out = unified_task_value("offline", j);
+            if let Some(o) = out.as_object_mut() {
+                o.insert("job_poll".into(), json!(format!("/api/ark/v1/jobs/{}", json_str(j, "id"))));
+            }
+            out
+        })
+        .collect();
+    let count = tasks.len();
+    v1_value(json!({"ok": true, "jobs": jobs, "tasks": tasks, "count": count}), "jobs")
+}
+
+async fn ark_v1_job_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    match st.jobs.get(&id) {
+        Some(job) => {
+            let mut out = unified_task_value("offline", &job);
+            if let Some(o) = out.as_object_mut() {
+                o.insert("ok".into(), json!(true));
+                o.insert("job".into(), job);
+            }
+            v1_value(out, "job")
+        }
+        None => v1_not_found("离线推送任务不存在（容器重启后会清空）"),
+    }
+}
+
+async fn ark_v1_job_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    if st.jobs.delete(&id) {
+        v1_value(json!({"ok": true, "id": id, "deleted": true}), "job-delete")
+    } else {
+        v1_not_found("离线推送任务不存在")
+    }
+}
+
+async fn ark_v1_jobs_clear(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    let cleared = st.jobs.clear_finished();
+    v1_value(json!({"ok": true, "cleared": cleared}), "jobs-clear")
+}
+
+// ---------------------------------------------------------------- V1 list / dirs / actor / match helpers
+
+async fn ark_v1_list(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(lp_list(State(st), headers, body).await, "list", None)
+}
+
+async fn ark_v1_dirs(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(lp_dirs(State(st), body).await, "dirs", None)
+}
+
+async fn ark_v1_accounts(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(lp_accounts(State(st), body).await, "accounts", None)
+}
+
+async fn ark_v1_actor_dirs(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(actor_dirs(State(st), body).await, "actor-dirs", None)
+}
+
+async fn ark_v1_actor_by_code(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(actor_by_code(State(st), body).await, "actor-by-code", None)
+}
+
+async fn ark_v1_match_folders(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(downloader_match_folders(State(st), body).await, "match-folders", None)
+}
+
+async fn ark_v1_create_folder(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(lp_create_folder(State(st), body).await, "create-folder", None)
+}
+
+async fn ark_v1_media_info(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(lp_media_info(State(st), headers, body).await, "media-info", None)
+}
+
+async fn ark_v1_rename(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(lp_rename(State(st), body).await, "rename", None)
+}
+
+async fn ark_v1_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(lp_delete(State(st), body).await, "delete", None)
+}
+
+// ---------------------------------------------------------------- V1 settings / cache
+
+async fn ark_v1_cloud_push_settings_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(cloud_push_settings_get(State(st)).await, "settings-cloud-push", None)
+}
+
+async fn ark_v1_cloud_push_settings_post(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(cloud_push_settings_post(State(st), body).await, "settings-cloud-push", None)
+}
+
+async fn ark_v1_downloader_settings_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(downloader_settings_get(State(st)).await, "settings-downloader", None)
+}
+
+async fn ark_v1_downloader_settings_post(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(downloader_settings_post(State(st), body).await, "settings-downloader", None)
+}
+
+async fn ark_v1_cache_settings_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiJson {
+    if !v1_query_guard(&st, &headers, &q) {
+        return json_status(StatusCode::UNAUTHORIZED, v1_unauthorized_value());
+    }
+    let owner = match_cache_owner_canonical(q.get("owner").map(String::as_str).unwrap_or(""));
+    v1_value(cache_settings_payload(&st, owner), "cache-settings")
+}
+
+async fn ark_v1_cache_settings_post(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let owner = match_cache_owner_canonical(&json_str(&v, "owner"));
+    let raw = v.get("policy").cloned().unwrap_or(Value::Null);
+    match match_cache_save_policy(&st, owner, &raw) {
+        Ok(payload) => v1_value(payload, "cache-settings"),
+        Err(e) => Err(v1_error(e)),
+    }
+}
+
+async fn ark_v1_cache_clear(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let owner = match_cache_owner_canonical(&json_str(&v, "owner"));
+    v1_value(match_cache_clear_owner(&st, owner), "cache-clear")
+}
+
+async fn ark_v1_cache_reset_stats(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let owner = match_cache_owner_canonical(&json_str(&v, "owner"));
+    v1_value(match_cache_reset_owner(&st, owner), "cache-reset-stats")
+}
+
+// ---------------------------------------------------------------- V1 local disk account
+
+async fn ark_v1_local_status(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_value(local_status_json(&st), "local-status")
+}
+
+async fn ark_v1_local_file(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if !v1_query_guard(&st, &headers, &q) {
+        return v1_unauthorized_response();
+    }
+    local_file(State(st), Query(q), headers).await
+}
+
+async fn ark_v1_local_config_save(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(local_config_save(State(st), body).await, "local-config", None)
+}
+
+async fn ark_v1_local_config_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    st.state.set_setting("local_account", Value::Null);
+    v1_value(
+        json!({"ok": true, "deleted": true, "status": local_status_json(&st)}),
+        "local-config",
+    )
+}
+
+// ---------------------------------------------------------------- V1 storage accounts (multi-platform engine)
+
+/// V1 存储引擎调用：与 legacy 共用 `storage_request`，结果只做一次 JSON 组装。
+async fn v1_storage_call(
+    st: &AppState,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> ApiJson {
+    match storage_request(st, method, path, body).await {
+        Ok(data) => v1_value(json!({"ok": true, "data": data}), "storage"),
+        Err(e) => Err(v1_error(e)),
+    }
+}
+
+async fn ark_v1_storage_drivers(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_storage_call(&st, Method::GET, "/api/admin/drivers", None).await
+}
+
+async fn ark_v1_storage_accounts(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_storage_call(&st, Method::GET, "/api/admin/accounts", None).await
+}
+
+async fn ark_v1_storage_account_create(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    v1_storage_call(&st, Method::POST, "/api/admin/accounts", Some(v)).await
+}
+
+async fn ark_v1_storage_account_update(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    v1_storage_call(&st, Method::PUT, &format!("/api/admin/accounts/{id}"), Some(v)).await
+}
+
+async fn ark_v1_storage_account_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_storage_call(&st, Method::DELETE, &format!("/api/admin/accounts/{id}"), None).await
+}
+
+async fn ark_v1_storage_account_toggle(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_storage_call(&st, Method::POST, &format!("/api/admin/accounts/{id}/toggle"), None).await
+}
+
+async fn ark_v1_storage_account_default(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_storage_call(&st, Method::POST, &format!("/api/admin/accounts/{id}/set-default"), None).await
+}
+
+async fn ark_v1_storage_account_refresh_profile(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_storage_call(&st, Method::POST, &format!("/api/admin/accounts/{id}/refresh-profile"), None).await
+}
+
+async fn ark_v1_storage_account_refresh_auth(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_storage_call(&st, Method::POST, &format!("/api/admin/accounts/{id}/refresh-auth"), None).await
+}
+
+async fn ark_v1_storage_settings_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(storage_settings(State(st)).await, "storage-settings", None)
+}
+
+async fn ark_v1_storage_settings_update(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(storage_settings_update(State(st), body).await, "storage-settings", None)
+}
+
+async fn ark_v1_storage_overview(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_storage_call(&st, Method::GET, "/api/admin/overview", None).await
+}
+
+async fn ark_v1_storage_cache_clear(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_storage_call(&st, Method::POST, "/api/admin/clear-cache", None).await
+}
+
+async fn ark_v1_storage_oauth_start(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    v1_storage_call(&st, Method::POST, "/api/oauth/start", Some(v)).await
+}
+
+async fn ark_v1_storage_oauth_status(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_storage_call(&st, Method::GET, &format!("/api/oauth/status/{id}"), None).await
+}
+
+async fn ark_v1_storage_oauth_confirm(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_storage_call(&st, Method::POST, &format!("/api/oauth/confirm-received/{id}"), None).await
+}
+
+async fn ark_v1_storage_qr_start(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    v1_storage_call(&st, Method::POST, "/api/qr/start", Some(v)).await
+}
+
+async fn ark_v1_storage_qr_poll(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    v1_storage_call(&st, Method::POST, "/api/qr/poll", Some(v)).await
+}
+
+// ---------------------------------------------------------------- V1 subscriptions
+
+async fn ark_v1_subscriptions_list(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(subscriptions_list(State(st)).await, "subscriptions", None)
+}
+
+async fn ark_v1_subscriptions_create(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(subscriptions_create(State(st), body).await, "subscriptions", None)
+}
+
+async fn ark_v1_subscriptions_preview(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(subscriptions_preview(State(st), body).await, "subscriptions-preview", None)
+}
+
+async fn ark_v1_subscriptions_batch_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(subscriptions_batch_delete(State(st), body).await, "subscriptions", None)
+}
+
+async fn ark_v1_subscription_settings_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(subscription_settings_get(State(st)).await, "subscriptions-settings", None)
+}
+
+async fn ark_v1_subscription_settings_post(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(subscription_settings_post(State(st), body).await, "subscriptions-settings", None)
+}
+
+async fn ark_v1_subscription_folders_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(subscription_folders_get(State(st)).await, "subscriptions-folders", None)
+}
+
+async fn ark_v1_subscription_folders_post(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(subscription_folders_post(State(st), body).await, "subscriptions-folders", None)
+}
+
+async fn ark_v1_subscription_styles_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(subscription_styles_get(State(st)).await, "subscriptions-styles", None)
+}
+
+async fn ark_v1_subscription_styles_post(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(subscription_styles_post(State(st), body).await, "subscriptions-styles", None)
+}
+
+async fn ark_v1_subscription_records(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(subscription_records(State(st)).await, "subscriptions-records", None)
+}
+
+async fn ark_v1_subscription_records_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(
+        subscription_records_delete(State(st), Path(id), body).await,
+        "subscriptions-records",
+        None,
+    )
+}
+
+async fn ark_v1_subscription_record_retry(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((id, post_id)): Path<(String, String)>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(
+        subscription_record_retry(State(st), Path((id, post_id))).await,
+        "subscriptions-records",
+        None,
+    )
+}
+
+async fn ark_v1_subscription_record_file(
+    State(st): State<Arc<AppState>>,
+    Path((id, post_id)): Path<(String, String)>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if !v1_query_guard(&st, &headers, &q) {
+        return v1_unauthorized_response();
+    }
+    subscription_record_file(State(st), Path((id, post_id)), Query(q), headers).await
+}
+
+async fn ark_v1_subscription_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(subscription_delete(State(st), Path(id)).await, "subscriptions", None)
+}
+
+async fn ark_v1_subscription_toggle(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(subscription_toggle(State(st), Path(id)).await, "subscriptions", None)
+}
+
+async fn ark_v1_subscription_start(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(subscription_start(State(st), Path(id)).await, "subscriptions", None)
+}
+
+async fn ark_v1_subscription_stop(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(subscription_stop(State(st), Path(id)).await, "subscriptions", None)
+}
+
+async fn ark_v1_subscription_check(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(subscription_check(State(st), Path(id)).await, "subscriptions", None)
+}
+
+async fn ark_v1_subscription_update(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(subscription_update(State(st), Path(id), body).await, "subscriptions", None)
+}
+
+// ---------------------------------------------------------------- V1 crawlers
+
+async fn ark_v1_crawlers_list(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(crawlers_list(State(st)).await, "crawlers", None)
+}
+
+async fn ark_v1_crawlers_create(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(crawlers_create(State(st), body).await, "crawlers", None)
+}
+
+async fn ark_v1_crawlers_guide(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(crawlers_guide().await, "crawlers-guide", None)
+}
+
+async fn ark_v1_crawlers_validate(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(crawlers_validate(body).await, "crawlers-validate", None)
+}
+
+async fn ark_v1_crawlers_batch_import(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(crawlers_batch_import(State(st), body).await, "crawlers-import", None)
+}
+
+async fn ark_v1_crawlers_test(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(crawlers_test(State(st), body).await, "crawlers-test", None)
+}
+
+async fn ark_v1_crawlers_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(crawlers_get(State(st), Path(id)).await, "crawlers", None)
+}
+
+async fn ark_v1_crawlers_update(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(crawlers_update(State(st), Path(id), body).await, "crawlers", None)
+}
+
+async fn ark_v1_crawlers_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body, q);
+    v1_wrap(crawlers_delete(State(st), Path(id)).await, "crawlers", None)
+}
+
+async fn ark_v1_crawlers_toggle(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(crawlers_toggle(State(st), Path(id), body).await, "crawlers", None)
+}
+
+async fn ark_v1_crawlers_config(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    v1_wrap(crawlers_update_config(State(st), Path(id), body).await, "crawlers", None)
+}
+
+
+async fn ark_rename(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     if !ark_guard(&st, &headers, &v) {
-        return Ok(ok_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true})));
+        return json_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true}));
     }
     lp_rename(State(st), body).await
 }
 
-async fn ark_delete(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiResult {
+async fn ark_delete(State(st): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     if !ark_guard(&st, &headers, &v) {
-        return Ok(ok_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true})));
+        return json_status(StatusCode::UNAUTHORIZED, json!({"ok": false, "ark": true, "login_required": true}));
     }
     lp_delete(State(st), body).await
 }
@@ -16086,7 +16719,7 @@ async fn local_status(State(st): State<Arc<AppState>>) -> Response {
     ok(local_status_json(&st))
 }
 
-async fn local_config_save(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn local_config_save(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let name = v.get("name").and_then(Value::as_str).unwrap_or("").trim();
     let raw = v.get("root_path").and_then(Value::as_str).unwrap_or("").trim();
@@ -16107,7 +16740,7 @@ async fn local_config_save(State(st): State<Arc<AppState>>, body: Bytes) -> ApiR
         "updated_at": now_secs(),
     });
     st.state.set_setting("local_account", cfg);
-    Ok(ok(local_status_json(&st)))
+    json_ok(local_status_json(&st))
 }
 
 async fn local_config_delete(State(st): State<Arc<AppState>>) -> Response {
@@ -17579,7 +18212,7 @@ fn folder_candidate_score(name: &str, path: &str, prefixes: &[String], fallback_
     (matched, score)
 }
 
-async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let mut prefixes: Vec<String> = Vec::new();
     if let Some(arr) = v.get("prefixes").and_then(Value::as_array) {
@@ -17619,7 +18252,7 @@ async fn downloader_match_folders(State(st): State<Arc<AppState>>, body: Bytes) 
         volume.as_ref(),
     )
     .await;
-    Ok(ok(json!({"ok": true, "items": items, "errors": errors})))
+    json_ok(json!({"ok": true, "items": items, "errors": errors}))
 }
 
 fn m3u8_cache_policy(st: &AppState) -> CachePolicy {
@@ -19197,12 +19830,47 @@ fn cache_settings_payload(st: &AppState, owner: &str) -> Value {
 async fn match_cache_settings_get(
     State(st): State<Arc<AppState>>,
     Query(q): Query<HashMap<String, String>>,
-) -> Response {
+) -> ApiJson {
     let owner = q
         .get("owner")
         .map(|s| s.trim().to_lowercase())
         .unwrap_or_else(|| OWNER_M3U8.to_string());
-    ok(cache_settings_payload(&st, &owner))
+    json_ok(cache_settings_payload(&st, &owner))
+}
+
+fn match_cache_owner_canonical(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "cloud_push" | "cloud" | "cp" | "cloud-push" => OWNER_CLOUD,
+        _ => OWNER_M3U8,
+    }
+}
+
+fn match_cache_save_policy(st: &AppState, owner: &str, raw: &Value) -> Result<Value, ApiError> {
+    if !raw.is_object() {
+        return Err(bad("缺少缓存设置 policy"));
+    }
+    let mut policy = CachePolicy::from_value(raw);
+    policy.normalize();
+    let (setting_key, _) = cache_owner_settings(owner);
+    crate::match_cache::save_policy(&st.state, setting_key, &policy);
+    Ok(cache_settings_payload(st, owner))
+}
+
+fn match_cache_reset_owner(st: &AppState, owner: &str) -> Value {
+    st.match_cache.reset_stats(owner);
+    cache_settings_payload(st, owner)
+}
+
+fn match_cache_clear_owner(st: &AppState, owner: &str) -> Value {
+    if owner == OWNER_CLOUD {
+        st.actor_paths.clear_all();
+        st.bucket_cache.clear_all();
+        st.dir_cache.clear();
+        st.match_cache.clear_owner(OWNER_CLOUD);
+    } else {
+        clear_m3u8_match_cache(st);
+    }
+    cache_settings_payload(st, owner)
 }
 
 async fn match_cache_settings_post(
@@ -19210,52 +19878,21 @@ async fn match_cache_settings_post(
     body: Bytes,
 ) -> ApiResult {
     let v = parse_body(&body)?;
-    let owner = json_str(&v, "owner").trim().to_lowercase();
-    let owner = if owner == OWNER_CLOUD {
-        OWNER_CLOUD
-    } else {
-        OWNER_M3U8
-    };
+    let owner = match_cache_owner_canonical(&json_str(&v, "owner"));
     let raw = v.get("policy").cloned().unwrap_or(Value::Null);
-    if !raw.is_object() {
-        return Err(bad("缺少缓存设置 policy"));
-    }
-    let mut policy = CachePolicy::from_value(&raw);
-    policy.normalize();
-    let (setting_key, _) = cache_owner_settings(owner);
-    crate::match_cache::save_policy(&st.state, setting_key, &policy);
-    Ok(ok(cache_settings_payload(&st, owner)))
+    Ok(ok(match_cache_save_policy(&st, owner, &raw)?))
 }
 
 async fn match_cache_reset_stats(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
-    let owner = json_str(&v, "owner").trim().to_lowercase();
-    let owner = if owner == OWNER_CLOUD {
-        OWNER_CLOUD
-    } else {
-        OWNER_M3U8
-    };
-    st.match_cache.reset_stats(owner);
-    Ok(ok(cache_settings_payload(&st, owner)))
+    let owner = match_cache_owner_canonical(&json_str(&v, "owner"));
+    Ok(ok(match_cache_reset_owner(&st, owner)))
 }
 
 async fn match_cache_clear(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
     let v = parse_body(&body)?;
-    let owner = json_str(&v, "owner").trim().to_lowercase();
-    if owner == OWNER_CLOUD {
-        st.actor_paths.clear_all();
-        st.bucket_cache.clear_all();
-        st.dir_cache.clear();
-        st.match_cache.clear_owner(OWNER_CLOUD);
-    } else {
-        clear_m3u8_match_cache(&st);
-    }
-    let owner = if owner == OWNER_CLOUD {
-        OWNER_CLOUD
-    } else {
-        OWNER_M3U8
-    };
-    Ok(ok(cache_settings_payload(&st, owner)))
+    let owner = match_cache_owner_canonical(&json_str(&v, "owner"));
+    Ok(ok(match_cache_clear_owner(&st, owner)))
 }
 
 async fn run_match_cache_due(
@@ -20592,14 +21229,14 @@ fn subscription_settings_payload(st: &AppState) -> Value {
     })
 }
 
-async fn subscription_settings_get(State(st): State<Arc<AppState>>) -> Response {
-    ok(subscription_settings_payload(&st))
+async fn subscription_settings_get(State(st): State<Arc<AppState>>) -> ApiJson {
+    json_ok(subscription_settings_payload(&st))
 }
 
 async fn subscription_settings_post(
     State(st): State<Arc<AppState>>,
     body: Bytes,
-) -> ApiResult {
+) -> ApiJson {
     let v = parse_body(&body)?;
     let mut changed = false;
     if let Some(raw) = v.get("target") {
@@ -20674,11 +21311,11 @@ async fn subscription_settings_post(
     if !changed {
         return Err(bad("没有可保存的订阅设置"));
     }
-    Ok(ok(subscription_settings_payload(&st)))
+    json_ok(subscription_settings_payload(&st))
 }
 
-async fn subscription_folders_get(State(st): State<Arc<AppState>>) -> Response {
-    ok(json!({
+async fn subscription_folders_get(State(st): State<Arc<AppState>>) -> ApiJson {
+    json_ok(json!({
         "ok": true,
         "items": st.subscriptions.folder_targets(),
         "default_target": st.subscriptions.default_target(),
@@ -20689,7 +21326,7 @@ async fn subscription_folders_get(State(st): State<Arc<AppState>>) -> Response {
 async fn subscription_folders_post(
     State(st): State<Arc<AppState>>,
     body: Bytes,
-) -> ApiResult {
+) -> ApiJson {
     let v = parse_body(&body)?;
     let action = v
         .get("action")
@@ -20712,13 +21349,13 @@ async fn subscription_folders_post(
             .await
             .map_err(bad)?;
             let items = st.subscriptions.add_folder_target(normalized.clone());
-            Ok(ok(json!({"ok": true, "items": items, "target": normalized})))
+            json_ok(json!({"ok": true, "items": items, "target": normalized}))
         }
         "remove" | "delete" => {
             let raw = v.get("target").cloned().unwrap_or(Value::Null);
             let items = st.subscriptions.remove_folder_target(&raw).map_err(bad)?;
             let cleared = st.subscriptions.clear_base_target(&raw);
-            Ok(ok(json!({"ok": true, "items": items, "subscriptions_reset": cleared})))
+            json_ok(json!({"ok": true, "items": items, "subscriptions_reset": cleared}))
         }
         "default" | "set_default" => {
             let raw = v.get("target").cloned().unwrap_or(Value::Null);
@@ -20734,25 +21371,25 @@ async fn subscription_folders_post(
             .await
             .map_err(bad)?;
             st.subscriptions.set_folder_target_default(normalized);
-            Ok(ok(json!({
+            json_ok(json!({
                 "ok": true,
                 "items": st.subscriptions.folder_targets(),
                 "default_target": st.subscriptions.default_target(),
                 "configured": st.subscriptions.is_default_configured(),
-            })))
+            }))
         }
         _ => Err(bad("无效的订阅文件夹操作")),
     }
 }
 
-async fn subscription_styles_get(State(st): State<Arc<AppState>>) -> Response {
-    ok(json!({"ok": true, "items": st.subscriptions.style_history()}))
+async fn subscription_styles_get(State(st): State<Arc<AppState>>) -> ApiJson {
+    json_ok(json!({"ok": true, "items": st.subscriptions.style_history()}))
 }
 
 async fn subscription_styles_post(
     State(st): State<Arc<AppState>>,
     body: Bytes,
-) -> ApiResult {
+) -> ApiJson {
     let v = parse_body(&body)?;
     let action = v
         .get("action")
@@ -20783,7 +21420,7 @@ async fn subscription_styles_post(
                     }
                 }
             }
-            Ok(ok(out))
+            json_ok(out)
         }
         "rename" | "update" => {
             let new_raw = v
@@ -20813,11 +21450,11 @@ async fn subscription_styles_post(
                     }
                 }
             }
-            Ok(ok(out))
+            json_ok(out)
         }
         "delete" | "remove" => {
             let items = st.subscriptions.remove_style(raw_name).map_err(bad)?;
-            Ok(ok(json!({"ok": true, "items": items, "deleted": true, "name": raw_name})))
+            json_ok(json!({"ok": true, "items": items, "deleted": true, "name": raw_name}))
         }
         _ => Err(bad("无效的一级文件夹操作")),
     }
@@ -20860,7 +21497,7 @@ fn downloader_task_record(task: &Value) -> Value {
     out
 }
 
-async fn subscription_records(State(st): State<Arc<AppState>>) -> Response {
+async fn subscription_records(State(st): State<Arc<AppState>>) -> ApiJson {
     st.subscriptions.purge_expired_skipped();
     let retention = st.subscriptions.record_retention();
     let no_video = st.subscriptions.no_video_cleanup();
@@ -20921,7 +21558,7 @@ async fn subscription_records(State(st): State<Arc<AppState>>) -> Response {
             v
         })
         .collect();
-    ok(json!({
+    json_ok(json!({
         "ok": true,
         "items": items,
         "record_retention": retention.to_value(),
@@ -20987,7 +21624,7 @@ async fn subscription_records_delete(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
     body: Bytes,
-) -> ApiResult {
+) -> ApiJson {
     let v = parse_body(&body)?;
     let mut ids: Vec<String> = Vec::new();
     if let Some(arr) = v.get("ids").and_then(Value::as_array) {
@@ -21019,18 +21656,18 @@ async fn subscription_records_delete(
     for task_id in cancel_tasks {
         st.downloader.cancel(&task_id);
     }
-    Ok(ok(json!({
+    json_ok(json!({
         "ok": true,
         "id": id,
         "deleted": removed,
         "item": sub.to_public_json(),
-    })))
+    }))
 }
 
 async fn subscription_record_retry(
     State(st): State<Arc<AppState>>,
     Path((id, post_id)): Path<(String, String)>,
-) -> ApiResult {
+) -> ApiJson {
     if !st.subscriptions.is_default_configured() {
         return Err(bad("请先设置默认订阅下载文件夹，设置后才能重试订阅下载"));
     }
@@ -21038,10 +21675,10 @@ async fn subscription_record_retry(
         .subscriptions
         .retry_record(&id, &post_id)
         .map_err(bad)?;
-    Ok(ok(json!({"ok": true, "item": sub.to_public_json()})))
+    json_ok(json!({"ok": true, "item": sub.to_public_json()}))
 }
 
-async fn subscriptions_list(State(st): State<Arc<AppState>>) -> Response {
+async fn subscriptions_list(State(st): State<Arc<AppState>>) -> ApiJson {
     st.subscriptions.purge_expired_skipped();
     let items = st.subscriptions.list();
     let out: Vec<Value> = items
@@ -21086,10 +21723,10 @@ async fn subscriptions_list(State(st): State<Arc<AppState>>) -> Response {
             v
         })
         .collect();
-    ok(json!({"ok": true, "items": out}))
+    json_ok(json!({"ok": true, "items": out}))
 }
 
-async fn subscriptions_preview(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn subscriptions_preview(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let raw = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
     let keyword = v.get("keyword").and_then(Value::as_str).unwrap_or("").trim();
@@ -21150,10 +21787,10 @@ async fn subscriptions_preview(State(st): State<Arc<AppState>>, body: Bytes) -> 
         o.insert("default_target".into(), st.subscriptions.default_target());
         o.insert("default_configured".into(), json!(st.subscriptions.is_default_configured()));
     }
-    Ok(ok(json!({"ok": true, "preview": preview})))
+    json_ok(json!({"ok": true, "preview": preview}))
 }
 
-async fn subscriptions_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn subscriptions_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let sub = st.subscriptions.create(&st, &v).await.map_err(bad)?;
     let mut out = sub.to_public_json();
@@ -21167,22 +21804,22 @@ async fn subscriptions_create(State(st): State<Arc<AppState>>, body: Bytes) -> A
             });
         }
     }
-    Ok(ok(json!({"ok": true, "item": out})))
+    json_ok(json!({"ok": true, "item": out}))
 }
 
-async fn subscription_delete(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+async fn subscription_delete(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> ApiJson {
     match st.subscriptions.remove(&id) {
         Some(sub) => {
             if !sub.current_task_id.is_empty() {
                 st.downloader.cancel(&sub.current_task_id);
             }
-            ok(json!({"ok": true, "deleted": true, "id": id}))
+            json_ok(json!({"ok": true, "deleted": true, "id": id}))
         }
-        None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
+        None => Err(ApiError::new(StatusCode::NOT_FOUND, "订阅不存在")),
     }
 }
 
-async fn subscriptions_batch_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn subscriptions_batch_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let ids: Vec<String> = v
         .get("ids")
@@ -21210,17 +21847,17 @@ async fn subscriptions_batch_delete(State(st): State<Arc<AppState>>, body: Bytes
         .filter(|id| !deleted_ids.iter().any(|d| d == *id))
         .cloned()
         .collect();
-    Ok(ok(json!({
+    json_ok(json!({
         "ok": true,
         "deleted": deleted_ids,
         "count": deleted_ids.len(),
         "missing": missing,
-    })))
+    }))
 }
 
-async fn subscription_toggle(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+async fn subscription_toggle(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> ApiJson {
     let Some(existing) = st.subscriptions.get(&id) else {
-        return ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response();
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "订阅不存在"));
     };
     if existing.enabled {
         let task_id = existing.current_task_id.clone();
@@ -21229,42 +21866,40 @@ async fn subscription_toggle(State(st): State<Arc<AppState>>, Path(id): Path<Str
                 if !task_id.is_empty() {
                     st.downloader.cancel(&task_id);
                 }
-                ok(json!({"ok": true, "item": sub.to_public_json()}))
+                json_ok(json!({"ok": true, "item": sub.to_public_json()}))
             }
-            None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
+            None => Err(ApiError::new(StatusCode::NOT_FOUND, "订阅不存在")),
         }
     } else {
         if !st.subscriptions.is_default_configured() {
-            return ApiError::new(
+            return Err(ApiError::new(
                 StatusCode::BAD_REQUEST,
                 "请先设置默认订阅下载文件夹，设置后才能启用订阅下载",
-            )
-            .into_response();
+            ));
         }
         match st.subscriptions.start(&id) {
-            Some(sub) => ok(json!({"ok": true, "item": sub.to_public_json()})),
-            None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
+            Some(sub) => json_ok(json!({"ok": true, "item": sub.to_public_json()})),
+            None => Err(ApiError::new(StatusCode::NOT_FOUND, "订阅不存在")),
         }
     }
 }
 
-async fn subscription_start(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+async fn subscription_start(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> ApiJson {
     if !st.subscriptions.is_default_configured() {
-        return ApiError::new(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "请先设置默认订阅下载文件夹，设置后才能启用订阅下载",
-        )
-        .into_response();
+        ));
     }
     match st.subscriptions.start(&id) {
-        Some(sub) => ok(json!({"ok": true, "item": sub.to_public_json()})),
-        None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
+        Some(sub) => json_ok(json!({"ok": true, "item": sub.to_public_json()})),
+        None => Err(ApiError::new(StatusCode::NOT_FOUND, "订阅不存在")),
     }
 }
 
-async fn subscription_stop(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+async fn subscription_stop(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> ApiJson {
     let Some(before) = st.subscriptions.get(&id) else {
-        return ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response();
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "订阅不存在"));
     };
     let task_id = before.current_task_id.clone();
     match st.subscriptions.stop(&id) {
@@ -21272,23 +21907,23 @@ async fn subscription_stop(State(st): State<Arc<AppState>>, Path(id): Path<Strin
             if !task_id.is_empty() {
                 st.downloader.cancel(&task_id);
             }
-            ok(json!({"ok": true, "item": sub.to_public_json()}))
+            json_ok(json!({"ok": true, "item": sub.to_public_json()}))
         }
-        None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
+        None => Err(ApiError::new(StatusCode::NOT_FOUND, "订阅不存在")),
     }
 }
 
-async fn subscription_check(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+async fn subscription_check(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> ApiJson {
     match st.subscriptions.trigger_check(&id) {
-        Some(sub) => ok(json!({"ok": true, "item": sub.to_public_json()})),
-        None => ApiError::new(StatusCode::NOT_FOUND, "订阅不存在").into_response(),
+        Some(sub) => json_ok(json!({"ok": true, "item": sub.to_public_json()})),
+        None => Err(ApiError::new(StatusCode::NOT_FOUND, "订阅不存在")),
     }
 }
 
-async fn subscription_update(State(st): State<Arc<AppState>>, Path(id): Path<String>, body: Bytes) -> ApiResult {
+async fn subscription_update(State(st): State<Arc<AppState>>, Path(id): Path<String>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let updated = st.subscriptions.update_config(&st, &id, &v).await.map_err(bad)?;
-    Ok(ok(json!({"ok": true, "item": updated.to_public_json()})))
+    json_ok(json!({"ok": true, "item": updated.to_public_json()}))
 }
 
 async fn downloader_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
@@ -21384,15 +22019,15 @@ async fn validate_match_scope_directories(st: &AppState, scope: &Value) -> Resul
     Ok(())
 }
 
-async fn cloud_push_settings_get(State(st): State<Arc<AppState>>) -> Response {
-    ok(json!({
+async fn cloud_push_settings_get(State(st): State<Arc<AppState>>) -> ApiJson {
+    json_ok(json!({
         "ok": true,
         "match_scope": current_cloud_push_scope(&st),
         "legacy_roots": st.state.get_setting("ark_actor_roots", Value::Null),
     }))
 }
 
-async fn cloud_push_settings_post(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn cloud_push_settings_post(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let raw = v.get("match_scope").cloned().unwrap_or(Value::Null);
     let scope = if raw.is_null() {
@@ -21410,17 +22045,17 @@ async fn cloud_push_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
     st.actor_paths.clear_all();
     st.bucket_cache.clear_all();
     st.match_cache.clear_owner(OWNER_CLOUD);
-    Ok(ok(json!({
+    json_ok(json!({
         "ok": true,
         "saved": true,
         "cache_cleared": true,
         "match_scope": current_cloud_push_scope(&st),
-    })))
+    }))
 }
 
-async fn downloader_settings_get(State(st): State<Arc<AppState>>) -> Response {
+async fn downloader_settings_get(State(st): State<Arc<AppState>>) -> ApiJson {
     let target = current_download_target(&st);
-    ok(json!({
+    json_ok(json!({
         "ok": true,
         "save_dir": download_target_display(&target),
         "target": target,
@@ -21429,12 +22064,11 @@ async fn downloader_settings_get(State(st): State<Arc<AppState>>) -> Response {
         "max_retries": st.downloader.max_retries(),
         "match_scope": current_match_scope(&st),
         "record_retention": st.downloader.record_retention().to_value(),
-        "record_retention": st.downloader.record_retention().to_value(),
         "ffmpeg": crate::ffmpeg::which(&st.cfg.state_dir).is_some(),
     }))
 }
 
-async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let mut saved_concurrency: Option<usize> = None;
     let mut saved_scope = false;
@@ -21560,7 +22194,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
     if v.get("account_id").is_none() && v.get("save_dir").is_none() {
         if saved_concurrency.is_some() || saved_scope || saved_retries.is_some() || saved_retention {
             let target = current_download_target(&st);
-            return Ok(ok(json!({
+            return json_ok(json!({
                 "ok": true,
                 "concurrency": st.downloader.concurrency(),
                 "max_retries": st.downloader.max_retries(),
@@ -21568,7 +22202,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
                 "save_dir": download_target_display(&target),
                 "match_scope": current_match_scope(&st),
                 "record_retention": st.downloader.record_retention().to_value(),
-            })));
+            }));
         }
         return Err(bad("没有可保存的设置"));
     }
@@ -21606,7 +22240,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
             });
             st.state.set_setting("downloader_target", target.clone());
             st.state.set_setting("downloader_save_dir", json!(""));
-            return Ok(ok(json!({
+            return json_ok(json!({
                 "ok": true,
                 "target": target,
                 "save_dir": download_target_display(&target),
@@ -21614,7 +22248,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
                 "max_retries": st.downloader.max_retries(),
                 "match_scope": current_match_scope(&st),
                 "record_retention": st.downloader.record_retention().to_value(),
-            })));
+            }));
         }
         if account_id == NATIVE_ACCOUNT_ID {
             return Err(bad(
@@ -21644,7 +22278,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
         });
         st.state.set_setting("downloader_target", target.clone());
         st.state.set_setting("downloader_save_dir", json!(""));
-        return Ok(ok(json!({
+        return json_ok(json!({
             "ok": true,
             "target": target,
             "save_dir": download_target_display(&target),
@@ -21652,7 +22286,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
             "max_retries": st.downloader.max_retries(),
             "match_scope": current_match_scope(&st),
             "record_retention": st.downloader.record_retention().to_value(),
-        })));
+        }));
     }
     let raw = v
         .get("save_dir")
@@ -21671,7 +22305,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
     });
     st.state.set_setting("downloader_target", Value::Null);
     st.state.set_setting("downloader_save_dir", json!(canonical.clone()));
-    Ok(ok(json!({
+    json_ok(json!({
         "ok": true,
         "target": target,
         "save_dir": canonical,
@@ -21679,7 +22313,7 @@ async fn downloader_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
         "max_retries": st.downloader.max_retries(),
         "match_scope": current_match_scope(&st),
         "record_retention": st.downloader.record_retention().to_value(),
-    })))
+    }))
 }
 
 async fn downloader_browse(
@@ -21727,7 +22361,7 @@ async fn downloader_delete(State(st): State<Arc<AppState>>, Path(id): Path<Strin
     ok(json!({"ok": true, "deleted": true, "id": id}))
 }
 
-async fn downloader_delete_batch(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn downloader_delete_batch(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let mut ids: Vec<String> = Vec::new();
     if let Some(arr) = v.get("ids").and_then(Value::as_array) {
@@ -21757,12 +22391,12 @@ async fn downloader_delete_batch(State(st): State<Arc<AppState>>, body: Bytes) -
             missing.push(id.clone());
         }
     }
-    Ok(ok(json!({
+    json_ok(json!({
         "ok": true,
         "deleted": deleted_ids.len(),
         "ids": deleted_ids,
         "missing": missing,
-    })))
+    }))
 }
 
 async fn downloader_file(
@@ -21867,16 +22501,16 @@ async fn runtime_storage(State(st): State<Arc<AppState>>) -> Response {
 }
 
 // ---------------------------------------------------------------- crawlers (订阅爬虫管理)
-async fn crawlers_list(State(st): State<Arc<AppState>>) -> Response {
+async fn crawlers_list(State(st): State<Arc<AppState>>) -> ApiJson {
     let mut payload = st.crawlers.list_payload();
     if let Some(o) = payload.as_object_mut() {
         o.insert("ok".into(), json!(true));
     }
-    ok(payload)
+    json_ok(payload)
 }
 
-async fn crawlers_guide() -> Response {
-    ok(json!({
+async fn crawlers_guide() -> ApiJson {
+    json_ok(json!({
         "ok": true,
         "schema": 1,
         "guide": crate::crawlers::CRAWLER_AUTHORING_GUIDE,
@@ -21896,21 +22530,21 @@ fn crawler_content_from_body(v: &Value) -> Result<String, String> {
     Err("请提供 content（爬虫 JSON 文件文本）".into())
 }
 
-async fn crawlers_get(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> ApiResult {
+async fn crawlers_get(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> ApiJson {
     match st.crawlers.get_full_payload(&id) {
-        Some(item) => Ok(ok(json!({"ok": true, "item": item}))),
+        Some(item) => json_ok(json!({"ok": true, "item": item})),
         None => Err(ApiError::new(StatusCode::NOT_FOUND, "爬虫不存在")),
     }
 }
 
-async fn crawlers_validate(body: Bytes) -> ApiResult {
+async fn crawlers_validate(body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let content = crawler_content_from_body(&v).map_err(bad)?;
     let manifest = crate::crawlers::validate_crawler_content(&content).map_err(bad)?;
-    Ok(ok(json!({"ok": true, "valid": true, "manifest": manifest})))
+    json_ok(json!({"ok": true, "valid": true, "manifest": manifest}))
 }
 
-async fn crawlers_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn crawlers_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let content = crawler_content_from_body(&v).map_err(bad)?;
     let item = st.crawlers.create_from_content(&content).map_err(bad)?;
@@ -21919,14 +22553,14 @@ async fn crawlers_create(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRes
         o.insert("ok".into(), json!(true));
         o.insert("item".into(), item);
     }
-    Ok(ok(payload))
+    json_ok(payload)
 }
 
 async fn crawlers_update(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
     body: Bytes,
-) -> ApiResult {
+) -> ApiJson {
     let v = parse_body(&body)?;
     let content = crawler_content_from_body(&v).map_err(bad)?;
     let item = st
@@ -21938,24 +22572,24 @@ async fn crawlers_update(
         o.insert("ok".into(), json!(true));
         o.insert("item".into(), item);
     }
-    Ok(ok(payload))
+    json_ok(payload)
 }
 
-async fn crawlers_delete(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> ApiResult {
+async fn crawlers_delete(State(st): State<Arc<AppState>>, Path(id): Path<String>) -> ApiJson {
     let result = st.crawlers.delete(&id).map_err(bad)?;
     let mut payload = st.crawlers.list_payload();
     if let Some(o) = payload.as_object_mut() {
         o.insert("ok".into(), json!(true));
         o.insert("deleted".into(), result.get("deleted").cloned().unwrap_or(json!(true)));
     }
-    Ok(ok(payload))
+    json_ok(payload)
 }
 
 async fn crawlers_toggle(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
     body: Bytes,
-) -> ApiResult {
+) -> ApiJson {
     let v = parse_body(&body)?;
     let enabled = v
         .get("enabled")
@@ -21966,14 +22600,14 @@ async fn crawlers_toggle(
         o.insert("ok".into(), json!(true));
         o.insert("item".into(), item);
     }
-    Ok(ok(payload))
+    json_ok(payload)
 }
 
 async fn crawlers_update_config(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
     body: Bytes,
-) -> ApiResult {
+) -> ApiJson {
     let v = parse_body(&body)?;
     let item = st.crawlers.update_config(&id, &v).map_err(bad)?;
     let mut payload = st.crawlers.list_payload();
@@ -21981,10 +22615,10 @@ async fn crawlers_update_config(
         o.insert("ok".into(), json!(true));
         o.insert("item".into(), item);
     }
-    Ok(ok(payload))
+    json_ok(payload)
 }
 
-async fn crawlers_batch_import(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn crawlers_batch_import(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let rows = v
         .get("items")
@@ -22034,10 +22668,10 @@ async fn crawlers_batch_import(State(st): State<Arc<AppState>>, body: Bytes) -> 
         o.insert("imported".into(), json!(imported));
         o.insert("failed".into(), json!(failed));
     }
-    Ok(ok(payload))
+    json_ok(payload)
 }
 
-async fn crawlers_test(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+async fn crawlers_test(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
     let v = parse_body(&body)?;
     let raw = v.get("url").and_then(Value::as_str).unwrap_or("").trim();
     let keyword = v.get("keyword").and_then(Value::as_str).unwrap_or("").trim();
@@ -22064,7 +22698,7 @@ async fn crawlers_test(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
             .await
             .map_err(bad)?
     };
-    Ok(ok(json!({"ok": true, "result": result})))
+    json_ok(json!({"ok": true, "result": result}))
 }
 
 // ---------------------------------------------------------------- plugins
@@ -22121,4 +22755,113 @@ async fn plugin_config(State(_st): State<Arc<AppState>>, Path(id): Path<String>)
 // ---------------------------------------------------------------- helper
 pub fn detect_search_doc_id(path: &str) -> String {
     doc_id(path)
+}
+
+#[cfg(test)]
+mod v1_helpers_tests {
+    use super::*;
+
+    #[test]
+    fn v1_error_marks_api_and_keeps_status() {
+        let e = v1_error(ApiError::new(StatusCode::NOT_FOUND, "任务不存在"));
+        assert_eq!(e.status, StatusCode::NOT_FOUND);
+        assert_eq!(e.body["api"], ARK_V1);
+        assert_eq!(e.body["ok"], false);
+        assert_eq!(e.body["error"], "任务不存在");
+    }
+
+    #[test]
+    fn v1_stamp_adds_api_mode_and_extra() {
+        let v = v1_stamp(json!({"ok": true, "items": [1, 2]}), "cloud", Some(json!({"task_kind": "offline"})));
+        assert_eq!(v["api"], ARK_V1);
+        assert_eq!(v["mode"], "cloud");
+        assert_eq!(v["task_kind"], "offline");
+        assert_eq!(v["items"].as_array().unwrap().len(), 2);
+        // 空 mode 不写入，避免客户端拿到空字符串
+        let v2 = v1_stamp(json!({"ok": true}), "", None);
+        assert!(v2.get("mode").is_none());
+    }
+
+    #[test]
+    fn v1_wrap_marks_errors_and_passes_status() {
+        let ok_case = v1_wrap(json_ok(json!({"ok": true})), "index", None);
+        let (status, JsonOk(body)) = ok_case.ok().unwrap();
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["api"], ARK_V1);
+        assert_eq!(body["mode"], "index");
+
+        let err_case = v1_wrap(Err(ApiError::new(StatusCode::BAD_REQUEST, "缺少 keyword")), "search", None);
+        let e = err_case.err().unwrap();
+        assert_eq!(e.status, StatusCode::BAD_REQUEST);
+        assert_eq!(e.body["api"], ARK_V1);
+    }
+
+    #[test]
+    fn v1_unauthorized_value_is_marked() {
+        let v = v1_unauthorized_value();
+        assert_eq!(v["api"], ARK_V1);
+        assert_eq!(v["ok"], false);
+        assert_eq!(v["login_required"], true);
+    }
+
+    #[test]
+    fn merge_query_auth_fills_missing_credentials_only() {
+        let mut q = HashMap::new();
+        q.insert("token".to_string(), "qtoken".to_string());
+        q.insert("api_key".to_string(), "qkey".to_string());
+
+        let mut v = json!({});
+        merge_query_auth(&mut v, &q);
+        assert_eq!(v["token"], "qtoken");
+        assert_eq!(v["api_key"], "qkey");
+
+        // 请求体里已有的凭证不被 query 覆盖
+        let mut v2 = json!({"token": "body-token"});
+        merge_query_auth(&mut v2, &q);
+        assert_eq!(v2["token"], "body-token");
+        assert_eq!(v2["api_key"], "qkey");
+
+        // 空字符串视为缺失
+        let mut v3 = json!({"token": ""});
+        merge_query_auth(&mut v3, &q);
+        assert_eq!(v3["token"], "qtoken");
+    }
+
+    #[test]
+    fn unified_task_value_flattens_both_task_shapes() {
+        let dl = unified_task_value("downloader", &json!({"id": "d1", "status": "downloading", "progress": 42.5, "title": "T"}));
+        assert_eq!(dl["kind"], "downloader");
+        assert_eq!(dl["id"], "d1");
+        assert_eq!(dl["state"], "downloading");
+        assert_eq!(dl["status"], "downloading");
+        assert_eq!(dl["progress"], 42.5);
+        assert_eq!(dl["poll"], "/api/ark/v1/tasks/d1");
+        assert_eq!(dl["task"]["title"], "T");
+
+        let job = unified_task_value("offline", &json!({"id": "j1", "state": "running", "steps": {}}));
+        assert_eq!(job["kind"], "offline");
+        assert_eq!(job["state"], "running");
+        assert_eq!(job["status"], "running");
+        assert_eq!(job["poll"], "/api/ark/v1/tasks/j1");
+    }
+
+    #[test]
+    fn match_cache_owner_accepts_aliases() {
+        for alias in ["cloud_push", "cloud", "cp", "cloud-push", " Cloud-Push "] {
+            assert_eq!(match_cache_owner_canonical(alias), crate::match_cache::OWNER_CLOUD, "{alias}");
+        }
+        for alias in ["", "m3u8", "downloader", "other"] {
+            assert_eq!(match_cache_owner_canonical(alias), crate::match_cache::OWNER_M3U8, "{alias}");
+        }
+    }
+
+    #[test]
+    fn v1_endpoint_table_is_unique_and_prefixed() {
+        let mut seen = std::collections::HashSet::new();
+        for (key, path) in V1_ENDPOINTS {
+            assert!(seen.insert(*key), "重复的 endpoint key: {key}");
+            assert!(path.starts_with("/api/ark/v1/"), "endpoint 未走统一前缀: {path}");
+        }
+        assert!(V1_ENDPOINTS.len() >= 60);
+    }
 }
