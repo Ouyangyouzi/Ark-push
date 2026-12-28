@@ -129,6 +129,11 @@ pub fn detect_code(text: &str) -> Option<String> {
         let b = c.get(2)?.as_str();
         return Some(format!("{a}-{b}"));
     }
+    // 日系日期番号 122226_100 / 100826-001（6位日期+2~3位分集），与油猴脚本 extractLocalCode 一致
+    let date_re = RE.get_or_init(|| FRegex::new(r"(?<![0-9])(\d{6})[-_\s](\d{2,3})(?!\d)").unwrap());
+    if let Ok(Some(c)) = date_re.captures(&up) {
+        return Some(format!("{}-{}", c.get(1)?.as_str(), c.get(2)?.as_str()));
+    }
     None
 }
 
