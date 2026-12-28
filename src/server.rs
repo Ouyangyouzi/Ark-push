@@ -15385,7 +15385,7 @@ async fn ark_v1_status(
         },
         "match_config": "/api/ark/v1/match/config",
         "emby_search": {
-            "cache": {"hit_ttl_secs": 43200, "empty_ttl_secs": 300, "error_ttl_secs": 120, "stale_secs": 86400}
+            "cache": {"hit_ttl_secs": 10, "empty_ttl_secs": 10, "error_ttl_secs": 10, "stale_secs": 10}
         },
         "task_kinds": ["all", "downloader", "offline"],
         "push": {
@@ -15670,11 +15670,13 @@ async fn ark_v1_emby_search(
         key,
         sha1_hex(&auth.base)
     );
+    // Emby 后端缓存只保留 10 秒：容器侧缓存用于削掉列表页并发重复请求，
+    // 10 秒后自然重新探测 Emby，避免新入库/删除的文件长时间看不到。
     let policy = crate::api_cache::CachePolicy {
-        hit_ttl: Duration::from_secs(12 * 3600),
-        empty_ttl: Duration::from_secs(300),
-        error_ttl: Duration::from_secs(120),
-        stale_window: Duration::from_secs(24 * 3600),
+        hit_ttl: Duration::from_secs(10),
+        empty_ttl: Duration::from_secs(10),
+        error_ttl: Duration::from_secs(10),
+        stale_window: Duration::from_secs(10),
         compute_timeout: Duration::from_secs(8),
     };
     let timeout_value = json!({
