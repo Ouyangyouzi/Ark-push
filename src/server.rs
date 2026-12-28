@@ -1461,6 +1461,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/ark/v1/status", get(ark_v1_status).post(ark_v1_status))
         .route("/api/ark/v1/search", post(ark_v1_search))
         .route("/api/ark/v1/match", post(ark_v1_match))
+        .route("/api/ark/v1/emby/search", post(ark_v1_emby_search))
         .route("/api/ark/v1/match-dir", post(ark_v1_match_dir))
         .route("/api/ark/v1/play", post(ark_v1_play))
         .route("/api/ark/v1/push", post(ark_v1_push))
@@ -12599,6 +12600,7 @@ fn emby_base(url: &str) -> String {
     u
 }
 
+#[derive(Clone)]
 struct EmbyAuth {
     base: String,
     prefix: String,
@@ -12924,7 +12926,7 @@ fn emby_service_label(service: &str) -> &'static str {
     }
 }
 
-async fn emby_auth_stored(st: &AppState) -> Result<(EmbyAuth, String), String> {
+fn emby_stored_cfg(st: &AppState) -> Result<(String, Value), String> {
     let match_cfg = st.state.match_config();
     if match_cfg.get("enabled").and_then(Value::as_bool) == Some(false) {
         return Err("匹配服务未启用".into());
@@ -12950,8 +12952,65 @@ async fn emby_auth_stored(st: &AppState) -> Result<(EmbyAuth, String), String> {
             emby_service_label(&service)
         ));
     }
+    Ok((service, cfg))
+}
+
+async fn emby_auth_stored(st: &AppState) -> Result<(EmbyAuth, String), String> {
+    let (service, cfg) = emby_stored_cfg(st)?;
     let auth = emby_auth(&cfg).await?;
     Ok((auth, service))
+}
+
+/// 匹配搜索用的鉴权缓存：列表页一次会并发几十个番号，
+/// 每个番号都重新探测 System/Info + Users 会把 Emby 的元数据接口打爆。
+async fn emby_auth_stored_cached(st: &AppState) -> Result<(EmbyAuth, String), String> {
+    let (service, cfg) = emby_stored_cfg(st)?;
+    let sig = format!(
+        "{}|{}|{}|{}|{}",
+        service,
+        json_str(&cfg, "url"),
+        json_str(&cfg, "mode"),
+        sha1_hex(&json_str(&cfg, "key")),
+        json_str(&cfg, "user")
+    );
+    static CACHE: std::sync::OnceLock<parking_lot::Mutex<HashMap<String, (EmbyAuth, Instant)>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| parking_lot::Mutex::new(HashMap::new()));
+    {
+        let guard = cache.lock();
+        if let Some((auth, at)) = guard.get(&sig) {
+            if at.elapsed() < Duration::from_secs(60) {
+                return Ok((auth.clone(), service));
+            }
+        }
+    }
+    let auth = emby_auth(&cfg).await?;
+    cache.lock().insert(sig, (auth.clone(), Instant::now()));
+    Ok((auth, service))
+}
+
+async fn emby_user_id_cached(auth: &EmbyAuth, preferred: &str) -> Result<String, String> {
+    let sig = format!(
+        "{}|{}|{}|{}",
+        auth.base,
+        auth.prefix,
+        sha1_hex(&auth.token),
+        preferred.trim().to_lowercase()
+    );
+    static CACHE: std::sync::OnceLock<parking_lot::Mutex<HashMap<String, (String, Instant)>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| parking_lot::Mutex::new(HashMap::new()));
+    {
+        let guard = cache.lock();
+        if let Some((id, at)) = guard.get(&sig) {
+            if at.elapsed() < Duration::from_secs(600) && !id.is_empty() {
+                return Ok(id.clone());
+            }
+        }
+    }
+    let id = emby_user_id(auth, preferred).await?;
+    cache.lock().insert(sig, (id.clone(), Instant::now()));
+    Ok(id)
 }
 
 async fn emby_user_id(auth: &EmbyAuth, preferred: &str) -> Result<String, String> {
@@ -14778,25 +14837,6 @@ async fn ark_find_by_code_cached(st: Arc<AppState>, v: Value) -> Result<Value, A
     }
     let want = v.get("account_id").and_then(Value::as_i64).unwrap_or(0);
     let fresh = json_bool(&v, "fresh", false) || json_bool(&v, "force", false);
-    let actor_key = {
-        let mut names: Vec<String> = v
-            .get("actors")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .take(8)
-                    .map(|name| name.to_lowercase())
-                    .collect()
-            })
-            .unwrap_or_default();
-        names.sort();
-        names.dedup();
-        names.join(",")
-    };
     let scope = ark_actor_scope(&st);
     let scope_key = if scope.is_empty() {
         String::new()
@@ -14808,35 +14848,16 @@ async fn ark_find_by_code_cached(st: Arc<AppState>, v: Value) -> Result<Value, A
             .join("|");
         sha1_hex(&raw)
     };
-    // 番号匹配结果与页面上的演员提示无关：同一番号第二次匹配时优先命中
-    // 「忽略演员提示」的主缓存键，避免列表页每次演员列表不同就重新检索。
-    let base_key = format!("ark_match:acct={want}:code={key}:scope={scope_key}");
-    let cache_key = format!("{base_key}:actors={actor_key}");
+    // 番号匹配结果与页面上的演员提示无关：同一番号直接复用同一个缓存键，
+    // 第二次匹配（包括换页面/换演员提示/并发请求）都命中缓存，不再重新检索。
+    let cache_key = format!("ark_match:acct={want}:code={key}:scope={scope_key}");
     let policy = crate::api_cache::CachePolicy {
-        hit_ttl: Duration::from_secs(45 * 60),
-        empty_ttl: Duration::from_secs(180),
+        hit_ttl: Duration::from_secs(12 * 3600),
+        empty_ttl: Duration::from_secs(300),
         error_ttl: Duration::from_secs(120),
-        stale_window: Duration::from_secs(2 * 3600),
+        stale_window: Duration::from_secs(24 * 3600),
         compute_timeout: Duration::from_secs(32),
     };
-    if !fresh {
-        if let Some(hit) = st.api_cache.get(&base_key) {
-            let has_items = hit
-                .body
-                .get("items")
-                .and_then(Value::as_array)
-                .map(|items| !items.is_empty())
-                .unwrap_or(false);
-            if has_items {
-                let mut body = hit.body;
-                body["cached"] = json!(true);
-                body["stale"] = json!(hit.outcome.stale);
-                body["cache_age_secs"] = json!(hit.outcome.age_secs);
-                inject_risk_meta(&mut body).await;
-                return Ok(body);
-            }
-        }
-    }
     let timeout_value = json!({
         "ok": true,
         "items": [],
@@ -14882,14 +14903,6 @@ async fn ark_find_by_code_cached(st: Arc<AppState>, v: Value) -> Result<Value, A
     match cached {
         Ok(result) => {
             let mut body = result.body;
-            let has_items = body
-                .get("items")
-                .and_then(Value::as_array)
-                .map(|items| !items.is_empty())
-                .unwrap_or(false);
-            if has_items {
-                st.api_cache.remember(&base_key, &body, &policy);
-            }
             body["cached"] = json!(result.outcome.cached);
             body["stale"] = json!(result.outcome.stale);
             body["cache_age_secs"] = json!(result.outcome.age_secs);
@@ -15276,6 +15289,7 @@ const V1_ENDPOINTS: &[(&str, &str)] = &[
     ("status", "/api/ark/v1/status"),
     ("search", "/api/ark/v1/search"),
     ("match", "/api/ark/v1/match"),
+    ("emby_search", "/api/ark/v1/emby/search"),
     ("match_dir", "/api/ark/v1/match-dir"),
     ("play", "/api/ark/v1/play"),
     ("stream", "/api/ark/v1/stream"),
@@ -15363,7 +15377,10 @@ async fn ark_v1_status(
             "cache": {"hit_ttl_secs": 600, "empty_ttl_secs": 180, "error_ttl_secs": 120, "stale_secs": 3600}
         },
         "match": {
-            "cache": {"hit_ttl_secs": 2700, "empty_ttl_secs": 180, "error_ttl_secs": 120, "stale_secs": 7200}
+            "cache": {"hit_ttl_secs": 43200, "empty_ttl_secs": 300, "error_ttl_secs": 120, "stale_secs": 86400}
+        },
+        "emby_search": {
+            "cache": {"hit_ttl_secs": 43200, "empty_ttl_secs": 300, "error_ttl_secs": 120, "stale_secs": 86400}
         },
         "task_kinds": ["all", "downloader", "offline"],
         "push": {
@@ -15440,6 +15457,238 @@ async fn ark_v1_match(
     let v = v1_begin!(st, headers, body);
     let out = ark_find_by_code_cached(st, v).await.map_err(v1_error)?;
     v1_value(out, "match")
+}
+
+/// Emby/Jellyfin 番号匹配（后端统一缓存 + 鉴权复用）：
+/// 脚本列表页并发查几十个番号时，相同番号二次匹配/换页/多端都直接命中后端缓存，
+/// 不再重复向 Emby 发 SearchTerm；匹配逻辑与脚本一致（首词命中即停）。
+fn emby_code_match_keys(code: &str) -> Vec<String> {
+    let key: String = code
+        .to_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let mut out = vec![key.clone()];
+    if let Some(rest) = key.strip_prefix("FC2PPV").or_else(|| key.strip_prefix("FC2")) {
+        if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+            for k in [format!("FC2{rest}"), format!("FC2PPV{rest}"), rest.to_string()] {
+                if k.len() >= 4 && !out.contains(&k) {
+                    out.push(k);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn emby_push_term(out: &mut Vec<String>, t: String) {
+    let t = t.trim().to_string();
+    if !t.is_empty() && !out.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
+        out.push(t);
+    }
+}
+
+fn emby_code_search_terms(code: &str) -> Vec<String> {
+    let raw = code.trim();
+    let key: String = raw
+        .to_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let mut out: Vec<String> = Vec::new();
+    emby_push_term(&mut out, raw.to_string());
+    emby_push_term(&mut out, key.clone());
+    for a in code_search_aliases(raw) {
+        emby_push_term(&mut out, a);
+    }
+    if let Some(rest) = key.strip_prefix("FC2PPV").or_else(|| key.strip_prefix("FC2")) {
+        if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+            emby_push_term(&mut out, format!("FC2-{rest}"));
+            emby_push_term(&mut out, format!("FC2-PPV-{rest}"));
+            emby_push_term(&mut out, rest.to_string());
+        }
+    }
+    out.truncate(4);
+    out
+}
+
+async fn emby_search_term(
+    auth: &EmbyAuth,
+    uid: &str,
+    term: &str,
+) -> Result<Vec<Value>, String> {
+    let user_path = if uid.is_empty() {
+        "/Items".to_string()
+    } else {
+        format!("/Users/{}/Items", urlencoding::encode(uid))
+    };
+    let url = format!(
+        "{}{}{}?SearchTerm={}&Recursive=true&IncludeItemTypes=Movie,Series,Episode,Video&Fields=Path,SeriesName,ProductionYear,IndexNumber,ParentIndexNumber,MediaSources,ServerId,UserData,RunTimeTicks&Limit=30&ImageTypeLimit=0&api_key={}",
+        auth.base,
+        auth.prefix,
+        user_path,
+        urlencoding::encode(term),
+        urlencoding::encode(&auth.token)
+    );
+    let resp = emby_client()
+        .get(&url)
+        .header("X-MediaBrowser-Token", &auth.token)
+        .send()
+        .await
+        .map_err(|e| format!("Emby 搜索失败:{e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!(
+            "Emby 搜索失败:HTTP {}:{}",
+            status.as_u16(),
+            text.chars().take(160).collect::<String>()
+        ));
+    }
+    let val: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
+    Ok(val
+        .get("Items")
+        .and_then(Value::as_array)
+        .cloned()
+        .or_else(|| val.as_array().cloned())
+        .unwrap_or_default())
+}
+
+async fn emby_search_by_code(auth: &EmbyAuth, code: &str) -> Result<Vec<Value>, String> {
+    let uid = emby_user_id_cached(auth, "").await.unwrap_or_default();
+    let keys = emby_code_match_keys(code);
+    let terms = emby_code_search_terms(code);
+    let mut out: Vec<Value> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut last_err: Option<String> = None;
+    for term in terms {
+        let items = match emby_search_term(auth, &uid, &term).await {
+            Ok(items) => items,
+            Err(e) => {
+                last_err = Some(e);
+                continue;
+            }
+        };
+        let before = out.len();
+        for it in items {
+            let id = emby_pick(&it, &["Id", "id"]);
+            if id.is_empty() || seen.contains(&id) {
+                continue;
+            }
+            let name = emby_pick(&it, &["Name", "name"]);
+            let path = emby_pick(&it, &["Path", "path"]);
+            let series = emby_pick(&it, &["SeriesName", "seriesName"]);
+            let hay = normalize_key(&[&name, &path, &series]);
+            if keys.iter().any(|k| k.len() >= 4 && hay.contains(k)) {
+                seen.insert(id);
+                out.push(it);
+            }
+        }
+        if out.len() > before {
+            break;
+        }
+    }
+    if out.is_empty() {
+        if let Some(e) = last_err {
+            return Err(e);
+        }
+    }
+    Ok(out)
+}
+
+async fn ark_v1_emby_search(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let code = json_str(&v, "code");
+    let key: String = code
+        .to_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if key.len() < 4 {
+        return v1_value(json!({"ok": true, "items": []}), "emby-search");
+    }
+    let want_service = json_str(&v, "service").trim().to_ascii_lowercase();
+    let (auth, stored_service) = match emby_auth_stored_cached(&st).await {
+        Ok(x) => x,
+        Err(e) => {
+            return v1_value(
+                json!({"ok": true, "skipped": true, "items": [], "error": e}),
+                "emby-search",
+            )
+        }
+    };
+    if !want_service.is_empty() && want_service != stored_service {
+        return v1_value(
+            json!({"ok": true, "skipped": true, "items": [], "service": stored_service}),
+            "emby-search",
+        );
+    }
+    let fresh = json_bool(&v, "fresh", false) || json_bool(&v, "force", false);
+    let cache_key = format!(
+        "emby_search:svc={}:code={}:url={}",
+        stored_service,
+        key,
+        sha1_hex(&auth.base)
+    );
+    let policy = crate::api_cache::CachePolicy {
+        hit_ttl: Duration::from_secs(12 * 3600),
+        empty_ttl: Duration::from_secs(300),
+        error_ttl: Duration::from_secs(120),
+        stale_window: Duration::from_secs(24 * 3600),
+        compute_timeout: Duration::from_secs(8),
+    };
+    let timeout_value = json!({
+        "ok": true,
+        "items": [],
+        "source": "timeout",
+        "timed_out": true,
+        "errors": ["匹配请求超时，请稍后重试"],
+    });
+    let auth_inner = auth.clone();
+    let code_inner = code.clone();
+    let svc_inner = stored_service.clone();
+    let cached = st
+        .api_cache
+        .run(
+            crate::api_cache::CacheRequest {
+                key: cache_key,
+                fresh,
+                policy,
+                timeout_value,
+            },
+            || async move {
+                match emby_search_by_code(&auth_inner, &code_inner).await {
+                    Ok(items) => json!({"ok": true, "items": items, "service": svc_inner}),
+                    Err(e) => json!({
+                        "ok": false,
+                        "items": [],
+                        "error": e,
+                        "errors": [e],
+                        "source": "error",
+                    }),
+                }
+            },
+        )
+        .await;
+    match cached {
+        Ok(result) => {
+            let mut body = result.body;
+            body["cached"] = json!(result.outcome.cached);
+            body["stale"] = json!(result.outcome.stale);
+            body["cache_age_secs"] = json!(result.outcome.age_secs);
+            v1_value(body, "emby-search")
+        }
+        Err(mut timeout_body) => {
+            timeout_body["cached"] = json!(false);
+            timeout_body["stale"] = json!(false);
+            timeout_body["cache_age_secs"] = json!(0);
+            v1_value(timeout_body, "emby-search")
+        }
+    }
 }
 
 async fn ark_v1_match_dir(
