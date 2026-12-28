@@ -6479,19 +6479,17 @@ async fn merge_native_115_search(
     out: &mut Vec<Value>,
     seen: &mut HashSet<String>,
 ) -> Result<usize, String> {
-    let mut rows = st
-        .pan115
-        .search_files(keyword, NATIVE_SEARCH_LIMIT)
-        .await
-        .map_err(|e| e.to_string())?;
-    // 115 字面搜索不支持 FC2-PPV-xxxxxxx 与 FC2PPV-xxxxxxx 的连字符差异：
-    // 原词为空时依次尝试去符号番号 / 纯数字，结果仍由 search_item_hit 严格校验。
-    if rows.is_empty() {
-        for alias in code_search_aliases(keyword) {
-            if let Ok(found) = st.pan115.search_files(&alias, NATIVE_SEARCH_LIMIT).await {
-                if !found.is_empty() {
-                    rows = found;
-                    break;
+    // 115 原生搜索按字面匹配，FC2-PPV-xxxxxxx 可能存成 FC2PPV-xxxxxxx、
+    // 或带中文标题后缀；原词 + 去符号别名 + 纯数字都查一遍，合并后用
+    // search_item_hit 严格校验，避免误命中或漏掉。
+    let mut rows: Vec<Value> = Vec::new();
+    let mut row_ids: HashSet<String> = HashSet::new();
+    for probe in std::iter::once(keyword.to_string()).chain(code_search_aliases(keyword)) {
+        if let Ok(found) = st.pan115.search_files(&probe, NATIVE_SEARCH_LIMIT).await {
+            for row in found {
+                let id = json_str(&row, "id");
+                if row_ids.insert(id) {
+                    rows.push(row);
                 }
             }
         }
@@ -14892,7 +14890,21 @@ async fn ark_find_by_code_inner(st: Arc<AppState>, v: Value) -> Result<Value, Ap
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let scope = ark_actor_scope(&st);
-    for it in st.fileindex.search(&code, 200, want) {
+    // 文件名可能带连字符/空格/中文后缀（FC2-PPV-4642124 xxx.mp4），
+    // 也可能没有连字符（FC2PPV-4950243.mp4）；索引先用去符号别名扩查，
+    // 再用归一化 key 精确过滤，避免误命中其它番号。
+    let mut candidates = Vec::new();
+    for probe in std::iter::once(code.clone()).chain(code_search_aliases(&code)) {
+        for it in st.fileindex.search(&probe, 200, want) {
+            if !candidates.iter().any(|x: &Value| {
+                json_str(x, "id") == json_str(&it, "id")
+                    && json_str(x, "path") == json_str(&it, "path")
+            }) {
+                candidates.push(it);
+            }
+        }
+    }
+    for it in candidates {
         let name = json_str(&it, "name");
         if json_bool(&it, "is_dir", false) || !indexer::is_video(&name) {
             continue;
@@ -15001,6 +15013,45 @@ async fn ark_find_by_code_inner(st: Arc<AppState>, v: Value) -> Result<Value, Ap
                         &mut seen,
                     )
                     .await;
+                }
+            }
+        }
+    }
+    // V1 匹配与普通存储搜索深度绑定：索引/演员目录未命中时，直接复用
+    // lp_search_inner 的普通搜索（含 NetCache 索引 + 115 原生/字面别名兜底），
+    // 只保留视频文件并按 Ark 匹配范围过滤；外层已有 api_cache，避免重复打 115。
+    if out.is_empty() {
+        let search_v = json!({
+            "keyword": code,
+            "global": true,
+            "account_id": 1,
+            "parent_id": "",
+            "path": "",
+        });
+        if let Ok(found) = lp_search_inner(st.clone(), search_v).await {
+            if let Some(items) = found.get("items").and_then(Value::as_array) {
+                for it in items {
+                    let name = json_str(it, "name");
+                    if json_bool(it, "is_dir", false)
+                        || !indexer::is_video(&name)
+                        || !normalize_key(&[&name]).contains(&key)
+                    {
+                        continue;
+                    }
+                    let path = json_str(it, "path");
+                    let aid = json_i64(it, "account_id", 0);
+                    if !scope.is_empty() && !path_in_ark_scope_for(&path, aid, &scope) {
+                        continue;
+                    }
+                    let id = json_str(it, "id");
+                    if !seen.insert((id.clone(), path.clone())) {
+                        continue;
+                    }
+                    out.push(json!({
+                        "id": id, "name": name, "path": path,
+                        "size": json_i64(it, "size", 0),
+                        "is_dir": false, "account_id": aid,
+                    }));
                 }
             }
         }
