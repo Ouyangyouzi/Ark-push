@@ -941,9 +941,22 @@ fn invalidate_actor_caches_for_payload(st: &AppState, payload: &Value) {
 const CLOUD_PUSH_SCOPE_SETTING: &str = "cloud_push_match_scope";
 
 fn current_cloud_push_scope(st: &AppState) -> Value {
-    let _ = st;
-    // 115 网盘底层搜索接口不支持按目录服务端检索，目录/存储池范围限制不生效；
-    // 云推送演员匹配固定为全局搜索，保留缓存与到期 Emby 校验保留来降低接口调用。
+    // 115 网盘底层搜索接口不支持按目录服务端检索，因此只保留「存储池搜索」与「全局搜索」；
+    // 目录范围（volume）统一按存储池范围处理，避免误以为固定目录生效。
+    let stored = st.state.get_setting(CLOUD_PUSH_SCOPE_SETTING, Value::Null);
+    if stored.is_object() {
+        if let Ok(mut v) = normalize_match_scope(&stored) {
+            if v.get("mode").and_then(Value::as_str) == Some("volume") {
+                // 旧版目录范围：提取涉及的存储账号，转成整池范围
+                let pools: Vec<Value> = scope_volume_entries(&v).into_iter().map(|(aid, _)| json!({"account_id": aid})).collect();
+                if pools.is_empty() {
+                    return json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": []});
+                }
+                return json!({"mode": "pool", "volume": Value::Null, "volumes": [], "pools": pools});
+            }
+            return v;
+        }
+    }
     json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": []})
 }
 fn ark_actor_scope(st: &AppState) -> Vec<(i64, String)> {
@@ -22082,8 +22095,23 @@ async fn cloud_push_settings_get(State(st): State<Arc<AppState>>) -> ApiJson {
 }
 
 async fn cloud_push_settings_post(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
-    let _ = parse_body(&body);
-    let scope = json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": [], "updated_at": now_secs()});
+    let v = parse_body(&body)?;
+    let raw = v.get("match_scope").cloned().unwrap_or(Value::Null);
+    let scope = if raw.is_null() {
+        json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": [], "updated_at": now_secs()})
+    } else if raw.is_object() {
+        // 只接受存储池搜索（pool）与全局搜索（global），目录搜索（volume）不生效，
+        // 避免 115 网盘底层不支持目录检索时误导用户。
+        let mode = raw.get("mode").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+        if mode == "volume" || mode == "dir" {
+            return Err(bad("115 网盘不支持按目录服务端检索，请改用「存储池搜索」或「全局搜索」"));
+        }
+        let scope = normalize_match_scope(&raw).map_err(bad)?;
+        validate_match_scope_directories(&st, &scope).await.map_err(bad)?;
+        scope
+    } else {
+        return Err(bad("match_scope 格式无效"));
+    };
     st.state.set_setting(CLOUD_PUSH_SCOPE_SETTING, scope);
     st.dir_cache.clear();
     st.actor_paths.clear_all();
