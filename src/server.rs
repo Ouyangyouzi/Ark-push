@@ -1631,6 +1631,8 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .fallback(not_found);
 
     router
+        // auth_middleware 在 cors 内层：401/302 等早退响应也必须带 CORS 头，
+        // 否则浏览器里打开 Ark 播放直链时会因为「CORS 缺少 Allow-Origin」直接失败。
         .layer(middleware::from_fn(common_headers))
         .layer(cors)
         .layer(middleware::from_fn_with_state(st.clone(), auth_middleware))
