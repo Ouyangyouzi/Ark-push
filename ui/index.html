@@ -18541,7 +18541,7 @@ function openCloudPushScopePicker(){
   dpick.accountId = Number(last.account_id) || 0;
   openNetdiskPicker("cloudpush_scope");
 }
-$("cpScopeVolBtn").addEventListener("click", async () => {
+$("cpScopeVolBtn")?.addEventListener("click", async () => {
   const vols = scopeVolumes(cpScopeCache);
   if (!vols.length){ toast("请先添加至少一个要固定搜索的目录", true); openCloudPushScopePicker(); return; }
   const btn = $("cpScopeVolBtn");
@@ -18553,7 +18553,7 @@ $("cpScopeVolBtn").addEventListener("click", async () => {
   } catch(e){ toast("保存失败:" + e.message, true); }
   finally { btn.disabled = false; }
 });
-$("cpScopePoolBtn").addEventListener("click", async () => {
+$("cpScopePoolBtn")?.addEventListener("click", async () => {
   const pools = scopePools(cpScopeCache);
   if (!pools.length){ toast("请先选择至少一个要整池搜索的存储池", true); openScopePoolPicker("cloudpush"); return; }
   const btn = $("cpScopePoolBtn");
@@ -18565,7 +18565,7 @@ $("cpScopePoolBtn").addEventListener("click", async () => {
   } catch(e){ toast("保存失败:" + e.message, true); }
   finally { btn.disabled = false; }
 });
-$("cpScopeGlobalBtn").addEventListener("click", async () => {
+$("cpScopeGlobalBtn")?.addEventListener("click", async () => {
   const btns = [$("cpScopeVolBtn"), $("cpScopePoolBtn"), $("cpScopeGlobalBtn")];
   btns.forEach(b => { b.disabled = true; });
   try {
@@ -18575,9 +18575,9 @@ $("cpScopeGlobalBtn").addEventListener("click", async () => {
   } catch(e){ toast("保存失败:" + e.message, true); }
   finally { btns.forEach(b => { b.disabled = false; }); }
 });
-$("cpScopePickBtn").addEventListener("click", () => openCloudPushScopePicker());
-$("cpScopePoolPickBtn").addEventListener("click", () => openScopePoolPicker("cloudpush"));
-$("cpScopeCurrent").addEventListener("click", async e => {
+$("cpScopePickBtn")?.addEventListener("click", () => openCloudPushScopePicker());
+$("cpScopePoolPickBtn")?.addEventListener("click", () => openScopePoolPicker("cloudpush"));
+$("cpScopeCurrent")?.addEventListener("click", async e => {
   const volRemove = e.target.closest("[data-cp-scope-remove]");
   const poolRemove = e.target.closest("[data-cp-pool-remove]");
   if (!volRemove && !poolRemove) return;
