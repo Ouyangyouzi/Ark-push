@@ -6713,9 +6713,28 @@ async fn lp_search_inner(st: Arc<AppState>, v: Value) -> Result<Value, ApiError>
     };
     let dir_scope = json_str(&v, "scope") == "dir";
     let mut global_items = if global_scope && !keyword.is_empty() {
-        local_search_blocking(st.clone(), keyword.clone(), String::new())
+        // 全局搜索同时命中本地 STRM 与远端 115 文件：STRM 由全局索引提供，
+        // 115 文件/目录用 Normalized(去符号) 关键词查 NetCache，避免
+        // "RCTD-031" 与 "rctd-031-C.mp4" 因连字符/大小写漏匹配。
+        let mut items = local_search_blocking(st.clone(), keyword.clone(), String::new())
             .await
-            .0
+            .0;
+        let anchors = canonical_actor_anchors(&[]);
+        let mut seen: HashSet<(i64, String)> = items
+            .iter()
+            .filter_map(|it| {
+                let path = json_str(it, "path");
+                if path.is_empty() {
+                    None
+                } else {
+                    Some((json_i64(it, "account_id", 0), actor_path_identity(&path)))
+                }
+            })
+            .collect();
+        let mut indexed = st.fileindex.search_dirs(&keyword, 300, 1);
+        indexed.extend(st.fileindex.search(&keyword, 500, 1));
+        push_indexed_account_hits(&keyword, &anchors, 1, "115网盘", indexed, &mut items, &mut seen);
+        items
     } else {
         Vec::new()
     };
@@ -7253,8 +7272,12 @@ async fn lp_search_inner(st: Arc<AppState>, v: Value) -> Result<Value, ApiError>
                     || out.iter().any(|x| x.get("account_id").and_then(Value::as_i64) == Some(aid));
                 if !has_any {
                     let es = e.to_string();
-                    // net-search 插件 404/未安装是常态，直接用本地索引即可，不向 UI 抛“搜索失败”。
-                    if !es.contains("404") && !es.to_lowercase().contains("not found") {
+                    // net-search 插件 404/未安装/暂不可用是常态，直接用本地索引即可，
+                    // 不向 UI 抛「搜索失败」；api_cache 只会把这类错误缓存 15 秒。
+                    if !es.contains("404")
+                        && !es.to_lowercase().contains("not found")
+                        && !es.to_lowercase().contains("plugin unavailable")
+                    {
                         errors.push(format!("{label}: {es}"));
                     }
                 }

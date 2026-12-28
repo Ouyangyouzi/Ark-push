@@ -111,11 +111,13 @@ impl ApiCache {
             .unwrap_or_default();
         let has_errors = !error_text.is_empty();
         let failed = body.get("ok").and_then(|ok| ok.as_bool()) == Some(false);
-        let busy = ["防风控", "繁忙", "超时", "429", "rate limit", "too many"]
+        let busy = ["防风控", "繁忙", "超时", "429", "rate limit", "too many",
+            "net-search plugin unavailable", "plugin unavailable", "插件不可用"]
             .iter()
             .any(|needle| error_text.to_lowercase().contains(needle));
         let soft_ttl = if busy {
-            // 风控/排队类错误只短暂缓存，冷却结束后立刻允许重试，避免把失败锁死两分钟。
+            // 风控/排队/插件暂不可用类错误只短暂缓存，冷却结束后立刻允许重试，
+            // 避免把「115 搜索插件暂时不可用」锁死两分钟导致明明网盘里有文件却搜不到。
             policy.error_ttl.min(Duration::from_secs(15))
         } else if failed || (has_errors && !has_items) {
             policy.error_ttl
