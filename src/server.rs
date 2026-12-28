@@ -6224,7 +6224,60 @@ fn actor_dirs_from_search_index(
 /// 搜索结果只保留真正命中关键词的条目：文件按名称命中，文件夹可按名称或完整路径命中，
 /// 避免搜索演员名时把演员目录下的所有文件/子目录一起刷出来。
 fn search_item_hit(keyword: &str, name: &str, path: &str, is_dir: bool) -> bool {
-    match_keyword(keyword, name) || (is_dir && match_keyword(keyword, path))
+    if match_keyword(keyword, name) || (is_dir && match_keyword(keyword, path)) {
+        return true;
+    }
+    // 115 网页/开放搜索是字面匹配：FC2-PPV-4950243 这种带连字符番号
+    // 搜不到实际文件名 FC2PPV-4950243.mp4。对「字母前缀+数字」的番号关键词
+    // 做去符号别名检索，再用归一化结果校验，避免把别名误扩成普通文字搜索。
+    let norm_kw: String = keyword
+        .trim()
+        .to_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || (*c as u32) >= 0x4e00)
+        .collect();
+    let norm_name: String = name
+        .to_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || (*c as u32) >= 0x4e00)
+        .collect();
+    if !norm_kw.is_empty() && norm_name.contains(&norm_kw) {
+        return true;
+    }
+    let letters: String = norm_kw.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+    let digits: String = norm_kw.chars().skip_while(|c| c.is_ascii_alphabetic()).collect();
+    if letters.len() >= 2 && digits.len() >= 4 && digits.chars().all(|c| c.is_ascii_digit()) {
+        let alias = format!("{letters}{digits}");
+        if norm_name.contains(&alias) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 115 字面搜索的番号别名：FC2-PPV-4950243 → FC2PPV4950243 / 4950243，
+/// 只在搜索关键词本身是标准「2-6 位字母 + 4-9 位数字」番号时生成，避免放大普通搜索。
+fn code_search_aliases(keyword: &str) -> Vec<String> {
+    let norm: String = keyword
+        .trim()
+        .to_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let letters: String = norm.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+    let digits: String = norm.chars().skip_while(|c| c.is_ascii_alphabetic()).collect();
+    if letters.len() < 2 || letters.len() > 8 || digits.len() < 4 || digits.len() > 9
+        || !digits.chars().all(|c| c.is_ascii_digit())
+    {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for alias in [format!("{letters}{digits}"), digits] {
+        if !alias.eq_ignore_ascii_case(keyword.trim()) && !out.contains(&alias) {
+            out.push(alias);
+        }
+    }
+    out
 }
 
 /// 本地硬盘搜索时间预算 / 目录数 / 结果数上限（按需触发的用户搜索，网络文件系统也允许扫描，
@@ -6426,11 +6479,23 @@ async fn merge_native_115_search(
     out: &mut Vec<Value>,
     seen: &mut HashSet<String>,
 ) -> Result<usize, String> {
-    let rows = st
+    let mut rows = st
         .pan115
         .search_files(keyword, NATIVE_SEARCH_LIMIT)
         .await
         .map_err(|e| e.to_string())?;
+    // 115 字面搜索不支持 FC2-PPV-xxxxxxx 与 FC2PPV-xxxxxxx 的连字符差异：
+    // 原词为空时依次尝试去符号番号 / 纯数字，结果仍由 search_item_hit 严格校验。
+    if rows.is_empty() {
+        for alias in code_search_aliases(keyword) {
+            if let Ok(found) = st.pan115.search_files(&alias, NATIVE_SEARCH_LIMIT).await {
+                if !found.is_empty() {
+                    rows = found;
+                    break;
+                }
+            }
+        }
+    }
     if rows.is_empty() {
         return Ok(0);
     }
@@ -6713,27 +6778,35 @@ async fn lp_search_inner(st: Arc<AppState>, v: Value) -> Result<Value, ApiError>
     };
     let dir_scope = json_str(&v, "scope") == "dir";
     let mut global_items = if global_scope && !keyword.is_empty() {
-        // 全局搜索同时命中本地 STRM 与远端 115 文件：STRM 由全局索引提供，
-        // 115 文件/目录用 Normalized(去符号) 关键词查 NetCache，避免
-        // "RCTD-031" 与 "rctd-031-C.mp4" 因连字符/大小写漏匹配。
-        let mut items = local_search_blocking(st.clone(), keyword.clone(), String::new())
-            .await
-            .0;
+        // 全局搜索先走「索引快路径」：本地 STRM/目录来自全局 FTS，115 文件来自
+        // NetCache；只有两边都为空时才回退耗时的本地目录递归扫描（本地池可能很大）。
         let anchors = canonical_actor_anchors(&[]);
-        let mut seen: HashSet<(i64, String)> = items
-            .iter()
-            .filter_map(|it| {
-                let path = json_str(it, "path");
-                if path.is_empty() {
-                    None
-                } else {
-                    Some((json_i64(it, "account_id", 0), actor_path_identity(&path)))
-                }
-            })
-            .collect();
-        let mut indexed = st.fileindex.search_dirs(&keyword, 300, 1);
-        indexed.extend(st.fileindex.search(&keyword, 500, 1));
-        push_indexed_account_hits(&keyword, &anchors, 1, "115网盘", indexed, &mut items, &mut seen);
+        let mut items: Vec<Value> = Vec::new();
+        let mut seen: HashSet<(i64, String)> = HashSet::new();
+        for it in local_strm_hits(&st, &keyword, 500) {
+            if seen.insert((LOCAL_ACCOUNT_ID, actor_path_identity(&json_str(&it, "path")))) {
+                items.push(it);
+            }
+        }
+        let local_root = local_root_path(&st).unwrap_or_default();
+        for (rel, name) in local_folder_candidates_from_strm_index(&st, &local_root, &[keyword.clone()], 120, None) {
+            if seen.insert((LOCAL_ACCOUNT_ID, actor_path_identity(&rel))) {
+                items.push(json!({
+                    "id": rel, "name": name, "path": rel,
+                    "is_dir": true, "size": 0,
+                    "account_id": LOCAL_ACCOUNT_ID, "account_label": "本地硬盘",
+                }));
+            }
+        }
+        for alias in std::iter::once(keyword.clone()).chain(code_search_aliases(&keyword)) {
+            let mut indexed = st.fileindex.search_dirs(&alias, 300, 1);
+            indexed.extend(st.fileindex.search(&alias, 500, 1));
+            push_indexed_account_hits(&keyword, &anchors, 1, "115网盘", indexed, &mut items, &mut seen);
+        }
+        if items.is_empty() {
+            let (walked, _) = local_search_blocking(st.clone(), keyword.clone(), String::new()).await;
+            items = walked;
+        }
         items
     } else {
         Vec::new()
