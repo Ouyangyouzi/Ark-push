@@ -112,6 +112,82 @@ struct CachedToken {
     at: Instant,
 }
 
+#[derive(Clone)]
+struct MetaCacheEntry {
+    status: StatusCode,
+    content_type: String,
+    body: Bytes,
+    at: Instant,
+}
+
+/// 反代状态类 GET 接口缓存时长，避免高频轮询把 Emby CPU 打满。
+fn metadata_cache_ttl(path: &str, query: &str) -> Option<Duration> {
+    let p = path.to_ascii_lowercase();
+    let q = query.to_ascii_lowercase();
+    // 搜索、播放、图片、字幕、HLS 分片等必须实时，不能缓存
+    if q.contains("searchterm=")
+        || q.contains("query=")
+        || p.contains("/search")
+        || p.contains("/playbackinfo")
+        || p.contains("/stream")
+        || p.contains("/images/")
+        || p.contains("/subtitles")
+        || p.contains("/videos/")
+        || p.contains("/items/")
+        || p.contains("/hls/")
+        || p.contains(".m3u8")
+        || p.contains(".ts")
+    {
+        return None;
+    }
+    if p.contains("/system/activitylog") {
+        return Some(Duration::from_secs(10));
+    }
+    // 第三方 Emby 插件会每分钟全量拉取 Person 列表（Limit=200），
+    // 这类目录数据无需高频实时，短缓存即可避免持续 CPU 抖动。
+    if p.ends_with("/persons") {
+        return Some(Duration::from_secs(60));
+    }
+    if p.contains("/system/info")
+        || p.ends_with("/sessions")
+        || p.ends_with("/scheduledtasks")
+        || p.ends_with("/users")
+        || p.contains("/system/status")
+    {
+        return Some(Duration::from_secs(3));
+    }
+    None
+}
+
+#[cfg(test)]
+mod metadata_cache_tests {
+    use super::metadata_cache_ttl;
+    use std::time::Duration;
+
+    #[test]
+    fn caches_status_polling_but_not_search_or_playback() {
+        assert_eq!(metadata_cache_ttl("/System/Info", ""), Some(Duration::from_secs(3)));
+        assert_eq!(metadata_cache_ttl("/Sessions", ""), Some(Duration::from_secs(3)));
+        assert_eq!(metadata_cache_ttl("/System/ActivityLog/Entries", "Limit=20"), Some(Duration::from_secs(10)));
+        assert_eq!(
+            metadata_cache_ttl("/Persons", "Fields=DateCreated&SortBy=DateCreated&Limit=200&StartIndex=0"),
+            Some(Duration::from_secs(60))
+        );
+        assert_eq!(metadata_cache_ttl("/Users/1/Items", "SearchTerm=FC2-PPV-4642124"), None);
+        assert_eq!(metadata_cache_ttl("/Items/123/PlaybackInfo", ""), None);
+        assert_eq!(metadata_cache_ttl("/Videos/123/stream.ts", ""), None);
+    }
+}
+
+fn cached_response(status: StatusCode, content_type: &str, body: &Bytes) -> Response {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, if content_type.is_empty() { "application/json" } else { content_type })
+        .header(header::CACHE_CONTROL, "private, max-age=2")
+        .body(Body::from(body.clone()))
+        .unwrap_or_else(|e| err(StatusCode::BAD_GATEWAY, e.to_string()))
+}
+
 pub struct MediaProxyManager {
     state: Arc<StateStore>,
     playback: Arc<PlaybackService>,
@@ -120,6 +196,7 @@ pub struct MediaProxyManager {
     path_emby_sources: Arc<RwLock<HashMap<String, SourceEntry>>>,
     path_fnos_sources: Arc<RwLock<HashMap<String, SourceEntry>>>,
     tokens: Arc<RwLock<HashMap<String, CachedToken>>>,
+    meta_cache: Arc<RwLock<HashMap<String, MetaCacheEntry>>>,
     handles: Arc<RwLock<HashMap<String, tokio::task::JoinHandle<()>>>>,
     last_errors: Arc<RwLock<HashMap<String, String>>>,
 }
@@ -142,6 +219,7 @@ impl MediaProxyManager {
             path_emby_sources: Arc::new(RwLock::new(HashMap::new())),
             path_fnos_sources: Arc::new(RwLock::new(HashMap::new())),
             tokens: Arc::new(RwLock::new(HashMap::new())),
+            meta_cache: Arc::new(RwLock::new(HashMap::new())),
             handles: Arc::new(RwLock::new(HashMap::new())),
             last_errors: Arc::new(RwLock::new(HashMap::new())),
         }
@@ -161,6 +239,7 @@ impl MediaProxyManager {
             http: self.http.clone(),
             sources,
             tokens: self.tokens.clone(),
+            meta_cache: self.meta_cache.clone(),
             prefix: String::new(),
         })
     }
@@ -414,6 +493,7 @@ impl MediaProxyManager {
             http: self.http.clone(),
             sources: Arc::new(RwLock::new(HashMap::new())),
             tokens: self.tokens.clone(),
+            meta_cache: self.meta_cache.clone(),
             prefix: String::new(),
         };
         let app = Router::new().fallback(handle).with_state(state);
@@ -686,6 +766,50 @@ async fn handle_inner(mut st: ProxyState, req: Request, prefix: Option<String>) 
     let body = axum::body::to_bytes(req.into_body(), 1024 * 1024)
         .await
         .unwrap_or_default();
+
+    // 客户端（如 Emby 网页/插件）会高频轮询 /System/Info、/Sessions、
+    // /System/ActivityLog/Entries 等状态接口；这些查询本身很重，直接透传会把
+    // Emby 主进程 CPU 长期顶到十几%。这里按路径短缓存 GET 响应，播放/媒体请求
+    // 仍原样透传，不影响实际使用。
+    if method == Method::GET {
+        if let Some(ttl) = metadata_cache_ttl(&path, &query) {
+            let key = format!("{}|{}|{}|{}|{}", st.cfg.kind as u8, st.cfg.upstream, path, query, st.prefix);
+            {
+                let cache = st.meta_cache.read();
+                if let Some(entry) = cache.get(&key) {
+                    if entry.at.elapsed() < ttl {
+                        return cached_response(&entry.status, &entry.content_type, &entry.body);
+                    }
+                }
+            }
+            match proxy_upstream(&st, &method, &path, &query, &headers, body.clone()).await {
+                Ok(resp) => {
+                    let status = StatusCode::from_u16(resp.status().as_u16())
+                        .unwrap_or(StatusCode::BAD_GATEWAY);
+                    let content_type = resp
+                        .headers()
+                        .get(reqwest::header::CONTENT_TYPE)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_string();
+                    let bytes = resp.bytes().await.unwrap_or_default();
+                    if status.is_success() && bytes.len() <= 512 * 1024 {
+                        st.meta_cache.write().insert(
+                            key,
+                            MetaCacheEntry {
+                                status,
+                                content_type: content_type.clone(),
+                                body: bytes.clone(),
+                                at: Instant::now(),
+                            },
+                        );
+                    }
+                    return cached_response(status, &content_type, &bytes);
+                }
+                Err(e) => return err(StatusCode::BAD_GATEWAY, e),
+            }
+        }
+    }
 
     if is_playback_info(&path) {
         return handle_playback_info(&st, &method, &path, &query, &headers, body).await;
