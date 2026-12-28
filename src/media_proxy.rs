@@ -125,6 +125,11 @@ struct MetaCacheEntry {
 fn metadata_cache_ttl(path: &str, query: &str) -> Option<Duration> {
     let p = path.to_ascii_lowercase();
     let q = query.to_ascii_lowercase();
+    // 多个页面/脚本会重复用相同关键词搜索 Emby；命中缓存可避免每个标签页
+    // 都触发一次全库 SQLite 搜索，显著降低 Emby CPU。
+    if p.ends_with("/items") && q.contains("searchterm=") {
+        return Some(Duration::from_secs(60));
+    }
     // 搜索、播放、图片、字幕、HLS 分片等必须实时，不能缓存
     if q.contains("searchterm=")
         || q.contains("query=")
@@ -174,7 +179,10 @@ mod metadata_cache_tests {
             metadata_cache_ttl("/Persons", "Fields=DateCreated&SortBy=DateCreated&Limit=200&StartIndex=0"),
             Some(Duration::from_secs(60))
         );
-        assert_eq!(metadata_cache_ttl("/Users/1/Items", "SearchTerm=FC2-PPV-4642124"), None);
+        assert_eq!(
+            metadata_cache_ttl("/Users/1/Items", "SearchTerm=FC2-PPV-4642124&Limit=40"),
+            Some(Duration::from_secs(60))
+        );
         assert_eq!(metadata_cache_ttl("/Items/123/PlaybackInfo", ""), None);
         assert_eq!(metadata_cache_ttl("/Videos/123/stream.ts", ""), None);
     }
