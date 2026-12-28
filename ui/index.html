@@ -314,6 +314,12 @@
     backdrop-filter:blur(12px);margin-bottom:10px;display:flex;align-items:flex-start;gap:14px;
     transition:border-color var(--dur-1),transform var(--dur-1),box-shadow var(--dur-1)}
   .hit:hover{border-color:var(--btn-hov-line);transform:translateY(-2px);box-shadow:var(--shadow-md)}
+  .hit.hit-active{border-color:var(--btn-hov-line);transform:translateY(-2px);box-shadow:var(--shadow-md);outline:1px solid var(--btn-hov-line)}
+  .search-hist{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px;font-size:12.5px;color:var(--muted-2)}
+  .search-hist .hist-chip{cursor:pointer;padding:4px 11px;border-radius:999px;border:1px solid var(--line);background:var(--glass);color:var(--text);font-size:12.5px;transition:border-color var(--dur-1)}
+  .search-hist .hist-chip:hover{border-color:var(--btn-hov-line)}
+  .search-hist .hist-clear{cursor:pointer;border:0;background:transparent;color:var(--muted-2);font-size:12px;padding:2px 4px}
+  .search-hist .hist-clear:hover{color:var(--err)}
   .hit-main{min-width:0;flex:1}
   .hit h3{margin:0 0 6px;font-size:var(--fs-lg);font-weight:650}
   .hit h3 mark{background:var(--mark-bg);color:var(--mark-text);padding:0 2px;border-radius:3px}
@@ -6193,6 +6199,7 @@
         <span class="chip" data-type="other">其他</span>
       </div>
       <div class="meta" id="meta"></div>
+      <div class="search-hist hidden" id="searchHist"></div>
       <div id="list"></div>
     </div>
   </div>
@@ -7213,8 +7220,21 @@ function hlKeyword(text, kw){
   }
   return out + esc(raw.slice(start));
 }
-$("q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(doSearch, 260); });
-$("q").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
+$("q").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  if (!$("q").value.trim()){ doSearch(); return; }
+  searchTimer = setTimeout(doSearch, 260);
+});
+$("q").addEventListener("keydown", e => {
+  if (e.key === "Enter"){
+    e.preventDefault();
+    if (searchActiveIdx >= 0 && searchHitsCache[searchActiveIdx]){ playSearchHit(searchHitsCache[searchActiveIdx]); return; }
+    doSearch();
+    return;
+  }
+  if (e.key === "ArrowDown"){ e.preventDefault(); if (searchHitsCache.length) setSearchActive(searchActiveIdx + 1); return; }
+  if (e.key === "ArrowUp"){ e.preventDefault(); setSearchActive(searchActiveIdx - 1); }
+});
 function creds(){
   if (serverCredsSaved) return {};
   return { litepan_url: settings.url, username: settings.user, password: settings.pass };
@@ -9067,7 +9087,7 @@ function openSearch(prefill){
     document.querySelectorAll("#chips .chip").forEach(c => c.classList.toggle("on", !c.dataset.type));
   }
   q.focus(); q.select();
-  if (q.value.trim()) doSearch();
+  if (q.value.trim()) doSearch(); else renderSearchHist();
 }
 function closeSearch(){ $("searchOv").classList.add("hidden"); }
 $("btnSearchOpen").addEventListener("click", () => openSearch());
@@ -10801,15 +10821,74 @@ async function refreshStats(){
   } catch(e){ $("statPill").textContent = "离线"; }
 }
 
+let searchSeq = 0;
+let searchActiveIdx = -1;
+const SEARCH_HIST_LS = "lps.searchHistory";
+function searchHistLoad(){
+  try {
+    const a = JSON.parse(localStorage.getItem(SEARCH_HIST_LS) || "[]");
+    return Array.isArray(a) ? a.filter(x => typeof x === "string" && x.trim()).slice(0, 8) : [];
+  } catch(e){ return []; }
+}
+function searchHistSave(q){
+  q = String(q || "").trim();
+  if (!q) return;
+  const a = searchHistLoad().filter(x => x.toLowerCase() !== q.toLowerCase());
+  a.unshift(q);
+  try { localStorage.setItem(SEARCH_HIST_LS, JSON.stringify(a.slice(0, 8))); } catch(e){}
+}
+function searchHistClear(){ try { localStorage.removeItem(SEARCH_HIST_LS); } catch(e){} }
+function renderSearchHist(){
+  const box = $("searchHist");
+  if (!box) return;
+  const hist = searchHistLoad();
+  if ($("q").value.trim() || !hist.length){ box.classList.add("hidden"); box.innerHTML = ""; return; }
+  box.classList.remove("hidden");
+  box.innerHTML = '<span>最近搜索</span>' + hist.map((h, i) => '<span class="hist-chip" data-hist-idx="' + i + '">' + esc(h) + '</span>').join("") + '<button type="button" class="hist-clear" id="searchHistClear">清空</button>';
+  box.querySelectorAll("[data-hist-idx]").forEach(el => el.addEventListener("click", () => {
+    $("q").value = hist[Number(el.dataset.histIdx)] || "";
+    $("q").focus();
+    doSearch();
+  }));
+  const clr = $("searchHistClear");
+  if (clr) clr.addEventListener("click", () => { searchHistClear(); renderSearchHist(); $("q").focus(); });
+}
+function setSearchActive(idx){
+  const rows = $("list").querySelectorAll(".hit");
+  if (!rows.length){ searchActiveIdx = -1; return; }
+  searchActiveIdx = Math.max(-1, Math.min(rows.length - 1, idx));
+  rows.forEach((r, i) => r.classList.toggle("hit-active", i === searchActiveIdx));
+  if (searchActiveIdx >= 0 && rows[searchActiveIdx].scrollIntoView) rows[searchActiveIdx].scrollIntoView({ block: "nearest" });
+}
 async function doSearch(){
   const q = $("q").value.trim();
+  if (!q){
+    searchSeq++;
+    searchHitsCache = [];
+    searchActiveIdx = -1;
+    $("meta").textContent = "";
+    $("list").innerHTML = "";
+    renderSearchHist();
+    return;
+  }
+  renderSearchHist();
+  const seq = ++searchSeq;
+  const now = () => (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+  const started = now();
   const body = { q, limit: 30, showRankingScore: true, attributesToHighlight: ["title"] };
   if (activeType) body.filter = 'type = "' + activeType + '"';
   $("meta").textContent = "搜索中…";
   try {
     const payload = await api("/search", body);
-    renderHits(payload.result || {});
+    if (seq !== searchSeq) return;
+    const result = payload.result || {};
+    renderHits(result);
+    if ((result.hits || []).length){
+      $("meta").textContent += " · " + Math.round(now() - started) + " ms";
+      searchHistSave(q);
+    }
   } catch(err){
+    if (seq !== searchSeq) return;
     $("meta").textContent = "";
     $("list").innerHTML = '<div class="empty">搜索失败:' + esc(err.message) + '</div>';
   }
@@ -10856,6 +10935,7 @@ async function openSearchHitEmby(h){
 function renderHits(result){
   const hits = result.hits || [];
   searchHitsCache = hits;
+  searchActiveIdx = -1;
   const total = result.estimatedTotalHits ?? hits.length;
   $("meta").textContent = hits.length ? ("命中 " + total + " 条,显示前 " + hits.length + " 条") : "";
   if (!hits.length){ $("list").innerHTML = '<div class="empty">没有匹配结果,换个关键词试试</div>'; return; }
