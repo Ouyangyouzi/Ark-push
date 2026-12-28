@@ -4633,6 +4633,17 @@ async fn pending_dismiss(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRes
             let hash = hash.to_lowercase();
             if offline_hashes.insert(hash.clone()) {
                 let acc = entry.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+                let job_id = json_str(&entry, "job_id");
+                if !job_id.is_empty() {
+                    if let Some(j) = st.jobs.get(&job_id) {
+                        for tid in task_ids_from(j.get("result").unwrap_or(&Value::Null)) {
+                            let tid = tid.trim_matches('"').to_string();
+                            if !tid.is_empty() && offline_hashes.insert(tid.clone()) {
+                                let _ = st.pan115.offline_delete(&tid).await;
+                            }
+                        }
+                    }
+                }
                 let del: Result<(), String> = if native_active_for(&st, acc) {
                     st.pan115.offline_delete(&hash).await.map_err(|e| e.to_string())
                 } else if let Ok(client) = st.pool.client_for(&json!({"account_id": acc})).await {
