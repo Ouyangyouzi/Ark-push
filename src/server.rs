@@ -18725,6 +18725,7 @@ async fn cache_target_live_check(st: &AppState, target: &CacheTarget) -> CacheLi
 
 fn cache_retry_later(mut rec: CacheRecord, now: i64, note: String) -> CacheRecord {
     rec.last_checked_at = now;
+    // 延迟 10 分钟以上再复检，避免 115/Emby 短暂失败时反复重试打高 CPU。
     rec.next_check_at = now + 600;
     rec.updated_at = now;
     rec.last_note = note;
@@ -19687,9 +19688,9 @@ pub fn spawn_cache_watch_worker(st: Arc<AppState>) {
         let rb_interval = std::env::var("CACHE_WATCH_RB_INTERVAL_SEC")
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(30)
-            .clamp(10, 3600);
-        let mut tick = tokio::time::interval(Duration::from_secs(10));
+            .unwrap_or(120)
+            .clamp(60, 3600);
+        let mut tick = tokio::time::interval(Duration::from_secs(30));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_rb = 0i64;
         let mut rb_error_logged = false;
@@ -20007,12 +20008,15 @@ async fn run_match_cache_due(
 
 pub fn spawn_match_cache_worker(st: Arc<AppState>) {
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        // 60s 高频轮询会在容器刚启动时把到期的缓存一起压向 115/Emby，
+        // 造成 Emby CPU 长时间十几%；改成 5 分钟巡检、每轮每类最多 2 条，
+        // 缓存仍有 10 分钟宽限期与到期实时校验，不影响命中率。
+        let mut tick = tokio::time::interval(Duration::from_secs(300));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
-            run_match_cache_due(&st, OWNER_M3U8, M3U8_POLICY_SETTING, 6).await;
-            run_match_cache_due(&st, OWNER_CLOUD, CLOUD_POLICY_SETTING, 6).await;
+            run_match_cache_due(&st, OWNER_M3U8, M3U8_POLICY_SETTING, 2).await;
+            run_match_cache_due(&st, OWNER_CLOUD, CLOUD_POLICY_SETTING, 2).await;
         }
     });
 }
