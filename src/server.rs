@@ -1462,6 +1462,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/ark/v1/search", post(ark_v1_search))
         .route("/api/ark/v1/match", post(ark_v1_match))
         .route("/api/ark/v1/emby/search", post(ark_v1_emby_search))
+        .route("/api/ark/v1/match/config", get(ark_v1_match_config).post(ark_v1_match_config))
         .route("/api/ark/v1/match-dir", post(ark_v1_match_dir))
         .route("/api/ark/v1/play", post(ark_v1_play))
         .route("/api/ark/v1/push", post(ark_v1_push))
@@ -15291,6 +15292,7 @@ const V1_ENDPOINTS: &[(&str, &str)] = &[
     ("status", "/api/ark/v1/status"),
     ("search", "/api/ark/v1/search"),
     ("match", "/api/ark/v1/match"),
+    ("match_config", "/api/ark/v1/match/config"),
     ("emby_search", "/api/ark/v1/emby/search"),
     ("match_dir", "/api/ark/v1/match-dir"),
     ("play", "/api/ark/v1/play"),
@@ -15381,6 +15383,7 @@ async fn ark_v1_status(
         "match": {
             "cache": {"hit_ttl_secs": 43200, "empty_ttl_secs": 300, "error_ttl_secs": 120, "stale_secs": 86400}
         },
+        "match_config": "/api/ark/v1/match/config",
         "emby_search": {
             "cache": {"hit_ttl_secs": 43200, "empty_ttl_secs": 300, "error_ttl_secs": 120, "stale_secs": 86400}
         },
@@ -15596,6 +15599,37 @@ async fn emby_search_by_code(auth: &EmbyAuth, code: &str) -> Result<Vec<Value>, 
         }
     }
     Ok(out)
+}
+
+/// 只读匹配服务配置：给油猴脚本确认「后端 Emby 缓存」与「脚本配置的 Emby」
+/// 是否指向同一台服务器，避免多 Emby 场景下误用另一台服务器的搜索结果。
+/// 只返回地址/服务类型，不返回任何 API Key 或密码。
+async fn ark_v1_match_config(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let _v = v1_begin!(st, headers, body);
+    match emby_stored_cfg(&st) {
+        Ok((service, cfg)) => v1_value(json!({
+            "ok": true,
+            "enabled": true,
+            "service": service,
+            "url": json_str(&cfg, "url"),
+            "svcs": {
+                service: {
+                    "url": json_str(&cfg, "url"),
+                }
+            }
+        }), "match-config"),
+        Err(e) => v1_value(json!({
+            "ok": true,
+            "enabled": false,
+            "service": "",
+            "url": "",
+            "error": e,
+        }), "match-config"),
+    }
 }
 
 async fn ark_v1_emby_search(
