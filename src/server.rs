@@ -549,6 +549,29 @@ impl BucketCache {
     }
 }
 
+/// 每次整理请求的上下文：把请求里勾选的整理选项（含 auto_generate）透传给异步 watcher 生成的
+/// organize_dir，避免「整理改名/清理垃圾」开关在后台自动整理时被 options_from 的默认值覆盖。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct OrganizeRunContext {
+    pub auto_generate: bool,
+    pub cleanup: bool,
+    pub rename: bool,
+    pub keep_code_folder: bool,
+    pub min_size: i64,
+}
+
+tokio::task_local! {
+    pub(crate) static ORGANIZE_RUN_CTX: OrganizeRunContext;
+}
+
+pub(crate) fn with_organize_run_ctx<F: std::future::Future>(ctx: OrganizeRunContext, fut: F) -> impl std::future::Future<Output = F::Output> {
+    ORGANIZE_RUN_CTX.scope(ctx, fut)
+}
+
+pub(crate) fn current_organize_run_ctx() -> Option<OrganizeRunContext> {
+    ORGANIZE_RUN_CTX.try_with(|v| v.clone()).ok()
+}
+
 pub struct AppState {
     pub cfg: Config,
     pub state: Arc<StateStore>,
@@ -3055,6 +3078,18 @@ async fn submit_push(st: Arc<AppState>, body: Bytes, gate: bool) -> ApiResult {
     Ok(ok_status(status, value))
 }
 
+fn organize_run_ctx_from(payload: &Value) -> OrganizeRunContext {
+    let opts = payload.get("organize_opts").unwrap_or(&Value::Null);
+    let flag = |key: &str, default: bool| opts.get(key).and_then(Value::as_bool).unwrap_or(default);
+    OrganizeRunContext {
+        auto_generate: flag("auto_generate", false),
+        cleanup: flag("cleanup", true),
+        rename: flag("rename", true),
+        keep_code_folder: flag("keep_code_folder", false),
+        min_size: opts.get("min_size").and_then(Value::as_i64).unwrap_or(150),
+    }
+}
+
 async fn submit_push_value(
     st: Arc<AppState>,
     body: Bytes,
@@ -3282,9 +3317,10 @@ async fn push_chain(st: &Arc<AppState>, job_id: &str, payload: &Value) -> Result
         let jid = job_id.to_string();
         let tids = task_ids.clone();
         let tp = target_path.clone();
-        tokio::spawn(async move {
+        let run_ctx = organize_run_ctx_from(payload);
+        tokio::spawn(with_organize_run_ctx(run_ctx, async move {
             watch_and_auto(st2, jid, tids, tp, reg_ids, creds).await;
-        });
+        }));
     } else {
         st.jobs.step(job_id, "auto", "skip", "未勾选自动生成,等用户在「待生成」页点「生成」");
     }
@@ -3400,9 +3436,10 @@ async fn push_chain_native(
         let st2 = st.clone();
         let jid = job_id.to_string();
         let tids = task_ids.clone();
-        tokio::spawn(async move {
+        let run_ctx = organize_run_ctx_from(payload);
+        tokio::spawn(with_organize_run_ctx(run_ctx, async move {
             watch_native_auto(st2, jid, tids, reg_ids).await;
-        });
+        }));
     }
     st.fileindex.invalidate_dir(0, &target_path);
     wake_netcache(st);
@@ -4106,9 +4143,10 @@ pub fn resume_auto_pending(st: &Arc<AppState>) {
             }
         }
         let st2 = st.clone();
-        tokio::spawn(async move {
+        let run_ctx = OrganizeRunContext { auto_generate: true, ..Default::default() };
+        tokio::spawn(with_organize_run_ctx(run_ctx, async move {
             watch_and_auto(st2, job_id, task_ids, target_path, vec![id], creds).await;
-        });
+        }));
         tracing::info!("恢复自动整理任务 pending_id={id} path={}", json_str(&e, "path"));
     }
 }
@@ -4270,13 +4308,17 @@ async fn pending_generate(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
     });
     let st2 = st.clone();
     let ids_for_task = ids.clone();
-    tokio::spawn(async move {
+    let run_ctx = ids_for_task.first().and_then(|id| st.pending.get(*id))
+        .and_then(|e| e.get("organize_opts").and_then(Value::as_str).and_then(|raw| serde_json::from_str::<Value>(raw).ok()))
+        .map(|opts| organize_run_ctx_from(&opts))
+        .unwrap_or_default();
+    tokio::spawn(with_organize_run_ctx(run_ctx, async move {
         if let Err(e) = generate_pending(&st2, &ids_for_task, &creds).await {
             for id in &ids_for_task {
                 let _ = st2.pending.set_status(*id, "error", &e);
             }
         }
-    });
+    }));
     Ok(ok_status(StatusCode::ACCEPTED, json!({"ok": true, "started": true, "ids": ids})))
 }
 
@@ -4579,7 +4621,48 @@ async fn pending_dismiss(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRes
         return Err(bad("缺少 id"));
     }
     let mut count = 0;
+    let mut offline_deleted: Vec<String> = Vec::new();
+    let mut offline_errors: Vec<String> = Vec::new();
+    let mut offline_hashes: HashSet<String> = HashSet::new();
     for id in ids {
+        let Some(entry) = st.pending.get(id) else { continue };
+        // 移除云推送记录时同步删除 115 官方离线任务记录，否则同磁力无法二次添加离线。
+        let url_str = json_str(&entry, "url");
+        let hash_opt = regex::Regex::new(r"(?i)btih:([0-9a-f]{32,40})").ok().and_then(|re| re.captures(url_str.as_str())).and_then(|c| c.get(1).map(|m| m.as_str().to_lowercase()));
+        if let Some(hash) = hash_opt {
+            let hash = hash.to_lowercase();
+            if offline_hashes.insert(hash.clone()) {
+                let acc = entry.get("account_id").and_then(Value::as_i64).unwrap_or(0);
+                let del: Result<(), String> = if native_active_for(&st, acc) {
+                    st.pan115.offline_delete(&hash).await.map_err(|e| e.to_string())
+                } else if let Ok(client) = st.pool.client_for(&json!({"account_id": acc})).await {
+                    let del_task_ids = client
+                        .offline_tasks_for(acc, false)
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|t| {
+                            let tid = t.get("task_id").or_else(|| t.get("id")).and_then(Value::as_str).unwrap_or("");
+                            let ih = t.get("info_hash").and_then(Value::as_str).unwrap_or("");
+                            tid.to_lowercase().contains(&hash) || ih.to_lowercase() == hash
+                        })
+                        .filter_map(|t| t.get("task_id").or_else(|| t.get("id")).and_then(Value::as_str).map(str::to_string))
+                        .collect::<Vec<_>>();
+                    if del_task_ids.is_empty() {
+                        Ok(())
+                    } else {
+                        client.request(Method::POST, "/api/files/offline-download/tasks/batch-delete", None, Some(json!({"task_ids": del_task_ids})))
+                            .await.map(|_| ()).map_err(|e| e.to_string())
+                    }
+                } else {
+                    Ok(())
+                };
+                match del {
+                    Ok(()) => offline_deleted.push(hash),
+                    Err(e) => offline_errors.push(format!("{hash}: {e}")),
+                }
+            }
+        }
         if st.pending.delete(id).map_err(|e| internal(e))? {
             count += 1;
         }
@@ -4588,6 +4671,8 @@ async fn pending_dismiss(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRes
         "ok": true,
         "deleted": count > 0,
         "count": count,
+        "offline_deleted": offline_deleted,
+        "offline_errors": offline_errors,
         "summary": pending_summary_with_actors(&st),
     })))
 }

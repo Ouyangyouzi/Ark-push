@@ -38,6 +38,17 @@ pub fn options_from(v: &Value) -> OrganizeOptions {
             o.min_size = x.max(0).saturating_mul(1024 * 1024);
         }
     }
+    // 后台自动整理（watch_and_auto / generate_pending）摊平 organize_opts 后调用 options_from，
+    // 这里把同一作业上下文里的前端勾选状态合并进来，保证「整理改名/清理垃圾/保留番号文件夹」
+    // 与请求完全一致，而不是回退到默认值。
+    if let Some(ctx) = crate::server::current_organize_run_ctx() {
+        o.cleanup = ctx.cleanup && o.cleanup;
+        o.rename = ctx.rename && o.rename;
+        o.keep_code_folder = ctx.keep_code_folder;
+        if ctx.min_size > 0 {
+            o.min_size = ctx.min_size;
+        }
+    }
     o
 }
 
@@ -122,84 +133,88 @@ fn classify(name: &str, size: i64, min_size: i64) -> (bool, &'static str) {
 
 fn suffixes(name: &str, code: &str) -> Vec<String> {
     let low = name.to_lowercase();
+    let up = code.to_uppercase();
+    // 与油猴脚本 115 改名规范一致：先剥离番号本体，避免把 PPV-1234567 当成后缀，
+    // 也能识别 FC2-PPV-1234567 / 100826_001 这类独立编号体系。
+    let body_pat = if up.starts_with("FC2-PPV-") {
+        let num = up.trim_start_matches("FC2-PPV-").trim_start_matches('0');
+        format!(r"(?:fc2[-_.\s]*(?:ppv[-_.\s]*)?|ppv[-_.\s]*)0*{}(?:[^0-9]|$)", num)
+    } else if let Some((a, b)) = up.rsplit_once('-') {
+        format!(r"{}[-_.\s]*0*{}(?:[^0-9]|$)", regex::escape(&a.to_lowercase()), b.trim_start_matches('0'))
+    } else {
+        regex::escape(&low)
+    };
+    let code_span = regex::Regex::new(&format!("(?i){body_pat}")).ok().and_then(|re| re.find(&low)).map(|m| (m.start(), m.end()));
+    let masked = low.clone();
+    let after = code_span.map(|(_, b)| &low[b..]).unwrap_or("");
     let mut tags = Vec::new();
-    if regex::Regex::new(r"中字|中文|字幕|中文字幕|chs|cht|big5|chinese|subtitle|subbed|(^|[-_.\s])c($|[-_.\s])")
-        .map(|r| r.is_match(&low))
-        .unwrap_or(false)
-    {
-        tags.push("C".to_string());
+    let add = |tags: &mut Vec<String>, t: &str| {
+        if !tags.iter().any(|x| x == t) { tags.push(t.to_string()); }
+    };
+    let has_ltx = regex::Regex::new(r"(?:^|[^a-z0-9])ltx(?:$|[^a-z0-9])").map(|r| r.is_match(&masked)).unwrap_or(false);
+    let has_c = regex::Regex::new(r"中字|中文|字幕|中文字幕|chs|cht|big5|gb|chinese|subtitle|subbed").map(|r| r.is_match(&low)).unwrap_or(false)
+        || regex::Regex::new(r"(?:^|[^a-z0-9])(?:uc|cu|unc|c|ch)(?:$|[^a-z0-9])").map(|r| r.is_match(after)).unwrap_or(false);
+    if has_ltx { add(&mut tags, "LTX"); }
+    if has_c { add(&mut tags, "C"); }
+    if !has_ltx && regex::Regex::new(r"破解|hack|crack|uncensored|uncensor|restored|无码|無碼").map(|r| r.is_match(&low)).unwrap_or(false) {
+        add(&mut tags, "破解");
     }
-    if regex::Regex::new(r"破解|hack|crack|uncensored|无码|無碼|restored")
-        .map(|r| r.is_match(&low))
-        .unwrap_or(false)
-    {
-        tags.push("破解".to_string());
+    if regex::Regex::new(r"流出|leak|leaked").map(|r| r.is_match(&low)).unwrap_or(false) {
+        add(&mut tags, "流出");
     }
-    if regex::Regex::new(r"流出|leak|leaked")
-        .map(|r| r.is_match(&low))
-        .unwrap_or(false)
-    {
-        tags.push("流出".to_string());
+    if regex::Regex::new(r"(?:^|[^a-z0-9])vr(?:$|[^a-z0-9])").map(|r| r.is_match(&low)).unwrap_or(false) {
+        add(&mut tags, "VR");
     }
-    if regex::Regex::new(r"(^|[^a-z0-9])vr([^a-z0-9]|$)")
-        .map(|r| r.is_match(&low))
-        .unwrap_or(false)
-    {
-        tags.push("VR".to_string());
+    if regex::Regex::new(r"(?:^|[^a-z0-9])8k(?:$|[^a-z0-9])").map(|r| r.is_match(&low)).unwrap_or(false) {
+        add(&mut tags, "8K");
     }
-    if regex::Regex::new(r"(^|[^a-z0-9])8k([^a-z0-9]|$)")
-        .map(|r| r.is_match(&low))
-        .unwrap_or(false)
-    {
-        tags.push("8K".to_string());
-    } else if regex::Regex::new(r"(^|[^a-z0-9])(4k|2160p|uhd)([^a-z0-9]|$)")
-        .map(|r| r.is_match(&low))
-        .unwrap_or(false)
-    {
-        tags.push("4K".to_string());
-    } else if regex::Regex::new(r"(^|[^a-z0-9])1080p([^a-z0-9]|$)")
-        .map(|r| r.is_match(&low))
-        .unwrap_or(false)
-    {
-        tags.push("1080P".to_string());
-    } else if regex::Regex::new(r"(^|[^a-z0-9])720p([^a-z0-9]|$)")
-        .map(|r| r.is_match(&low))
-        .unwrap_or(false)
-    {
-        tags.push("720P".to_string());
+    if regex::Regex::new(r"(?:^|[^a-z0-9])(?:4k|2160p|uhd)(?:$|[^a-z0-9])").map(|r| r.is_match(&low)).unwrap_or(false) {
+        add(&mut tags, "4K");
     }
-    if regex::Regex::new(r"(^|[^a-z0-9])60\s*fps([^a-z0-9]|$)")
-        .map(|r| r.is_match(&low))
-        .unwrap_or(false)
-    {
-        tags.push("60FPS".to_string());
+    if regex::Regex::new(r"(?:^|[^a-z0-9])1440p(?:$|[^a-z0-9])").map(|r| r.is_match(&low)).unwrap_or(false) {
+        add(&mut tags, "1440P");
     }
-    if regex::Regex::new(r"(^|[^a-z0-9])120\s*fps([^a-z0-9]|$)")
-        .map(|r| r.is_match(&low))
-        .unwrap_or(false)
-    {
-        tags.push("120FPS".to_string());
+    if regex::Regex::new(r"(?:^|[^a-z0-9])(?:1080p|fhd|x1080x)(?:$|[^a-z0-9])|\.h265\b").map(|r| r.is_match(&low)).unwrap_or(false) {
+        add(&mut tags, "1080P");
     }
-    if low.contains("ltx") {
-        tags.push("LTX".to_string());
+    if regex::Regex::new(r"(?:^|[^a-z0-9])(?:720p|hd)(?:$|[^a-z0-9])").map(|r| r.is_match(&low)).unwrap_or(false)
+        && !tags.iter().any(|x| x == "1080P" || x == "4K" || x == "8K") {
+        add(&mut tags, "720P");
     }
-    if let Some(c) = regex::Regex::new(r"(?:part|pt|cd|disc|vol|volume|ep)\s*(\d{1,3}|[ab])")
-        .ok()
-        .and_then(|r| r.captures(&low))
-    {
-        tags.push(format!("cd{}", &c[1].to_lowercase()));
+    if regex::Regex::new(r"(?:^|[^a-z0-9])60\s*fps(?:$|[^a-z0-9])").map(|r| r.is_match(&low)).unwrap_or(false) {
+        add(&mut tags, "60FPS");
     }
-    // 保持稳定顺序，去重
-    let order = ["C", "8K", "4K", "1080P", "720P", "VR", "60FPS", "120FPS", "LTX", "破解", "流出"];
-    tags.sort_by_key(|t| order.iter().position(|x| x == t).unwrap_or(if t.starts_with("cd") { 20 } else { 30 }));
+    if regex::Regex::new(r"(?:^|[^a-z0-9])120\s*fps(?:$|[^a-z0-9])").map(|r| r.is_match(&low)).unwrap_or(false) {
+        add(&mut tags, "120FPS");
+    }
+    if let Some(cap) = regex::Regex::new(r"(?:^|[^a-z0-9])(8k|4k|2160p|1440p|1080p|fhd|720p|uhd)(60|120)(?:\s*fps)?(?:$|[^a-z0-9])")
+        .ok().and_then(|r| r.captures(&low)) {
+        let res = match cap.get(1).map(|m| m.as_str()).unwrap_or("") {
+            "8k" => "8K", "4k" | "2160p" | "uhd" => "4K", "1440p" => "1440P",
+            "1080p" | "fhd" => "1080P", "720p" => "720P", _ => "",
+        };
+        if !res.is_empty() { add(&mut tags, res); }
+        add(&mut tags, &format!("{}FPS", cap.get(2).map(|m| m.as_str()).unwrap_or("")));
+    }
+    let cd_pat = r"(?:part|pt|cd|disc|vol|volume|ep|sp)[-_.\s\[\](){}]*0*(\d{1,3}|[ab])(?:$|[^a-z0-9])";
+    let cd_in_body = regex::Regex::new(cd_pat).ok().and_then(|r| r.captures(&low));
+    let cd_in_after = regex::Regex::new(&format!(r"{body_pat}[-_.\s\[\](){{}}]*0*(\d{{1,3}}|[ab])(?:$|[^a-z0-9])")).ok()
+        .and_then(|r| r.captures(&low));
+    if let Some(cap) = cd_in_body.or(cd_in_after) {
+        let n = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+        let n = if n.len() > 1 && n.chars().all(|c| c.is_ascii_digit()) {
+            n.trim_start_matches('0').to_string()
+        } else { n.to_lowercase() };
+        add(&mut tags, &format!("cd{n}"));
+    }
+    let order = ["C", "8K", "4K", "1440P", "1080P", "720P", "VR", "60FPS", "120FPS", "LTX", "破解", "流出"];
+    tags.sort_by_key(|t| {
+        if t.starts_with("cd") { 20 } else { order.iter().position(|x| x == t).unwrap_or(30) }
+    });
     tags.dedup();
-    // 番号本身已经带 C 后缀时，不再重复追加一个 C。
-    if code.to_uppercase().ends_with("-C") {
-        tags.retain(|t| t != "C");
-    }
+    if up.ends_with("-C") { tags.retain(|t| t != "C"); }
     tags
 }
-
 fn target_name(original: &str, code: &str) -> String {
     let ext = match original.rfind('.') {
         Some(i) if i + 1 < original.len() => &original[i..],

@@ -112,10 +112,18 @@ pub fn detect_episode(text: &str) -> (Option<i64>, Option<i64>) {
 
 pub fn detect_code(text: &str) -> Option<String> {
     static RE: std::sync::OnceLock<FRegex> = std::sync::OnceLock::new();
+    static FC2_RE: std::sync::OnceLock<FRegex> = std::sync::OnceLock::new();
+    // FC2 / FC2-PPV 是独立编号体系，不能被通用 ([A-Z]{2,6}) 规则截成 PPV-XXXXXXX
+    let fc2 = FC2_RE.get_or_init(|| {
+        FRegex::new(r"(?<![A-Z0-9])(?:FC2[-_\s]*(?:PPV[-_\s]*)?|PPV[-_\s]*)(\d{6,9})(?!\d)").unwrap()
+    });
+    let up = text.to_uppercase();
+    if let Ok(Some(c)) = fc2.captures(&up) {
+        return Some(format!("FC2-PPV-{}", c.get(1)?.as_str()));
+    }
     let re = RE.get_or_init(|| {
         FRegex::new(r"(?<![A-Z0-9])([A-Z]{2,6})[-_\s](\d{2,7})(?!\d)").unwrap()
     });
-    let up = text.to_uppercase();
     if let Ok(Some(c)) = re.captures(&up) {
         let a = c.get(1)?.as_str();
         let b = c.get(2)?.as_str();
