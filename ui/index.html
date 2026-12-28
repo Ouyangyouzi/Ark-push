@@ -5273,8 +5273,8 @@
             <div class="enh-hero-main">
               <span class="enh-hero-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M17.5 19a4.5 4.5 0 0 0 .4-9A7 7 0 0 0 4.7 12 4 4 0 0 0 6 19.9h11.5z"/><path d="M12 16V8m0 0-3 3m3-3 3 3"/></svg></span>
               <div class="enh-hero-copy">
-                <h3>云推送 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="油猴脚本「Ark 离线推送 / 云推送」使用的演员文件夹自动匹配。这里设置自动文件夹匹配的搜索范围，保存后会立即生效并清理后端演员目录缓存；油猴脚本请求 /api/match、/api/actor/dirs 时只会返回范围内的结果。">?</span></h3>
-                <div class="enh-hero-desc">用于油猴脚本「Ark 离线推送」的演员文件夹匹配。可锁定自动匹配搜索范围，避免全盘扫描和命中范围外的演员文件夹。</div>
+                <h3>云推送 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="油猴脚本「Ark 离线推送 / 云推送」使用的演员文件夹自动匹配，固定为全局搜索；缓存命中与到期 Emby 校验保留正常生效。">?</span></h3>
+                <div class="enh-hero-desc">用于油猴脚本「Ark 离线推送」的演员文件夹匹配，全局搜索并配合缓存与 Emby 校验保留。</div>
               </div>
               <div class="enh-hero-actions"><span class="sub-badge" id="cloudPushScopeBadge">全局搜索</span></div>
             </div>
@@ -5298,24 +5298,12 @@
             <div class="enh-card-head">
               <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v2"/><circle cx="16" cy="16" r="3.2"/><path d="m18.4 18.4 2.1 2.1"/></svg></span>
               <div class="enh-card-copy">
-                <div class="enh-card-title">功能设置 · 自动文件夹匹配 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="云推送自动文件夹匹配范围：目录搜索固定在已添加的一个或多个目录；存储池搜索按整个驱动器/存储账号；全局搜索跨全部存储池与目录。修改范围后后端会清理演员路径、目录与桶缓存，立即按新范围匹配。">?</span></div>
-                <div class="enh-card-sub">锁定的搜索结果将限定在所选范围内的演员文件夹</div>
+                <div class="enh-card-title">功能设置 · 自动文件夹匹配 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="云推送自动文件夹匹配固定为全局搜索；缓存命中与到期 Emby 校验保留仍正常生效。">?</span></div>
+                <div class="enh-card-sub">全局搜索演员文件夹，配合下方缓存与 Emby 校验保留提速</div>
               </div>
             </div>
             <div class="dl-field-block">
-              <div class="dl-field-label"><span>搜索范围</span><span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="目录搜索固定在已添加的一个或多个目录下查找（可跨本地硬盘与网盘账号，支持添加多个目录）；存储池搜索按整个存储池（每个驱动器/存储账号）查找，只选驱动器不能选择子目录；全局搜索跨全部存储池与目录查找。手动选择文件夹不受此范围限制。">?</span></div>
-              <div class="dl-scope-bar">
-                <div class="dl-scope-seg">
-                  <button class="btn sm" type="button" id="cpScopeVolBtn" title="只在已添加的固定目录内匹配演员文件夹（支持添加多个目录）">目录搜索</button>
-                  <button class="btn sm" type="button" id="cpScopePoolBtn" title="按整个存储池（本地硬盘或网盘账号）匹配演员文件夹，只选驱动器不能选择目录">存储池搜索</button>
-                  <button class="btn sm primary" type="button" id="cpScopeGlobalBtn" title="跨全部存储池与目录匹配演员文件夹">全局搜索</button>
-                </div>
-              </div>
-              <div class="dl-scope-tools">
-                <button class="btn sm" type="button" id="cpScopePickBtn" title="打开目录选择窗口，添加固定匹配搜索目录">＋ 添加目录</button>
-                <button class="btn sm" type="button" id="cpScopePoolPickBtn" title="打开存储池选择窗口">＋ 添加存储池</button>
-              </div>
-              <div class="dl-scope-state"><span class="dl-scope-dot" aria-hidden="true"></span><div id="cpScopeCurrent">正在读取匹配范围…</div></div>
+              <div class="cp-scope-global-note">云推送自动文件夹匹配固定为全局搜索（115 网盘底层不支持按目录服务端检索，已移除目录搜索 / 存储池搜索范围限制）。缓存与「到期未命中时用 Emby 校验保留」仍正常生效。</div>
             </div>
             <div id="cpSettingsStatus" class="dl-save-status"></div>
           </div>

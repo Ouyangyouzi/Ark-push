@@ -941,52 +941,11 @@ fn invalidate_actor_caches_for_payload(st: &AppState, payload: &Value) {
 const CLOUD_PUSH_SCOPE_SETTING: &str = "cloud_push_match_scope";
 
 fn current_cloud_push_scope(st: &AppState) -> Value {
-    let stored = st.state.get_setting(CLOUD_PUSH_SCOPE_SETTING, Value::Null);
-    if stored.is_object() {
-        if let Ok(v) = normalize_match_scope(&stored) {
-            return v;
-        }
-    }
-    // 旧版「ARK 离线演员匹配范围」迁移：account_id + path 列表 → 目录搜索。
-    if let Some(arr) = st
-        .state
-        .get_setting("ark_actor_roots", Value::Null)
-        .as_array()
-        .cloned()
-    {
-        let mut volumes: Vec<Value> = Vec::new();
-        for raw in arr {
-            let aid = raw
-                .get("account_id")
-                .and_then(|x| {
-                    x.as_i64()
-                        .or_else(|| x.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
-                })
-                .unwrap_or(0);
-            let p = raw
-                .get("path")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .replace('\\', "/")
-                .trim_matches('/')
-                .trim()
-                .to_string();
-            if p.is_empty() {
-                continue;
-            }
-            if let Some(vol) = normalize_scope_volume(&json!({"account_id": aid, "path": p})) {
-                volumes.push(vol);
-            }
-        }
-        if !volumes.is_empty() {
-            if let Ok(v) = normalize_match_scope(&json!({"mode": "volume", "volumes": volumes})) {
-                return v;
-            }
-        }
-    }
+    let _ = st;
+    // 115 网盘底层搜索接口不支持按目录服务端检索，目录/存储池范围限制不生效；
+    // 云推送演员匹配固定为全局搜索，保留缓存与到期 Emby 校验保留来降低接口调用。
     json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": []})
 }
-
 fn ark_actor_scope(st: &AppState) -> Vec<(i64, String)> {
     let scope = current_cloud_push_scope(st);
     match scope.get("mode").and_then(Value::as_str) {
@@ -22123,19 +22082,9 @@ async fn cloud_push_settings_get(State(st): State<Arc<AppState>>) -> ApiJson {
 }
 
 async fn cloud_push_settings_post(State(st): State<Arc<AppState>>, body: Bytes) -> ApiJson {
-    let v = parse_body(&body)?;
-    let raw = v.get("match_scope").cloned().unwrap_or(Value::Null);
-    let scope = if raw.is_null() {
-        json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": [], "updated_at": now_secs()})
-    } else if raw.is_object() {
-        let scope = normalize_match_scope(&raw).map_err(bad)?;
-        validate_match_scope_directories(&st, &scope).await.map_err(bad)?;
-        scope
-    } else {
-        return Err(bad("match_scope 格式无效"));
-    };
+    let _ = parse_body(&body);
+    let scope = json!({"mode": "global", "volume": Value::Null, "volumes": [], "pools": [], "updated_at": now_secs()});
     st.state.set_setting(CLOUD_PUSH_SCOPE_SETTING, scope);
-    // 搜索范围变化后，旧的演员路径缓存、目录缓存与桶缓存可能属于范围外，统一清理。
     st.dir_cache.clear();
     st.actor_paths.clear_all();
     st.bucket_cache.clear_all();
@@ -22147,7 +22096,6 @@ async fn cloud_push_settings_post(State(st): State<Arc<AppState>>, body: Bytes) 
         "match_scope": current_cloud_push_scope(&st),
     }))
 }
-
 async fn downloader_settings_get(State(st): State<Arc<AppState>>) -> ApiJson {
     let target = current_download_target(&st);
     json_ok(json!({
