@@ -779,11 +779,11 @@ async fn handle_inner(mut st: ProxyState, req: Request, prefix: Option<String>) 
                 let cache = st.meta_cache.read();
                 if let Some(entry) = cache.get(&key) {
                     if entry.at.elapsed() < ttl {
-                        return cached_response(&entry.status, &entry.content_type, &entry.body);
+                        return cached_response(entry.status, &entry.content_type, &entry.body);
                     }
                 }
             }
-            match proxy_upstream(&st, &method, &path, &query, &headers, body.clone()).await {
+            match upstream_response(&st, &method, &path, &query, &headers, body.clone()).await {
                 Ok(resp) => {
                     let status = StatusCode::from_u16(resp.status().as_u16())
                         .unwrap_or(StatusCode::BAD_GATEWAY);
