@@ -96,6 +96,7 @@ pub struct ProxyState {
     http: reqwest::Client,
     sources: Arc<RwLock<HashMap<String, SourceEntry>>>,
     tokens: Arc<RwLock<HashMap<String, CachedToken>>>,
+    meta_cache: Arc<RwLock<HashMap<String, MetaCacheEntry>>>,
     /// 主端口路径反代时的路径前缀（例如 `/emby-proxy`），独立端口监听时为空。
     prefix: String,
 }
