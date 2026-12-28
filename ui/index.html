@@ -18185,12 +18185,12 @@ async function loadDownloaderSettings(){
 function renderDownloaderScope(){
   const volBtn = $("dlScopeVolBtn"), poolBtn = $("dlScopePoolBtn"), globalBtn = $("dlScopeGlobalBtn");
   const pickBtn = $("dlScopePickBtn"), poolPickBtn = $("dlScopePoolPickBtn"), label = $("dlScopeCurrent");
-  if (!volBtn || !poolBtn || !globalBtn || !pickBtn || !poolPickBtn || !label) return;
+  if (!poolBtn || !globalBtn || !pickBtn || !poolPickBtn || !label) return;
   const scope = dlScopeCache || { mode: "global", volume: null, volumes: [], pools: [] };
   const vols = scopeVolumes(scope);
   const pools = scopePools(scope);
-  const mode = scope.mode === "volume" && vols.length ? "volume" : (scope.mode === "pool" && pools.length ? "pool" : "global");
-  volBtn.className = "btn sm" + (mode === "volume" ? " primary" : "");
+  const mode = volBtn && scope.mode === "volume" && vols.length ? "volume" : (scope.mode === "pool" && pools.length ? "pool" : "global");
+  if (volBtn) volBtn.className = "btn sm" + (mode === "volume" ? " primary" : "");
   poolBtn.className = "btn sm" + (mode === "pool" ? " primary" : "");
   globalBtn.className = "btn sm" + (mode === "global" ? " primary" : "");
   pickBtn.textContent = "＋ 添加目录";
@@ -18258,7 +18258,7 @@ $("dlSaveDirBrowse").addEventListener("click", () => {
   dpick.accountId = Number(t.account_id) || 0;
   openNetdiskPicker("dl_save");
 });
-$("dlScopeVolBtn").addEventListener("click", async () => {
+$("dlScopeVolBtn")?.addEventListener("click", async () => {
   const vols = scopeVolumes(dlScopeCache);
   if (!vols.length){ toast("请先添加至少一个要固定搜索的目录", true); openDownloaderScopePicker(); return; }
   const btn = $("dlScopeVolBtn");
@@ -18285,7 +18285,7 @@ $("dlScopePoolBtn").addEventListener("click", async () => {
   finally { btn.disabled = false; }
 });
 $("dlScopeGlobalBtn").addEventListener("click", async () => {
-  const btns = [$("dlScopeVolBtn"), $("dlScopePoolBtn"), $("dlScopeGlobalBtn")];
+  const btns = [$("dlScopeVolBtn"), $("dlScopePoolBtn"), $("dlScopeGlobalBtn")].filter(Boolean);
   btns.forEach(b => { b.disabled = true; });
   try {
     await saveDownloaderMatchScope({ mode: "global" });
@@ -18350,17 +18350,19 @@ function renderCloudPushScope(){
   const volBtn = $("cpScopeVolBtn"), poolBtn = $("cpScopePoolBtn"), globalBtn = $("cpScopeGlobalBtn");
   const pickBtn = $("cpScopePickBtn"), poolPickBtn = $("cpScopePoolPickBtn"), label = $("cpScopeCurrent");
   const badge = $("cloudPushScopeBadge");
-  if (!volBtn || !poolBtn || !globalBtn || !pickBtn || !poolPickBtn || !label) return;
+  if (!poolBtn || !globalBtn || !poolPickBtn || !label) return;
   const scope = cpScopeCache || { mode: "global", volume: null, volumes: [], pools: [] };
   const vols = scopeVolumes(scope);
   const pools = scopePools(scope);
-  const mode = cloudPushScopeMode(scope);
-  volBtn.className = "btn sm" + (mode === "volume" ? " primary" : "");
+  const mode = volBtn ? cloudPushScopeMode(scope) : (scope.mode === "pool" && pools.length ? "pool" : "global");
+  if (volBtn) volBtn.className = "btn sm" + (mode === "volume" ? " primary" : "");
   poolBtn.className = "btn sm" + (mode === "pool" ? " primary" : "");
   globalBtn.className = "btn sm" + (mode === "global" ? " primary" : "");
-  pickBtn.textContent = "＋ 添加目录";
+  if (pickBtn){
+    pickBtn.textContent = "＋ 添加目录";
+    pickBtn.style.display = mode === "pool" ? "none" : "";
+  }
   poolPickBtn.textContent = "＋ 添加存储池";
-  pickBtn.style.display = mode === "pool" ? "none" : "";
   poolPickBtn.style.display = mode === "volume" ? "none" : "";
   if (badge){
     badge.textContent = mode === "volume" ? ("目录搜索 · " + vols.length + " 个") : (mode === "pool" ? ("存储池搜索 · " + pools.length + " 个") : "全局搜索");
@@ -18575,7 +18577,7 @@ $("cpScopePoolBtn")?.addEventListener("click", async () => {
   finally { btn.disabled = false; }
 });
 $("cpScopeGlobalBtn")?.addEventListener("click", async () => {
-  const btns = [$("cpScopeVolBtn"), $("cpScopePoolBtn"), $("cpScopeGlobalBtn")];
+  const btns = [$("cpScopeVolBtn"), $("cpScopePoolBtn"), $("cpScopeGlobalBtn")].filter(Boolean);
   btns.forEach(b => { b.disabled = true; });
   try {
     await saveCloudPushMatchScope({ mode: "global" });
