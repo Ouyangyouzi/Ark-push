@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde_json::Value;
 
-const MAX_ENTRIES: usize = 512;
+const MAX_ENTRIES: usize = 4096;
 
 /// 缓存策略：命中 TTL、空结果 TTL、错误结果 TTL、过期兜底窗口、单次计算上限。
 #[derive(Debug, Clone)]
@@ -90,6 +90,25 @@ pub struct CachedResult {
 impl ApiCache {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 只读查询（含过期兜底），不触发计算。用于「同一番号第二次匹配直接走缓存」。
+    pub fn get(&self, key: &str) -> Option<CachedResult> {
+        let now = Instant::now();
+        let mut store = self.store.lock();
+        Self::lookup(&mut store, key, now).map(|(body, outcome)| CachedResult { body, outcome })
+    }
+
+    /// 把已计算出的有效结果同时写入另一个缓存键（例如忽略演员提示的番号主键）。
+    pub fn remember(&self, key: &str, body: &Value, policy: &CachePolicy) {
+        let now = Instant::now();
+        let (fresh_until, stale_until) = Self::classify_ttl(body, policy, now);
+        let mut store = self.store.lock();
+        store.entries.insert(
+            key.to_string(),
+            Entry::new(body.clone(), now, fresh_until, stale_until),
+        );
+        Self::prune(&mut store, now);
     }
 
     fn classify_ttl(body: &Value, policy: &CachePolicy, now: Instant) -> (Instant, Instant) {
@@ -352,6 +371,17 @@ mod tests {
         ).await.unwrap();
         assert!(run.outcome.cached);
         assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn remember_positive_result_for_shared_key() {
+        let cache = ApiCache::new();
+        let policy = CachePolicy::default();
+        let body = json!({"ok": true, "items": [{"id": "1"}]});
+        cache.remember("ark_match:code=TEST", &body, &policy);
+        let hit = cache.get("ark_match:code=TEST").expect("shared match cache hit");
+        assert!(hit.outcome.cached);
+        assert_eq!(hit.body["items"][0]["id"], "1");
     }
 
     #[tokio::test]

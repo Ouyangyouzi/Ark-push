@@ -14808,7 +14808,10 @@ async fn ark_find_by_code_cached(st: Arc<AppState>, v: Value) -> Result<Value, A
             .join("|");
         sha1_hex(&raw)
     };
-    let cache_key = format!("ark_match:acct={want}:code={key}:actors={actor_key}:scope={scope_key}");
+    // 番号匹配结果与页面上的演员提示无关：同一番号第二次匹配时优先命中
+    // 「忽略演员提示」的主缓存键，避免列表页每次演员列表不同就重新检索。
+    let base_key = format!("ark_match:acct={want}:code={key}:scope={scope_key}");
+    let cache_key = format!("{base_key}:actors={actor_key}");
     let policy = crate::api_cache::CachePolicy {
         hit_ttl: Duration::from_secs(45 * 60),
         empty_ttl: Duration::from_secs(180),
@@ -14816,6 +14819,24 @@ async fn ark_find_by_code_cached(st: Arc<AppState>, v: Value) -> Result<Value, A
         stale_window: Duration::from_secs(2 * 3600),
         compute_timeout: Duration::from_secs(32),
     };
+    if !fresh {
+        if let Some(hit) = st.api_cache.get(&base_key) {
+            let has_items = hit
+                .body
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|items| !items.is_empty())
+                .unwrap_or(false);
+            if has_items {
+                let mut body = hit.body;
+                body["cached"] = json!(true);
+                body["stale"] = json!(hit.outcome.stale);
+                body["cache_age_secs"] = json!(hit.outcome.age_secs);
+                inject_risk_meta(&mut body).await;
+                return Ok(body);
+            }
+        }
+    }
     let timeout_value = json!({
         "ok": true,
         "items": [],
@@ -14831,7 +14852,7 @@ async fn ark_find_by_code_cached(st: Arc<AppState>, v: Value) -> Result<Value, A
             crate::api_cache::CacheRequest {
                 key: cache_key,
                 fresh,
-                policy,
+                policy: policy.clone(),
                 timeout_value,
             },
             || async move {
@@ -14861,6 +14882,14 @@ async fn ark_find_by_code_cached(st: Arc<AppState>, v: Value) -> Result<Value, A
     match cached {
         Ok(result) => {
             let mut body = result.body;
+            let has_items = body
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|items| !items.is_empty())
+                .unwrap_or(false);
+            if has_items {
+                st.api_cache.remember(&base_key, &body, &policy);
+            }
             body["cached"] = json!(result.outcome.cached);
             body["stale"] = json!(result.outcome.stale);
             body["cache_age_secs"] = json!(result.outcome.age_secs);
