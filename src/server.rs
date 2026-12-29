@@ -14385,18 +14385,19 @@ async fn play_transcode(
         return ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("创建转码目录失败:{e}"))
             .into_response();
     }
-    let host = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("127.0.0.1:5866")
-        .to_string();
+    // FFmpeg 跑在容器里，源地址必须用容器本机监听端口；
+    // 请求头里的 Host 是反代域名，容器内不一定能访问到。
     let src_url = {
         let mut src = url::form_urlencoded::Serializer::new(String::new());
         src.append_pair("account_id", &account_id.to_string());
         src.append_pair("file_id", &file_id);
         src.append_pair("file_name", &file_name);
         src.append_pair("proxy", "1");
-        format!("http://{}/api/play/stream?{}", host, src.finish())
+        format!(
+            "http://127.0.0.1:{}/api/play/stream?{}",
+            st.cfg.http_port,
+            src.finish()
+        )
     };
     let mut cmd = tokio::process::Command::new(&bin);
     cmd.arg("-hide_banner")
