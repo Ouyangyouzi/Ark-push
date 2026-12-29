@@ -1462,6 +1462,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/ark/v1/search", post(ark_v1_search))
         .route("/api/ark/v1/match", post(ark_v1_match))
         .route("/api/ark/v1/emby/search", post(ark_v1_emby_search))
+        .route("/api/ark/v1/locate", post(ark_v1_locate))
         .route("/api/ark/v1/match/config", get(ark_v1_match_config).post(ark_v1_match_config))
         .route("/api/ark/v1/match-dir", post(ark_v1_match_dir))
         .route("/api/ark/v1/play", post(ark_v1_play))
@@ -15601,34 +15602,250 @@ async fn emby_search_by_code(auth: &EmbyAuth, code: &str) -> Result<Vec<Value>, 
     Ok(out)
 }
 
+fn locate_strm_target_from_text(text: &str) -> Option<(i64, String, String)> {
+    const MARKER: &str = "/api/strm/play/";
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let pos = line.find(MARKER)?;
+    let suffix = line[pos + MARKER.len()..].trim();
+    let (account, file_key, name) = crate::strm_tasks::parse_play_target(suffix)?;
+    let account_id = account.trim().parse::<i64>().ok()?;
+    let file_id = crate::playback::decode_file_key(&file_key);
+    if file_id.is_empty() {
+        return None;
+    }
+    Some((account_id, file_id, name))
+}
+
+/// Emby 返回的 Path 可能是后端自己挂载的 .strm 路径，也可能是 Emby 容器里的路径。
+/// 先按后端 STRM_ROOT 直接解析；失败时从路径尾部逐级尝试拼到 STRM_ROOT，
+/// 兼容 Emby 与后端挂载点前缀不同的情况。
+fn find_strm_file_for_emby_path(st: &AppState, raw_path: &str) -> Option<PathBuf> {
+    let raw = raw_path.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some(p) = local_strm_path(st, raw) {
+        return Some(p);
+    }
+    let norm = raw.replace('\\', "/");
+    let parts: Vec<&str> = norm
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let root = FsPath::new(&st.cfg.strm_root);
+    for start in 0..parts.len() {
+        if parts[start..].iter().any(|p| *p == "..") {
+            continue;
+        }
+        let candidate = root.join(parts[start..].join("/"));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn user_facing_pool_label(label: &str) -> String {
+    match label.trim() {
+        "本地存储" => "本地磁盘".to_string(),
+        other => other.to_string(),
+    }
+}
+
+async fn locate_emby_path_cached(
+    st: &AppState,
+    raw_path: &str,
+    labels: &mut HashMap<i64, String>,
+) -> Result<Value, String> {
+    let raw = raw_path.trim();
+    if raw.is_empty() {
+        return Err("缺少媒体路径".into());
+    }
+    let (account_id, file_id, fallback_name) = if raw.contains("/api/strm/play/") {
+        locate_strm_target_from_text(raw)
+            .ok_or_else(|| "媒体路径不是 Ark-push 生成的播放地址，无法定位网盘目录".to_string())?
+    } else {
+        let file = find_strm_file_for_emby_path(st, raw)
+            .ok_or_else(|| "未找到对应的 STRM 文件，无法定位网盘目录".to_string())?;
+        let text = tokio::fs::read_to_string(&file)
+            .await
+            .map_err(|e| format!("读取 STRM 文件失败: {e}"))?;
+        locate_strm_target_from_text(&text).ok_or_else(|| {
+            "该 STRM 文件不是 Ark-push 生成的播放地址，无法定位网盘目录".to_string()
+        })?
+    };
+    if account_id == LOCAL_ACCOUNT_ID {
+        let norm = file_id.replace('\\', "/").trim_matches('/').to_string();
+        let (parent, name) = match norm.rsplit_once('/') {
+            Some((p, n)) => (p.to_string(), n.to_string()),
+            None => (String::new(), norm.clone()),
+        };
+        return Ok(json!({
+            "ok": true,
+            "account_id": LOCAL_ACCOUNT_ID,
+            "path": parent,
+            "name": if name.is_empty() { fallback_name } else { name },
+            "file_id": norm,
+            "label": "本地磁盘",
+            "source": "local",
+        }));
+    }
+    let candidates: Vec<i64> = if account_id == 0 || account_id == NATIVE_ACCOUNT_ID {
+        vec![0, NATIVE_ACCOUNT_ID]
+    } else {
+        vec![account_id]
+    };
+    let mut src_path = String::new();
+    for cid in candidates {
+        if let Some(p) = st.fileindex.path_for_file_id(cid, &file_id) {
+            if !p.trim().is_empty() {
+                src_path = p;
+                break;
+            }
+        }
+    }
+    if src_path.is_empty() {
+        return Err(
+            "未在存储池目录缓存中找到源文件所在目录，请先在 Ark-push 打开一次对应目录或刷新索引后重试"
+                .into(),
+        );
+    }
+    let norm = src_path.replace('\\', "/").trim_matches('/').to_string();
+    let (parent, name) = match norm.rsplit_once('/') {
+        Some((p, n)) => (p.to_string(), n.to_string()),
+        None => (String::new(), norm.clone()),
+    };
+    let out_account =
+        if account_id == NATIVE_ACCOUNT_ID || (account_id == 0 && st.pan115.is_connected()) {
+            NATIVE_ACCOUNT_ID
+        } else {
+            account_id
+        };
+    let label = if let Some(cached) = labels.get(&out_account) {
+        cached.clone()
+    } else {
+        let (_, raw_label) = actor_store_for_account_with_label(st, out_account).await;
+        let label = user_facing_pool_label(&raw_label);
+        let label = if label.trim().is_empty() {
+            "网盘".to_string()
+        } else {
+            label
+        };
+        labels.insert(out_account, label.clone());
+        label
+    };
+    Ok(json!({
+        "ok": true,
+        "account_id": out_account,
+        "path": parent,
+        "name": if name.is_empty() { fallback_name } else { name },
+        "file_id": file_id,
+        "source_path": norm,
+        "label": label,
+        "source": "cloud",
+    }))
+}
+
+async fn locate_emby_path(st: &AppState, raw_path: &str) -> Result<Value, String> {
+    let mut labels = HashMap::new();
+    locate_emby_path_cached(st, raw_path, &mut labels).await
+}
+
+async fn ark_v1_locate(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let raw = {
+        let p = json_str(&v, "path");
+        if p.trim().is_empty() {
+            json_str(&v, "item_path")
+        } else {
+            p
+        }
+    };
+    match locate_emby_path(st.as_ref(), &raw).await {
+        Ok(info) => v1_value(info, "locate"),
+        Err(e) => v1_value(json!({"ok": false, "error": e}), "locate"),
+    }
+}
+
 /// 只读匹配服务配置：给油猴脚本确认「后端 Emby 缓存」与「脚本配置的 Emby」
 /// 是否指向同一台服务器，避免多 Emby 场景下误用另一台服务器的搜索结果。
-/// 只返回地址/服务类型，不返回任何 API Key 或密码。
+/// 只返回地址/服务类型/打开目录开关，不返回任何 API Key 或密码。
 async fn ark_v1_match_config(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiJson {
     let _v = v1_begin!(st, headers, body);
+    let raw_cfg = st.state.match_config();
+    let raw_service = raw_cfg
+        .get("service")
+        .and_then(Value::as_str)
+        .unwrap_or("emby")
+        .trim()
+        .to_ascii_lowercase();
+    let raw_service = if raw_service.is_empty() {
+        "emby".to_string()
+    } else {
+        raw_service
+    };
+    let open_dir = raw_cfg
+        .get("svcs")
+        .and_then(|svcs| svcs.get(&raw_service))
+        .and_then(|c| c.get("open_dir"))
+        .and_then(Value::as_bool)
+        .or_else(|| raw_cfg.get("open_dir").and_then(Value::as_bool))
+        .unwrap_or(true);
+    let mut svcs_out = Map::new();
+    if let Some(obj) = raw_cfg.get("svcs").and_then(Value::as_object) {
+        for (k, c) in obj {
+            let od = c
+                .get("open_dir")
+                .and_then(Value::as_bool)
+                .unwrap_or(open_dir);
+            svcs_out.insert(
+                k.clone(),
+                json!({"url": json_str(c, "url"), "open_dir": od}),
+            );
+        }
+    }
     match emby_stored_cfg(&st) {
-        Ok((service, cfg)) => v1_value(json!({
-            "ok": true,
-            "enabled": true,
-            "service": service,
-            "url": json_str(&cfg, "url"),
-            "svcs": {
-                service: {
-                    "url": json_str(&cfg, "url"),
-                }
-            }
-        }), "match-config"),
-        Err(e) => v1_value(json!({
-            "ok": true,
-            "enabled": false,
-            "service": "",
-            "url": "",
-            "error": e,
-        }), "match-config"),
+        Ok((service, cfg)) => {
+            let url = json_str(&cfg, "url");
+            svcs_out.insert(
+                service.clone(),
+                json!({"url": url.clone(), "open_dir": open_dir}),
+            );
+            v1_value(json!({
+                "ok": true,
+                "enabled": true,
+                "service": service,
+                "url": url,
+                "open_dir": open_dir,
+                "svcs": Value::Object(svcs_out),
+            }), "match-config")
+        }
+        Err(e) => {
+            svcs_out.insert(
+                raw_service.clone(),
+                json!({"url": "", "open_dir": open_dir}),
+            );
+            v1_value(json!({
+                "ok": true,
+                "enabled": false,
+                "service": raw_service,
+                "url": "",
+                "open_dir": open_dir,
+                "svcs": Value::Object(svcs_out),
+                "error": e,
+            }), "match-config")
+        }
     }
 }
 
@@ -15689,6 +15906,7 @@ async fn ark_v1_emby_search(
     let auth_inner = auth.clone();
     let code_inner = code.clone();
     let svc_inner = stored_service.clone();
+    let st_inner = st.clone();
     let cached = st
         .api_cache
         .run(
@@ -15700,7 +15918,30 @@ async fn ark_v1_emby_search(
             },
             || async move {
                 match emby_search_by_code(&auth_inner, &code_inner).await {
-                    Ok(items) => json!({"ok": true, "items": items, "service": svc_inner}),
+                    Ok(mut items) => {
+                        // 顺手把每个 Emby 结果的 STRM 源目录定位出来，油猴脚本可直接在
+                        // Emby 匹配旁显示「115网盘目录 / 本地磁盘 / 夸克网盘」按钮。
+                        let mut labels: HashMap<i64, String> = HashMap::new();
+                        for it in items.iter_mut() {
+                            let path = it
+                                .get("Path")
+                                .and_then(Value::as_str)
+                                .or_else(|| it.get("path").and_then(Value::as_str))
+                                .unwrap_or("")
+                                .to_string();
+                            if path.trim().is_empty() {
+                                continue;
+                            }
+                            if let Ok(info) =
+                                locate_emby_path_cached(st_inner.as_ref(), &path, &mut labels).await
+                            {
+                                if let Some(obj) = it.as_object_mut() {
+                                    obj.insert("_arkOpenDir".into(), info);
+                                }
+                            }
+                        }
+                        json!({"ok": true, "items": items, "service": svc_inner})
+                    }
                     Err(e) => json!({
                         "ok": false,
                         "items": [],

@@ -964,8 +964,25 @@
   .player-ov .player-head .btn,.player-ov .player-head .btn.ghost{flex:0 0 auto;color:#f1f5f9;border-color:rgba(255,255,255,.34);background:rgba(255,255,255,.1);font-weight:650;text-shadow:0 1px 2px rgba(0,0,0,.45)}
   .player-ov .player-head .btn:hover{color:#fff;border-color:rgba(255,255,255,.62);background:rgba(255,255,255,.2)}
   .player-ov .player-head .btn.hidden{display:none}
-  .player-box video{width:100%;max-height:80vh;background:#000;border-radius:var(--r-lg);outline:none;
+  .player-box video{width:100%;max-height:calc(82vh - 64px);background:#000;border-radius:var(--r-lg);outline:none;
     box-shadow:var(--shadow-lg)}
+  .player-ctrl{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid rgba(255,255,255,.16);border-radius:12px;background:rgba(12,16,26,.88);color:#e9ecf3;font:12px/1.3 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;flex-wrap:wrap}
+  .pctrl-btn{flex:0 0 auto;height:28px;min-width:28px;padding:0 8px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:rgba(255,255,255,.08);color:#f1f5f9;font:700 12px/1 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;cursor:pointer;white-space:nowrap}
+  .pctrl-btn:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.35)}
+  .pctrl-seek{flex:1 1 180px;min-width:120px;height:20px;margin:0;accent-color:#7c8cff;cursor:pointer}
+  .pctrl-time{flex:0 0 auto;min-width:84px;text-align:center;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .pctrl-vol{flex:0 0 90px;width:90px;height:20px;margin:0;accent-color:#7c8cff;cursor:pointer}
+  .player-quick-settings{position:fixed;z-index:200;width:270px;padding:12px;border:1px solid rgba(255,255,255,.18);border-radius:12px;background:rgba(12,16,26,.96);color:#e9ecf3;box-shadow:0 18px 48px rgba(0,0,0,.55);font:12.5px/1.4 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;backdrop-filter:blur(14px)}
+  .player-quick-settings.hidden{display:none}
+  .pqs-title{font-weight:750;margin-bottom:10px}
+  .pqs-row{display:flex;align-items:center;gap:8px;margin:8px 0}
+  .pqs-row input[type=range]{flex:1;min-width:0;accent-color:#7c8cff}
+  .pqs-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+  .pqs-foot .btn{color:#f1f5f9;border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.1)}
+  .pqs-foot .btn.primary{background:var(--accent);border-color:transparent;color:#fff}
+  .player-gesture{position:fixed;z-index:300;transform:translate(-50%,-50%);padding:10px 16px;border-radius:999px;background:rgba(2,6,23,.84);border:1px solid rgba(255,255,255,.26);color:#fff;font:700 14px/1.2 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;pointer-events:none;opacity:0;transition:opacity .15s ease;white-space:nowrap}
+  .player-gesture.show{opacity:1}
+  .pctrl-seek,.pctrl-vol{touch-action:manipulation}
   .player-side{flex:0 0 280px;min-width:0;display:flex;flex-direction:column;border:1px solid rgba(255,255,255,.16);border-radius:14px;background:rgba(12,16,26,.88);overflow:hidden;max-height:88vh}
   .player-side.hidden{display:none}
   .player-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 12px;border-bottom:1px solid rgba(255,255,255,.12);color:#f1f5f9;font-size:13px}
@@ -6175,7 +6192,17 @@
         <button class="btn sm ghost hidden" id="btnPlayerLoc">打开目录</button>
         <button class="btn sm ghost" id="btnPlayerClose">关闭 (Esc)</button>
       </div>
-      <video id="playerVideo" controls autoplay playsinline></video>
+      <video id="playerVideo" autoplay playsinline></video>
+      <div class="player-ctrl" data-for="playerVideo">
+        <button class="pctrl-btn" data-pctrl="toggle" type="button" title="播放/暂停">▶</button>
+        <button class="pctrl-btn" data-pctrl="back" type="button" title="快退 10 秒">⏪ 10s</button>
+        <input class="pctrl-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
+        <button class="pctrl-btn" data-pctrl="fwd" type="button" title="快进 10 秒">⏩ 10s</button>
+        <span class="pctrl-time">00:00 / 00:00</span>
+        <button class="pctrl-btn" data-pctrl="mute" type="button" title="静音/取消静音">🔊</button>
+        <input class="pctrl-vol" type="range" min="0" max="100" step="1" value="80" aria-label="音量">
+        <button class="pctrl-btn" data-pctrl="settings" type="button" title="默认静音与音量设置">⚙</button>
+      </div>
     </div>
     <aside class="player-side hidden" id="playerSide" aria-label="当前文件夹视频">
       <div class="player-side-head"><b>当前文件夹视频</b><span class="sub" id="playerSideCount"></span></div>
@@ -6674,8 +6701,28 @@
       <button class="btn sm ghost" id="embyPlayerBack" type="button">返回列表</button>
       <button class="btn sm ghost" id="embyPlayerClose" type="button">关闭 (Esc)</button>
     </div>
-    <video id="embyPlayerVideo" controls autoplay playsinline></video>
+    <video id="embyPlayerVideo" autoplay playsinline></video>
+    <div class="player-ctrl" data-for="embyPlayerVideo">
+      <button class="pctrl-btn" data-pctrl="toggle" type="button" title="播放/暂停">▶</button>
+      <button class="pctrl-btn" data-pctrl="back" type="button" title="快退 10 秒">⏪ 10s</button>
+      <input class="pctrl-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
+      <button class="pctrl-btn" data-pctrl="fwd" type="button" title="快进 10 秒">⏩ 10s</button>
+      <span class="pctrl-time">00:00 / 00:00</span>
+      <button class="pctrl-btn" data-pctrl="mute" type="button" title="静音/取消静音">🔊</button>
+      <input class="pctrl-vol" type="range" min="0" max="100" step="1" value="80" aria-label="音量">
+      <button class="pctrl-btn" data-pctrl="settings" type="button" title="默认静音与音量设置">⚙</button>
+    </div>
     <div class="sub" id="embyPlayerMeta" style="color:#cbd5e1;font-size:12px;min-height:18px"></div>
+  </div>
+</div>
+
+<div class="player-quick-settings hidden" id="playerQuickSettings" role="dialog" aria-label="播放器默认设置">
+  <div class="pqs-title">播放器默认设置</div>
+  <label class="pqs-row"><input type="checkbox" id="pqsMuted"><span>默认静音</span></label>
+  <label class="pqs-row"><span>默认音量</span><input type="range" id="pqsVolume" min="0" max="100" step="1" value="80"><span id="pqsVolumeLabel">80%</span></label>
+  <div class="pqs-foot">
+    <button class="btn sm ghost" id="pqsClose" type="button">关闭</button>
+    <button class="btn sm primary" id="pqsSave" type="button">保存</button>
   </div>
 </div>
 
@@ -8905,7 +8952,259 @@ function applyPlayerAudioDefaults(video){
   const vol = Math.max(0, Math.min(100, Number(playerDefaultVolume) || 0));
   try { video.volume = vol / 100; } catch(e){}
   video.muted = !!playerDefaultMuted;
+  if (video._pctrlSync) video._pctrlSync();
 }
+/* ---------- 悬浮播放器自定义控制条（进度条在视频下方，不遮挡画面） ---------- */
+function playerFmtTime(sec){
+  const n = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(n / 3600), m = Math.floor((n % 3600) / 60), ss = n % 60;
+  return h ? (h + ":" + String(m).padStart(2,"0") + ":" + String(ss).padStart(2,"0"))
+    : (String(m).padStart(2,"0") + ":" + String(ss).padStart(2,"0"));
+}
+function playerVideoDuration(v){
+  if (!v) return 0;
+  const d = Number(v.duration);
+  if (Number.isFinite(d) && d > 0) return d;
+  try {
+    if (v.id === "playerVideo" && typeof tsSeekCtl !== "undefined" && tsSeekCtl && tsSeekCtl.meta){
+      const md = Number(tsSeekCtl.meta.duration);
+      if (Number.isFinite(md) && md > 0) return md;
+    }
+  } catch(e){}
+  return 0;
+}
+function playerSeekBy(v, delta){
+  if (!v) return;
+  const dur = playerVideoDuration(v);
+  let t = (Number(v.currentTime) || 0) + delta;
+  if (t < 0) t = 0;
+  if (dur > 0) t = Math.min(t, Math.max(0, dur - 0.2));
+  try { v.currentTime = t; } catch(e){}
+  syncPlayerCtrl(v);
+}
+function syncPlayerCtrl(v){
+  if (!v || !v.id) return;
+  const bar = document.querySelector('.player-ctrl[data-for="' + v.id + '"]');
+  if (!bar) return;
+  const seek = bar.querySelector(".pctrl-seek");
+  const time = bar.querySelector(".pctrl-time");
+  const toggle = bar.querySelector('[data-pctrl="toggle"]');
+  const mute = bar.querySelector('[data-pctrl="mute"]');
+  const vol = bar.querySelector(".pctrl-vol");
+  const cur = Number(v.currentTime) || 0;
+  const dur = playerVideoDuration(v);
+  if (seek && !bar._seeking) seek.value = dur > 0 ? String(Math.round(cur / dur * 1000)) : "0";
+  if (time) time.textContent = playerFmtTime(cur) + " / " + (dur > 0 ? playerFmtTime(dur) : "00:00");
+  if (toggle) toggle.textContent = v.paused ? "▶" : "⏸";
+  if (mute) mute.textContent = (v.muted || v.volume <= 0) ? "🔇" : "🔊";
+  if (vol) vol.value = String(Math.round((v.muted ? 0 : (Number(v.volume) || 0)) * 100));
+}
+function showPlayerGestureHint(v, text){
+  let el = $("playerGestureHint");
+  if (!el){
+    el = document.createElement("div");
+    el.id = "playerGestureHint";
+    el.className = "player-gesture";
+    document.body.appendChild(el);
+  }
+  try {
+    const r = v.getBoundingClientRect();
+    el.style.left = (r.left + r.width / 2) + "px";
+    el.style.top = (r.top + Math.max(70, Math.min(r.height * 0.32, 160))) + "px";
+  } catch(e){}
+  el.textContent = text;
+  el.classList.add("show");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { try { el.classList.remove("show"); } catch(e){} }, 700);
+}
+function bindPlayerGestures(v){
+  if (!v || v._pgestBound) return;
+  v._pgestBound = true;
+  let g = null;
+  const clearTimer = () => {
+    if (g && g.lpTimer){ clearTimeout(g.lpTimer); g.lpTimer = null; }
+    if (g && g.lpRepeat){ clearInterval(g.lpRepeat); g.lpRepeat = null; }
+  };
+  const stepLong = () => {
+    if (!g) return;
+    const dur = playerVideoDuration(v);
+    const delta = g.side === "left" ? 10 : -10;
+    let t = (Number(v.currentTime) || 0) + delta;
+    if (t < 0) t = 0;
+    if (dur > 0) t = Math.min(t, Math.max(0, dur - 0.2));
+    try { v.currentTime = t; } catch(e){}
+    g.lpTotal += delta;
+    const sec = Math.max(1, Math.abs(Math.round(g.lpTotal)));
+    showPlayerGestureHint(v, (g.side === "left" ? "⏩ 快进 " : "⏪ 快退 ") + sec + "s");
+    syncPlayerCtrl(v);
+  };
+  v.addEventListener("touchstart", ev => {
+    if (!ev.touches || ev.touches.length !== 1) return;
+    const t = ev.touches[0];
+    const r = v.getBoundingClientRect();
+    g = {
+      id: t.identifier,
+      x: t.clientX,
+      y: t.clientY,
+      startTime: Number(v.currentTime) || 0,
+      dur: playerVideoDuration(v),
+      width: Math.max(1, r.width),
+      side: t.clientX < r.left + r.width / 2 ? "left" : "right",
+      moved: false,
+      longPressed: false,
+      lpTotal: 0,
+      lpTimer: null,
+      lpRepeat: null,
+      at: Date.now()
+    };
+    g.lpTimer = setTimeout(() => {
+      if (!g || g.moved) return;
+      g.longPressed = true;
+      stepLong();
+      g.lpRepeat = setInterval(stepLong, 220);
+    }, 420);
+  }, { passive: true });
+  v.addEventListener("touchmove", ev => {
+    if (!g || !ev.touches || ev.touches.length !== 1) return;
+    const t = ev.touches[0];
+    if (t.identifier !== g.id) return;
+    if (g.longPressed){ ev.preventDefault(); return; }
+    const dx = t.clientX - g.x;
+    const dy = t.clientY - g.y;
+    if (!g.moved && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)){
+      g.moved = true;
+      clearTimer();
+    }
+    if (!g.moved) return;
+    if (Math.abs(dx) < Math.abs(dy)) return;
+    ev.preventDefault();
+    const deltaSec = (dx / g.width) * 120;
+    let target = g.startTime + deltaSec;
+    if (target < 0) target = 0;
+    if (g.dur > 0) target = Math.min(target, Math.max(0, g.dur - 0.2));
+    try { v.currentTime = target; } catch(e){}
+    const sec = Math.round(deltaSec);
+    showPlayerGestureHint(v, (sec >= 0 ? "⏩ +" : "⏪ ") + sec + "s");
+    syncPlayerCtrl(v);
+  }, { passive: false });
+  const endTouch = ev => {
+    if (!g) return;
+    clearTimer();
+    if (g.longPressed || g.moved){
+      try { ev.preventDefault(); } catch(e){}
+      g = null;
+      return;
+    }
+    const quickTap = Date.now() - g.at < 320;
+    g = null;
+    if (quickTap){
+      try {
+        if (v.paused){ const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); }
+        else v.pause();
+      } catch(e){}
+      syncPlayerCtrl(v);
+    }
+  };
+  v.addEventListener("touchend", endTouch, { passive: false });
+  v.addEventListener("touchcancel", () => { clearTimer(); g = null; }, { passive: true });
+}
+function initPlayerCtrl(v){
+  if (!v || v._pctrlReady) return;
+  v._pctrlReady = true;
+  const bar = document.querySelector('.player-ctrl[data-for="' + v.id + '"]');
+  if (!bar) return;
+  const seek = bar.querySelector(".pctrl-seek");
+  const vol = bar.querySelector(".pctrl-vol");
+  const sync = () => syncPlayerCtrl(v);
+  ["timeupdate","durationchange","loadedmetadata","play","pause","volumechange","ended","seeked"].forEach(ev => v.addEventListener(ev, sync));
+  bar.addEventListener("click", e => {
+    const btn = e.target.closest("[data-pctrl]");
+    if (!btn) return;
+    const act = btn.dataset.pctrl;
+    if (act === "toggle"){
+      try {
+        if (v.paused){ const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); }
+        else v.pause();
+      } catch(err){}
+      sync();
+    } else if (act === "back") playerSeekBy(v, -10);
+    else if (act === "fwd") playerSeekBy(v, 10);
+    else if (act === "mute"){ v.muted = !v.muted; sync(); }
+    else if (act === "settings"){ openQuickPlayerSettings(btn, v); }
+  });
+  if (seek){
+    seek.addEventListener("input", () => {
+      bar._seeking = true;
+      const dur = playerVideoDuration(v);
+      if (dur > 0){ try { v.currentTime = Number(seek.value) / 1000 * dur; } catch(e){} }
+    });
+    const endSeek = () => { bar._seeking = false; sync(); };
+    seek.addEventListener("change", endSeek);
+    seek.addEventListener("pointerup", endSeek);
+  }
+  if (vol) vol.addEventListener("input", () => {
+    const val = Math.max(0, Math.min(100, Number(vol.value) || 0));
+    try { v.volume = val / 100; } catch(e){}
+    if (val > 0 && v.muted) v.muted = false;
+    sync();
+  });
+  bindPlayerGestures(v);
+  v._pctrlSync = sync;
+  sync();
+}
+let quickSettingsVideo = null;
+function syncQuickPlayerSettings(){
+  const m = $("pqsMuted"), v = $("pqsVolume"), l = $("pqsVolumeLabel");
+  if (m) m.checked = !!playerDefaultMuted;
+  if (v) v.value = String(playerDefaultVolume);
+  if (l) l.textContent = playerDefaultVolume + "%";
+}
+function closeQuickPlayerSettings(){
+  const box = $("playerQuickSettings");
+  if (box) box.classList.add("hidden");
+  quickSettingsVideo = null;
+}
+function openQuickPlayerSettings(anchor, video){
+  const box = $("playerQuickSettings");
+  if (!box) return;
+  quickSettingsVideo = video || null;
+  syncQuickPlayerSettings();
+  box.classList.remove("hidden");
+  const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+  const w = 270, h = 170;
+  let left = r ? (r.left - w + r.width) : ((window.innerWidth - w) / 2);
+  let top = r ? (r.top - h - 10) : ((window.innerHeight - h) / 2);
+  left = Math.max(8, Math.min(window.innerWidth - w - 8, left));
+  top = Math.max(8, Math.min(window.innerHeight - h - 8, top));
+  box.style.left = left + "px";
+  box.style.top = top + "px";
+}
+async function saveQuickPlayerSettings(){
+  const muted = !!$("pqsMuted")?.checked;
+  const vol = Math.max(0, Math.min(100, Math.round(Number($("pqsVolume")?.value || 0))));
+  try {
+    const d = await api("/api/settings", { player_default_muted: muted, player_default_volume: vol });
+    applyPlayerSettingsPayload(d);
+    renderPlayerSettingsForm();
+    syncQuickPlayerSettings();
+    const cur = quickSettingsVideo;
+    if (cur) applyPlayerAudioDefaults(cur);
+    ["playerVideo","embyPlayerVideo"].forEach(id => { const v = $(id); if (v && v._pctrlSync) v._pctrlSync(); });
+    toast("播放设置已保存");
+  } catch(e){ toast("保存播放设置失败：" + e.message, true); }
+}
+$("pqsVolume")?.addEventListener("input", () => {
+  const l = $("pqsVolumeLabel");
+  if (l) l.textContent = Math.round(Number($("pqsVolume").value) || 0) + "%";
+});
+$("pqsSave")?.addEventListener("click", saveQuickPlayerSettings);
+$("pqsClose")?.addEventListener("click", closeQuickPlayerSettings);
+document.addEventListener("mousedown", e => {
+  const box = $("playerQuickSettings");
+  if (!box || box.classList.contains("hidden")) return;
+  if (box.contains(e.target) || (e.target.closest && e.target.closest('[data-pctrl="settings"]'))) return;
+  closeQuickPlayerSettings();
+});
 async function savePlayerSettings(){
   const muted = !!$("playerDefaultMuted")?.checked;
   const vol = Math.max(0, Math.min(100, Math.round(Number($("playerDefaultVolume")?.value || 0))));
@@ -9095,6 +9394,8 @@ $("btnSearchClose").addEventListener("click", closeSearch);
 $("searchOv").addEventListener("mousedown", e => { if (e.target === $("searchOv")) closeSearch(); });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape"){
+    const qs = $("playerQuickSettings");
+    if (qs && !qs.classList.contains("hidden")){ e.preventDefault(); closeQuickPlayerSettings(); return; }
     if (!$("embyPlayerOv").classList.contains("hidden")){ e.preventDefault(); $("embyPlayerClose").click(); return; }
     if ($("embyLibOv").classList.contains("show")){ e.preventDefault(); closeEmbyLibrary(); return; }
     if (!$("playerOv").classList.contains("hidden")) { closePlayer(); return; }
@@ -17778,7 +18079,8 @@ let matchSvc = "emby";
 function matchCfg(svc){
   if (!settings.match) settings.match = { service:"emby", enabled:true, svcs:{} };
   if (!settings.match.svcs) settings.match.svcs = {};
-  if (!settings.match.svcs[svc]) settings.match.svcs[svc] = { url:"", mode:"key", key:"", user:"", pass:"", path:"", status:"未测试", ok:null, delete_sync:false };
+  if (!settings.match.svcs[svc]) settings.match.svcs[svc] = { url:"", mode:"key", key:"", user:"", pass:"", path:"", status:"未测试", ok:null, delete_sync:false, open_dir:true };
+  if (settings.match.svcs[svc].open_dir === undefined) settings.match.svcs[svc].open_dir = true;
   if (!settings.match.actorOpenMode) settings.match.actorOpenMode = actorOpenMode();
   return settings.match.svcs[svc];
 }
@@ -17829,6 +18131,14 @@ function renderSvcCard(){
       + '</div>'
       + '<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line-soft)">'
       + '<div style="display:flex;align-items:flex-start;gap:10px">'
+      + '<label class="switch' + (c.open_dir ? " on" : "") + '" id="cfgOpenDir" title="在油猴脚本的 Emby / Jellyfin / 飞牛匹配旁显示打开网盘目录按钮"></label>'
+      + '<div style="flex:1;min-width:0">'
+      + '<div style="font-size:13px;font-weight:600">匹配结果旁显示「打开网盘目录」按钮</div>'
+      + '<div class="hint" style="margin-top:3px">开启后，油猴脚本在 ' + esc(meta.label) + ' 匹配结果旁显示按存储池命名的悬浮按钮（115网盘目录 / 本地磁盘 / 夸克网盘 等），点击直接打开对应网盘目录；关闭后脚本不再显示该按钮。</div>'
+      + '</div></div>'
+      + '</div>'
+      + '<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line-soft)">'
+      + '<div style="display:flex;align-items:flex-start;gap:10px">'
       + '<label class="switch' + (c.delete_sync ? " on" : "") + '" id="cfgDeleteSync" title="删除媒体时同步删除网盘文件"></label>'
       + '<div style="flex:1;min-width:0">'
       + '<div style="font-size:13px;font-weight:600">删除媒体时同步删除网盘文件</div>'
@@ -17859,6 +18169,15 @@ function renderSvcCard(){
     setActorOpenMode(pill.dataset.openMode);
     openModeBox.querySelectorAll("[data-open-mode]").forEach(p => p.classList.toggle("on", p === pill));
     toast(pill.dataset.openMode === "external" ? "演员头像点击改为跳转到 " + meta.label : "演员头像点击改为内嵌作品列表与播放");
+  });
+  // 打开网盘目录按钮开关（油猴脚本读取 /api/ark/v1/match/config 的 open_dir）
+  const openDir = $("cfgOpenDir");
+  if (openDir) openDir.addEventListener("click", () => {
+    const c2 = matchCfg(svc);
+    c2.open_dir = !c2.open_dir;
+    openDir.classList.toggle("on", !!c2.open_dir);
+    saveSettings();
+    toast(c2.open_dir ? (meta.label + "：打开网盘目录按钮已开启") : (meta.label + "：打开网盘目录按钮已关闭"));
   });
   // 删除媒体时同步删除网盘文件
   const delSync = $("cfgDeleteSync");
@@ -25287,6 +25606,8 @@ async function start115Login(){ openPan115Login(); }
 
 (async function init(){
   decorateSettings();
+  initPlayerCtrl($("playerVideo"));
+  initPlayerCtrl($("embyPlayerVideo"));
   const ok = await checkSession();
   if (!ok) return;  // 登录浮层已显示,登录成功后页面会自动重载
   api("/api/config").then(d => {
