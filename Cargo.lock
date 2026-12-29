@@ -139,6 +139,7 @@ dependencies = [
  "chrono",
  "clap",
  "dashmap",
+ "encoding_rs",
  "fancy-regex",
  "fs2",
  "futures",

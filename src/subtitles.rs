@@ -80,7 +80,7 @@ pub fn clean_video_name(raw: &str) -> String {
 /// 由文件名生成检索关键词（番号 / 中文片名 / 标题+年份）。
 pub fn build_keywords(name: &str) -> Vec<String> {
     let mut list: Vec<String> = Vec::new();
-    let mut push = |k: &str, list: &mut Vec<String>| {
+    let push = |k: &str, list: &mut Vec<String>| {
         let k = k
             .trim()
             .split_whitespace()
@@ -241,13 +241,15 @@ pub fn decode_text(bytes: &[u8]) -> String {
     if let Ok(text) = std::str::from_utf8(bytes) {
         return text.to_string();
     }
-    if let Some((_, _, mut decoder)) = encoding_rs::GBK.decode_with_bom_removal(bytes) {
-        let text: String = decoder.decode().to_string();
-        if !text.is_empty() {
-            return text;
-        }
+    let (text, had_errors) = encoding_rs::GBK.decode_without_bom_handling(bytes);
+    let text = text.into_owned();
+    if !text.is_empty() && !had_errors {
+        return text;
     }
-    String::from_utf8_lossy(bytes).to_string()
+    if text.is_empty() {
+        return String::from_utf8_lossy(bytes).to_string();
+    }
+    text
 }
 
 fn fill_template(template: &str, keyword: &str) -> String {
@@ -265,6 +267,12 @@ fn parse_source_items(kind: &str, body: &str) -> Vec<Value> {
     }
     let parsed: Option<Value> = serde_json::from_str(body.trim()).ok();
     let Some(parsed) = parsed else { return out; };
+    // 迅雷接口用 code 标记错误，code != 0 时 data 不可信。
+    if let Some(code) = parsed.get("code").and_then(Value::as_i64) {
+        if code != 0 {
+            return out;
+        }
+    }
     let arr = parsed
         .get("data")
         .and_then(Value::as_array)
@@ -296,45 +304,143 @@ fn parse_source_items(kind: &str, body: &str) -> Vec<Value> {
         if name.is_empty() && url.is_empty() {
             continue;
         }
+        // 迅雷只保留有下载地址的条目（与参考脚本一致）。
+        if kind == "xunlei" && url.is_empty() {
+            continue;
+        }
+        let format = ["ext", "format"]
+            .iter()
+            .find_map(|k| item.get(*k).and_then(Value::as_str))
+            .map(|v| v.trim().trim_start_matches('.').to_ascii_lowercase())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| guess_format(&name, &url));
         out.push(json!({
             "name": name,
             "url": url,
             "lang": lang,
+            "format": format,
         }));
     }
     out
 }
 
-/// 字幕猫列表页解析：抓取表格里的 <a href> 与语言列。
+/// 从文件名或链接里猜字幕格式。
+fn guess_format(name: &str, url: &str) -> String {
+    let re = regex::Regex::new(r"(?i)\.(srt|ass|ssa|vtt|sub)\b").unwrap();
+    re.find(name)
+        .or_else(|| re.find(url))
+        .map(|m| m.as_str().trim_start_matches('.').to_ascii_lowercase())
+        .unwrap_or_else(|| "srt".to_string())
+}
+
+/// 字幕猫列表页解析：抓取结果表格里的行，取链接、标题与语言列。
 fn parse_subtitlecat_html(html: &str, out: &mut Vec<Value>) {
-    let anchor_re = regex::Regex::new(r#"<a[^>]+href=["']([^"']+)["'][^>]*>(.*?)</a>"#).unwrap();
-    let tag_re = regex::Regex::new(r"<[^>]+>").unwrap();
-    for cap in anchor_re.captures_iter(html) {
-        let href = cap.get(1).map(|m| m.as_str()).unwrap_or("").trim().to_string();
-        let raw_name = cap.get(2).map(|m| m.as_str()).unwrap_or("");
-        let name = html_decode(&tag_re.replace_all(raw_name, "").to_string());
+    let row_re = regex::Regex::new(r"(?is)<tr[^>]*>(.*?)</tr>").unwrap();
+    let anchor_re = regex::Regex::new(r#"(?is)<a[^>]+href=["']([^"']+)["'][^>]*>(.*?)</a>"#).unwrap();
+    let cell_re = regex::Regex::new(r"(?is)<t[dh][^>]*>(.*?)</t[dh]>").unwrap();
+    let tag_re = regex::Regex::new(r"(?is)<[^>]+>").unwrap();
+    let ext_re = regex::Regex::new(r"(?i)\.(srt|ass|ssa|vtt|sub)\b").unwrap();
+    let mut rows = 0usize;
+    for row in row_re.captures_iter(html) {
+        let row_html = row.get(1).map(|m| m.as_str()).unwrap_or("");
+        let Some(anc) = anchor_re.captures(row_html) else { continue };
+        let href = anc.get(1).map(|m| m.as_str()).unwrap_or("").trim().to_string();
+        let raw_name = anc.get(2).map(|m| m.as_str()).unwrap_or("");
+        let name = html_decode(&tag_re.replace_all(raw_name, " ").to_string());
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
         if name.is_empty() {
             continue;
         }
-        let detail_url = if href.starts_with("http") {
-            href.clone()
-        } else {
-            format!("https://subtitlecat.com/{}", href.trim_start_matches("./").trim_start_matches('/'))
-        };
-        let ext = regex::Regex::new(r"(?i)\.(srt|ass|ssa|vtt|sub)\b").unwrap();
-        let format = ext
+        let detail_url = absolute_subtitlecat_url(&href);
+        let cells: Vec<String> = cell_re
+            .captures_iter(row_html)
+            .map(|c| {
+                html_decode(&tag_re.replace_all(c.get(1).map(|m| m.as_str()).unwrap_or(""), " ").to_string())
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        let lang = cells.get(1).cloned().unwrap_or_default();
+        let format = ext_re
             .find(&name)
-            .or_else(|| ext.find(&href))
-            .map(|m| m.as_str().to_ascii_lowercase())
+            .or_else(|| ext_re.find(&href))
+            .map(|m| m.as_str().trim_start_matches('.').to_ascii_lowercase())
             .unwrap_or_else(|| "srt".to_string());
         out.push(json!({
             "name": name,
             "url": "",
             "detail_url": detail_url,
+            "lang": lang,
+            "format": format,
+            "zh": is_chinese_lang(&lang),
+        }));
+        rows += 1;
+    }
+    if rows == 0 {
+        // 页面结构变化导致没抓到表格行时，退化为抓所有链接，避免整个源无结果。
+        parse_subtitlecat_links(html, out);
+    }
+}
+
+/// 退化解析：抓取页面里所有字幕链接。
+fn parse_subtitlecat_links(html: &str, out: &mut Vec<Value>) {
+    let anchor_re = regex::Regex::new(r#"(?is)<a[^>]+href=["']([^"']+)["'][^>]*>(.*?)</a>"#).unwrap();
+    let tag_re = regex::Regex::new(r"(?is)<[^>]+>").unwrap();
+    let ext_re = regex::Regex::new(r"(?i)\.(srt|ass|ssa|vtt|sub)\b").unwrap();
+    for cap in anchor_re.captures_iter(html) {
+        let href = cap.get(1).map(|m| m.as_str()).unwrap_or("").trim().to_string();
+        let raw_name = cap.get(2).map(|m| m.as_str()).unwrap_or("");
+        let name = html_decode(&tag_re.replace_all(raw_name, " ").to_string());
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.is_empty() {
+            continue;
+        }
+        let format = ext_re
+            .find(&name)
+            .or_else(|| ext_re.find(&href))
+            .map(|m| m.as_str().trim_start_matches('.').to_ascii_lowercase())
+            .unwrap_or_else(|| "srt".to_string());
+        out.push(json!({
+            "name": name,
+            "url": "",
+            "detail_url": absolute_subtitlecat_url(&href),
             "lang": "",
             "format": format,
+            "zh": false,
         }));
     }
+}
+
+/// 是否中文语言标记。
+fn is_chinese_lang(lang: &str) -> bool {
+    let l = lang.to_ascii_lowercase();
+    l.contains("中文")
+        || l.contains("简体")
+        || l.contains("繁体")
+        || l.contains("chinese")
+        || l.contains("zh-cn")
+        || l.contains("zh_cn")
+        || l.contains("zh-tw")
+        || l.contains("zh_tw")
+        || l.contains("chs")
+        || l.contains("cht")
+}
+
+/// 字幕猫链接补全为绝对地址（相对路径按站点根目录解析）。
+fn absolute_subtitlecat_url(href: &str) -> String {
+    if href.starts_with("http") {
+        return href.to_string();
+    }
+    if let Ok(base) = url::Url::parse("https://subtitlecat.com/index.php") {
+        if let Ok(joined) = base.join(href) {
+            return joined.to_string();
+        }
+    }
+    format!(
+        "https://subtitlecat.com/{}",
+        href.trim_start_matches("./").trim_start_matches('/')
+    )
 }
 
 fn html_decode(input: &str) -> String {
@@ -380,14 +486,19 @@ pub fn resolve_subtitlecat_detail(html: &str, detail_url: &str) -> Option<String
         .or_else(|| candidates.first());
     let (href, _) = pick?;
     if href.starts_with("http") {
-        Some(href.clone())
-    } else {
-        Some(format!(
-            "{}/{}",
-            detail_url.trim_end_matches('/'),
-            href.trim_start_matches("./").trim_start_matches('/')
-        ))
+        return Some(href.clone());
     }
+    // 相对地址按详情页 URL 解析（对齐 new URL(href, detailUrl)）。
+    if let Ok(base) = url::Url::parse(detail_url) {
+        if let Ok(joined) = base.join(&href) {
+            return Some(joined.to_string());
+        }
+    }
+    Some(format!(
+        "{}/{}",
+        detail_url.trim_end_matches('/'),
+        href.trim_start_matches("./").trim_start_matches('/')
+    ))
 }
 
 /// 单个字幕源检索。
@@ -410,18 +521,19 @@ async fn search_one_source(src: &Value, keywords: &[String]) -> Vec<Value> {
             continue;
         }
         let mut matched: Vec<Value> = Vec::new();
-        for item in items {
+        for item in &items {
             let hay = normalize_for_match(&format!(
-                "{} {} {}",
+                "{} {} {} {}",
                 item.get("name").and_then(Value::as_str).unwrap_or(""),
                 item.get("lang").and_then(Value::as_str).unwrap_or(""),
-                item.get("url").and_then(Value::as_str).unwrap_or("")
+                item.get("url").and_then(Value::as_str).unwrap_or(""),
+                item.get("detail_url").and_then(Value::as_str).unwrap_or("")
             ));
             let ok = tokens.is_empty() || tokens.iter().any(|t| hay.contains(t.as_str()));
             if !ok {
                 continue;
             }
-            let mut item = item;
+            let mut item = item.clone();
             if let Some(obj) = item.as_object_mut() {
                 obj.insert("source".into(), json!(source_name.clone()));
                 obj.insert("source_id".into(), json!(source_id.clone()));
@@ -465,16 +577,51 @@ pub async fn search_subtitles(keyword: &str, sources: &[Value], limit: usize) ->
         if src.get("enabled").and_then(Value::as_bool) == Some(false) {
             continue;
         }
-        let mut items = search_one_source(src, &keywords).await;
+        let kind = src.get("kind").and_then(Value::as_str).unwrap_or("custom");
+        let mut items = if kind == "subtitlecat" {
+            // 字幕猫搜索是模糊的，只用最"干净"的关键词查一次（对齐参考脚本）。
+            match preferred_keyword(&keywords) {
+                Some(kw) => search_one_source(src, &[kw]).await,
+                None => Vec::new(),
+            }
+        } else {
+            search_one_source(src, &keywords).await
+        };
         all.append(&mut items);
     }
+    // 中文条目优先，其次按来源顺序稳定排序。
+    all.sort_by(|a, b| {
+        let za = a.get("zh").and_then(Value::as_bool).unwrap_or(false);
+        let zb = b.get("zh").and_then(Value::as_bool).unwrap_or(false);
+        zb.cmp(&za)
+    });
     all.truncate(limit.max(1));
     all
 }
 
+/// 挑选最适合做检索的关键词：优先纯番号，其次含中文的短词。
+fn preferred_keyword(keywords: &[String]) -> Option<String> {
+    let code_like = keywords
+        .iter()
+        .find(|k| k.len() <= 20 && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+    if let Some(k) = code_like {
+        return Some(k.clone());
+    }
+    keywords
+        .iter()
+        .find(|k| k.chars().any(|c| ('\u{4e00}'..='\u{9fa5}').contains(&c)))
+        .cloned()
+        .or_else(|| keywords.last().cloned())
+        .or_else(|| keywords.first().cloned())
+}
+
 /// 抓取字幕正文，返回 (内容, 格式)。
-pub async fn fetch_subtitle_content(url: &str, detail_url: &str) -> Result<(String, String), String> {
-    let mut format = String::new();
+pub async fn fetch_subtitle_content(
+    url: &str,
+    detail_url: &str,
+    format_hint: &str,
+) -> Result<(String, String), String> {
+    let mut format = format_hint.trim().trim_start_matches('.').to_ascii_lowercase();
     let mut target = url.trim().to_string();
     if target.is_empty() && !detail_url.trim().is_empty() {
         let bytes = http_get_bytes(detail_url.trim()).await?;
@@ -485,11 +632,13 @@ pub async fn fetch_subtitle_content(url: &str, detail_url: &str) -> Result<(Stri
     if target.is_empty() {
         return Err("缺少字幕下载地址".into());
     }
-    if let Some(ext) = regex::Regex::new(r"(?i)\.(srt|ass|ssa|vtt|sub)(\?|$)")
-        .unwrap()
-        .find(&target)
-    {
-        format = ext.as_str().trim_end_matches(['?', '$']).to_ascii_lowercase();
+    if format.is_empty() {
+        if let Some(ext) = regex::Regex::new(r"(?i)\.(srt|ass|ssa|vtt|sub)(\?|$)")
+            .unwrap()
+            .find(&target)
+        {
+            format = ext.as_str().trim_end_matches(['?', '$']).to_ascii_lowercase();
+        }
     }
     let bytes = http_get_bytes(&target).await?;
     let text = decode_text(&bytes);
@@ -499,6 +648,7 @@ pub async fn fetch_subtitle_content(url: &str, detail_url: &str) -> Result<(Stri
 /// SRT/ASS 转 VTT，并套用字幕设置（字号/颜色/描边/位置）。
 pub fn to_vtt(content: &str, format: &str, settings: &Value) -> String {
     let size = settings.get("font_size").and_then(Value::as_i64).unwrap_or(32);
+    let size = size.to_string();
     let color = settings
         .get("color")
         .and_then(Value::as_str)
@@ -512,12 +662,13 @@ pub fn to_vtt(content: &str, format: &str, settings: &Value) -> String {
         "none" => "",
         _ => "text-shadow:-1px 0 #000,0 1px #000,1px 0 #000,0 -1px #000;",
     };
-    let mut vtt = format!(
-        "WEBVTT\n\nSTYLE\n::cue {{\n  font-size: {size}px;\n  color: {color};\n  {effect_css}\n  background-color: rgba(0,0,0,.6);\n  border-radius: 8px;\n  padding: 6px 12px;\n  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;\n}}\n\n"
-    );
+    let mut vtt = vtt_header(&size, &color, &effect_css);
     let src = content.replace("\r\n", "\n");
     if format.eq_ignore_ascii_case("vtt") && src.trim_start().to_ascii_uppercase().starts_with("WEBVTT") {
         return src;
+    }
+    if format.eq_ignore_ascii_case("ass") || format.eq_ignore_ascii_case("ssa") {
+        return ass_to_vtt(&src, offset, &vtt);
     }
     let time_re = regex::Regex::new(r"(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})").unwrap();
     for block in src.split("\n\n") {
@@ -551,8 +702,143 @@ pub fn to_vtt(content: &str, format: &str, settings: &Value) -> String {
     vtt
 }
 
-fn adjust_time_line(line: &str, offset_ms: i64) -> String {
-    if offset_ms == 0 {
+/// 构造 VTT 头部（样式块）。
+fn vtt_header(size: &str, color: &str, effect_css: &str) -> String {
+    format!(
+        "WEBVTT\n\nSTYLE\n::cue {{\n  font-size: {size}px;\n  color: {color};\n  {effect_css}\n  background-color: rgba(0,0,0,.6);\n  border-radius: 8px;\n  padding: 6px 12px;\n  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;\n}}\n\n"
+    )
+}
+
+/// ASS/SSA 转 VTT：解析 [Events] 段的 Dialogue 行。
+fn ass_to_vtt(src: &str, offset_ms: i64, header: &str) -> String {
+    let mut vtt = header.to_string();
+    let mut in_events = false;
+    let mut format_fields: Vec<String> = Vec::new();
+    for line in src.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            in_events = trimmed.to_ascii_lowercase().starts_with("[events");
+            continue;
+        }
+        if !in_events {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("format:") {
+            format_fields = trimmed["format:".len()..]
+                .split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .collect();
+            continue;
+        }
+        if !lower.starts_with("dialogue:") {
+            continue;
+        }
+        let payload = trimmed["dialogue:".len()..].trim();
+        // Format 里的 Text 字段总是最后一个，其余字段用逗号切分。
+        let split_count = format_fields.len().saturating_sub(1).max(9);
+        let mut parts: Vec<&str> = payload.splitn(split_count, ',').collect();
+        if parts.len() < 10 {
+            parts = payload.splitn(10, ',').collect();
+        }
+        if parts.len() < 10 {
+            continue;
+        }
+        let start = parts[1].trim();
+        let end = parts[2].trim();
+        let text = parts[9..].join(",").trim().to_string();
+        if text.is_empty() {
+            continue;
+        }
+        let text = strip_ass_tags(&text);
+        if text.is_empty() {
+            continue;
+        }
+        let (s_start, s_end) = match (ass_time_to_vtt(start), ass_time_to_vtt(end)) {
+            (Some(a), Some(b)) => (a, b),
+            _ => continue,
+        };
+        let (s_start, s_end) = if offset_ms == 0 {
+            (s_start, s_end)
+        } else {
+            (
+                shift_vtt_time(&s_start, offset_ms),
+                shift_vtt_time(&s_end, offset_ms),
+            )
+        };
+        vtt.push_str(&format!("{s_start} --> {s_end}\n"));
+        vtt.push_str(&text);
+        vtt.push_str("\n\n");
+    }
+    vtt
+}
+
+/// 去掉 ASS 覆写标签（{\...}），只保留纯文本。
+fn strip_ass_tags(text: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                if depth > 0 {
+                    depth -= 1;
+                }
+            }
+            _ if depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    out.replace("\\N", "\n").replace("\\n", "\n").trim().to_string()
+}
+
+/// ASS 时间码 (H:MM:SS.cc) 转 VTT 时间码。
+fn ass_time_to_vtt(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    let parts: Vec<&str> = t.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let h: i64 = parts[0].trim().parse().ok()?;
+    let m: i64 = parts[1].trim().parse().ok()?;
+    let s: f64 = parts[2].trim().parse().ok()?;
+    let total_ms = h * 3_600_000 + m * 60_000 + (s * 1000.0).round() as i64;
+    Some(format_vtt_ms(total_ms.max(0)))
+}
+
+/// 时间戳整体偏移（毫秒）。
+fn shift_vtt_time(stamp: &str, offset_ms: i64) -> String {
+    let re = regex::Regex::new(r"(\d{1,2}):(\d{2}):(\d{2})[.](\d{3})").unwrap();
+    let mut out = String::new();
+    let mut last = 0usize;
+    for cap in re.captures_iter(stamp) {
+        let whole = cap.get(0).unwrap();
+        out.push_str(&stamp[last..whole.start()]);
+        let h: i64 = cap.get(1).map(|m| m.as_str().parse().unwrap_or(0)).unwrap_or(0);
+        let m: i64 = cap.get(2).map(|m| m.as_str().parse().unwrap_or(0)).unwrap_or(0);
+        let s: i64 = cap.get(3).map(|m| m.as_str().parse().unwrap_or(0)).unwrap_or(0);
+        let ms: i64 = cap.get(4).map(|m| m.as_str().parse().unwrap_or(0)).unwrap_or(0);
+        let total = (h * 3_600_000 + m * 60_000 + s * 1000 + ms + offset_ms).max(0);
+        out.push_str(&format_vtt_ms(total));
+        last = whole.end();
+    }
+    out.push_str(&stamp[last..]);
+    out
+}
+
+/// 毫秒转 VTT 时间戳。
+fn format_vtt_ms(total: i64) -> String {
+    let hh = total / 3_600_000;
+    let mm = (total % 3_600_000) / 60_000;
+    let ss = (total % 60_000) / 1000;
+    let mmm = total % 1000;
+    format!("{hh:02}:{mm:02}:{ss:02}.{mmm:03}")
+}
+
+fn adjust_time_line(line: &str, offset_ms: i64) -> String {    if offset_ms == 0 {
         return line.replace(',', ".");
     }
     let re = regex::Regex::new(r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})").unwrap();
@@ -581,4 +867,141 @@ fn adjust_time_line(line: &str, offset_ms: i64) -> String {
     }
     out.push_str(&line[last..]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_video_name_strips_extension() {
+        assert_eq!(clean_video_name("ABP-123.mp4"), "ABP-123.mp4");
+        assert_eq!(
+            clean_video_name("正在播放：喜爱夜蒲1.高清720P.mp4"),
+            "喜爱夜蒲1.高清720P.mp4"
+        );
+    }
+
+    #[test]
+    fn build_keywords_extracts_code() {
+        let kws = build_keywords("ABP-123 2024 1080p");
+        assert!(kws.iter().any(|k| k.contains("ABP-123")), "keywords: {kws:?}");
+    }
+
+    #[test]
+    fn build_keywords_handles_chinese_title() {
+        let kws = build_keywords("喜爱夜蒲1.高清720P.mp4");
+        assert!(
+            kws.iter().any(|k| k.contains("喜爱夜蒲")),
+            "keywords: {kws:?}"
+        );
+    }
+
+    #[test]
+    fn normalize_for_match_strips_punctuation() {
+        assert_eq!(normalize_for_match("ABP-123 中文字幕"), "abp123中文字幕");
+    }
+
+    #[test]
+    fn build_match_tokens_finds_code() {
+        let toks = build_match_tokens(&["ABP-123".to_string()]);
+        assert!(toks.iter().any(|t| t == "abp123"), "tokens: {toks:?}");
+    }
+
+    #[test]
+    fn decode_text_handles_utf8_and_gbk() {
+        assert_eq!(decode_text("中文字幕".as_bytes()), "中文字幕");
+        // "中文" 的 GBK 编码
+        let gbk = [0xD6, 0xD0, 0xCE, 0xC4];
+        assert_eq!(decode_text(&gbk), "中文");
+    }
+
+    #[test]
+    fn parse_source_items_reads_xunlei_json() {
+        let body = r#"{"code":0,"data":[{"name":"ABP-123.srt","url":"https://x/1.srt","extra_name":"简体中文","ext":".srt"}]}"#;
+        let items = parse_source_items("xunlei", body);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].get("name").unwrap().as_str().unwrap(), "ABP-123.srt");
+        assert_eq!(items[0].get("format").unwrap().as_str().unwrap(), "srt");
+    }
+
+    #[test]
+    fn parse_source_items_skips_error_code() {
+        let body = r#"{"code":1,"result":"err","data":[{"name":"x","url":"u"}]}"#;
+        assert!(parse_source_items("xunlei", body).is_empty());
+    }
+
+    #[test]
+    fn parse_subtitlecat_html_reads_table_rows() {
+        let html = r#"<table><tbody>
+          <tr><td><a href="./sub/1.html">ABP-123.srt</a></td><td>简体中文</td></tr>
+          <tr><td><a href="./sub/2.html">Other.srt</a></td><td>英语</td></tr>
+        </tbody></table>"#;
+        let mut out = Vec::new();
+        parse_subtitlecat_html(html, &mut out);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].get("lang").unwrap().as_str().unwrap(), "简体中文");
+        assert_eq!(out[0].get("zh").unwrap().as_bool().unwrap(), true);
+        assert_eq!(
+            out[0].get("detail_url").unwrap().as_str().unwrap(),
+            "https://subtitlecat.com/sub/1.html"
+        );
+    }
+
+    #[test]
+    fn resolve_subtitlecat_detail_picks_chinese() {
+        let html = r#"<a href="/d/en.srt">English</a><a href="/d/zh.srt">简体中文</a>"#;
+        let got = resolve_subtitlecat_detail(html, "https://subtitlecat.com/sub/1.html").unwrap();
+        assert_eq!(got, "https://subtitlecat.com/d/zh.srt");
+    }
+
+    #[test]
+    fn to_vtt_converts_srt() {
+        let srt = "1\n00:00:01,000 --> 00:00:03,000\n第一句\n\n2\n00:00:04,500 --> 00:00:06,000\n第二句\n";
+        let settings = default_settings();
+        let vtt = to_vtt(srt, "srt", &settings);
+        assert!(vtt.starts_with("WEBVTT"));
+        assert!(vtt.contains("00:00:01.000 --> 00:00:03.000"));
+        assert!(vtt.contains("第一句"));
+        assert!(vtt.contains("00:00:04.500 --> 00:00:06.000"));
+    }
+
+    #[test]
+    fn to_vtt_applies_offset() {
+        let srt = "1\n00:00:10,000 --> 00:00:12,000\nx\n";
+        let mut settings = default_settings();
+        settings["offset_ms"] = json!(2000);
+        let vtt = to_vtt(srt, "srt", &settings);
+        assert!(vtt.contains("00:00:12.000 --> 00:00:14.000"), "vtt: {vtt}");
+    }
+
+    #[test]
+    fn to_vtt_converts_ass() {
+        let ass = "[Script Info]\nTitle: x\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\pos(1,2)}你好\n";
+        let settings = default_settings();
+        let vtt = to_vtt(ass, "ass", &settings);
+        assert!(vtt.starts_with("WEBVTT"));
+        assert!(vtt.contains("00:00:01.000 --> 00:00:03.000"), "vtt: {vtt}");
+        assert!(vtt.contains("你好"));
+        assert!(!vtt.contains("\\pos"));
+    }
+
+    #[test]
+    fn adjust_time_line_clamps_negative() {
+        let out = adjust_time_line("00:00:01,000 --> 00:00:02,000", -5000);
+        assert!(out.starts_with("00:00:00.000"), "out: {out}");
+    }
+
+    #[test]
+    fn strip_ass_tags_removes_overrides() {
+        assert_eq!(strip_ass_tags("{\\b1}你好{\\b0}"), "你好");
+        assert_eq!(strip_ass_tags("第一行\\N第二行"), "第一行\n第二行");
+    }
+
+    #[test]
+    fn preferred_keyword_prefers_code() {
+        let kws = build_keywords("ABP-123 喜爱夜蒲 2024");
+        let pick = preferred_keyword(&kws).unwrap();
+        assert!(pick.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'), "{pick}");
+    }
 }

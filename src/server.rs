@@ -16172,7 +16172,8 @@ async fn ark_v1_subtitle_fetch(
     let v = v1_begin!(st, headers, body);
     let url = json_str(&v, "url");
     let detail = json_str(&v, "detail_url");
-    match crate::subtitles::fetch_subtitle_content(&url, &detail).await {
+    let format_hint = json_str(&v, "format");
+    match crate::subtitles::fetch_subtitle_content(&url, &detail, &format_hint).await {
         Ok((content, format)) => {
             let settings = subtitle_settings(&st);
             let vtt = crate::subtitles::to_vtt(&content, &format, &settings);
