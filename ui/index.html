@@ -966,12 +966,39 @@
   .player-ov .player-head .btn.hidden{display:none}
   .player-box video{width:100%;max-height:calc(82vh - 64px);background:#000;border-radius:var(--r-lg);outline:none;
     box-shadow:var(--shadow-lg)}
-  .player-ctrl{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid rgba(255,255,255,.16);border-radius:12px;background:rgba(12,16,26,.88);color:#e9ecf3;font:12px/1.3 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;flex-wrap:wrap}
-  .pctrl-btn{flex:0 0 auto;height:28px;min-width:28px;padding:0 8px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:rgba(255,255,255,.08);color:#f1f5f9;font:700 12px/1 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;cursor:pointer;white-space:nowrap}
-  .pctrl-btn:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.35)}
-  .pctrl-seek{flex:1 1 180px;min-width:120px;height:20px;margin:0;accent-color:#7c8cff;cursor:pointer}
-  .pctrl-time{flex:0 0 auto;min-width:84px;text-align:center;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap}
-  .pctrl-vol{flex:0 0 90px;width:90px;height:20px;margin:0;accent-color:#7c8cff;cursor:pointer}
+  .player-ctrl{position:relative;display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:1px solid rgba(255,255,255,.16);border-radius:12px;background:rgba(12,16,26,.9);color:#e9ecf3;font:12px/1.3 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .pctrl-seek{-webkit-appearance:none;appearance:none;width:100%;height:4px;margin:2px 0 4px;border-radius:999px;background:rgba(255,255,255,.22);outline:none;cursor:pointer}
+  .pctrl-seek::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:11px;height:11px;border-radius:50%;background:#3b82f6;border:2px solid rgba(255,255,255,.9);box-shadow:0 1px 4px rgba(0,0,0,.5);cursor:pointer}
+  .pctrl-seek::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:#3b82f6;border:2px solid rgba(255,255,255,.9);cursor:pointer}
+  .pctrl-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .pctrl-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .pctrl-btn{flex:0 0 auto;height:30px;min-width:30px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:#f1f5f9;font:600 12.5px/1 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;cursor:pointer;white-space:nowrap}
+  .pctrl-btn:hover{background:rgba(255,255,255,.12)}
+  .pctrl-btn.on{color:#93c5fd}
+  .pctrl-btn[disabled]{opacity:.45;cursor:default}
+  .pctrl-text{padding:0 10px}
+  .pctrl-time{flex:0 0 auto;color:#e2e8f0;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .pctrl-vol{flex:0 0 88px;width:88px;height:4px;margin:0;accent-color:#3b82f6;cursor:pointer}
+  .player-info{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
+  .pctrl-info-main{min-width:0;display:flex;flex-direction:column;gap:2px}
+  .pctrl-info-title{font-size:13px;font-weight:700;color:#f1f5f9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pctrl-info-sub{font-size:11.5px;color:#94a3b8}
+  .pctrl-menu{position:absolute;min-width:176px;max-height:60vh;overflow:auto;padding:6px;display:flex;flex-direction:column;gap:2px;border:1px solid rgba(255,255,255,.18);border-radius:10px;background:rgba(10,14,24,.97);box-shadow:0 16px 38px rgba(0,0,0,.55);z-index:30}
+  .pctrl-menu-head{padding:6px 8px;color:#94a3b8;font-size:11.5px;font-weight:700}
+  .pctrl-menu button{display:block;width:100%;padding:7px 10px;border:0;border-radius:7px;background:transparent;color:#e2e8f0;text-align:left;font:500 12.5px/1.3 inherit;cursor:pointer}
+  .pctrl-menu button:hover{background:rgba(255,255,255,.1);color:#fff}
+  .pctrl-menu button.on{color:#93c5fd;font-weight:700}
+  .pctrl-menu .pqs-row{display:flex;align-items:center;gap:8px;padding:6px 8px;color:#e2e8f0;font-size:12px}
+  .pctrl-menu .pqs-row input[type=range]{flex:1;min-width:0;accent-color:#3b82f6}
+  .pctrl-menu .pqs-save{margin-top:6px;background:rgba(59,130,246,.92);color:#fff;text-align:center}
+  .player-keys{position:fixed;inset:0;z-index:320;display:none;align-items:center;justify-content:center;background:rgba(3,6,12,.62);backdrop-filter:blur(6px)}
+  .player-keys.show{display:flex}
+  .player-keys-card{width:min(560px,92vw);max-height:86vh;overflow:auto;padding:16px 18px;border-radius:14px;background:#101826;border:1px solid rgba(255,255,255,.14);color:#e6edf7;box-shadow:0 24px 60px rgba(0,0,0,.6)}
+  .player-keys-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .player-keys-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px 18px}
+  .pk-row{display:flex;align-items:center;gap:10px;font-size:12.5px;color:#cbd5e1}
+  .pk-row kbd{flex:0 0 auto;min-width:34px;padding:4px 8px;border-radius:6px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);color:#e2e8f0;font:600 11.5px/1.2 inherit;text-align:center}
+  @media(max-width:860px){ .pctrl-keys-btn{display:none!important} }
   .player-quick-settings{position:fixed;z-index:200;width:270px;padding:12px;border:1px solid rgba(255,255,255,.18);border-radius:12px;background:rgba(12,16,26,.96);color:#e9ecf3;box-shadow:0 18px 48px rgba(0,0,0,.55);font:12.5px/1.4 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;backdrop-filter:blur(14px)}
   .player-quick-settings.hidden{display:none}
   .pqs-title{font-weight:750;margin-bottom:10px}
@@ -4801,6 +4828,7 @@
           <div class="enh-tabs" id="enhTabs" role="tablist">
             <button class="chip on" data-enh="strm" role="tab" aria-selected="true">STRM 任务</button>
             <button class="chip" data-enh="match" role="tab" aria-selected="false">匹配服务</button>
+            <button class="chip" data-enh="subtitle" role="tab" aria-selected="false">字幕</button>
             <button class="chip" data-enh="proxy" role="tab" aria-selected="false">反代配置</button>
             <button class="chip" data-enh="poster" role="tab" aria-selected="false">海报生成</button>
             <button class="chip" data-enh="m3u8" role="tab" aria-selected="false">M3U8 推送</button>
@@ -4909,7 +4937,68 @@
         </div>
       </div>
 
-      <div class="enh-panel hidden" id="enh-panel-match">
+      <div class="enh-panel hidden" id="enh-panel-subtitle">
+  <div class="settings-card">
+    <div class="svc-head">
+      <div style="flex:1;min-width:0">
+        <h3>播放器字幕</h3>
+        <div class="desc" style="margin-left:39px">在视频播放器底部打开「字幕」即可搜索在线字幕、选择本地/网盘已保存字幕，或把字幕保存到指定存储池目录。不保存字幕文件也能直接使用在线字幕。</div>
+      </div>
+      <button class="btn primary sm" id="btnSubtitleSourcesSave" type="button">保存字幕源</button>
+    </div>
+    <div class="row" style="margin-bottom:14px">
+      <button class="btn sm" id="btnSubtitleSettingsLoad" type="button">恢复已保存设置</button>
+      <button class="btn primary sm" id="btnSubtitleSettingsSave" type="button">保存字幕设置</button>
+      <span class="sub" id="subtitleSettingsHint"></span>
+    </div>
+    <div class="field" style="max-width:640px">
+      <label>播放器字幕样式</label>
+      <div class="hint">直接作用于播放器里的 VTT 字幕轨；字号、颜色、描边、时间偏移保存后重新加载字幕生效。</div>
+      <div class="inline-2" style="margin-top:10px">
+        <div class="field"><label for="subFontSize">字号 (px)</label><input id="subFontSize" type="number" min="12" max="72" step="1" value="32"></div>
+        <div class="field"><label for="subOffsetMs">时间偏移 (毫秒)</label><input id="subOffsetMs" type="number" min="-60000" max="60000" step="100" value="0"></div>
+        <div class="field"><label for="subColor">字幕颜色</label><input id="subColor" type="color" value="#ffffff"></div>
+        <div class="field"><label for="subEffect">描边 / 阴影</label><select id="subEffect"><option value="border">描边</option><option value="stroke">粗描边</option><option value="shadow">阴影</option><option value="none">无</option></select></div>
+      </div>
+    </div>
+    <div class="field" style="margin-top:16px;max-width:640px">
+      <label>字幕保存目录（支持选择存储池）</label>
+      <div class="input-btn">
+        <input id="subSaveDir" type="text" placeholder="例如 /movies/字幕">
+        <button class="btn sm" id="btnSubSaveDirPick" type="button">选择文件夹</button>
+        <button class="btn primary sm" id="btnSubSaveDirSave" type="button">保存目录</button>
+      </div>
+      <div class="hint" id="subSaveAccountHint">未选择：将在播放器保存字幕时弹出目录选择窗口</div>
+    </div>
+  </div>
+
+  <div class="settings-card" style="margin-top:16px">
+    <div class="svc-head">
+      <div style="flex:1;min-width:0">
+        <h3>在线字幕源</h3>
+        <div class="desc" style="margin-left:39px">已内置「迅雷字幕」与「字幕猫」；可新增自定义 JSON 接口，URL 中用 {kw} 表示关键词，返回 data 数组（含 name / url / lang）或直接返回数组。</div>
+      </div>
+      <button class="btn sm" id="btnSubtitleSourcesReset" type="button">恢复默认字幕源</button>
+    </div>
+    <div id="subtitleSourceRows" style="display:flex;flex-direction:column;gap:10px"></div>
+    <div class="row" style="margin-top:14px">
+      <button class="btn" id="btnSubtitleSourceAdd" type="button">添加字幕源</button>
+      <span class="sub">保存后播放器「在线字幕」会立即使用新的字幕源列表。</span>
+    </div>
+  </div>
+
+  <div class="settings-card" style="margin-top:16px">
+    <h3>测试在线字幕搜索</h3>
+    <div class="desc">输入片名或番号，验证字幕源是否可用。</div>
+    <div class="row" style="margin-top:10px">
+      <input id="subTestKeyword" type="text" placeholder="例如 ABP-123 或影片名" style="flex:1;min-width:180px">
+      <button class="btn primary sm" id="btnSubTestSearch" type="button">搜索</button>
+    </div>
+    <div id="subTestResult" class="hint" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<div class="enh-panel hidden" id="enh-panel-match">
         <div class="settings-card">
           <h3>匹配服务</h3>
           <div class="desc">用于把演员/影片匹配到你的媒体服务器;各服务互不影响,互不启用。演员头像点击后的作品列表与播放默认在容器内内嵌完成（播放/解码全部交给媒体服务器），也可以在下方切换为跳转到媒体服务器网页。</div>
@@ -6193,16 +6282,7 @@
         <button class="btn sm ghost" id="btnPlayerClose">关闭 (Esc)</button>
       </div>
       <video id="playerVideo" autoplay playsinline></video>
-      <div class="player-ctrl" data-for="playerVideo">
-        <button class="pctrl-btn" data-pctrl="toggle" type="button" title="播放/暂停">▶</button>
-        <button class="pctrl-btn" data-pctrl="back" type="button" title="快退 10 秒">⏪ 10s</button>
-        <input class="pctrl-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
-        <button class="pctrl-btn" data-pctrl="fwd" type="button" title="快进 10 秒">⏩ 10s</button>
-        <span class="pctrl-time">00:00 / 00:00</span>
-        <button class="pctrl-btn" data-pctrl="mute" type="button" title="静音/取消静音">🔊</button>
-        <input class="pctrl-vol" type="range" min="0" max="100" step="1" value="80" aria-label="音量">
-        <button class="pctrl-btn" data-pctrl="settings" type="button" title="默认静音与音量设置">⚙</button>
-      </div>
+      <div class="player-ctrl" data-for="playerVideo"></div>
     </div>
     <aside class="player-side hidden" id="playerSide" aria-label="当前文件夹视频">
       <div class="player-side-head"><b>当前文件夹视频</b><span class="sub" id="playerSideCount"></span></div>
@@ -6702,27 +6782,8 @@
       <button class="btn sm ghost" id="embyPlayerClose" type="button">关闭 (Esc)</button>
     </div>
     <video id="embyPlayerVideo" autoplay playsinline></video>
-    <div class="player-ctrl" data-for="embyPlayerVideo">
-      <button class="pctrl-btn" data-pctrl="toggle" type="button" title="播放/暂停">▶</button>
-      <button class="pctrl-btn" data-pctrl="back" type="button" title="快退 10 秒">⏪ 10s</button>
-      <input class="pctrl-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">
-      <button class="pctrl-btn" data-pctrl="fwd" type="button" title="快进 10 秒">⏩ 10s</button>
-      <span class="pctrl-time">00:00 / 00:00</span>
-      <button class="pctrl-btn" data-pctrl="mute" type="button" title="静音/取消静音">🔊</button>
-      <input class="pctrl-vol" type="range" min="0" max="100" step="1" value="80" aria-label="音量">
-      <button class="pctrl-btn" data-pctrl="settings" type="button" title="默认静音与音量设置">⚙</button>
-    </div>
+    <div class="player-ctrl" data-for="embyPlayerVideo"></div>
     <div class="sub" id="embyPlayerMeta" style="color:#cbd5e1;font-size:12px;min-height:18px"></div>
-  </div>
-</div>
-
-<div class="player-quick-settings hidden" id="playerQuickSettings" role="dialog" aria-label="播放器默认设置">
-  <div class="pqs-title">播放器默认设置</div>
-  <label class="pqs-row"><input type="checkbox" id="pqsMuted"><span>默认静音</span></label>
-  <label class="pqs-row"><span>默认音量</span><input type="range" id="pqsVolume" min="0" max="100" step="1" value="80"><span id="pqsVolumeLabel">80%</span></label>
-  <div class="pqs-foot">
-    <button class="btn sm ghost" id="pqsClose" type="button">关闭</button>
-    <button class="btn sm primary" id="pqsSave" type="button">保存</button>
   </div>
 </div>
 
@@ -7706,6 +7767,7 @@ async function openNetdiskPicker(kind){
     sub_target: "选择订阅保存文件夹",
     sub_default: "添加订阅文件夹",
     sub_base: "选择订阅文件夹",
+    subtitle_save: "选择字幕保存目录",
     move: "移动到…(选择目标目录)", copy: "复制到…(选择目标目录)" };
   $("dpickTitle").textContent = titles[kind] || "选择网盘目录";
   $("dpickOk").textContent = kind === "move" ? "移动到此处目录"
@@ -7715,6 +7777,7 @@ async function openNetdiskPicker(kind){
     : kind === "sub_target" ? "保存到当前目录"
     : kind === "sub_default" ? "添加为订阅文件夹"
     : kind === "sub_base" ? "设为订阅文件夹"
+    : kind === "subtitle_save" ? "保存字幕到此目录"
     : (kind === "cloud_dl" || kind === "dl_save") ? "保存到当前目录" : "选择此目录";
   $("dpickOv").classList.add("show");
   $("dpickList").innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">加载中…</div>';
@@ -8757,6 +8820,16 @@ $("dpickOk").addEventListener("click", async () => {
     } catch(err){ toast("添加订阅文件夹失败:" + err.message, true); }
     return;
   }
+  if (dpick.target === "subtitle_save"){
+    const cb = dpick.subtitleOnPick;
+    dpick.subtitleOnPick = null;
+    $("dpickOv").classList.remove("show");
+    if (typeof cb === "function"){
+      try { cb({ path: dpick.path, account_id: Number(dpick.accountId) || 0, account_name: dpickAccName() }); }
+      catch(err){ toast("应用字幕目录失败:" + err.message, true); }
+    }
+    return;
+  }
   if (!dpick.path){ toast("请先进入要选择的目录(根目录不能直接选)", true); return; }
   const hit = { path: dpick.path, account_id: Number(dpick.accountId) || 0 };
   if (dpick.target === "poster_scan"){
@@ -8954,7 +9027,23 @@ function applyPlayerAudioDefaults(video){
   video.muted = !!playerDefaultMuted;
   if (video._pctrlSync) video._pctrlSync();
 }
-/* ---------- 悬浮播放器自定义控制条（进度条在视频下方，不遮挡画面） ---------- */
+/* ---------- 悬浮播放器控制条（参考播放器样式：进度条/控制条都在视频下方） ---------- */
+const PLAYER_KEYS = [
+  ["空格 / K", "播放 / 暂停"],
+  ["←", "快退 5 秒"],
+  ["→", "快进 5 秒"],
+  ["J", "快退 10 秒"],
+  ["L", "快进 10 秒"],
+  ["M", "静音 / 取消静音"],
+  ["F", "全屏"],
+  ["↑ / ↓", "增加 / 减少音量"],
+  ["0 - 9", "跳转到 0% - 90%"],
+  ["Shift + <", "降低播放速度"],
+  ["Shift + >", "提高播放速度"],
+  ["C", "开启 / 关闭字幕"],
+  ["?", "显示 / 隐藏快捷键"]
+];
+const PLAYER_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 function playerFmtTime(sec){
   const n = Math.max(0, Math.floor(Number(sec) || 0));
   const h = Math.floor(n / 3600), m = Math.floor((n % 3600) / 60), ss = n % 60;
@@ -8982,6 +9071,231 @@ function playerSeekBy(v, delta){
   try { v.currentTime = t; } catch(e){}
   syncPlayerCtrl(v);
 }
+function playerTogglePlay(v){
+  if (!v) return;
+  try {
+    if (v.paused){ const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); }
+    else v.pause();
+  } catch(e){}
+  syncPlayerCtrl(v);
+}
+function playerSetVolume(v, val){
+  if (!v) return;
+  const x = Math.max(0, Math.min(1, val));
+  try { v.volume = x; } catch(e){}
+  if (x > 0 && v.muted) v.muted = false;
+  syncPlayerCtrl(v);
+}
+function playerIsTouch(){
+  try { return !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches); } catch(e){ return false; }
+}
+function pctrlBarHTML(){
+  return '<input class="pctrl-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度">'
+    + '<div class="pctrl-row">'
+    + '<div class="pctrl-group">'
+    + '<button class="pctrl-btn" data-pctrl="toggle" type="button" title="播放/暂停">▶</button>'
+    + '<button class="pctrl-btn" data-pctrl="back" type="button" title="快退 10 秒">❮</button>'
+    + '<button class="pctrl-btn" data-pctrl="next" type="button" title="快进 10 秒">❯</button>'
+    + '<span class="pctrl-time">00:00 / 00:00</span>'
+    + '<button class="pctrl-btn" data-pctrl="mute" type="button" title="静音/取消静音">🔊</button>'
+    + '<input class="pctrl-vol" type="range" min="0" max="100" step="1" value="80" aria-label="音量">'
+    + '</div>'
+    + '<div class="pctrl-group">'
+    + '<button class="pctrl-btn pctrl-text" data-pctrl="subs" type="button" title="字幕">字幕</button>'
+    + '<button class="pctrl-btn pctrl-text" data-pctrl="source" type="button" title="原文件直链">原文件</button>'
+    + '<button class="pctrl-btn pctrl-text" data-pctrl="speed" type="button" title="播放速度">倍速</button>'
+    + '<button class="pctrl-btn" data-pctrl="snapshot" type="button" title="截取当前画面">📷</button>'
+    + '<button class="pctrl-btn" data-pctrl="pip" type="button" title="画中画">⛶</button>'
+    + '<button class="pctrl-btn" data-pctrl="webfull" type="button" title="网页全屏">▣</button>'
+    + '<button class="pctrl-btn" data-pctrl="full" type="button" title="全屏">⛶</button>'
+    + '<button class="pctrl-btn" data-pctrl="settings" type="button" title="默认静音与音量设置">⚙</button>'
+    + '<button class="pctrl-btn pctrl-keys-btn" data-pctrl="keys" type="button" title="键盘快捷键">⌨</button>'
+    + '</div>'
+    + '</div>'
+    + '<div class="player-info">'
+    + '<div class="pctrl-info-main"><b class="pctrl-info-title"></b><span class="sub pctrl-info-sub"></span></div>'
+    + '<button class="pctrl-btn pctrl-text pctrl-keys-btn" data-pctrl="keys" type="button">⌨ 快捷键</button>'
+    + '</div>';
+}
+function playerInfoOf(v){
+  const box = v && v.closest ? v.closest(".player-box") : null;
+  const head = box ? box.querySelector(".player-head .grow") : null;
+  const title = head ? String(head.textContent || "").trim() : "";
+  const dur = playerVideoDuration(v);
+  return {
+    title: title || "视频播放",
+    sub: dur > 0 ? ("时长 " + playerFmtTime(dur)) : "Ark-push 播放器"
+  };
+}
+function pctrlMenusClose(bar){
+  if (!bar) return;
+  bar.querySelectorAll(".pctrl-menu").forEach(m => { try { m.remove(); } catch(e){} });
+}
+function pctrlMenuOpen(bar, anchor, html){
+  pctrlMenusClose(bar);
+  const menu = document.createElement("div");
+  menu.className = "pctrl-menu";
+  menu.innerHTML = html;
+  bar.appendChild(menu);
+  const ar = anchor.getBoundingClientRect(), br = bar.getBoundingClientRect();
+  const w = menu.offsetWidth || 180;
+  let left = ar.left - br.left + ar.width / 2 - w / 2;
+  left = Math.max(4, Math.min(Math.max(4, br.width - w - 4), left));
+  menu.style.left = left + "px";
+  menu.style.bottom = Math.max(12, br.bottom - ar.top + 8) + "px";
+  return menu;
+}
+function openPctrlSpeed(v, bar, btn){
+  const html = '<div class="pctrl-menu-head">播放速度</div>' + PLAYER_SPEEDS.map(r =>
+    '<button type="button" data-mi="speed" data-val="' + r + '"' + (Math.abs((Number(v.playbackRate)||1) - r) < 0.01 ? ' class="on"' : '') + '>' + r + ' 倍' + (r === 1 ? '（正常）' : '') + '</button>').join("");
+  pctrlMenuOpen(bar, btn, html);
+}
+function openPctrlSubs(v, bar, btn){
+  let html = '<div class="pctrl-menu-head">字幕</div>';
+  const tracks = v.textTracks ? Array.from(v.textTracks) : [];
+  if (!tracks.length){
+    html += '<button type="button" disabled style="opacity:.5;cursor:default">暂无可用字幕</button>';
+  } else {
+    html += '<button type="button" data-mi="sub" data-val="-1">关闭字幕</button>';
+    tracks.forEach((t, i) => {
+      html += '<button type="button" data-mi="sub" data-val="' + i + '"' + (t.mode === "showing" ? ' class="on"' : '') + '>' + (t.label || ("字幕 " + (i + 1))) + '</button>';
+    });
+  }
+  pctrlMenuOpen(bar, btn, html);
+}
+function applyPctrlSubs(v, val){
+  const tracks = v.textTracks ? Array.from(v.textTracks) : [];
+  tracks.forEach((t, i) => {
+    t.mode = (String(val) === "-1") ? "disabled" : (String(i) === String(val) ? "showing" : "hidden");
+  });
+  syncPlayerCtrl(v);
+}
+function openPctrlSource(v, bar, btn){
+  const url = v.currentSrc || v.src || "";
+  const html = '<div class="pctrl-menu-head">原文件</div>'
+    + '<button type="button" data-mi="src" data-val="open"' + (url ? '' : ' disabled') + '>在新标签打开</button>'
+    + '<button type="button" data-mi="src" data-val="copy"' + (url ? '' : ' disabled') + '>复制直链</button>';
+  pctrlMenuOpen(bar, btn, html);
+}
+function openPctrlSettings(v, bar, btn){
+  const html = '<div class="pctrl-menu-head">播放器默认设置</div>'
+    + '<label class="pqs-row"><input type="checkbox" data-mi="def-muted"' + (playerDefaultMuted ? ' checked' : '') + '><span>默认静音</span></label>'
+    + '<label class="pqs-row"><span>默认音量</span><input type="range" min="0" max="100" step="1" value="' + playerDefaultVolume + '" data-mi="def-volume"><span class="pqs-vol-label">' + playerDefaultVolume + '%</span></label>'
+    + '<button type="button" class="pqs-save" data-mi="save-settings">保存</button>';
+  const menu = pctrlMenuOpen(bar, btn, html);
+  const vol = menu.querySelector('[data-mi="def-volume"]');
+  const lab = menu.querySelector(".pqs-vol-label");
+  if (vol) vol.addEventListener("input", () => { if (lab) lab.textContent = Math.round(Number(vol.value) || 0) + "%"; });
+}
+async function savePctrlSettings(menu){
+  const muted = !!(menu.querySelector('[data-mi="def-muted"]') || {}).checked;
+  const vol = Math.max(0, Math.min(100, Math.round(Number((menu.querySelector('[data-mi="def-volume"]') || {}).value || 0))));
+  try {
+    const d = await api("/api/settings", { player_default_muted: muted, player_default_volume: vol });
+    applyPlayerSettingsPayload(d);
+    renderPlayerSettingsForm();
+    toast("播放设置已保存");
+  } catch(e){ toast("保存播放设置失败：" + e.message, true); }
+}
+function playerSnapshot(v){
+  try {
+    const w = v.videoWidth || 1280, h = v.videoHeight || 720;
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    c.getContext("2d").drawImage(v, 0, 0, w, h);
+    c.toBlob(b => {
+      if (!b){ toast("截取失败", true); return; }
+      const info = playerInfoOf(v);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(b);
+      a.download = (info.title || "ark-push") + "_" + Date.now() + ".png";
+      a.click();
+      setTimeout(() => { try { URL.revokeObjectURL(a.href); } catch(e){} }, 5000);
+      toast("已截取当前画面");
+    }, "image/png");
+  } catch(e){ toast("截取失败：" + ((e && e.message) || e), true); }
+}
+async function playerPip(v){
+  try {
+    if (document.pictureInPictureElement){ await document.exitPictureInPicture(); return; }
+    if (v && v.requestPictureInPicture){ await v.requestPictureInPicture(); return; }
+  } catch(e){}
+  toast("当前浏览器不支持画中画", true);
+}
+function playerFullscreen(v){
+  try {
+    if (document.fullscreenElement){ document.exitFullscreen(); return; }
+    if (v && v.requestFullscreen) v.requestFullscreen();
+  } catch(e){ toast("无法进入全屏", true); }
+}
+function playerWebFullscreen(v){
+  try {
+    const box = v && v.closest ? v.closest(".player-box") : null;
+    if (!box) return;
+    if (document.fullscreenElement){ document.exitFullscreen(); return; }
+    if (box.requestFullscreen) box.requestFullscreen();
+  } catch(e){ toast("无法进入网页全屏", true); }
+}
+function togglePlayerKeys(){
+  let panel = $("playerKeysPanel");
+  if (!panel){
+    panel = document.createElement("div");
+    panel.id = "playerKeysPanel";
+    panel.className = "player-keys";
+    document.body.appendChild(panel);
+    panel.addEventListener("click", e => { if (e.target === panel) panel.classList.remove("show"); });
+  }
+  panel.innerHTML = '<div class="player-keys-card"><div class="player-keys-head"><b>键盘快捷键</b>'
+    + '<button class="pctrl-btn" data-keys-close type="button">✕</button></div>'
+    + '<div class="player-keys-grid">' + PLAYER_KEYS.map(k =>
+      '<div class="pk-row"><kbd>' + k[0] + '</kbd><span>' + k[1] + '</span></div>').join("")
+    + '</div></div>';
+  panel.classList.add("show");
+}
+function playerOpenVideo(){
+  const ov = $("playerOv"), eov = $("embyPlayerOv");
+  if (ov && !ov.classList.contains("hidden")) return $("playerVideo");
+  if (eov && !eov.classList.contains("hidden")) return $("embyPlayerVideo");
+  return null;
+}
+function playerCycleSubs(v){
+  const tracks = v && v.textTracks ? Array.from(v.textTracks) : [];
+  if (!tracks.length) return;
+  const showing = tracks.findIndex(t => t.mode === "showing");
+  const next = showing + 1;
+  applyPctrlSubs(v, next >= tracks.length ? -1 : next);
+}
+function playerKeyHandler(e){
+  const v = playerOpenVideo();
+  if (!v) return;
+  const tag = (e.target && e.target.tagName) || "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
+  const k = e.key;
+  if (k === " " || k === "k" || k === "K"){ e.preventDefault(); playerTogglePlay(v); }
+  else if (k === "ArrowLeft"){ e.preventDefault(); playerSeekBy(v, -5); }
+  else if (k === "ArrowRight"){ e.preventDefault(); playerSeekBy(v, 5); }
+  else if (k === "j" || k === "J"){ playerSeekBy(v, -10); }
+  else if (k === "l" || k === "L"){ playerSeekBy(v, 10); }
+  else if (k === "m" || k === "M"){ v.muted = !v.muted; syncPlayerCtrl(v); }
+  else if (k === "f" || k === "F"){ playerFullscreen(v); }
+  else if (k === "ArrowUp"){ e.preventDefault(); playerSetVolume(v, (Number(v.volume) || 0) + 0.05); }
+  else if (k === "ArrowDown"){ e.preventDefault(); playerSetVolume(v, (Number(v.volume) || 0) - 0.05); }
+  else if (/^[0-9]$/.test(k)){
+    const dur = playerVideoDuration(v);
+    if (dur > 0){ try { v.currentTime = dur * (Number(k) / 10); } catch(e){} syncPlayerCtrl(v); }
+  }
+  else if (k === "," || k === "<"){ v.playbackRate = Math.max(0.25, (Number(v.playbackRate)||1) - 0.25); syncPlayerCtrl(v); }
+  else if (k === "." || k === ">"){ v.playbackRate = Math.min(4, (Number(v.playbackRate)||1) + 0.25); syncPlayerCtrl(v); }
+  else if (k === "c" || k === "C"){ playerCycleSubs(v); }
+  else if (k === "?" || (e.shiftKey && k === "/")){ e.preventDefault(); togglePlayerKeys(); }
+}
+document.addEventListener("keydown", playerKeyHandler);
+document.addEventListener("click", e => {
+  const keys = $("playerKeysPanel");
+  if (!keys || !keys.classList.contains("show")) return;
+  if (e.target.closest("[data-keys-close]")){ keys.classList.remove("show"); return; }
+  if (!e.target.closest(".player-keys-card")) keys.classList.remove("show");
+});
 function syncPlayerCtrl(v){
   if (!v || !v.id) return;
   const bar = document.querySelector('.player-ctrl[data-for="' + v.id + '"]');
@@ -8991,6 +9305,7 @@ function syncPlayerCtrl(v){
   const toggle = bar.querySelector('[data-pctrl="toggle"]');
   const mute = bar.querySelector('[data-pctrl="mute"]');
   const vol = bar.querySelector(".pctrl-vol");
+  const speedBtn = bar.querySelector('[data-pctrl="speed"]');
   const cur = Number(v.currentTime) || 0;
   const dur = playerVideoDuration(v);
   if (seek && !bar._seeking) seek.value = dur > 0 ? String(Math.round(cur / dur * 1000)) : "0";
@@ -8998,6 +9313,343 @@ function syncPlayerCtrl(v){
   if (toggle) toggle.textContent = v.paused ? "▶" : "⏸";
   if (mute) mute.textContent = (v.muted || v.volume <= 0) ? "🔇" : "🔊";
   if (vol) vol.value = String(Math.round((v.muted ? 0 : (Number(v.volume) || 0)) * 100));
+  if (speedBtn) speedBtn.textContent = "倍速 " + (Number(v.playbackRate) || 1) + "x";
+  const info = playerInfoOf(v);
+  const tEl = bar.querySelector(".pctrl-info-title");
+  const sEl = bar.querySelector(".pctrl-info-sub");
+  if (tEl && info.title) tEl.textContent = info.title;
+  if (sEl && info.sub) sEl.textContent = info.sub;
+}
+/* ---------- 字幕轨（在线 / 已保存 / 本地文件，不保存也能直接播） ---------- */
+const playerSubTracks = new Map();
+let playerSubSeq = 0;
+let playerSubSettingsCache = null;
+async function playerSubSettings(){
+  if (playerSubSettingsCache) return playerSubSettingsCache;
+  try {
+    const d = await api("/api/ark/v1/subtitles/settings", {});
+    playerSubSettingsCache = d.settings || {};
+  } catch(e){ playerSubSettingsCache = {}; }
+  return playerSubSettingsCache;
+}
+function pctrlSubKey(v){ return v.id || "video"; }
+function pctrlBuildVtt(text, format, settings){
+  const s = settings || {};
+  const size = Number(s.font_size) || 32;
+  const color = s.color || "#ffffff";
+  const effect = s.effect || "border";
+  const offset = Number(s.offset_ms) || 0;
+  const eff = effect === "stroke"
+    ? "text-shadow:-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000;"
+    : effect === "shadow" ? "text-shadow:2px 2px 4px rgba(0,0,0,.85);"
+    : effect === "none" ? "" : "text-shadow:-1px 0 #000,0 1px #000,1px 0 #000,0 -1px #000;";
+  const head = "WEBVTT\n\nSTYLE\n::cue {\n  font-size: " + size + "px;\n  color: " + color + ";\n  " + eff + "\n  background-color: rgba(0,0,0,.6);\n  border-radius: 8px;\n  padding: 6px 12px;\n}\n\n";
+  const src = String(text || "").replace(/\r\n/g, "\n");
+  if (/^WEBVTT/i.test(src.trimStart())){
+    return offset ? pctrlShiftVtt(src, offset) : src;
+  }
+  const timeRe = /(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})/;
+  let vtt = head;
+  src.split(/\n\s*\n/).forEach(block => {
+    const lines = block.split("\n").map(x => x.trimEnd()).filter(x => x.trim());
+    if (lines.length < 2) return;
+    let idx = lines.findIndex(l => timeRe.test(l));
+    if (idx < 0) return;
+    const tc = pctrlShiftVtt(lines[idx], offset);
+    const body = lines.slice(idx + 1).join("\n");
+    if (body.trim()) vtt += tc + "\n" + body + "\n\n";
+  });
+  return vtt;
+}
+function pctrlShiftVtt(line, offsetMs){
+  if (!offsetMs) return line.replace(/,/g, ".");
+  return line.replace(/(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})/g, (_, h, m, s, ms) => {
+    let total = Number(h) * 3600000 + Number(m) * 60000 + Number(s) * 1000 + Number(ms) + offsetMs;
+    if (total < 0) total = 0;
+    return String(Math.floor(total / 3600000)).padStart(2, "0") + ":"
+      + String(Math.floor((total % 3600000) / 60000)).padStart(2, "0") + ":"
+      + String(Math.floor((total % 60000) / 1000)).padStart(2, "0") + "."
+      + String(total % 1000).padStart(3, "0");
+  });
+}
+function pctrlAttachVtt(v, vtt, label){
+  const key = pctrlSubKey(v);
+  let rec = playerSubTracks.get(key);
+  if (!rec){
+    rec = { track: null, list: [], active: -1, url: "" };
+    playerSubTracks.set(key, rec);
+  }
+  if (rec.url){
+    try { URL.revokeObjectURL(rec.url); } catch(e){}
+    rec.url = "";
+  }
+  if (rec.track){
+    try { v.removeTrack(rec.track); } catch(e){}
+    const el = v.querySelector('track[data-pctrl-sub]');
+    if (el) el.remove();
+    rec.track = null;
+  }
+  const blob = new Blob([vtt], { type: "text/vtt;charset=utf-8" });
+  rec.url = URL.createObjectURL(blob);
+  const track = document.createElement("track");
+  track.kind = "subtitles";
+  track.label = label || "字幕";
+  track.srclang = "zh";
+  track.default = true;
+  track.dataset.pctrlSub = "1";
+  track.src = rec.url;
+  v.appendChild(track);
+  try { rec.track = v.textTracks[v.textTracks.length - 1]; } catch(e){}
+  rec.active = 0;
+  applyPctrlSubs(v, 0);
+  toast("字幕", "已加载：" + (label || "字幕"));
+}
+async function showPctrlSubMenu(v, bar, btn){
+  const key = pctrlSubKey(v);
+  const rec = playerSubTracks.get(key) || { list: [], active: -1 };
+  let html = '<div class="pctrl-menu-head">字幕</div>'
+    + '<button type="button" data-mi="sub-close">关闭字幕</button>'
+    + '<button type="button" data-mi="sub-local">从本地添加字幕文件…</button>'
+    + '<button type="button" data-mi="sub-cloud">选择网盘/已保存字幕…</button>'
+    + '<button type="button" data-mi="sub-online">在线字幕搜索（无需保存）</button>'
+    + '<div class="pctrl-menu-head">已加载字幕</div>';
+  if (!rec.list.length){
+    html += '<button type="button" disabled style="opacity:.5;cursor:default">暂无可用字幕</button>';
+  } else {
+    rec.list.forEach((item, i) => {
+      html += '<button type="button" data-mi="sub-pick" data-val="' + i + '"' + (rec.active === i ? ' class="on"' : '') + '>' + esc(item.label || "字幕") + '</button>';
+    });
+  }
+  const menu = pctrlMenuOpen(bar, btn, html);
+  const file = document.createElement("input");
+  file.type = "file";
+  file.accept = ".srt,.ass,.ssa,.vtt,.sub";
+  file.style.display = "none";
+  file.addEventListener("change", async () => {
+    const f = file.files && file.files[0];
+    if (!f) return;
+    try {
+      const text = new TextDecoder("utf-8", { fatal: false }).decode(await f.arrayBuffer());
+      const settings = await playerSubSettings();
+      pctrlAttachVtt(v, pctrlBuildVtt(text, f.name.split(".").pop(), settings), f.name);
+    } catch(e){ toast("读取字幕失败：" + e.message, true); }
+    file.value = "";
+  });
+  menu.appendChild(file);
+  menu._subFile = file;
+}
+async function showPctrlOnlineSubs(v, bar, btn){
+  const title = playerInfoOf(v).title || "";
+  let kw = String(title || "").replace(/\.[a-z0-9]{2,4}$/i, "").trim();
+  if (!kw) kw = window.prompt("请输入影片名或番号用于搜索在线字幕", "");
+  if (!kw) return;
+  const menu = pctrlMenuOpen(bar, btn, '<div class="pctrl-menu-head">正在搜索在线字幕…</div>');
+  try {
+    const d = await api("/api/ark/v1/subtitles/search", { keyword: kw, limit: 30 });
+    const items = Array.isArray(d.items) ? d.items : [];
+    let html = '<div class="pctrl-menu-head">在线字幕 · ' + esc(kw) + '（' + items.length + ' 条）</div>';
+    html += '<button type="button" data-mi="sub-back">← 返回字幕菜单</button>';
+    if (!items.length) html += '<button type="button" disabled style="opacity:.5">未找到在线字幕</button>';
+    items.forEach((it, i) => {
+      html += '<button type="button" data-mi="sub-fetch" data-val="' + i + '">' + esc(it.name || it.url || "字幕") + (it.fuzzy ? "（疑似）" : "") + '</button>';
+    });
+    menu.innerHTML = html;
+    menu._onlineItems = items;
+    menu._video = v;
+  } catch(e){
+    menu.innerHTML = '<div class="pctrl-menu-head">搜索失败：' + esc(e.message || e) + '</div><button type="button" data-mi="sub-back">← 返回</button>';
+  }
+}
+async function showPctrlCloudSubs(v, bar, btn){
+  const menu = pctrlMenuOpen(bar, btn, '<div class="pctrl-menu-head">正在读取字幕目录…</div>');
+  try {
+    const cfg = await api("/api/ark/v1/subtitles/settings", {});
+    const settings = cfg.settings || {};
+    const accountId = Number(settings.save_account_id || 0);
+    const path = String(settings.save_dir_path || "");
+    let items = [];
+    if (accountId !== 0 || path){
+      const d = await api("/api/ark/v1/subtitles/list", { account_id: accountId, path });
+      items = Array.isArray(d.items) ? d.items : [];
+    }
+    let html = '<div class="pctrl-menu-head">已保存字幕</div>'
+      + '<button type="button" data-mi="sub-back">← 返回字幕菜单</button>'
+      + '<button type="button" data-mi="sub-pick-folder">选择网盘字幕目录…</button>';
+    html += '<div class="pctrl-menu-head">' + esc(path || "根目录") + '（' + items.length + ' 个）</div>';
+    if (!items.length) html += '<button type="button" disabled style="opacity:.5">当前目录没有字幕文件</button>';
+    items.forEach((it, i) => {
+      html += '<button type="button" data-mi="sub-cloud-load" data-val="' + i + '">' + esc(it.name || "") + '</button>';
+    });
+    menu.innerHTML = html;
+    menu._cloudItems = items;
+    menu._cloudAccount = accountId;
+    menu._cloudPath = path;
+    menu._video = v;
+  } catch(e){
+    menu.innerHTML = '<div class="pctrl-menu-head">读取失败：' + esc(e.message || e) + '</div><button type="button" data-mi="sub-back">← 返回</button>';
+  }
+}
+async function pctrlPickSubFolder(v, bar, btn){
+  dpick.subtitleOnPick = async pick => {
+    const settings = await playerSubSettings();
+    settings.save_account_id = Number(pick.account_id) || 0;
+    settings.save_dir_path = pick.path || "";
+    try {
+      await api("/api/ark/v1/subtitles/settings", settings);
+      toast("字幕目录", "已设为：" + (pick.account_name || ("账号 #" + pick.account_id)) + " / " + (pick.path || "根目录"));
+      showPctrlCloudSubs(v, bar, btn);
+    } catch(e){ toast("保存字幕目录失败：" + e.message, true); }
+  };
+  openNetdiskPicker("subtitle_save");
+}
+async function pctrlLoadOnlineSub(menu, idx, v, bar, btn){
+  const items = menu._onlineItems || [];
+  const it = items[idx];
+  if (!it) return;
+  menu.innerHTML = '<div class="pctrl-menu-head">正在加载在线字幕…</div>';
+  try {
+    const d = await api("/api/ark/v1/subtitles/fetch", { url: it.url || "", detail_url: it.detail_url || "" });
+    if (!d.ok) throw new Error(d.error || "字幕下载失败");
+    const settings = await playerSubSettings();
+    const vtt = d.vtt || pctrlBuildVtt(d.content || "", d.format || "srt", settings);
+    pctrlAttachVtt(v, vtt, it.name || "在线字幕");
+    // 可选：保存到存储池（不保存也能直接播）
+    const save = window.confirm("在线字幕已直接加载到播放器。\n是否同时保存到容器设置的字幕文件夹？");
+    if (save){
+      const cfg = await api("/api/ark/v1/subtitles/settings", {});
+      const s = cfg.settings || {};
+      let acc = Number(s.save_account_id || 0);
+      let dir = String(s.save_dir_path || "");
+      if (!acc && !dir){
+        await new Promise(resolve => {
+          dpick.subtitleOnPick = pick => {
+            acc = Number(pick.account_id) || 0;
+            dir = pick.path || "";
+            resolve();
+          };
+          openNetdiskPicker("subtitle_save");
+        });
+      }
+      let name = String(it.name || "online.srt").replace(/[\\/:*?"<>|]/g, "_");
+      if (!/\.(srt|ass|ssa|vtt|sub)$/i.test(name)) name += ".srt";
+      const sd = await api("/api/ark/v1/subtitles/save", {
+        account_id: acc,
+        path: dir,
+        name,
+        content: d.content || ""
+      });
+      if (sd.ok !== false) toast("字幕已保存", name);
+      else toast("字幕保存失败", sd.error || "", true);
+    }
+    pctrlMenusClose(bar);
+  } catch(e){
+    menu.innerHTML = '<div class="pctrl-menu-head">加载字幕失败：' + esc(e.message || e) + '</div><button type="button" data-mi="sub-online">重新搜索</button><button type="button" data-mi="sub-back">← 返回</button>';
+  }
+}
+
+function initPlayerCtrl(v){
+  if (!v) return;
+  const bar = document.querySelector('.player-ctrl[data-for="' + v.id + '"]');
+  if (!bar) return;
+  if (!bar._pctrlBuilt){
+    bar._pctrlBuilt = true;
+    bar.innerHTML = pctrlBarHTML();
+    if (playerIsTouch()) bar.querySelectorAll(".pctrl-keys-btn").forEach(b => { try { b.remove(); } catch(e){} });
+    const seek = bar.querySelector(".pctrl-seek");
+    const vol = bar.querySelector(".pctrl-vol");
+    if (seek){
+      seek.addEventListener("input", () => {
+        bar._seeking = true;
+        const dur = playerVideoDuration(v);
+        if (dur > 0){ try { v.currentTime = Number(seek.value) / 1000 * dur; } catch(e){} }
+      });
+      const endSeek = () => { bar._seeking = false; syncPlayerCtrl(v); };
+      seek.addEventListener("change", endSeek);
+      seek.addEventListener("pointerup", endSeek);
+    }
+    if (vol) vol.addEventListener("input", () => {
+      const val = Math.max(0, Math.min(100, Number(vol.value) || 0));
+      try { v.volume = val / 100; } catch(e){}
+      if (val > 0 && v.muted) v.muted = false;
+      syncPlayerCtrl(v);
+    });
+    bar.addEventListener("click", async ev => {
+      const mi = ev.target.closest("[data-mi]");
+      if (mi){
+        const val = mi.dataset.val;
+        if (mi.dataset.mi === "speed"){ v.playbackRate = Number(val) || 1; pctrlMenusClose(bar); syncPlayerCtrl(v); }
+        else if (mi.dataset.mi === "sub"){ applyPctrlSubs(v, val); pctrlMenusClose(bar); }
+        else if (mi.dataset.mi === "src"){
+          const url = v.currentSrc || v.src || "";
+          if (val === "open" && url) window.open(url, "_blank", "noopener");
+          else if (val === "copy" && url){ try { navigator.clipboard.writeText(url); toast("直链已复制"); } catch(e){ toast("复制失败", true); } }
+          pctrlMenusClose(bar);
+        }
+        else if (mi.dataset.mi === "save-settings"){ savePctrlSettings(menuOf(mi)); pctrlMenusClose(bar); }
+        else if (mi.dataset.mi === "sub-close"){ applyPctrlSubs(v, -1); pctrlMenusClose(bar); }
+        else if (mi.dataset.mi === "sub-local"){ const m = menuOf(mi); const f = m && m._subFile; if (f) f.click(); }
+        else if (mi.dataset.mi === "sub-online"){ showPctrlOnlineSubs(v, bar, mi.closest(".pctrl-menu")); }
+        else if (mi.dataset.mi === "sub-cloud"){ showPctrlCloudSubs(v, bar, mi.closest(".pctrl-menu")); }
+        else if (mi.dataset.mi === "sub-pick-folder"){ pctrlPickSubFolder(v, bar, mi.closest(".pctrl-menu")); }
+        else if (mi.dataset.mi === "sub-back"){ showPctrlSubMenu(v, bar, btn); }
+        else if (mi.dataset.mi === "sub-fetch"){ pctrlLoadOnlineSub(menuOf(mi), Number(val), v, bar, btn); }
+        else if (mi.dataset.mi === "sub-pick"){
+          const rec = playerSubTracks.get(pctrlSubKey(v));
+          if (rec && rec.list[Number(val)]){ applyPctrlSubs(v, Number(val)); pctrlMenusClose(bar); }
+        }
+        else if (mi.dataset.mi === "sub-cloud-load"){
+          const m = menuOf(mi), items = m && m._cloudItems, it = items && items[Number(val)];
+          if (!it) return;
+          try {
+            const d = await api("/api/ark/v1/subtitles/content", {
+              account_id: m._cloudAccount,
+              file_id: it.id,
+              name: it.name,
+              path: it.path || ""
+            });
+            if (d.ok === false) throw new Error(d.error || "读取失败");
+            const settings = await playerSubSettings();
+            pctrlAttachVtt(v, d.vtt || pctrlBuildVtt(d.content || "", "srt", settings), it.name || "字幕");
+            pctrlMenusClose(bar);
+          } catch(err){ toast("加载字幕失败：" + err.message, true); }
+        }
+        return;
+      }
+      const btn = ev.target.closest("[data-pctrl]");
+      if (!btn) return;
+      const act = btn.dataset.pctrl;
+      if (act === "toggle") playerTogglePlay(v);
+      else if (act === "back") playerSeekBy(v, -10);
+      else if (act === "next") playerSeekBy(v, 10);
+      else if (act === "mute"){ v.muted = !v.muted; syncPlayerCtrl(v); }
+      else if (act === "settings") openPctrlSettings(v, bar, btn);
+      else if (act === "speed") openPctrlSpeed(v, bar, btn);
+      else if (act === "subs") showPctrlSubMenu(v, bar, btn);
+      else if (act === "keys") togglePlayerKeys();
+      else if (act === "source") openPctrlSource(v, bar, btn);
+      else if (act === "snapshot") playerSnapshot(v);
+      else if (act === "pip") playerPip(v);
+      else if (act === "webfull") playerWebFullscreen(v);
+      else if (act === "full") playerFullscreen(v);
+      else if (act === "keys") togglePlayerKeys();
+    });
+    document.addEventListener("click", ev => {
+      if (!bar.contains(ev.target)) pctrlMenusClose(bar);
+    });
+  }
+  if (!v._pctrlReady){
+    v._pctrlReady = true;
+    const sync = () => syncPlayerCtrl(v);
+    ["timeupdate","durationchange","loadedmetadata","play","pause","volumechange","ended","seeked","ratechange"].forEach(ev => v.addEventListener(ev, sync));
+    bindPlayerGestures(v);
+    v._pctrlSync = sync;
+  }
+  syncPlayerCtrl(v);
+}
+function menuOf(el){
+  let n = el;
+  while (n && !n.classList.contains("pctrl-menu")) n = n.parentNode;
+  return n;
 }
 function showPlayerGestureHint(v, text){
   let el = $("playerGestureHint");
@@ -9097,114 +9749,11 @@ function bindPlayerGestures(v){
     }
     const quickTap = Date.now() - g.at < 320;
     g = null;
-    if (quickTap){
-      try {
-        if (v.paused){ const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); }
-        else v.pause();
-      } catch(e){}
-      syncPlayerCtrl(v);
-    }
+    if (quickTap) playerTogglePlay(v);
   };
   v.addEventListener("touchend", endTouch, { passive: false });
   v.addEventListener("touchcancel", () => { clearTimer(); g = null; }, { passive: true });
 }
-function initPlayerCtrl(v){
-  if (!v || v._pctrlReady) return;
-  v._pctrlReady = true;
-  const bar = document.querySelector('.player-ctrl[data-for="' + v.id + '"]');
-  if (!bar) return;
-  const seek = bar.querySelector(".pctrl-seek");
-  const vol = bar.querySelector(".pctrl-vol");
-  const sync = () => syncPlayerCtrl(v);
-  ["timeupdate","durationchange","loadedmetadata","play","pause","volumechange","ended","seeked"].forEach(ev => v.addEventListener(ev, sync));
-  bar.addEventListener("click", e => {
-    const btn = e.target.closest("[data-pctrl]");
-    if (!btn) return;
-    const act = btn.dataset.pctrl;
-    if (act === "toggle"){
-      try {
-        if (v.paused){ const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); }
-        else v.pause();
-      } catch(err){}
-      sync();
-    } else if (act === "back") playerSeekBy(v, -10);
-    else if (act === "fwd") playerSeekBy(v, 10);
-    else if (act === "mute"){ v.muted = !v.muted; sync(); }
-    else if (act === "settings"){ openQuickPlayerSettings(btn, v); }
-  });
-  if (seek){
-    seek.addEventListener("input", () => {
-      bar._seeking = true;
-      const dur = playerVideoDuration(v);
-      if (dur > 0){ try { v.currentTime = Number(seek.value) / 1000 * dur; } catch(e){} }
-    });
-    const endSeek = () => { bar._seeking = false; sync(); };
-    seek.addEventListener("change", endSeek);
-    seek.addEventListener("pointerup", endSeek);
-  }
-  if (vol) vol.addEventListener("input", () => {
-    const val = Math.max(0, Math.min(100, Number(vol.value) || 0));
-    try { v.volume = val / 100; } catch(e){}
-    if (val > 0 && v.muted) v.muted = false;
-    sync();
-  });
-  bindPlayerGestures(v);
-  v._pctrlSync = sync;
-  sync();
-}
-let quickSettingsVideo = null;
-function syncQuickPlayerSettings(){
-  const m = $("pqsMuted"), v = $("pqsVolume"), l = $("pqsVolumeLabel");
-  if (m) m.checked = !!playerDefaultMuted;
-  if (v) v.value = String(playerDefaultVolume);
-  if (l) l.textContent = playerDefaultVolume + "%";
-}
-function closeQuickPlayerSettings(){
-  const box = $("playerQuickSettings");
-  if (box) box.classList.add("hidden");
-  quickSettingsVideo = null;
-}
-function openQuickPlayerSettings(anchor, video){
-  const box = $("playerQuickSettings");
-  if (!box) return;
-  quickSettingsVideo = video || null;
-  syncQuickPlayerSettings();
-  box.classList.remove("hidden");
-  const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
-  const w = 270, h = 170;
-  let left = r ? (r.left - w + r.width) : ((window.innerWidth - w) / 2);
-  let top = r ? (r.top - h - 10) : ((window.innerHeight - h) / 2);
-  left = Math.max(8, Math.min(window.innerWidth - w - 8, left));
-  top = Math.max(8, Math.min(window.innerHeight - h - 8, top));
-  box.style.left = left + "px";
-  box.style.top = top + "px";
-}
-async function saveQuickPlayerSettings(){
-  const muted = !!$("pqsMuted")?.checked;
-  const vol = Math.max(0, Math.min(100, Math.round(Number($("pqsVolume")?.value || 0))));
-  try {
-    const d = await api("/api/settings", { player_default_muted: muted, player_default_volume: vol });
-    applyPlayerSettingsPayload(d);
-    renderPlayerSettingsForm();
-    syncQuickPlayerSettings();
-    const cur = quickSettingsVideo;
-    if (cur) applyPlayerAudioDefaults(cur);
-    ["playerVideo","embyPlayerVideo"].forEach(id => { const v = $(id); if (v && v._pctrlSync) v._pctrlSync(); });
-    toast("播放设置已保存");
-  } catch(e){ toast("保存播放设置失败：" + e.message, true); }
-}
-$("pqsVolume")?.addEventListener("input", () => {
-  const l = $("pqsVolumeLabel");
-  if (l) l.textContent = Math.round(Number($("pqsVolume").value) || 0) + "%";
-});
-$("pqsSave")?.addEventListener("click", saveQuickPlayerSettings);
-$("pqsClose")?.addEventListener("click", closeQuickPlayerSettings);
-document.addEventListener("mousedown", e => {
-  const box = $("playerQuickSettings");
-  if (!box || box.classList.contains("hidden")) return;
-  if (box.contains(e.target) || (e.target.closest && e.target.closest('[data-pctrl="settings"]'))) return;
-  closeQuickPlayerSettings();
-});
 async function savePlayerSettings(){
   const muted = !!$("playerDefaultMuted")?.checked;
   const vol = Math.max(0, Math.min(100, Math.round(Number($("playerDefaultVolume")?.value || 0))));
@@ -9215,6 +9764,148 @@ async function savePlayerSettings(){
     toast("播放设置已保存");
   } catch(e){ toast("保存播放设置失败：" + e.message, true); }
 }
+/* ---------- 字幕设置 / 字幕源 / 目录选择 ---------- */
+let subtitleSources = [];
+let subtitleSettings = {};
+function subV1(path, body){
+  return api("/api/ark/v1" + path, body || {});
+}
+function escSub(v){
+  return String(v == null ? "" : v).replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[ch]);
+}
+function renderSubtitleSources(){
+  const box = $("subtitleSourceRows");
+  if (!box) return;
+  box.innerHTML = subtitleSources.map((src, i) =>
+    '<div class="field" style="padding:10px;border:1px solid var(--line-soft);border-radius:10px;margin:0" data-sub-src="' + i + '">'
+    + '<div class="row" style="margin-bottom:8px">'
+    + '<label class="sub-switch" style="max-width:none"><input type="checkbox" data-f="enabled"' + (src.enabled !== false ? ' checked' : '') + '><span class="sub-switch-copy"><b>启用</b></span></label>'
+    + '<input data-f="name" type="text" value="' + escSub(src.name || '') + '" placeholder="字幕源名称" style="flex:1;min-width:120px">'
+    + '<input data-f="id" type="text" value="' + escSub(src.id || '') + '" placeholder="唯一ID" style="width:120px">'
+    + '<select data-f="kind" style="width:130px"><option value="xunlei"' + (src.kind === 'xunlei' ? ' selected' : '') + '>迅雷 JSON</option><option value="subtitlecat"' + (src.kind === 'subtitlecat' ? ' selected' : '') + '>字幕猫 HTML</option><option value="custom"' + (!['xunlei','subtitlecat'].includes(src.kind) ? ' selected' : '') + '>自定义 JSON</option></select>'
+    + '<button class="btn sm ghost" data-act="remove-src" type="button">删除</button>'
+    + '</div>'
+    + '<input data-f="url" type="text" value="' + escSub(src.url || '') + '" placeholder="接口地址，支持 {kw} 占位符">'
+    + '</div>').join("");
+}
+function readSubtitleSourceForm(){
+  const rows = Array.from(document.querySelectorAll("#subtitleSourceRows [data-sub-src]"));
+  return rows.map(r => {
+    const val = f => {
+      const el = r.querySelector('[data-f="' + f + '"]');
+      return el ? (f === 'enabled' ? !!el.checked : String(el.value || '').trim()) : '';
+    };
+    return { id: val('id'), name: val('name'), kind: val('kind'), url: val('url'), enabled: val('enabled') };
+  }).filter(s => s.id && s.url);
+}
+function applySubtitleSettingsForm(){
+  const s = subtitleSettings || {};
+  const set = (id, v) => { const el = $(id); if (el && v !== undefined && v !== null) el.value = String(v); };
+  set("subFontSize", s.font_size);
+  set("subOffsetMs", s.offset_ms);
+  set("subColor", s.color);
+  set("subEffect", s.effect);
+  const dir = String(s.save_dir_path || "");
+  set("subSaveDir", dir);
+  const hint = $("subSaveAccountHint");
+  if (hint) hint.textContent = s.save_account_id
+    ? ("保存位置：账号 #" + s.save_account_id + " / " + (dir || "根目录"))
+    : (dir ? ("保存目录：" + dir + "（未指定账号，保存时选择存储池）") : "未选择：将在播放器保存字幕时弹出目录选择窗口");
+  const h = $("subtitleSettingsHint");
+  if (h) h.textContent = "已加载字幕设置";
+}
+function readSubtitleSettingsForm(){
+  return {
+    font_size: Math.max(12, Math.min(72, Math.round(Number($("subFontSize")?.value || 32)))),
+    offset_ms: Math.round(Number($("subOffsetMs")?.value || 0)),
+    color: $("subColor")?.value || "#ffffff",
+    effect: $("subEffect")?.value || "border",
+    save_dir_path: String($("subSaveDir")?.value || "").trim(),
+    save_account_id: Number(subtitleSettings.save_account_id || 0)
+  };
+}
+async function loadSubtitlePanel(){
+  try {
+    const [s, cfg] = await Promise.all([
+      subV1("/subtitles/settings"),
+      subV1("/subtitles/sources")
+    ]);
+    subtitleSettings = s.settings || {};
+    subtitleSources = Array.isArray(cfg.sources) ? cfg.sources : [];
+  } catch(e){
+    toast("加载字幕设置失败：" + e.message, true);
+  }
+  applySubtitleSettingsForm();
+  renderSubtitleSources();
+}
+async function saveSubtitleSettings(){
+  const patch = readSubtitleSettingsForm();
+  try {
+    const d = await subV1("/subtitles/settings", patch);
+    subtitleSettings = d.settings || patch;
+    applySubtitleSettingsForm();
+    toast("字幕设置已保存");
+  } catch(e){ toast("保存字幕设置失败：" + e.message, true); }
+}
+async function saveSubtitleSources(){
+  subtitleSources = readSubtitleSourceForm();
+  try {
+    await subV1("/subtitles/sources", { sources: subtitleSources });
+    toast("字幕源已保存");
+  } catch(e){ toast("保存字幕源失败：" + e.message, true); }
+}
+$("btnSubtitleSettingsSave")?.addEventListener("click", saveSubtitleSettings);
+$("btnSubtitleSettingsLoad")?.addEventListener("click", loadSubtitlePanel);
+$("btnSubSaveDirSave")?.addEventListener("click", saveSubtitleSettings);
+$("btnSubtitleSourcesSave")?.addEventListener("click", saveSubtitleSources);
+$("btnSubtitleSourcesReset")?.addEventListener("click", async () => {
+  try {
+    const d = await subV1("/subtitles/sources", { sources: [
+      { id:"xunlei", name:"迅雷字幕（在线）", kind:"xunlei", url:"https://api-shoulei-ssl.xunlei.com/oracle/subtitle?name={kw}", enabled:true },
+      { id:"subtitlecat", name:"字幕猫（在线）", kind:"subtitlecat", url:"https://subtitlecat.com/index.php?search={kw}", enabled:true }
+    ]});
+    subtitleSources = d.sources || [];
+    renderSubtitleSources();
+    toast("已恢复默认字幕源");
+  } catch(e){ toast("恢复失败：" + e.message, true); }
+});
+$("btnSubtitleSourceAdd")?.addEventListener("click", () => {
+  subtitleSources.push({ id: "custom_" + Date.now(), name: "自定义字幕源", kind: "custom", url: "https://example.com/subtitles?kw={kw}", enabled: true });
+  renderSubtitleSources();
+});
+$("subtitleSourceRows")?.addEventListener("click", ev => {
+  const btn = ev.target.closest('[data-act="remove-src"]');
+  if (!btn) return;
+  const row = btn.closest("[data-sub-src]");
+  if (row) row.remove();
+});
+$("btnSubSaveDirPick")?.addEventListener("click", () => {
+  dpick.subtitleOnPick = pick => {
+    subtitleSettings.save_account_id = Number(pick.account_id) || 0;
+    subtitleSettings.save_dir_path = pick.path || "";
+    const dir = $("subSaveDir");
+    if (dir) dir.value = subtitleSettings.save_dir_path;
+    const hint = $("subSaveAccountHint");
+    if (hint) hint.textContent = "保存位置：" + (pick.account_name || ("账号 #" + pick.account_id)) + " / " + (pick.path || "根目录") + "（点「保存目录」生效）";
+  };
+  openNetdiskPicker("subtitle_save");
+});
+$("btnSubTestSearch")?.addEventListener("click", async () => {
+  const kw = String($("subTestKeyword")?.value || "").trim();
+  const box = $("subTestResult");
+  if (!kw){ if (box) box.textContent = "请输入关键词"; return; }
+  if (box) box.textContent = "搜索中…";
+  try {
+    const d = await subV1("/subtitles/search", { keyword: kw, limit: 20 });
+    const items = Array.isArray(d.items) ? d.items : [];
+    if (box) box.innerHTML = items.length
+      ? ("命中 " + items.length + " 条：<br>" + items.slice(0, 8).map(it => escSub(it.name || it.url || "") + " <span class='dim'>[" + escSub(it.source || "") + "]</span>").join("<br>"))
+      : "没有找到字幕（可在「字幕源」里添加或调整接口）";
+  } catch(e){ if (box) box.textContent = "搜索失败：" + e.message; }
+});
+
 let curSGroup = "theme";
 function showSettingsGroup(g){
   if (g === "match"){ switchView("enhance"); enhShowTab("match"); return; }
@@ -9394,8 +10085,6 @@ $("btnSearchClose").addEventListener("click", closeSearch);
 $("searchOv").addEventListener("mousedown", e => { if (e.target === $("searchOv")) closeSearch(); });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape"){
-    const qs = $("playerQuickSettings");
-    if (qs && !qs.classList.contains("hidden")){ e.preventDefault(); closeQuickPlayerSettings(); return; }
     if (!$("embyPlayerOv").classList.contains("hidden")){ e.preventDefault(); $("embyPlayerClose").click(); return; }
     if ($("embyLibOv").classList.contains("show")){ e.preventDefault(); closeEmbyLibrary(); return; }
     if (!$("playerOv").classList.contains("hidden")) { closePlayer(); return; }
@@ -22817,6 +23506,7 @@ function enhShowTab(name){
   if (activeTab && activeTab.scrollIntoView){ try { activeTab.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch(e){} }
   $("enh-panel-strm").classList.toggle("hidden", name !== "strm");
   $("enh-panel-match").classList.toggle("hidden", name !== "match");
+  $("enh-panel-subtitle").classList.toggle("hidden", name !== "subtitle");
   $("enh-panel-proxy").classList.toggle("hidden", name !== "proxy");
   $("enh-panel-poster").classList.toggle("hidden", name !== "poster");
   $("enh-panel-m3u8").classList.toggle("hidden", name !== "m3u8");
@@ -22828,6 +23518,7 @@ function enhShowTab(name){
     if (!settings.match) loadSettings();
     else renderSvcCard();
   }
+  if (name === "subtitle") loadSubtitlePanel();
   if (name === "poster") initPoster();
   if (name === "m3u8") loadDownloaderSettings();
   if (name === "cloudpush") loadCloudPushSettings();

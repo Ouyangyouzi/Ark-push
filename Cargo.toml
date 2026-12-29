@@ -1,6 +1,6 @@
 ﻿[package]
 name = "ark-push"
-version = "1.0.32"
+version = "1.0.33"
 edition = "2021"
 description = "Ark-push: a Rust sidecar for LitePan (no Meilisearch required)"
 license = "MIT"
@@ -28,6 +28,7 @@ pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 rand = "0.8"
 base64 = "0.22"
 regex = "1"
+encoding_rs = "0.8"
 fancy-regex = "0.14"
 unicode-normalization = "0.1"
 pinyin = "0.10"

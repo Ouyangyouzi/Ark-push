@@ -2043,6 +2043,44 @@ impl Pan115Store {
         Ok(payload)
     }
 
+    /// 上传新文件到指定目录（原生 115，Cookie 模式）。
+    /// dir_path 为空时使用 parent_id；两者都为空表示上传到根目录。
+    pub async fn upload_file_bytes(
+        &self,
+        parent_id: &str,
+        dir_path: &str,
+        name: &str,
+        data: &[u8],
+    ) -> Pan115Result<Value> {
+        let Some((cookie, ua)) = self.auth_cookie() else {
+            return Err(Pan115Error::Message(
+                "原生 115 当前为开放接口令牌登录，暂不支持在线上传；请使用 115 网页 Cookie 登录，或本地存储 / LitePan 网盘账号".into(),
+            ));
+        };
+        if name.trim().is_empty() {
+            return Err(Pan115Error::Message("缺少文件名".into()));
+        }
+        if data.len() > 32 * 1024 * 1024 {
+            return Err(Pan115Error::Message("文件超过 32MB，暂不支持在线上传".into()));
+        }
+        let mut pid = normalize_id(parent_id);
+        if pid.is_empty() && !dir_path.trim().is_empty() {
+            let found = self
+                .resolve_dir(dir_path.trim().trim_matches('/'), false)
+                .await?;
+            pid = found
+                .get("parent_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+        }
+        if pid.is_empty() {
+            pid = "0".to_string();
+        }
+        self.upload_new_file_cookie(&cookie, &ua, &pid, name, data)
+            .await
+    }
+
     /// 覆盖写回原生 115 文件：上传新内容为临时文件 → 删除原文件 → 临时文件改名回原名。
     pub async fn replace_file_content(
         &self,

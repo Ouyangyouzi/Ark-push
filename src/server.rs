@@ -1463,6 +1463,13 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/ark/v1/match", post(ark_v1_match))
         .route("/api/ark/v1/emby/search", post(ark_v1_emby_search))
         .route("/api/ark/v1/locate", post(ark_v1_locate))
+        .route("/api/ark/v1/subtitles/sources", get(ark_v1_subtitle_sources).post(ark_v1_subtitle_sources))
+        .route("/api/ark/v1/subtitles/settings", get(ark_v1_subtitle_settings).post(ark_v1_subtitle_settings))
+        .route("/api/ark/v1/subtitles/search", post(ark_v1_subtitle_search))
+        .route("/api/ark/v1/subtitles/fetch", post(ark_v1_subtitle_fetch))
+        .route("/api/ark/v1/subtitles/save", post(ark_v1_subtitle_save))
+        .route("/api/ark/v1/subtitles/list", post(ark_v1_subtitle_list))
+        .route("/api/ark/v1/subtitles/content", post(ark_v1_subtitle_content))
         .route("/api/ark/v1/match/config", get(ark_v1_match_config).post(ark_v1_match_config))
         .route("/api/ark/v1/match-dir", post(ark_v1_match_dir))
         .route("/api/ark/v1/play", post(ark_v1_play))
@@ -16005,6 +16012,328 @@ async fn ark_v1_emby_search(
             v1_value(timeout_body, "emby-search")
         }
     }
+}
+
+fn subtitle_sources(st: &AppState) -> Value {
+    let stored = st.state.get_setting(crate::subtitles::SOURCES_KEY, Value::Null);
+    let arr = stored.as_array().cloned().unwrap_or_default();
+    if arr.is_empty() {
+        return crate::subtitles::default_sources();
+    }
+    Value::Array(arr)
+}
+
+fn subtitle_settings(st: &AppState) -> Value {
+    let mut settings = crate::subtitles::default_settings();
+    if let Some(obj) = st
+        .state
+        .get_setting(crate::subtitles::SETTINGS_KEY, Value::Null)
+        .as_object()
+        .cloned()
+    {
+        for (k, v) in obj {
+            settings[k] = v;
+        }
+    }
+    settings
+}
+
+fn is_subtitle_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [".srt", ".ass", ".ssa", ".vtt", ".sub", ".smi"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+/// 字幕源列表（GET）/ 覆盖保存（POST）。
+async fn ark_v1_subtitle_sources(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    if let Some(list) = v.get("sources").and_then(Value::as_array).cloned() {
+        let mut out: Vec<Value> = Vec::new();
+        for item in list {
+            let Some(obj) = item.as_object() else { continue };
+            let id = obj
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if id.is_empty() {
+                continue;
+            }
+            let url = obj.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if url.is_empty() {
+                continue;
+            }
+            out.push(json!({
+                "id": id,
+                "name": obj.get("name").and_then(Value::as_str).unwrap_or("字幕源").trim(),
+                "kind": obj.get("kind").and_then(Value::as_str).unwrap_or("custom").trim(),
+                "url": url,
+                "enabled": obj.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            }));
+        }
+        st.state
+            .set_setting(crate::subtitles::SOURCES_KEY, Value::Array(out.clone()));
+        return v1_value(json!({"ok": true, "sources": out}), "subtitle-sources");
+    }
+    v1_value(json!({"ok": true, "sources": subtitle_sources(&st)}), "subtitle-sources")
+}
+
+/// 字幕设置（GET）/ 保存（POST）。
+async fn ark_v1_subtitle_settings(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let empty = v.as_object().map(|o| o.is_empty()).unwrap_or(true);
+    if !empty {
+        let mut settings = subtitle_settings(&st);
+        if let Some(obj) = v.as_object() {
+            for (k, val) in obj {
+                if k == "api" || k == "mode" {
+                    continue;
+                }
+                settings[k] = val.clone();
+            }
+        }
+        st.state
+            .set_setting(crate::subtitles::SETTINGS_KEY, settings.clone());
+        return v1_value(json!({"ok": true, "settings": settings}), "subtitle-settings");
+    }
+    v1_value(json!({"ok": true, "settings": subtitle_settings(&st)}), "subtitle-settings")
+}
+
+/// 在线字幕检索（迅雷 / 字幕猫 / 自定义源）。
+async fn ark_v1_subtitle_search(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let keyword = {
+        let k = json_str(&v, "keyword");
+        if k.trim().is_empty() {
+            json_str(&v, "name")
+        } else {
+            k
+        }
+    };
+    if keyword.trim().is_empty() {
+        return v1_value(json!({"ok": true, "items": [], "keywords": []}), "subtitle-search");
+    }
+    let limit = json_i64(&v, "limit", 40).clamp(1, 200) as usize;
+    let want: Option<Vec<String>> = v
+        .get("source_ids")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        });
+    let all = subtitle_sources(&st);
+    let sources: Vec<Value> = all
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|src| match &want {
+            Some(ids) => {
+                ids.is_empty()
+                    || ids.iter().any(|id| {
+                        src.get("id").and_then(Value::as_str) == Some(id.as_str())
+                    })
+            }
+            None => true,
+        })
+        .collect();
+    let items = crate::subtitles::search_subtitles(&keyword, &sources, limit).await;
+    v1_value(
+        json!({
+            "ok": true,
+            "items": items,
+            "keywords": crate::subtitles::build_keywords(&keyword),
+        }),
+        "subtitle-search",
+    )
+}
+
+/// 抓取字幕正文并转成 VTT。
+async fn ark_v1_subtitle_fetch(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let url = json_str(&v, "url");
+    let detail = json_str(&v, "detail_url");
+    match crate::subtitles::fetch_subtitle_content(&url, &detail).await {
+        Ok((content, format)) => {
+            let settings = subtitle_settings(&st);
+            let vtt = crate::subtitles::to_vtt(&content, &format, &settings);
+            v1_value(
+                json!({
+                    "ok": true,
+                    "content": content,
+                    "format": format,
+                    "vtt": vtt,
+                }),
+                "subtitle-fetch",
+            )
+        }
+        Err(e) => v1_value(json!({"ok": false, "error": e}), "subtitle-fetch"),
+    }
+}
+
+async fn save_subtitle_to_account(
+    st: &AppState,
+    account_id: i64,
+    path: &str,
+    name: &str,
+    bytes: Vec<u8>,
+) -> Result<Value, String> {
+    if account_id == LOCAL_ACCOUNT_ID {
+        let root = local_root_path(st)?;
+        let rel = if path.trim().is_empty() {
+            name.to_string()
+        } else {
+            format!("{}/{}", path.trim().trim_matches('/'), name)
+        };
+        let target = safe_join(&root, &rel).ok_or_else(|| "路径越界".to_string())?;
+        let p2 = target.clone();
+        let data = bytes.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::util::atomic_write(&p2, &data, None).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("保存任务失败: {e}"))??;
+        st.dir_cache.clear();
+        wake_netcache(st);
+        return Ok(json!({"ok": true, "native_local": true, "size": bytes.len()}));
+    }
+    if native_active_for(st, account_id) {
+        let res = st
+            .pan115
+            .upload_file_bytes("", path, name, &bytes)
+            .await
+            .map_err(|e| format!("保存失败: {e}"))?;
+        invalidate_m3u8_cache_for_account(st, account_id);
+        wake_netcache(st);
+        return Ok(json!({"ok": true, "native": true, "size": bytes.len(), "result": res}));
+    }
+    let payload = json!({"account_id": account_id});
+    let client = st.pool.client_for(&payload).await.map_err(|e| e.to_string())?;
+    let res = client
+        .upload_file(account_id, path.trim_matches('/'), name, bytes.clone())
+        .await
+        .map_err(|e| format!("保存失败: {e}"))?;
+    invalidate_m3u8_cache_for_account(st, account_id);
+    wake_netcache(st);
+    Ok(json!({"ok": true, "size": bytes.len(), "result": res}))
+}
+
+/// 保存字幕到指定存储池目录。
+async fn ark_v1_subtitle_save(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let account_id = json_i64(&v, "account_id", 0);
+    let path = json_str(&v, "path");
+    let name = json_str(&v, "name");
+    let content = json_str(&v, "content");
+    if name.trim().is_empty() {
+        return v1_value(json!({"ok": false, "error": "缺少字幕文件名"}), "subtitle-save");
+    }
+    if content.trim().is_empty() {
+        return v1_value(json!({"ok": false, "error": "字幕内容为空"}), "subtitle-save");
+    }
+    match save_subtitle_to_account(&st, account_id, &path, name.trim(), content.into_bytes()).await {
+        Ok(res) => v1_value(res, "subtitle-save"),
+        Err(e) => v1_value(json!({"ok": false, "error": e}), "subtitle-save"),
+    }
+}
+
+/// 列出目录里的字幕文件。
+async fn ark_v1_subtitle_list(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let account_id = json_i64(&v, "account_id", 0);
+    let path = json_str(&v, "path");
+    let items = if account_id == LOCAL_ACCOUNT_ID {
+        local_list_directory(&st, &path)
+            .ok()
+            .and_then(|d| d.get("items").and_then(Value::as_array).cloned())
+            .unwrap_or_default()
+    } else if native_active_for(&st, account_id) {
+        st.pan115
+            .resolve_dir(path.trim_matches('/'), false)
+            .await
+            .ok()
+            .and_then(|d| d.get("items").and_then(Value::as_array).cloned())
+            .unwrap_or_default()
+    } else {
+        let payload = json!({"account_id": account_id});
+        match st.pool.client_for(&payload).await {
+            Ok(client) => client
+                .resolve_dir(account_id, path.trim_matches('/'), false)
+                .await
+                .ok()
+                .and_then(|d| d.get("items").and_then(Value::as_array).cloned())
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        }
+    };
+    let subs: Vec<Value> = items
+        .into_iter()
+        .filter(|it| {
+            let name = it.get("name").and_then(Value::as_str).unwrap_or("");
+            !it.get("is_dir").and_then(Value::as_bool).unwrap_or(false)
+                && is_subtitle_name(name)
+        })
+        .collect();
+    v1_value(json!({"ok": true, "items": subs}), "subtitle-list")
+}
+
+/// 读取已保存字幕的正文。
+async fn ark_v1_subtitle_content(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let account_id = json_i64(&v, "account_id", 0);
+    let file_id = json_str(&v, "file_id");
+    let name = json_str(&v, "name");
+    if file_id.trim().is_empty() {
+        return v1_value(json!({"ok": false, "error": "缺少 file_id"}), "subtitle-content");
+    }
+    let limit = TEXT_PREVIEW_MAX_BYTES;
+    let raw = match read_account_prefix(&st, &v, account_id, &file_id, &name, limit).await {
+        Ok(bytes) => bytes,
+        Err(e) => return v1_value(json!({"ok": false, "error": e}), "subtitle-content"),
+    };
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let settings = subtitle_settings(&st);
+    let vtt = crate::subtitles::to_vtt(&text, "srt", &settings);
+    v1_value(
+        json!({
+            "ok": true,
+            "name": name,
+            "content": text,
+            "vtt": vtt,
+        }),
+        "subtitle-content",
+    )
 }
 
 async fn ark_v1_match_dir(

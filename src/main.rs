@@ -27,6 +27,7 @@ mod search;
 mod search_fts;
 mod server;
 mod shares;
+mod subtitles;
 mod cli;
 mod state;
 mod strm_tasks;
