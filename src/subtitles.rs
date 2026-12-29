@@ -738,18 +738,20 @@ fn ass_to_vtt(src: &str, offset_ms: i64, header: &str) -> String {
             continue;
         }
         let payload = trimmed["dialogue:".len()..].trim();
-        // Format 里的 Text 字段总是最后一个，其余字段用逗号切分。
-        let split_count = format_fields.len().saturating_sub(1).max(9);
-        let mut parts: Vec<&str> = payload.splitn(split_count, ',').collect();
-        if parts.len() < 10 {
-            parts = payload.splitn(10, ',').collect();
-        }
-        if parts.len() < 10 {
+        // Text 字段永远是最后一个；按 Format 里 text 的实际位置切分，
+        // 这样正文里的逗号不会被误当成字段分隔符。
+        let text_index = format_fields
+            .iter()
+            .position(|f| f == "text")
+            .unwrap_or(9);
+        let split_count = (text_index + 1).max(10);
+        let parts: Vec<&str> = payload.splitn(split_count, ',').collect();
+        if parts.len() <= text_index {
             continue;
         }
         let start = parts[1].trim();
         let end = parts[2].trim();
-        let text = parts[9..].join(",").trim().to_string();
+        let text = parts[text_index..].join(",").trim().to_string();
         if text.is_empty() {
             continue;
         }
@@ -984,6 +986,15 @@ mod tests {
         assert!(vtt.contains("00:00:01.000 --> 00:00:03.000"), "vtt: {vtt}");
         assert!(vtt.contains("你好"));
         assert!(!vtt.contains("\\pos"));
+    }
+
+    #[test]
+    fn to_vtt_keeps_commas_in_ass_text() {
+        let ass = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:05.50,0:00:07.25,Default,,0,0,0,,第二句,带逗号\n";
+        let settings = default_settings();
+        let vtt = to_vtt(ass, "ass", &settings);
+        assert!(vtt.contains("第二句,带逗号"), "vtt: {vtt}");
+        assert!(vtt.contains("00:00:05.500 --> 00:00:07.250"), "vtt: {vtt}");
     }
 
     #[test]
