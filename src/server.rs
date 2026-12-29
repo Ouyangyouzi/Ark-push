@@ -16535,14 +16535,14 @@ async fn ark_v1_emby_search(
         key,
         sha1_hex(&auth.base)
     );
-    // Emby 后端缓存只保留 10 秒：容器侧缓存用于削掉列表页并发重复请求，
-    // 10 秒后自然重新探测 Emby，避免新入库/删除的文件长时间看不到。
+    // 共享缓存命中要秒出：有结果缓存 5 分钟，空结果 30 秒，
+    // 过期后 stale_window 内先立刻返旧结果、后台刷新，避免详情页等待 Emby 直连。
     let policy = crate::api_cache::CachePolicy {
-        hit_ttl: Duration::from_secs(10),
-        empty_ttl: Duration::from_secs(10),
-        error_ttl: Duration::from_secs(10),
-        stale_window: Duration::from_secs(10),
-        compute_timeout: Duration::from_secs(8),
+        hit_ttl: Duration::from_secs(300),
+        empty_ttl: Duration::from_secs(30),
+        error_ttl: Duration::from_secs(15),
+        stale_window: Duration::from_secs(120),
+        compute_timeout: Duration::from_secs(5),
     };
     let timeout_value = json!({
         "ok": true,
