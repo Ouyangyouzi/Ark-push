@@ -14362,7 +14362,7 @@ async fn play_transcode(
                 if !is_dead {
                     let m3u8 = cur.hls_dir.join("index.m3u8");
                     if m3u8.is_file() {
-                        return serve_transcode_file(&m3u8, "application/vnd.apple.mpegurl");
+                        return serve_transcode_playlist(&m3u8, &key);
                     }
                 } else {
                     expired = true;
@@ -14476,7 +14476,7 @@ async fn play_transcode(
             at: Instant::now(),
         },
     );
-    serve_transcode_file(&m3u8, "application/vnd.apple.mpegurl")
+    serve_transcode_playlist(&m3u8, &key)
 }
 
 async fn play_transcode_segment(
@@ -14493,12 +14493,10 @@ async fn play_transcode_segment(
         return StatusCode::BAD_REQUEST.into_response();
     }
     let path = transcode_base_dir(&st).join(&key).join(&name);
-    let ct = if name.ends_with(".m3u8") {
-        "application/vnd.apple.mpegurl"
-    } else {
-        "video/mp2t"
-    };
-    serve_transcode_file(&path, ct)
+    if name.ends_with(".m3u8") {
+        return serve_transcode_playlist(&path, &key);
+    }
+    serve_transcode_file(&path, "video/mp2t")
 }
 
 fn serve_transcode_file(path: &PathBuf, content_type: &'static str) -> Response {
@@ -14510,6 +14508,33 @@ fn serve_transcode_file(path: &PathBuf, content_type: &'static str) -> Response 
         .header(header::CONTENT_TYPE, content_type)
         .header(header::CACHE_CONTROL, "no-store")
         .body(Body::from(bytes))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// 输出 HLS 播放列表：FFmpeg 生成的分片名是相对路径，
+/// 浏览器会按 `/api/play/transcode?…` 的目录解析成 `/api/play/transcode/seg_00000.ts`（缺 key），
+/// 这里改写成 `/api/play/transcode/<key>/seg_00000.ts` 的绝对地址。
+fn serve_transcode_playlist(path: &PathBuf, key: &str) -> Response {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut out = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            out.push_str(line);
+            out.push('\n');
+        } else {
+            let name = t.rsplit('/').next().unwrap_or(t);
+            out.push_str(&format!("/api/play/transcode/{}/{}", key, name));
+            out.push('\n');
+        }
+    }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(out))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
