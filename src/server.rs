@@ -15655,6 +15655,33 @@ fn user_facing_pool_label(label: &str) -> String {
     }
 }
 
+/// 把 Emby 的 Path 展开成多种可定位写法：兼容 .strm 文件路径、
+/// STRM 文件里存储的完整播放 URL（含 https:// 或仅 /api/strm/play/...），以及直接播放 URL。
+fn locate_path_candidates(st: &AppState, raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let push = |s: &mut Vec<String>, x: &str| {
+        let x = x.trim().to_string();
+        if !x.is_empty() && !s.contains(&x) {
+            s.push(x);
+        }
+    };
+    push(&mut out, raw);
+    if let Some(file) = find_strm_file_for_emby_path(st, raw) {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            if let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty()) {
+                push(&mut out, line);
+                if let Some(pos) = line.find("/api/strm/play/") {
+                    push(&mut out, &line[pos..]);
+                }
+            }
+        }
+    }
+    if let Some(pos) = raw.find("/api/strm/play/") {
+        push(&mut out, &raw[pos..]);
+    }
+    out
+}
+
 async fn locate_emby_path_cached(
     st: &AppState,
     raw_path: &str,
@@ -15768,10 +15795,12 @@ async fn ark_v1_locate(
             p
         }
     };
-    match locate_emby_path(st.as_ref(), &raw).await {
-        Ok(info) => v1_value(info, "locate"),
-        Err(e) => v1_value(json!({"ok": false, "error": e}), "locate"),
+    for candidate in locate_path_candidates(&st, &raw) {
+        if let Ok(info) = locate_emby_path(st.as_ref(), &candidate).await {
+            return v1_value(info, "locate");
+        }
     }
+    v1_value(json!({"ok": false, "error": "缺少媒体路径"}), "locate")
 }
 
 /// 只读匹配服务配置：给油猴脚本确认「后端 Emby 缓存」与「脚本配置的 Emby」
@@ -15932,9 +15961,17 @@ async fn ark_v1_emby_search(
                             if path.trim().is_empty() {
                                 continue;
                             }
-                            if let Ok(info) =
-                                locate_emby_path_cached(st_inner.as_ref(), &path, &mut labels).await
-                            {
+                            let mut located = None;
+                            for candidate in locate_path_candidates(st_inner.as_ref(), &path) {
+                                if let Ok(info) =
+                                    locate_emby_path_cached(st_inner.as_ref(), &candidate, &mut labels)
+                                        .await
+                                {
+                                    located = Some(info);
+                                    break;
+                                }
+                            }
+                            if let Some(info) = located {
                                 if let Some(obj) = it.as_object_mut() {
                                     obj.insert("_arkOpenDir".into(), info);
                                 }
