@@ -725,6 +725,51 @@ async fn emby_library_strm_items(
     Ok(out)
 }
 
+/// 复用 Emby 删除联动的凭据与查询方式，按条目 Id 取回媒体库里登记的 .strm 路径。
+/// 只有用户点击「打开网盘目录」时才会调用，不缓存、不扫描整个库。
+pub(crate) async fn emby_item_strm_by_id(
+    st: &Arc<AppState>,
+    item_id: &str,
+) -> Result<Option<String>, String> {
+    let (auth, _) = crate::server::emby_auth_stored_cached(st).await?;
+    let uid = crate::server::emby_user_id_cached(&auth, "")
+        .await
+        .unwrap_or_default();
+    let url = if uid.is_empty() {
+        format!(
+            "{}{}/Items/{}?Fields=Path,MediaSources&api_key={}",
+            auth.base,
+            auth.prefix,
+            urlencoding::encode(item_id),
+            urlencoding::encode(&auth.token)
+        )
+    } else {
+        format!(
+            "{}{}/Users/{}/Items/{}?Fields=Path,MediaSources&api_key={}",
+            auth.base,
+            auth.prefix,
+            urlencoding::encode(&uid),
+            urlencoding::encode(item_id),
+            urlencoding::encode(&auth.token)
+        )
+    };
+    let resp = crate::server::emby_client()
+        .get(&url)
+        .header("X-MediaBrowser-Token", &auth.token)
+        .send()
+        .await
+        .map_err(|e| format!("读取 Emby 条目失败:{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("读取 Emby 条目失败:HTTP {}", resp.status().as_u16()));
+    }
+    let item: serde_json::Value = resp
+        .json()
+        .await
+        .unwrap_or_else(|_| serde_json::json!({}));
+    let text = emby_item_strm_text(&item);
+    Ok(if text.is_empty() { None } else { Some(text) })
+}
+
 /// 把 Emby 条目的 .strm 路径解析成网盘目标（account_id / file_id / name）。
 fn resolve_emby_strm_target(st: &Arc<AppState>, raw: &str) -> Option<CloudTarget> {
     let raw = raw.trim();

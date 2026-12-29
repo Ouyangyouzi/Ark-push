@@ -7604,6 +7604,9 @@ function mergeServerMatch(srv){
     if (typeof local.svcs[k].delete_sync !== "boolean" && typeof sc.delete_sync === "boolean"){
       local.svcs[k].delete_sync = sc.delete_sync; changed = true;
     }
+    if (typeof local.svcs[k].emby_open_dir !== "boolean"){
+      local.svcs[k].emby_open_dir = false; changed = true;
+    }
   }
   return changed;
 }
@@ -19443,6 +19446,14 @@ function renderSvcCard(){
       + '</div>'
       + '<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line-soft)">'
       + '<div style="display:flex;align-items:flex-start;gap:10px">'
+      + '<label class="switch' + (c.emby_open_dir ? " on" : "") + '" id="cfgEmbyOpenDir" title="通过 STRM 定位，在 Emby 匹配/播放旁显示打开网盘目录按钮"></label>'
+      + '<div style="flex:1;min-width:0">'
+      + '<div style="font-size:13px;font-weight:600">通过 Emby 的 STRM 显示「打开网盘目录」浮标</div>'
+      + '<div class="hint" style="margin-top:3px">开启后，油猴脚本在 ' + esc(meta.label) + ' 的匹配结果和播放页旁显示「打开网盘目录」浮标；浮标本身不定位，只有点击时后端才按删除联动相同的 STRM 链路定位并打开对应网盘目录。关闭后浮标不再显示。</div>'
+      + '</div></div>'
+      + '</div>'
+      + '<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line-soft)">'
+      + '<div style="display:flex;align-items:flex-start;gap:10px">'
       + '<label class="switch' + (c.delete_sync ? " on" : "") + '" id="cfgDeleteSync" title="删除媒体时同步删除网盘文件"></label>'
       + '<div style="flex:1;min-width:0">'
       + '<div style="font-size:13px;font-weight:600">删除媒体时同步删除网盘文件</div>'
@@ -19482,6 +19493,15 @@ function renderSvcCard(){
     openDir.classList.toggle("on", !!c2.open_dir);
     saveSettings();
     toast(c2.open_dir ? (meta.label + "：打开网盘目录按钮已开启") : (meta.label + "：打开网盘目录按钮已关闭"));
+  });
+  // 通过 Emby STRM 打开网盘目录浮标开关（油猴脚本读取 /api/ark/v1/match/config 的 emby_open_dir）
+  const embyOpenDir = $("cfgEmbyOpenDir");
+  if (embyOpenDir) embyOpenDir.addEventListener("click", () => {
+    const c2 = matchCfg(svc);
+    c2.emby_open_dir = !c2.emby_open_dir;
+    embyOpenDir.classList.toggle("on", !!c2.emby_open_dir);
+    saveSettings();
+    toast(c2.emby_open_dir ? (meta.label + "：STRM 打开网盘目录浮标已开启") : (meta.label + "：STRM 打开网盘目录浮标已关闭"));
   });
   // 删除媒体时同步删除网盘文件
   const delSync = $("cfgDeleteSync");

@@ -1471,6 +1471,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/ark/v1/match", post(ark_v1_match))
         .route("/api/ark/v1/emby/search", post(ark_v1_emby_search))
         .route("/api/ark/v1/locate", post(ark_v1_locate))
+        .route("/api/ark/v1/emby/locate", post(ark_v1_emby_locate))
         .route("/api/ark/v1/subtitles/sources", get(ark_v1_subtitle_sources).post(ark_v1_subtitle_sources))
         .route("/api/ark/v1/subtitles/settings", get(ark_v1_subtitle_settings).post(ark_v1_subtitle_settings))
         .route("/api/ark/v1/subtitles/search", post(ark_v1_subtitle_search))
@@ -16120,6 +16121,10 @@ fn user_facing_pool_label(label: &str) -> String {
 /// 把 Emby 的 Path 展开成多种可定位写法：兼容 .strm 文件路径、
 /// STRM 文件里存储的完整播放 URL（含 https:// 或仅 /api/strm/play/...），以及直接播放 URL。
 fn locate_path_candidates(st: &AppState, raw: &str) -> Vec<String> {
+    locate_path_candidates_for_emby(st, &[raw.to_string()])
+}
+
+pub(crate) fn locate_path_candidates_for_emby(st: &AppState, raws: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let push = |s: &mut Vec<String>, x: &str| {
         let x = x.trim().to_string();
@@ -16127,19 +16132,21 @@ fn locate_path_candidates(st: &AppState, raw: &str) -> Vec<String> {
             s.push(x);
         }
     };
-    push(&mut out, raw);
-    if let Some(file) = find_strm_file_for_emby_path(st, raw) {
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            if let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty()) {
-                push(&mut out, line);
-                if let Some(pos) = line.find("/api/strm/play/") {
-                    push(&mut out, &line[pos..]);
+    for raw in raws {
+        push(&mut out, raw);
+        if let Some(file) = find_strm_file_for_emby_path(st, raw) {
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                if let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty()) {
+                    push(&mut out, line);
+                    if let Some(pos) = line.find("/api/strm/play/") {
+                        push(&mut out, &line[pos..]);
+                    }
                 }
             }
         }
-    }
-    if let Some(pos) = raw.find("/api/strm/play/") {
-        push(&mut out, &raw[pos..]);
+        if let Some(pos) = raw.find("/api/strm/play/") {
+            push(&mut out, &raw[pos..]);
+        }
     }
     out
 }
@@ -16265,6 +16272,50 @@ async fn ark_v1_locate(
     v1_value(json!({"ok": false, "error": "缺少媒体路径"}), "locate")
 }
 
+/// 点击 Emby 匹配/播放旁的「打开网盘目录」按钮时才调用：
+/// 按 Emby 条目的 Id/Path 从媒体库查到对应 STRM 路径，
+/// 然后完全复用删除联动的 STRM 定位链路（读 STRM 内容 -> 解析 account_id/file_id -> 反查存储池目录）。
+/// 未被点击时不会触发任何定位请求。
+async fn ark_v1_emby_locate(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiJson {
+    let v = v1_begin!(st, headers, body);
+    let item_id = json_str(&v, "item_id");
+    let raw_path = json_str(&v, "path");
+    let mut candidates = Vec::new();
+    let add = |out: &mut Vec<String>, s: &str| {
+        let s = s.trim().to_string();
+        if !s.is_empty() && !out.contains(&s) {
+            out.push(s);
+        }
+    };
+    add(&mut candidates, &raw_path);
+    if !item_id.is_empty() {
+        match crate::delete_sync::emby_item_strm_by_id(&st, &item_id).await {
+            Ok(Some(p)) => add(&mut candidates, &p),
+            Ok(None) => {}
+            Err(e) => return v1_value(json!({"ok": false, "error": e}), "emby-locate"),
+        }
+    }
+    if candidates.is_empty() {
+        return v1_value(
+            json!({"ok": false, "error": "缺少 Emby 条目 ID 或 STRM 路径"}),
+            "emby-locate",
+        );
+    }
+    for candidate in locate_path_candidates_for_emby(st.as_ref(), &candidates) {
+        if let Ok(info) = locate_emby_path(st.as_ref(), &candidate).await {
+            return v1_value(info, "emby-locate");
+        }
+    }
+    v1_value(
+        json!({"ok": false, "error": "未能从 Emby 的 STRM 文件定位到网盘目录，请确认 STRM 已生成且目录缓存已刷新"}),
+        "emby-locate",
+    )
+}
+
 /// 只读匹配服务配置：给油猴脚本确认「后端 Emby 缓存」与「脚本配置的 Emby」
 /// 是否指向同一台服务器，避免多 Emby 场景下误用另一台服务器的搜索结果。
 /// 只返回地址/服务类型/打开目录开关，不返回任何 API Key 或密码。
@@ -16286,53 +16337,60 @@ async fn ark_v1_match_config(
     } else {
         raw_service
     };
-    let open_dir = raw_cfg
+    let emby_open_dir = raw_cfg
         .get("svcs")
         .and_then(|svcs| svcs.get(&raw_service))
-        .and_then(|c| c.get("open_dir"))
+        .and_then(|c| c.get("emby_open_dir"))
         .and_then(Value::as_bool)
-        .or_else(|| raw_cfg.get("open_dir").and_then(Value::as_bool))
-        .unwrap_or(true);
+        .or_else(|| raw_cfg.get("emby_open_dir").and_then(Value::as_bool))
+        .unwrap_or(false);
     let mut svcs_out = Map::new();
     if let Some(obj) = raw_cfg.get("svcs").and_then(Value::as_object) {
         for (k, c) in obj {
             let od = c
-                .get("open_dir")
+                .get("emby_open_dir")
                 .and_then(Value::as_bool)
-                .unwrap_or(open_dir);
+                .unwrap_or(false);
             svcs_out.insert(
                 k.clone(),
-                json!({"url": json_str(c, "url"), "open_dir": od}),
+                json!({"url": json_str(c, "url"), "open_dir": od, "emby_open_dir": od}),
             );
         }
     }
     match emby_stored_cfg(&st) {
         Ok((service, cfg)) => {
             let url = json_str(&cfg, "url");
+            let od = svcs_out
+                .get(&service)
+                .and_then(|v| v.get("emby_open_dir"))
+                .and_then(Value::as_bool)
+                .unwrap_or(emby_open_dir);
             svcs_out.insert(
                 service.clone(),
-                json!({"url": url.clone(), "open_dir": open_dir}),
+                json!({"url": url.clone(), "open_dir": od, "emby_open_dir": od}),
             );
             v1_value(json!({
                 "ok": true,
                 "enabled": true,
                 "service": service,
                 "url": url,
-                "open_dir": open_dir,
+                "open_dir": od,
+                "emby_open_dir": od,
                 "svcs": Value::Object(svcs_out),
             }), "match-config")
         }
         Err(e) => {
             svcs_out.insert(
                 raw_service.clone(),
-                json!({"url": "", "open_dir": open_dir}),
+                json!({"url": "", "open_dir": emby_open_dir, "emby_open_dir": emby_open_dir}),
             );
             v1_value(json!({
                 "ok": true,
                 "enabled": false,
                 "service": raw_service,
                 "url": "",
-                "open_dir": open_dir,
+                "open_dir": emby_open_dir,
+                "emby_open_dir": emby_open_dir,
                 "svcs": Value::Object(svcs_out),
                 "error": e,
             }), "match-config")
