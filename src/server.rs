@@ -11592,21 +11592,13 @@ fn actor_name_hit(dir_name: &str, want: &str) -> bool {
     if a == b || a.contains(&b) || b.contains(&a) {
         return true;
     }
-    // 两个名字里都有汉字时，用拼音键校验读音：繁简/异体/日文汉字同音可命中，
-    // 而「椎名ひかる」(chuimingひかる) 与「宮西ひかる」(gongxiひかる) 不会混。
+    // 两个名字里都有汉字时，用拼音键校验读音：繁简/异体/日文汉字同音或前缀可命中。
+    // 不再用拼音最长公共子串兜底：gongxi 会和 tangxin / yegong / dongximei 等共享
+    // 单个音节而误命中一堆别的演员。椎名ひかる(chuiming) 也不会混进 宮西ひかる(gongxi)。
     let pa = pinyin_key(&a).split_whitespace().next().unwrap_or("").to_string();
     let pb = pinyin_key(&b).split_whitespace().next().unwrap_or("").to_string();
     if !pa.is_empty() && !pb.is_empty() {
-        if pa == pb || pa.contains(&pb) || pb.contains(&pa) {
-            return true;
-        }
-        let pshort = pa.chars().count().min(pb.chars().count());
-        let plong = pa.chars().count().max(pb.chars().count());
-        if plong - pshort <= 6 {
-            let need = std::cmp::max(3, (pshort as f64 * 0.6).ceil() as usize);
-            return lcs_len(&pa, &pb) >= need;
-        }
-        return false;
+        return pa == pb || pa.contains(&pb) || pb.contains(&pa);
     }
     let need = std::cmp::max(3, (short as f64 * 0.6).ceil() as usize);
     lcs_len(&a, &b) >= need
@@ -24044,6 +24036,11 @@ mod actor_name_hit_tests {
             assert!(actor_name_hit("宮西ひかる", want));
             assert!(!actor_name_hit("椎名ひかる", want), "{want} 不应命中 椎名ひかる");
             assert!(!actor_name_hit("皆月ひかる", want), "{want} 不应命中 皆月ひかる");
+            assert!(!actor_name_hit("糖心Vlog", want), "{want} 不应命中 糖心Vlog");
+            assert!(!actor_name_hit("東希美", want), "{want} 不应命中 東希美");
+            assert!(!actor_name_hit("野宮あん", want), "{want} 不应命中 野宮あん");
+            assert!(!actor_name_hit("七宮もも", want), "{want} 不应命中 七宮もも");
+            assert!(!actor_name_hit("西宮ゆめ", want), "{want} 不应命中 西宮ゆめ");
         }
     }
 
