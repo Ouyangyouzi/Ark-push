@@ -1004,7 +1004,7 @@
   .pctrl-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
   .pctrl-btn{flex:0 0 auto;height:30px;min-width:30px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:#f1f5f9;font:600 12.5px/1 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;cursor:pointer;white-space:nowrap}
   .pctrl-btn:hover{background:rgba(255,255,255,.12)}
-  .pctrl-btn.on{color:#93c5fd}
+  .pctrl-btn.on{color:#7dd3fc;background:rgba(59,130,246,.26);box-shadow:inset 0 0 0 1px rgba(125,211,252,.55)}
   .pctrl-btn[disabled]{opacity:.45;cursor:default}
   .pctrl-text{padding:0 10px}
   .pctrl-time{flex:0 0 auto;color:#e2e8f0;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -1017,7 +1017,8 @@
   .pctrl-menu-head{padding:6px 8px;color:#94a3b8;font-size:11.5px;font-weight:700}
   .pctrl-menu button{display:block;width:100%;padding:7px 10px;border:0;border-radius:7px;background:transparent;color:#e2e8f0;text-align:left;font:500 12.5px/1.3 inherit;cursor:pointer}
   .pctrl-menu button:hover{background:rgba(255,255,255,.1);color:#fff}
-  .pctrl-menu button.on{color:#93c5fd;font-weight:700}
+  .pctrl-menu button.on{color:#7dd3fc;font-weight:700;background:rgba(59,130,246,.22)}
+  .pctrl-menu-head .pctrl-sub-summary{color:#7dd3fc;font-weight:600}
   .pctrl-menu .pqs-row{display:flex;align-items:center;gap:8px;padding:6px 8px;color:#e2e8f0;font-size:12px}
   .pctrl-menu .pqs-row input[type=range]{flex:1;min-width:0;accent-color:#3b82f6}
   .pctrl-menu .pqs-save{margin-top:6px;background:rgba(59,130,246,.92);color:#fff;text-align:center}
@@ -9177,6 +9178,14 @@ function playerSeekBy(v, delta){
   let t = (Number(v.currentTime) || 0) + delta;
   if (t < 0) t = 0;
   if (dur > 0) t = Math.min(t, Math.max(0, dur - 0.2));
+  if (transcodeHls && playerStreamUrlCache){
+    destroyMpegtsPlayer();
+    v.pause();
+    v.removeAttribute("src");
+    try { v.load(); } catch(e){}
+    startTranscodePlayback(v, playerStreamUrlCache, ++playerLoadSeq, t * 1000);
+    return;
+  }
   try { v.currentTime = t; } catch(e){}
   syncPlayerCtrl(v);
 }
@@ -9206,6 +9215,7 @@ function pctrlBarHTML(){
     + '<button class="pctrl-btn" data-pctrl="back" type="button" title="快退 10 秒">❮</button>'
     + '<button class="pctrl-btn" data-pctrl="next" type="button" title="快进 10 秒">❯</button>'
     + '<span class="pctrl-time">00:00 / 00:00</span>'
+    + '<button class="pctrl-btn" data-pctrl="volume" type="button" title="音量">音量</button>'
     + '<button class="pctrl-btn" data-pctrl="mute" type="button" title="静音/取消静音">🔊</button>'
     + '<input class="pctrl-vol" type="range" min="0" max="100" step="1" value="80" aria-label="音量">'
     + '</div>'
@@ -9274,10 +9284,15 @@ function openPctrlSubs(v, bar, btn){
 }
 function applyPctrlSubs(v, val){
   const tracks = v.textTracks ? Array.from(v.textTracks) : [];
+  const key = pctrlSubKey(v);
+  const rec = playerSubTracks.get(key);
   tracks.forEach((t, i) => {
     t.mode = (String(val) === "-1") ? "disabled" : (String(i) === String(val) ? "showing" : "hidden");
   });
+  if (rec) rec.active = Number(val);
   syncPlayerCtrl(v);
+  const bar = document.querySelector('.player-ctrl[data-for="' + v.id + '"]');
+  if (bar && bar.querySelector(".pctrl-menu")) showPctrlSubMenu(v, bar, bar.querySelector('[data-pctrl="subs"]'));
 }
 function openPctrlSource(v, bar, btn){
   const url = v.currentSrc || v.src || "";
@@ -9415,14 +9430,24 @@ function syncPlayerCtrl(v){
   const mute = bar.querySelector('[data-pctrl="mute"]');
   const vol = bar.querySelector(".pctrl-vol");
   const speedBtn = bar.querySelector('[data-pctrl="speed"]');
+  const subsBtn = bar.querySelector('[data-pctrl="subs"]');
+  const srcBtn = bar.querySelector('[data-pctrl="source"]');
+  const volBtn = bar.querySelector('[data-pctrl="volume"]');
   const cur = Number(v.currentTime) || 0;
   const dur = playerVideoDuration(v);
   if (seek && !bar._seeking) seek.value = dur > 0 ? String(Math.round(cur / dur * 1000)) : "0";
   if (time) time.textContent = playerFmtTime(cur) + " / " + (dur > 0 ? playerFmtTime(dur) : "00:00");
-  if (toggle) toggle.textContent = v.paused ? "▶" : "⏸";
-  if (mute) mute.textContent = (v.muted || v.volume <= 0) ? "🔇" : "🔊";
+  if (toggle){ toggle.textContent = v.paused ? "▶" : "⏸"; toggle.classList.toggle("on", !v.paused); }
+  if (mute){ mute.textContent = (v.muted || v.volume <= 0) ? "🔇" : "🔊"; if (volBtn) volBtn.classList.toggle("on", v.muted || v.volume <= 0); }
   if (vol) vol.value = String(Math.round((v.muted ? 0 : (Number(v.volume) || 0)) * 100));
-  if (speedBtn) speedBtn.textContent = "倍速 " + (Number(v.playbackRate) || 1) + "x";
+  if (speedBtn){ speedBtn.textContent = "倍速 " + (Number(v.playbackRate) || 1) + "x"; speedBtn.classList.toggle("on", Math.abs((Number(v.playbackRate) || 1) - 1) > 0.01); }
+  if (subsBtn){
+    const rec = playerSubTracks.get(pctrlSubKey(v));
+    const active = rec && rec.active >= 0 && v.textTracks && v.textTracks[rec.active] && v.textTracks[rec.active].mode === "showing";
+    subsBtn.classList.toggle("on", !!active);
+    subsBtn.textContent = active ? ("字幕 · " + (v.textTracks[rec.active].label || "已开启")) : "字幕";
+  }
+  if (srcBtn) srcBtn.classList.toggle("on", !!bar.querySelector(".pctrl-menu [data-mi='src']"));
   const info = playerInfoOf(v);
   const tEl = bar.querySelector(".pctrl-info-title");
   const sEl = bar.querySelector(".pctrl-info-sub");
@@ -9529,45 +9554,70 @@ function pctrlAttachVtt(v, vtt, label){
     rec = { track: null, list: [], active: -1, url: "" };
     playerSubTracks.set(key, rec);
   }
-  if (rec.url){
-    try { URL.revokeObjectURL(rec.url); } catch(e){}
-    rec.url = "";
-  }
+  rec.url = "";
   if (rec.track){
     try { v.removeTrack(rec.track); } catch(e){}
-    const el = v.querySelector('track[data-pctrl-sub]');
-    if (el) el.remove();
     rec.track = null;
   }
+  v.querySelectorAll('track[data-pctrl-sub]').forEach(el => el.remove());
   const blob = new Blob([vtt], { type: "text/vtt;charset=utf-8" });
   rec.url = URL.createObjectURL(blob);
   const track = document.createElement("track");
+  const name = label || "字幕";
   track.kind = "subtitles";
-  track.label = label || "字幕";
+  track.label = name;
   track.srclang = "zh";
   track.default = true;
   track.dataset.pctrlSub = "1";
   track.src = rec.url;
   v.appendChild(track);
-  try { rec.track = v.textTracks[v.textTracks.length - 1]; } catch(e){}
-  rec.active = 0;
-  applyPctrlSubs(v, 0);
-  toast("字幕", "已加载：" + (label || "字幕"));
+  // 新插入的 track 在 textTracks 里的下标可能不是最后一个，按元素身份找索引
+  let idx = 0;
+  try { idx = Array.from(v.textTracks).findIndex(t => t.label === name); } catch(e){}
+  if (idx < 0) idx = 0;
+  try { rec.track = v.textTracks[idx]; } catch(e){}
+  rec.list = [{ label: name }];
+  rec.active = idx;
+  // 等 track 解析出 cues 后再设置 mode，避免旧 track 残留 showing
+  const activate = () => {
+    rec.list.forEach((_, i) => {
+      try { if (v.textTracks[i]) v.textTracks[i].mode = i === idx ? "showing" : "hidden"; } catch(e){}
+    });
+    syncPlayerCtrl(v);
+    const bar = document.querySelector('.player-ctrl[data-for="' + v.id + '"]');
+    if (bar && bar.querySelector(".pctrl-menu")) showPctrlSubMenu(v, bar, bar.querySelector('[data-pctrl="subs"]'));
+  };
+  try {
+    if (rec.track && rec.track.cues && rec.track.cues.length) activate();
+    else if (rec.track) rec.track.addEventListener("load", activate, { once: true });
+    else activate();
+  } catch(e){ activate(); }
+  toast("字幕", "已加载：" + name);
 }
 async function showPctrlSubMenu(v, bar, btn){
   const key = pctrlSubKey(v);
   const rec = playerSubTracks.get(key) || { list: [], active: -1 };
-  let html = '<div class="pctrl-menu-head">字幕</div>'
-    + '<button type="button" data-mi="sub-close">关闭字幕</button>'
+  const tracks = v.textTracks ? Array.from(v.textTracks) : [];
+  const activeTrack = rec.active >= 0 ? tracks[rec.active] : null;
+  const activeName = activeTrack && activeTrack.mode === "showing"
+    ? (activeTrack.label || (rec.list[rec.active] && rec.list[rec.active].label) || "字幕 " + (rec.active + 1))
+    : "";
+  const loaded = rec.list.length ? rec.list : tracks.map((t, i) => ({ label: t.label || ("字幕 " + (i + 1)) }));
+  let html = '<div class="pctrl-menu-head">字幕 · 已加载 ' + loaded.length + ' 个 · '
+    + (activeName ? '<span class="pctrl-sub-summary">正在使用：' + esc(activeName) + '</span>' : '未开启') + '</div>'
+    + '<button type="button" data-mi="sub-close"' + (activeName ? '' : ' class="on"') + '>' + (activeName ? '关闭字幕' : '✓ 字幕已关闭') + '</button>'
     + '<button type="button" data-mi="sub-local">从本地添加字幕文件…</button>'
     + '<button type="button" data-mi="sub-cloud">选择网盘/已保存字幕…</button>'
-    + '<button type="button" data-mi="sub-online">在线字幕搜索（无需保存）</button>'
-    + '<div class="pctrl-menu-head">已加载字幕</div>';
-  if (!rec.list.length){
-    html += '<button type="button" disabled style="opacity:.5;cursor:default">暂无可用字幕</button>';
+    + '<button type="button" data-mi="sub-online">在线字幕搜索（无需保存）</button>';
+  if (!loaded.length){
+    html += '<div class="pctrl-menu-head">已加载字幕（0）</div>'
+      + '<button type="button" disabled style="opacity:.5;cursor:default">暂无可用字幕</button>';
   } else {
-    rec.list.forEach((item, i) => {
-      html += '<button type="button" data-mi="sub-pick" data-val="' + i + '"' + (rec.active === i ? ' class="on"' : '') + '>' + esc(item.label || "字幕") + '</button>';
+    html += '<div class="pctrl-menu-head">已加载字幕（' + loaded.length + '）</div>';
+    loaded.forEach((item, i) => {
+      const on = activeName && i === rec.active;
+      html += '<button type="button" data-mi="sub-pick" data-val="' + i + '"' + (on ? ' class="on"' : '') + '>'
+        + (on ? '✓ ' : '') + esc(item.label || "字幕") + '</button>';
     });
   }
   const menu = pctrlMenuOpen(bar, btn, html);
@@ -9711,9 +9761,26 @@ function initPlayerCtrl(v){
       seek.addEventListener("input", () => {
         bar._seeking = true;
         const dur = playerVideoDuration(v);
+        if (dur > 0 && transcodeHls && playerStreamUrlCache){
+          bar._seekTarget = Number(seek.value) / 1000 * dur;
+          return;
+        }
         if (dur > 0){ try { v.currentTime = Number(seek.value) / 1000 * dur; } catch(e){} }
       });
-      const endSeek = () => { bar._seeking = false; syncPlayerCtrl(v); };
+      const endSeek = () => {
+        bar._seeking = false;
+        if (bar._seekTarget != null && transcodeHls && playerStreamUrlCache){
+          const t = bar._seekTarget;
+          bar._seekTarget = null;
+          destroyMpegtsPlayer();
+          v.pause();
+          v.removeAttribute("src");
+          try { v.load(); } catch(e){}
+          startTranscodePlayback(v, playerStreamUrlCache, ++playerLoadSeq, t * 1000);
+          return;
+        }
+        syncPlayerCtrl(v);
+      };
       seek.addEventListener("change", endSeek);
       seek.addEventListener("pointerup", endSeek);
     }
@@ -9724,7 +9791,10 @@ function initPlayerCtrl(v){
       syncPlayerCtrl(v);
     });
     bar.addEventListener("click", async ev => {
-      const mi = ev.target.closest("[data-mi]");
+      // 菜单按钮被点击时菜单可能刚被替换/移除，导致 bar.contains(ev.target) 为 false；
+      // 先从事件源解析出控制栏按钮，再处理菜单项。
+      const anchor = ev.target.closest && ev.target.closest("[data-pctrl]");
+      const mi = ev.target.closest && ev.target.closest("[data-mi]");
       if (mi){
         const val = mi.dataset.val;
         if (mi.dataset.mi === "speed"){ v.playbackRate = Number(val) || 1; pctrlMenusClose(bar); syncPlayerCtrl(v); }
@@ -9741,8 +9811,8 @@ function initPlayerCtrl(v){
         else if (mi.dataset.mi === "sub-online"){ showPctrlOnlineSubs(v, bar, mi.closest(".pctrl-menu")); }
         else if (mi.dataset.mi === "sub-cloud"){ showPctrlCloudSubs(v, bar, mi.closest(".pctrl-menu")); }
         else if (mi.dataset.mi === "sub-pick-folder"){ pctrlPickSubFolder(v, bar, mi.closest(".pctrl-menu")); }
-        else if (mi.dataset.mi === "sub-back"){ showPctrlSubMenu(v, bar, btn); }
-        else if (mi.dataset.mi === "sub-fetch"){ pctrlLoadOnlineSub(menuOf(mi), Number(val), v, bar, btn); }
+        else if (mi.dataset.mi === "sub-back"){ showPctrlSubMenu(v, bar, anchor || btn); }
+        else if (mi.dataset.mi === "sub-fetch"){ pctrlLoadOnlineSub(menuOf(mi), Number(val), v, bar, anchor || btn); }
         else if (mi.dataset.mi === "sub-pick"){
           const rec = playerSubTracks.get(pctrlSubKey(v));
           if (rec && rec.list[Number(val)]){ applyPctrlSubs(v, Number(val)); pctrlMenusClose(bar); }
@@ -9771,7 +9841,7 @@ function initPlayerCtrl(v){
       if (act === "toggle") playerTogglePlay(v);
       else if (act === "back") playerSeekBy(v, -10);
       else if (act === "next") playerSeekBy(v, 10);
-      else if (act === "mute"){ v.muted = !v.muted; syncPlayerCtrl(v); }
+      else if (act === "mute" || act === "volume"){ v.muted = !v.muted; syncPlayerCtrl(v); }
       else if (act === "settings") openPctrlSettings(v, bar, btn);
       else if (act === "speed") openPctrlSpeed(v, bar, btn);
       else if (act === "subs") showPctrlSubMenu(v, bar, btn);
@@ -9784,6 +9854,7 @@ function initPlayerCtrl(v){
       else if (act === "keys") togglePlayerKeys();
     });
     document.addEventListener("click", ev => {
+      if (ev.target.closest && ev.target.closest("[data-pctrl]")) return;
       if (!bar.contains(ev.target)) pctrlMenusClose(bar);
     });
   }
@@ -13517,6 +13588,8 @@ function renderPlayerSide(){
   if (onEl && onEl.scrollIntoView){ try { onEl.scrollIntoView({ block: "nearest" }); } catch(e){} }
 }
 let mpegtsPlayer = null, mpegtsLibPromise = null, playerLoadSeq = 0;
+let transcodeHls = null, transcodeStartMs = 0;
+let playerStreamUrlCache = "";
 let tsSeekCtl = null;
 const tsMetaCache = new Map();
 const TS_PROBE_BYTES = 1024 * 1024;
@@ -13548,6 +13621,10 @@ function destroyMpegtsPlayer(){
     try {
       if (ctl.sh && ctl.originalUnbuffered) ctl.sh._on_unbuffered_seek = ctl.originalUnbuffered;
     } catch(e){}
+  }
+  if (transcodeHls){
+    try { transcodeHls.destroy(); } catch(e){}
+    transcodeHls = null;
   }
   const p = mpegtsPlayer;
   mpegtsPlayer = null;
@@ -14011,6 +14088,84 @@ function tsInstallSeekControl(p, meta, seq, attempt){
   sh._on_unbuffered_seek = function(ms){ tsHandleUnbufferedSeek(ctl, ms); };
   tsApplyMseDuration(ctl);
 }
+function isTranscodePlayback(title, item, url){
+  const names = [title, item && item.name];
+  try{
+    const u = new URL(String(url || ""), location.href);
+    ["n", "name", "file_name", "path"].forEach(k => {
+      const v = u.searchParams.get(k);
+      if (v) names.push(v);
+    });
+  }catch(e){}
+  return names.some(v => /\.(avi|wmv|rmvb|rm|flv|iso|vob|mpg|mpeg|mpe|3gp|ogv|ogm|mts|m2ts)\s*$/i.test(String(v || "").split(/[?#]/)[0].trim()));
+}
+function transcodeUrl(url, startMs){
+  const raw = String(url || "");
+  try{
+    const u = new URL(raw, location.href);
+    const t = new URL("/api/play/transcode", location.href);
+    let accountId = u.searchParams.get("account_id") || "0";
+    let fileId = u.searchParams.get("file_id") || "";
+    let fileName = u.searchParams.get("file_name") || "";
+    // 非 /api/play/stream 的地址（如 /api/strm/play/…）用当前播放条目的 file_id 构造转码请求
+    if ((!fileId || u.pathname.startsWith("/api/strm/play/")) && playerItem){
+      fileId = filePreviewId(playerItem);
+      fileName = playerItem.name || "";
+      accountId = String(playerAccount || browse.accountId || 0);
+    }
+    t.searchParams.set("account_id", accountId);
+    t.searchParams.set("file_id", fileId);
+    t.searchParams.set("file_name", fileName);
+    for (const k of ["litepan_url", "username", "password"]){
+      const v = u.searchParams.get(k);
+      if (v) t.searchParams.set(k, v);
+    }
+    if (startMs > 0) t.searchParams.set("start", String(Math.round(startMs)));
+    return t.href;
+  }catch(e){}
+  return raw;
+}
+async function startTranscodePlayback(v, url, seq, startMs){
+  let lib;
+  try {
+    lib = await loadHlsLib();
+  } catch(err){
+    if (seq === playerLoadSeq) toast("HLS 播放器加载失败：" + ((err && err.message) || "未知错误"), true);
+    return;
+  }
+  if (seq !== playerLoadSeq || $("playerOv").classList.contains("hidden")) return;
+  transcodeStartMs = startMs || 0;
+  const tu = transcodeUrl(url, transcodeStartMs);
+  if (transcodeHls){ try { transcodeHls.destroy(); } catch(e){} transcodeHls = null; }
+  if (v.canPlayType("application/vnd.apple.mpegurl")){
+    v.src = tu;
+    v.play().catch(() => {});
+    transcodeHls = { native: true, destroy(){} };
+    return;
+  }
+  if (!lib || !lib.isSupported()){
+    toast("当前浏览器不支持 HLS 转码播放", true);
+    return;
+  }
+  const hls = new lib({
+    enableWorker: true,
+    lowLatencyMode: false,
+    backBufferLength: 30,
+    maxBufferLength: 30
+  });
+  transcodeHls = hls;
+  hls.on(lib.Events.MANIFEST_PARSED, () => { if (seq === playerLoadSeq) v.play().catch(() => {}); });
+  hls.on(lib.Events.ERROR, (ev, data) => {
+    if (seq !== playerLoadSeq || !data || !data.fatal) return;
+    toast("转码播放失败：" + ((data.details || data.reason || "转码流异常") + "，请确认 FFmpeg 已安装"), true);
+  });
+  try {
+    hls.loadSource(tu);
+    hls.attachMedia(v);
+  } catch(err){
+    toast("转码播放初始化失败：" + ((err && err.message) || err), true);
+  }
+}
 async function openPlayer(url, title, item, accountId){
   playerItem = item || null;
   playerAccount = Number(accountId || 0);
@@ -14025,6 +14180,12 @@ async function openPlayer(url, title, item, accountId){
   $("playerOv").classList.remove("hidden");
   const lb = $("btnPlayerLoc"); if (lb) lb.classList.toggle("hidden", !playerItem);
   renderPlayerSide();
+  playerStreamUrlCache = url;
+  // AVI/WMV/RMVB 等浏览器无法解码的格式：走后端 FFmpeg 实时 HLS 转码
+  if (isTranscodePlayback(title, item, url)){
+    await startTranscodePlayback(v, url, seq, 0);
+    return;
+  }
   if (!isTsPlayback(title, item, url)){
     v.src = url;
     v.play().catch(() => {});
@@ -14840,7 +15001,7 @@ const ROW_HOVER_ICONS = {
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13a1.5 1.5 0 0 0 1.5 1.3h7A1.5 1.5 0 0 0 17 20L18 7M9 7V4h6v3"/></svg>',
   caret: '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>'
 };
-const rowHoverBar = { item: null, x: 0, y: 0, timer: null, el: null };
+const rowHoverBar = { item: null, row: null, x: 0, y: 0, timer: null, el: null, leaveTimer: null };
 function rowHoverBarEl(){
   if (rowHoverBar.el && rowHoverBar.el.isConnected) return rowHoverBar.el;
   let el = document.getElementById("rowHoverBar");
@@ -14855,15 +15016,31 @@ function rowHoverBarEl(){
 }
 function hideRowHoverBar(){
   if (rowHoverBar.timer){ clearTimeout(rowHoverBar.timer); rowHoverBar.timer = null; }
+  if (rowHoverBar.leaveTimer){ clearTimeout(rowHoverBar.leaveTimer); rowHoverBar.leaveTimer = null; }
   if (rowHoverBar.el) rowHoverBar.el.classList.remove("show");
   rowHoverBar.item = null;
+  rowHoverBar.row = null;
 }
-function placeRowHoverBar(x, y){
+/* 悬浮条固定贴在当前行的一侧（不跟鼠标跑），鼠标可以直接移到上面点按钮 */
+function placeRowHoverBar(row){
   const el = rowHoverBarEl();
   el.classList.add("show");
-  const w = el.offsetWidth || 420, h = el.offsetHeight || 40;
-  el.style.left = Math.max(8, Math.min(x + 14, window.innerWidth - w - 8)) + "px";
-  el.style.top = Math.max(8, Math.min(y - h - 10, window.innerHeight - h - 8)) + "px";
+  if (!row || !row.isConnected){
+    el.style.left = "0px";
+    el.style.top = "0px";
+    return;
+  }
+  const r = row.getBoundingClientRect();
+  const w = el.offsetWidth || 460, h = el.offsetHeight || 40;
+  // 默认贴在行的右侧；空间不够时贴到左侧；再不够就贴到行的上方
+  let left = r.right + 10;
+  if (left + w > window.innerWidth - 8) left = r.left - w - 10;
+  if (left < 8) left = Math.max(8, Math.min(r.left + 12, window.innerWidth - w - 8));
+  let top = r.top + (r.height - h) / 2;
+  if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
+  if (top < 8) top = 8;
+  el.style.left = Math.round(left) + "px";
+  el.style.top = Math.round(top) + "px";
 }
 function renderRowHoverBar(){
   const it = rowHoverBar.item;
@@ -14898,7 +15075,20 @@ function renderRowHoverBar(){
     }
     runRowAction(act, target);
   }));
-  placeRowHoverBar(rowHoverBar.x, rowHoverBar.y);
+  placeRowHoverBar(rowHoverBar.row);
+}
+/* 鼠标从行移到悬浮条上时不收起（保证能点到按钮） */
+function rowHoverBarKeepAlive(){
+  if (rowHoverBar.leaveTimer){ clearTimeout(rowHoverBar.leaveTimer); rowHoverBar.leaveTimer = null; }
+}
+function rowHoverBarScheduleHide(){
+  rowHoverBarKeepAlive();
+  if (rowHoverBar.leaveTimer) clearTimeout(rowHoverBar.leaveTimer);
+  rowHoverBar.leaveTimer = setTimeout(() => {
+    rowHoverBar.leaveTimer = null;
+    if (rowHoverBar.el && rowHoverBar.el.matches(":hover")) return;
+    hideRowHoverBar();
+  }, 260);
 }
 function runRowAction(act, item){
   if (!item) return;
@@ -15048,16 +15238,19 @@ $("rows").addEventListener("mousemove", e => {
   if (rowDrag.active || browse.editing || browse.creating || !hasCreds()){ hideRowHoverBar(); return; }
   if (window.matchMedia && window.matchMedia("(hover:none)").matches){ hideRowHoverBar(); return; }
   const row = e.target.closest(".li");
-  if (!row){ hideRowHoverBar(); return; }
+  if (!row){ rowHoverBarScheduleHide(); return; }
   const it = rowItemById(row.dataset.fid);
-  if (!it){ hideRowHoverBar(); return; }
+  if (!it){ rowHoverBarScheduleHide(); return; }
   rowHoverBar.x = e.clientX; rowHoverBar.y = e.clientY;
+  rowHoverBarKeepAlive();
   if (rowHoverBar.item && String(rowHoverBar.item.id) === String(it.id)){
-    placeRowHoverBar(e.clientX, e.clientY);
+    rowHoverBar.row = row;
+    placeRowHoverBar(row);
     return;
   }
   if (rowHoverBar.timer){ clearTimeout(rowHoverBar.timer); rowHoverBar.timer = null; }
   rowHoverBar.item = it;
+  rowHoverBar.row = row;
   rowHoverBar.timer = setTimeout(() => {
     rowHoverBar.timer = null;
     if (rowHoverBar.item && String(rowHoverBar.item.id) === String(it.id) && !rowDrag.active){
@@ -15065,7 +15258,16 @@ $("rows").addEventListener("mousemove", e => {
     }
   }, 140);
 });
-$("rows").addEventListener("mouseleave", hideRowHoverBar);
+$("rows").addEventListener("mouseleave", () => rowHoverBarScheduleHide());
+// 悬浮条自身：鼠标移入保持显示，移出后延时收起
+document.addEventListener("mouseover", e => {
+  const bar = e.target && e.target.closest && e.target.closest("#rowHoverBar");
+  if (bar) rowHoverBarKeepAlive();
+});
+document.addEventListener("mouseout", e => {
+  const bar = e.target && e.target.closest && e.target.closest("#rowHoverBar");
+  if (bar) rowHoverBarScheduleHide();
+});
 window.addEventListener("scroll", hideRowHoverBar, true);
 document.addEventListener("mousedown", e => {
   if (!$("ctxMenu").contains(e.target)) closeCtx();
@@ -15896,6 +16098,21 @@ $("rows").addEventListener("mousedown", e => {
   if (browse.editing || browse.creating) return;
   const row = e.target.closest(".li");
   if (!row) return;
+  // 6 点拖拽把手：按住即可拖动（不触发选中，也不进入行点击）
+  if (e.button === 0 && e.target.closest(".row-drag-handle")){
+    const it = rowItemById(row.dataset.fid);
+    if (!it) return;
+    e.preventDefault();
+    e.stopPropagation();
+    hideRowHoverBar();
+    rowDrag.row = row; rowDrag.item = it;
+    rowDrag.startX = e.clientX; rowDrag.startY = e.clientY;
+    rowDrag.active = false; rowDrag.target = null; rowDrag.shortcut = null;
+    rowDrag.ids = dragIdsForRow(it.id);
+    document.addEventListener("mousemove", rowDragMove, true);
+    document.addEventListener("mouseup", rowDragUp, true);
+    return;
+  }
   if (e.button === 0 && e.target.closest("input,button,.row-check-cell,.rename-input")) return;
   const it = rowItemById(row.dataset.fid);
   if (!it) return;

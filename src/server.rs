@@ -1402,6 +1402,8 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/litepan/play", post(lp_play))
         .route("/api/litepan/open", post(lp_open))
         .route("/api/play/stream", get(play_stream).head(play_stream))
+        .route("/api/play/transcode", get(play_transcode))
+        .route("/api/play/transcode/{key}/{name}", get(play_transcode_segment))
         .route("/api/pan115/status", get(pan115_status))
         .route("/api/pan115/profile", get(pan115_profile))
         .route("/api/pan115/creds", get(pan115_creds_get).post(pan115_creds_post))
@@ -12785,7 +12787,7 @@ fn emby_media_client() -> &'static reqwest::Client {
     })
 }
 
-fn emby_client() -> &'static reqwest::Client {
+pub(crate) fn emby_client() -> &'static reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
@@ -12809,10 +12811,10 @@ fn emby_base(url: &str) -> String {
 }
 
 #[derive(Clone)]
-struct EmbyAuth {
-    base: String,
-    prefix: String,
-    token: String,
+pub(crate) struct EmbyAuth {
+    pub(crate) base: String,
+    pub(crate) prefix: String,
+    pub(crate) token: String,
     server: String,
     version: String,
 }
@@ -13171,7 +13173,7 @@ async fn emby_auth_stored(st: &AppState) -> Result<(EmbyAuth, String), String> {
 
 /// 匹配搜索用的鉴权缓存：列表页一次会并发几十个番号，
 /// 每个番号都重新探测 System/Info + Users 会把 Emby 的元数据接口打爆。
-async fn emby_auth_stored_cached(st: &AppState) -> Result<(EmbyAuth, String), String> {
+pub(crate) async fn emby_auth_stored_cached(st: &AppState) -> Result<(EmbyAuth, String), String> {
     let (service, cfg) = emby_stored_cfg(st)?;
     let sig = format!(
         "{}|{}|{}|{}|{}",
@@ -13197,7 +13199,7 @@ async fn emby_auth_stored_cached(st: &AppState) -> Result<(EmbyAuth, String), St
     Ok((auth, service))
 }
 
-async fn emby_user_id_cached(auth: &EmbyAuth, preferred: &str) -> Result<String, String> {
+pub(crate) async fn emby_user_id_cached(auth: &EmbyAuth, preferred: &str) -> Result<String, String> {
     let sig = format!(
         "{}|{}|{}|{}",
         auth.base,
@@ -14278,6 +14280,236 @@ async fn emby_hls_proxy(
     *out.status_mut() = status;
     *out.headers_mut() = out_headers;
     out
+}
+
+// ---------------------------------------------------------------- AVI / 非浏览器格式转码
+// 浏览器原生 <video> 无法解码 AVI/WMV/RMVB/FLV 等容器或编码。
+// 若后端已安装 FFmpeg（可在「增强功能 → FFmpeg」里一键安装），
+// 就把 /api/play/stream?proxy=1 的同源流实时转成 H.264 + AAC 的 TS 切片（HLS），
+// 前端用 hls.js 播放，进度条拖动由 FFmpeg 按 -ss 重新转码实现。
+
+struct TranscodeSession {
+    child: Option<tokio::process::Child>,
+    hls_dir: PathBuf,
+    seq: u64,
+    at: Instant,
+}
+
+static TRANSCODE_SESSIONS: std::sync::OnceLock<parking_lot::Mutex<HashMap<String, TranscodeSession>>> =
+    std::sync::OnceLock::new();
+
+fn transcode_sessions() -> &'static parking_lot::Mutex<HashMap<String, TranscodeSession>> {
+    TRANSCODE_SESSIONS.get_or_init(|| parking_lot::Mutex::new(HashMap::new()))
+}
+
+fn transcode_key(ua: &str, account_id: i64, file_id: &str, start_ms: u64) -> String {
+    let raw = format!("{ua}|{account_id}|{file_id}|{start_ms}");
+    sha1_hex(&raw)
+}
+
+fn transcode_base_dir(st: &AppState) -> PathBuf {
+    PathBuf::from(&st.cfg.state_dir).join("transcode")
+}
+
+fn kill_transcode_session(key: &str) {
+    if let Some(mut session) = transcode_sessions().lock().remove(key) {
+        if let Some(c) = session.child.as_mut() {
+            let _ = c.start_kill();
+        }
+        let _ = std::fs::remove_dir_all(&session.hls_dir);
+    }
+}
+
+async fn play_transcode(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let account_id = q.get("account_id").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+    let file_id = q.get("file_id").cloned().unwrap_or_default();
+    let file_name = q.get("file_name").cloned().unwrap_or_default();
+    let start_ms = q
+        .get("start")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    if file_id.is_empty() {
+        return ApiError::new(StatusCode::BAD_REQUEST, "缺少 file_id").into_response();
+    }
+    let Some(bin) = crate::ffmpeg::which(&st.cfg.state_dir) else {
+        return ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "当前未安装 FFmpeg，无法转码此格式；可在「增强功能 → FFmpeg」中安装",
+        )
+        .into_response();
+    };
+    let key = transcode_key(&ua, account_id, &file_id, start_ms);
+    {
+        let mut map = transcode_sessions().lock();
+        map.retain(|_, s| s.at.elapsed() < Duration::from_secs(600));
+        let mut expired = false;
+        if let Some(cur) = map.get_mut(&key) {
+            if cur.seq == start_ms && cur.at.elapsed() < Duration::from_secs(600) {
+                let is_dead = cur
+                    .child
+                    .as_mut()
+                    .map(|c| c.try_wait().ok().flatten().is_some())
+                    .unwrap_or(true);
+                if !is_dead {
+                    let m3u8 = cur.hls_dir.join("index.m3u8");
+                    if m3u8.is_file() {
+                        return serve_transcode_file(&m3u8, "application/vnd.apple.mpegurl");
+                    }
+                } else {
+                    expired = true;
+                }
+            } else {
+                expired = true;
+            }
+        }
+        if expired {
+            if let Some(mut old) = map.remove(&key) {
+                if let Some(c) = old.child.as_mut() {
+                    let _ = c.start_kill();
+                }
+            }
+        }
+    }
+    kill_transcode_session(&key);
+    let dir = transcode_base_dir(&st).join(&key);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("创建转码目录失败:{e}"))
+            .into_response();
+    }
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("127.0.0.1:5866")
+        .to_string();
+    let src_url = {
+        let mut src = url::form_urlencoded::Serializer::new(String::new());
+        src.append_pair("account_id", &account_id.to_string());
+        src.append_pair("file_id", &file_id);
+        src.append_pair("file_name", &file_name);
+        src.append_pair("proxy", "1");
+        format!("http://{}/api/play/stream?{}", host, src.finish())
+    };
+    let mut cmd = tokio::process::Command::new(&bin);
+    cmd.arg("-hide_banner")
+        .arg("-loglevel")
+        .arg("error")
+        .arg("-nostdin");
+    if start_ms > 0 {
+        cmd.arg("-ss").arg(format!("{:.3}", start_ms as f64 / 1000.0));
+    }
+    cmd.arg("-i")
+        .arg(&src_url)
+        .arg("-map")
+        .arg("0:v:0?")
+        .arg("-map")
+        .arg("0:a:0?")
+        .arg("-c:v")
+        .arg("libx264")
+        .arg("-preset")
+        .arg("veryfast")
+        .arg("-crf")
+        .arg("23")
+        .arg("-pix_fmt")
+        .arg("yuv420p")
+        .arg("-c:a")
+        .arg("aac")
+        .arg("-b:a")
+        .arg("128k")
+        .arg("-f")
+        .arg("hls")
+        .arg("-hls_time")
+        .arg("4")
+        .arg("-hls_list_size")
+        .arg("0")
+        .arg("-hls_segment_filename")
+        .arg(dir.join("seg_%05d.ts").to_string_lossy().as_ref())
+        .arg("-hls_flags")
+        .arg("delete_segments+append_list")
+        .arg(dir.join("index.m3u8").to_string_lossy().as_ref())
+        .kill_on_drop(true)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("启动 FFmpeg 失败:{e}"))
+                .into_response();
+        }
+    };
+    let m3u8 = dir.join("index.m3u8");
+    // 等待首个分片生成再返回播放列表，避免 hls.js 立刻拿到空列表
+    for _ in 0..80 {
+        if m3u8.is_file() {
+            let text = std::fs::read_to_string(&m3u8).unwrap_or_default();
+            if text.contains("#EXTINF:") {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    if !m3u8.is_file() {
+        kill_transcode_session(&key);
+        let _ = std::fs::remove_dir_all(&dir);
+        return ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "FFmpeg 转码未能生成播放列表，请确认已安装 FFmpeg 且源视频可读",
+        )
+        .into_response();
+    }
+    transcode_sessions().lock().insert(
+        key.clone(),
+        TranscodeSession {
+            child: Some(child),
+            hls_dir: dir.clone(),
+            seq: start_ms,
+            at: Instant::now(),
+        },
+    );
+    serve_transcode_file(&m3u8, "application/vnd.apple.mpegurl")
+}
+
+async fn play_transcode_segment(
+    State(st): State<Arc<AppState>>,
+    Path((key, name)): Path<(String, String)>,
+) -> Response {
+    let _ = st;
+    if key.len() > 64
+        || !key.bytes().all(|b| b.is_ascii_hexdigit())
+        || name.len() > 80
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-')
+        || name.contains("..")
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let path = transcode_base_dir(&st).join(&key).join(&name);
+    let ct = if name.ends_with(".m3u8") {
+        "application/vnd.apple.mpegurl"
+    } else {
+        "video/mp2t"
+    };
+    serve_transcode_file(&path, ct)
+}
+
+fn serve_transcode_file(path: &PathBuf, content_type: &'static str) -> Response {
+    let Ok(bytes) = std::fs::read(path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 async fn emby_favorite(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
@@ -15823,7 +16055,7 @@ fn locate_strm_target_from_text(text: &str) -> Option<(i64, String, String)> {
 /// Emby 返回的 Path 可能是后端自己挂载的 .strm 路径，也可能是 Emby 容器里的路径。
 /// 先按后端 STRM_ROOT 直接解析；失败时从路径尾部逐级尝试拼到 STRM_ROOT，
 /// 兼容 Emby 与后端挂载点前缀不同的情况。
-fn find_strm_file_for_emby_path(st: &AppState, raw_path: &str) -> Option<PathBuf> {
+pub(crate) fn find_strm_file_for_emby_path(st: &AppState, raw_path: &str) -> Option<PathBuf> {
     let raw = raw_path.trim();
     if raw.is_empty() {
         return None;

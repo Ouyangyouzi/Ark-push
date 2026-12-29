@@ -325,6 +325,11 @@ pub fn spawn(st: Arc<AppState>) {
     tokio::spawn(async move {
         let state = Arc::new(parking_lot::Mutex::new(SyncState::default()));
         let mut last_full: Option<Instant> = None;
+        // Emby 媒体库快照：以「上次在库、这次不在库」判断 Emby 删除。
+        // Emby 删除条目时通常不删共享目录的 .strm，所以必须直接对照媒体库。
+        let mut emby_prev: HashMap<String, String> = HashMap::new();
+        let mut emby_ready = false;
+        let mut emby_has_emby = false;
         let mut tick = tokio::time::interval(Duration::from_secs(interval_secs));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         tick.tick().await;
@@ -364,6 +369,53 @@ pub fn spawn(st: Arc<AppState>) {
                 last_full = Some(Instant::now());
             }
             let can_delete_cloud = delete_sync_enabled(&st);
+            // Emby 媒体库差集：发现 Emby 里被删掉的影片，解析其 .strm 目标并加入删除队列。
+            // 首次成功拉取只建立基线，不删除任何历史文件。
+            let mut emby_removed: Vec<(String, CloudTarget)> = Vec::new();
+            if can_delete_cloud {
+                emby_has_emby = st
+                    .state
+                    .match_config()
+                    .get("svcs")
+                    .and_then(serde_json::Value::as_object)
+                    .and_then(|svcs| svcs.get("emby"))
+                    .and_then(|svc| svc.get("delete_sync"))
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true);
+            }
+            if can_delete_cloud && emby_has_emby {
+                match emby_library_strm_items(&st).await {
+                    Ok(cur) => {
+                        let cur_map: HashMap<String, String> = cur.into_iter().collect();
+                        if emby_ready {
+                            let still_referenced: HashSet<(i64, String)> = cur_map
+                                .values()
+                                .filter_map(|raw| resolve_emby_strm_target(&st, raw))
+                                .map(|t| (t.account_id, t.file_id.clone()))
+                                .collect();
+                            let mut seen: HashSet<(i64, String)> = HashSet::new();
+                            for (key, raw) in &emby_prev {
+                                if cur_map.contains_key(key) {
+                                    continue;
+                                }
+                                let Some(target) = resolve_emby_strm_target(&st, raw) else {
+                                    continue;
+                                };
+                                if target.file_id.is_empty()
+                                    || still_referenced.contains(&(target.account_id, target.file_id.clone()))
+                                    || !seen.insert((target.account_id, target.file_id.clone()))
+                                {
+                                    continue;
+                                }
+                                emby_removed.push((key.clone(), target));
+                            }
+                        }
+                        emby_prev = cur_map;
+                        emby_ready = true;
+                    }
+                    Err(e) => tracing::warn!("删除联动: 拉取 Emby 媒体库失败: {e}"),
+                }
+            }
             for (strm_path, target) in removed {
                 let file_aid = if target.account_id <= 0 {
                     0
@@ -415,6 +467,50 @@ pub fn spawn(st: Arc<AppState>) {
                     ),
                     Err(e) => tracing::warn!(
                         "删除联动: 网盘文件删除失败 account={} file_id={} name={}: {e}",
+                        target.account_id,
+                        target.file_id,
+                        target.name
+                    ),
+                }
+            }
+            // Emby 删除的条目：先清匹配缓存，再按开关同步删除网盘源视频。
+            for (key, target) in emby_removed {
+                let cloud_paths = if target.account_id == LOCAL_ACCOUNT_ID {
+                    Vec::new()
+                } else {
+                    st.fileindex
+                        .paths_by_file_ids(target.account_id.max(0), &[target.file_id.clone()])
+                };
+                let deleted_path = cloud_paths.first().cloned().unwrap_or_default();
+                let cleared = crate::server::cache_watch_deleted(
+                    &st,
+                    "emby_delete",
+                    target.account_id,
+                    &target.file_id,
+                    &deleted_path,
+                    &target.name,
+                    "Emby 媒体库删除影片，已清理匹配缓存",
+                );
+                tracing::info!(
+                    "删除联动: Emby 条目已删除 {} -> account={} file_id={} name={} cleared={}",
+                    key,
+                    target.account_id,
+                    target.file_id,
+                    target.name,
+                    cleared
+                );
+                if !can_delete_cloud || target.account_id == LOCAL_ACCOUNT_ID {
+                    continue;
+                }
+                match delete_cloud_target(&st, target.account_id, &target.file_id).await {
+                    Ok(_) => tracing::info!(
+                        "删除联动: Emby 删除联动网盘文件成功 account={} file_id={} name={}",
+                        target.account_id,
+                        target.file_id,
+                        target.name
+                    ),
+                    Err(e) => tracing::warn!(
+                        "删除联动: Emby 删除联动网盘文件失败 account={} file_id={} name={}: {e}",
                         target.account_id,
                         target.file_id,
                         target.name
@@ -492,4 +588,149 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+// ---------------------------------------------------------------- Emby 库删除检测
+//
+// 原来的删除联动只监听 STRM_ROOT 下 `.strm` 文件是否从磁盘上消失。
+// 但用户在 Emby 里删除影片时，Emby 只会把它从媒体库里摘掉，
+// 通常不会去删共享目录里的 .strm 文件，于是监听器永远看不到变化，网盘视频不会被清理。
+//
+// 这里改成直接对照 Emby 媒体库：每次轮询都拉一遍库里的条目，
+// 和上一次的结果做差集，凡是「上次在、这次不在」的条目，
+// 就认为它在 Emby 里被删了，再按 .strm 文件里的播放地址找到网盘源文件删除。
+
+/// Emby 媒体库条目的稳定标识（优先用 Path，其次用 Id）。
+fn emby_item_key(item: &serde_json::Value) -> String {
+    let path = item
+        .get("Path")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !path.is_empty() {
+        return format!("p:{}", path.replace('\\', "/"));
+    }
+    let id = item
+        .get("Id")
+        .or_else(|| item.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !id.is_empty() {
+        return format!("i:{id}");
+    }
+    String::new()
+}
+
+/// 从 Emby 条目里取到 .strm 的播放地址（Emby 侧的 Path 可能就是 .strm 路径，
+/// 也可能是 Ark-push 生成的播放 URL）。
+fn emby_item_strm_text(item: &serde_json::Value) -> String {
+    // MediaSources 里通常带 .strm 原始路径
+    if let Some(sources) = item.get("MediaSources").and_then(serde_json::Value::as_array) {
+        for src in sources {
+            if let Some(p) = src.get("Path").and_then(serde_json::Value::as_str) {
+                if p.to_ascii_lowercase().ends_with(".strm") {
+                    return p.to_string();
+                }
+            }
+        }
+    }
+    item.get("Path")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+/// 拉取 Emby 媒体库全部条目，返回 (key -> .strm 路径/播放地址)。
+async fn emby_library_strm_items(
+    st: &Arc<AppState>,
+) -> Result<Vec<(String, String)>, String> {
+    let (auth, _service) = crate::server::emby_auth_stored_cached(st).await?;
+    let uid = crate::server::emby_user_id_cached(&auth, "")
+        .await
+        .unwrap_or_default();
+    let client = crate::server::emby_client();
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut start = 0usize;
+    let page = 500usize;
+    loop {
+        let url = if uid.is_empty() {
+            format!(
+                "{}{}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Fields=Path,MediaSources&StartIndex={}&Limit={}&api_key={}",
+                auth.base,
+                auth.prefix,
+                start,
+                page,
+                urlencoding::encode(&auth.token)
+            )
+        } else {
+            format!(
+                "{}{}/Users/{}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Fields=Path,MediaSources&StartIndex={}&Limit={}&api_key={}",
+                auth.base,
+                auth.prefix,
+                urlencoding::encode(&uid),
+                start,
+                page,
+                urlencoding::encode(&auth.token)
+            )
+        };
+        let resp = client
+            .get(&url)
+            .header("X-MediaBrowser-Token", &auth.token)
+            .send()
+            .await
+            .map_err(|e| format!("读取 Emby 媒体库失败:{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "读取 Emby 媒体库失败:HTTP {}",
+                resp.status().as_u16()
+            ));
+        }
+        let val: serde_json::Value = resp.json().await.unwrap_or_else(|_| serde_json::json!({}));
+        let items = val
+            .get("Items")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if items.is_empty() {
+            break;
+        }
+        for it in &items {
+            let key = emby_item_key(it);
+            if key.is_empty() {
+                continue;
+            }
+            let strm = emby_item_strm_text(it);
+            if strm.is_empty() {
+                continue;
+            }
+            out.push((key, strm));
+        }
+        start += items.len();
+        if items.len() < page || start >= 20000 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// 把 Emby 条目的 .strm 路径解析成网盘目标（account_id / file_id / name）。
+fn resolve_emby_strm_target(st: &Arc<AppState>, raw: &str) -> Option<CloudTarget> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    // 已经是 Ark-push 播放地址
+    if raw.contains("/api/strm/play/") {
+        let text = format!("http://x/api/strm/play/{raw}");
+        if let Some(t) = parse_strm_target(&text) {
+            return Some(t);
+        }
+    }
+    // 否则当成 .strm 文件路径，读出里面的播放地址再解析
+    let file = crate::server::find_strm_file_for_emby_path(st, raw)?;
+    let text = std::fs::read_to_string(&file).ok()?;
+    parse_strm_target(&text)
 }

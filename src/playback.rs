@@ -262,8 +262,14 @@ impl PlaybackService {
         let ua = request_user_agent(headers);
         let range = request_range(headers);
         if !download && !force_proxy {
-            if let Some(location) = self.cached_redirect(account_id, file_id, ua) {
-                return redirect_response(&location);
+            // 取消跨 Range 复用 302：115 CDN 的直链带 uc=10 使用次数计数，
+            // 浏览器每次 seek 都会重新请求 /api/play/stream，若复用同一个 CDN 地址，
+            // 几次拖动就会耗尽次数并让后续 Range 请求 403/卡死。每次都向 LitePan
+            // 重新换取新鲜直链即可，LitePan 侧已有缓存，开销很小。
+            if range.is_empty() {
+                if let Some(location) = self.cached_redirect(account_id, file_id, ua) {
+                    return redirect_response(&location);
+                }
             }
         }
         let upstream = match client
@@ -283,8 +289,7 @@ impl PlaybackService {
                     return proxy_download_url(location, ua, &range, method, file_name).await;
                 }
                 if force_proxy {
-                    return proxy_inline_url(location, ua, &range, method, file_name).await;
-                }
+                    return proxy_inline_url(location, ua, &range, method, file_name).await;                }
                 self.remember_redirect(account_id, file_id, ua, location.to_string());
                 return redirect_response(location);
             }
