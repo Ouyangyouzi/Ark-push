@@ -636,20 +636,34 @@ fn emby_item_key(item: &serde_json::Value) -> String {
 /// 从 Emby 条目里取到 .strm 的播放地址（Emby 侧的 Path 可能就是 .strm 路径，
 /// 也可能是 Ark-push 生成的播放 URL）。
 fn emby_item_strm_text(item: &serde_json::Value) -> String {
-    // MediaSources 里通常带 .strm 原始路径
+    // MediaSources 里优先找 .strm 路径；若 Emby 直接把 /api/strm/play/ 播放地址
+    // 写进 Path（本环境实际如此），就返回这条播放地址，能直接解析出网盘目标。
     if let Some(sources) = item.get("MediaSources").and_then(serde_json::Value::as_array) {
         for src in sources {
             if let Some(p) = src.get("Path").and_then(serde_json::Value::as_str) {
-                if p.to_ascii_lowercase().ends_with(".strm") {
+                if p.to_ascii_lowercase().ends_with(".strm") || p.contains("/api/strm/play/") {
                     return p.to_string();
                 }
             }
         }
     }
-    item.get("Path")
+    let path = item
+        .get("Path")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("")
-        .to_string()
+        .to_string();
+    if path.is_empty() {
+        if let Some(sources) = item.get("MediaSources").and_then(serde_json::Value::as_array) {
+            for src in sources {
+                if let Some(p) = src.get("Path").and_then(serde_json::Value::as_str) {
+                    if !p.is_empty() {
+                        return p.to_string();
+                    }
+                }
+            }
+        }
+    }
+    path
 }
 
 /// 拉取 Emby 媒体库全部条目，返回 (key -> .strm 路径/播放地址)。
