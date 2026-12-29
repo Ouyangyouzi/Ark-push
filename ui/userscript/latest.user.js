@@ -3616,6 +3616,8 @@ html[data-theme="dark"] .jmm-state-fav,html.dark .jmm-state-fav,body.dark .jmm-s
   let arkPlayerOpen = false;
   let arkPlayerItem = null;
   let arkPlayerUrl = "";
+  let jmmTranscodeHls = null;
+  let jmmTranscodeStreamUrl = "";
   let pushOnDone = null;
   let arkToken = "";
   let arkTokenAt = 0;
@@ -10038,6 +10040,14 @@ html[data-theme="dark"] .jmm-state-fav,html.dark .jmm-state-fav,body.dark .jmm-s
     let t = (Number(v.currentTime) || 0) + delta;
     if (t < 0) t = 0;
     if (dur > 0) t = Math.min(t, Math.max(0, dur - 0.2));
+    if (jmmTranscodeHls && jmmTranscodeStreamUrl){
+      const hint = shadow && shadow.querySelector("#jmm-player-hint");
+      try { v.pause(); } catch(e){}
+      v.removeAttribute("src");
+      try { v.load(); } catch(e){}
+      jmmStartTranscode(v, jmmTranscodeStreamUrl, t * 1000, hint);
+      return;
+    }
     try { v.currentTime = t; } catch (e) {}
     syncArkPlayerControls(v);
   }
@@ -10587,9 +10597,26 @@ html[data-theme="dark"] .jmm-state-fav,html.dark .jmm-state-fav,body.dark .jmm-s
         seek.addEventListener("input", () => {
           bar._seeking = true;
           const dur = arkPlayerDuration(v);
+          if (dur > 0 && jmmTranscodeHls && jmmTranscodeStreamUrl){
+            bar._seekTarget = Number(seek.value) / 1000 * dur;
+            return;
+          }
           if (dur > 0){ try { v.currentTime = Number(seek.value) / 1000 * dur; } catch (e) {} }
         });
-        const endSeek = () => { bar._seeking = false; syncArkPlayerControls(v); };
+        const endSeek = () => {
+          bar._seeking = false;
+          if (bar._seekTarget != null && jmmTranscodeHls && jmmTranscodeStreamUrl){
+            const t = bar._seekTarget;
+            bar._seekTarget = null;
+            const hint = s.querySelector("#jmm-player-hint");
+            try { v.pause(); } catch(e){}
+            v.removeAttribute("src");
+            try { v.load(); } catch(e){}
+            jmmStartTranscode(v, jmmTranscodeStreamUrl, t * 1000, hint);
+            return;
+          }
+          syncArkPlayerControls(v);
+        };
         seek.addEventListener("change", endSeek);
         seek.addEventListener("pointerup", endSeek);
       }
@@ -10818,9 +10845,56 @@ html[data-theme="dark"] .jmm-state-fav,html.dark .jmm-state-fav,body.dark .jmm-s
     arkPlayerOpen = false;
     arkPlayerItem = null;
     arkPlayerUrl = "";
+    jmmDestroyTranscode();
+    jmmTranscodeStreamUrl = "";
     try { toggleArkPlayerSettings(false); } catch (e) {}
   }
 
+  function jmmIsTranscodeUrl(url){
+    try {
+      const u = new URL(String(url || ""), location.href);
+      const name = u.searchParams.get("file_name") || u.searchParams.get("name") || u.pathname;
+      return /\.(avi|wmv|rmvb|rm|flv|iso|vob|mpg|mpeg|mpe|3gp|ogv|ogm|mts|m2ts|ts)\s*$/i.test(String(name).split(/[?#]/)[0].trim());
+    } catch (e) { return false; }
+  }
+  function jmmTranscodeUrl(url, startMs){
+    const raw = String(url || "");
+    try {
+      const u = new URL(raw, location.href);
+      const t = new URL("/api/play/transcode", u);
+      for (const k of ["account_id","file_id","file_name","litepan_url","username","password"]){
+        const v = u.searchParams.get(k);
+        if (v) t.searchParams.set(k, v);
+      }
+      if (startMs > 0) t.searchParams.set("start", String(Math.round(startMs)));
+      return t.href;
+    } catch (e) { return raw; }
+  }
+  function jmmDestroyTranscode(){
+    if (jmmTranscodeHls){ try { jmmTranscodeHls.destroy(); } catch(e){} jmmTranscodeHls = null; }
+  }
+  function jmmStartTranscode(v, url, startMs, hint){
+    jmmDestroyTranscode();
+    const tu = jmmTranscodeUrl(url, startMs || 0);
+    if (v.canPlayType("application/vnd.apple.mpegurl")){
+      v.src = tu;
+      try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch(e){}
+      return;
+    }
+    if (typeof window.Hls === "undefined"){
+      if (hint){ hint.hidden = false; hint.textContent = "当前浏览器缺少 hls.js，无法转码播放"; }
+      return;
+    }
+    const hls = new window.Hls({ enableWorker: true, lowLatencyMode: false, backBufferLength: 30, maxBufferLength: 30 });
+    jmmTranscodeHls = hls;
+    hls.on(window.Hls.Events.MANIFEST_PARSED, () => { try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch(e){} });
+    hls.on(window.Hls.Events.ERROR, (ev, data) => {
+      if (!data || !data.fatal) return;
+      if (hint){ hint.hidden = false; hint.textContent = "转码播放失败，请确认后端已安装 FFmpeg"; }
+    });
+    hls.loadSource(tu);
+    hls.attachMedia(v);
+  }
   function openArkPlayer(url, item) {
     const s = uiRoot();
     const ov = s.querySelector("#jmm-player-ov");
@@ -10859,6 +10933,11 @@ html[data-theme="dark"] .jmm-state-fav,html.dark .jmm-state-fav,body.dark .jmm-s
       hint.hidden = false;
       hint.textContent = "无法直接播放，请尝试「新标签打开」或重新查询";
     };
+    jmmTranscodeStreamUrl = url;
+    if (jmmIsTranscodeUrl(url)){
+      jmmStartTranscode(v, url, 0, hint);
+      return;
+    }
     v.src = url;
     try {
       const p = v.play();
