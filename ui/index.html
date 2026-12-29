@@ -15032,13 +15032,15 @@ function placeRowHoverBar(row){
   }
   const r = row.getBoundingClientRect();
   const w = el.offsetWidth || 460, h = el.offsetHeight || 40;
-  // 默认贴在行的右侧；空间不够时贴到左侧；再不够就贴到行的上方
-  let left = r.right + 10;
-  if (left + w > window.innerWidth - 8) left = r.left - w - 10;
-  if (left < 8) left = Math.max(8, Math.min(r.left + 12, window.innerWidth - w - 8));
-  let top = r.top + (r.height - h) / 2;
-  if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
+  // 参考 115 的悬浮条：贴在文件行的上方，不遮挡文件名。
+  // 上方放不下时退到行下方；再不行才夹在视口里。
+  let top = r.top - h - 6;
+  if (top < 8) top = r.bottom + 6;
+  if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
   if (top < 8) top = 8;
+  let left = r.left + 6;
+  if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8;
+  if (left < 8) left = 8;
   el.style.left = Math.round(left) + "px";
   el.style.top = Math.round(top) + "px";
 }
