@@ -387,6 +387,15 @@ pub fn spawn(st: Arc<AppState>) {
                 match emby_library_strm_items(&st).await {
                     Ok(cur) => {
                         let cur_map: HashMap<String, String> = cur.into_iter().collect();
+                        // 库里突然一条都没有，多半是接口异常/服务重启/用户切换；
+                        // 这种情况下直接做差集会误删整个网盘库，跳过本次比较。
+                        if cur_map.is_empty() && !emby_prev.is_empty() {
+                            tracing::warn!(
+                                "删除联动: Emby 媒体库返回空列表（之前 {} 条），跳过本次 Emby 差集",
+                                emby_prev.len()
+                            );
+                            continue;
+                        }
                         if emby_ready {
                             let still_referenced: HashSet<(i64, String)> = cur_map
                                 .values()
