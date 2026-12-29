@@ -23,10 +23,54 @@ const LOCAL_ACCOUNT_ID: i64 = -2;
 const SKIP_DIRS: &[&str] = &[".git", "@eaDir", "#recycle", "$RECYCLE.BIN", "node_modules"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct CloudTarget {
-    account_id: i64,
-    file_id: String,
-    name: String,
+pub(crate) struct CloudTarget {
+    pub(crate) account_id: i64,
+    pub(crate) file_id: String,
+    pub(crate) name: String,
+}
+
+/// 扫描 STRM_ROOT 下所有 `.strm` 实际引用的网盘目标，供存储页「关联 STRM」反查使用。
+/// 返回 file_id -> 引用它的 STRM 相对路径列表。
+pub(crate) fn scan_strm_targets(st: &AppState) -> HashMap<String, Vec<String>> {
+    let root = PathBuf::from(st.cfg.strm_root.trim());
+    if root.as_os_str().is_empty() || !root.is_dir() {
+        return HashMap::new();
+    }
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                if !SKIP_DIRS.iter().any(|s| s.eq_ignore_ascii_case(&name)) {
+                    stack.push(path);
+                }
+            } else if ft.is_file() && name.to_ascii_lowercase().ends_with(".strm") {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    if let Some(target) = parse_strm_target(&text) {
+                        if target.account_id != LOCAL_ACCOUNT_ID {
+                            let rel = path
+                                .strip_prefix(&root)
+                                .unwrap_or(&path)
+                                .to_string_lossy()
+                                .replace('\\', "/");
+                            let list = out.entry(target.file_id).or_default();
+                            if !list.contains(&rel) {
+                                list.push(rel);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 #[derive(Clone, Default)]

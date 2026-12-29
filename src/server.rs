@@ -1379,6 +1379,8 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/match", post(match_dir))
         .route("/api/litepan/strm-status", post(lp_strm_status))
         .route("/api/litepan/strm-generate", post(lp_strm_generate))
+        .route("/api/litepan/strm-linked", post(lp_strm_linked))
+        .route("/api/litepan/strm-linked-delete", post(lp_strm_linked_delete))
         .route("/api/litepan/delete", post(lp_delete))
         .route("/api/litepan/move", post(lp_move))
         .route("/api/litepan/copy", post(lp_copy))
@@ -8516,6 +8518,187 @@ async fn lp_strm_generate(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
         .await
         .map_err(|e| bad(e.to_string()))?;
     Ok(ok(json!({"ok": true, "result": res, "index_refresh": "queued"})))
+}
+
+/// 查询存储池文件在 STRM_ROOT 下关联的 .strm 文件。
+/// `file_ids` 为空时返回本账号所有关联（用于批量删除前的预览）。
+fn strm_file_name_for_item(st: &AppState, account_id: i64, item: &Value, ext: &str) -> String {
+    // 只有拿到所在目录路径时才能推算输出位置；拿不到就返回空，交给 STRM 内容反查。
+    let dir_path = json_str(item, "path");
+    if dir_path.is_empty() {
+        return String::new();
+    }
+    let name = json_str(item, "name");
+    let stem = FsPath::new(&name)
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .unwrap_or(&name)
+        .to_string();
+    let base_name = crate::strm_tasks::strm_output_file_name(
+        &stem,
+        ext.eq_ignore_ascii_case("iso") && st.strm.iso_filename_enabled(),
+    );
+    let acc = json_i64(item, "account_id", account_id);
+    let matched = strm_matching_task(st, acc, &dir_path);
+    let (base, _) = strm_output_root(st, &dir_path, matched.as_ref().map(|(task, _)| task));
+    base.join(&base_name).to_string_lossy().replace('\\', "/")
+}
+
+fn strm_relative_to_display(st: &AppState, rel: &str) -> String {
+    let root = st.cfg.strm_root.trim_end_matches(['/', '\\']);
+    let rel = rel.trim_start_matches(['/', '\\']);
+    if root.is_empty() {
+        return rel.to_string();
+    }
+    let root_norm = root.replace('\\', "/");
+    let rel_norm = rel.replace('\\', "/");
+    if let Some(rest) = rel_norm.strip_prefix(&format!("{root_norm}/")) {
+        return rest.to_string();
+    }
+    if rel_norm.eq_ignore_ascii_case(&root_norm) {
+        return String::new();
+    }
+    rel_norm
+}
+
+async fn lp_strm_linked(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let account_id = json_i64(&v, "account_id", 0);
+    let items: Vec<Value> = v.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+    let targets = crate::delete_sync::scan_strm_targets(&st);
+    let allowed = st.strm.allowed_extensions();
+    let mut out = Vec::new();
+    for item in items {
+        let fid = json_str(&item, "id");
+        if fid.is_empty() {
+            continue;
+        }
+        let name = json_str(&item, "name");
+        let ext = FsPath::new(&name)
+            .extension()
+            .and_then(|x| x.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let mut rels: Vec<String> = targets.get(&fid).cloned().unwrap_or_default();
+        // 若索引里还没有 STRM 内容(例如刚生成、尚未同步)，按任务输出目录补一条候选路径
+        if rels.is_empty() && json_bool(&item, "is_dir", false) == false && allowed.contains(&ext) {
+            let expected = strm_file_name_for_item(&st, account_id, &item, &ext);
+            if !expected.is_empty() && FsPath::new(&expected).is_file() {
+                rels.push(strm_relative_to_display(&st, &expected));
+            }
+        }
+        let mut rels: Vec<String> = rels
+            .into_iter()
+            .map(|r| strm_relative_to_display(&st, &r))
+            .filter(|r| !r.is_empty())
+            .collect();
+        rels.sort();
+        rels.dedup();
+        out.push(json!({
+            "id": fid,
+            "name": name,
+            "is_dir": json_bool(&item, "is_dir", false),
+            "strm_paths": rels,
+        }));
+    }
+    Ok(ok(json!({"ok": true, "items": out, "strm_root": st.cfg.strm_root})))
+}
+
+/// 删除存储池文件及其关联的 STRM 文件，并在开启「关联 STRM 自动删除」时删除媒体库条目。
+/// 关联删除只处理本次实际关联到的 .strm，不会误删同目录下其它影片的 STRM。
+async fn lp_strm_linked_delete(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResult {
+    let v = parse_body(&body)?;
+    let account_id = json_i64(&v, "account_id", 0);
+    let items: Vec<Value> = v.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+    let delete_strm = json_bool(&v, "delete_strm", true);
+    let delete_video = json_bool(&v, "delete_video", true);
+    let targets = crate::delete_sync::scan_strm_targets(&st);
+    let allowed = st.strm.allowed_extensions();
+    let strm_root_str = st.cfg.strm_root.trim().to_string();
+    let root = FsPath::new(&strm_root_str);
+    let mut strm_paths: Vec<PathBuf> = Vec::new();
+    let mut cloud_ids: Vec<String> = Vec::new();
+    for item in &items {
+        let fid = json_str(item, "id");
+        if fid.is_empty() {
+            continue;
+        }
+        cloud_ids.push(fid.clone());
+        let name = json_str(item, "name");
+        let ext = FsPath::new(&name)
+            .extension()
+            .and_then(|x| x.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let mut rels: Vec<String> = targets.get(&fid).cloned().unwrap_or_default();
+        if rels.is_empty() && !json_bool(item, "is_dir", false) && allowed.contains(&ext) {
+            let expected = strm_file_name_for_item(&st, account_id, item, &ext);
+            if !expected.is_empty() && FsPath::new(&expected).is_file() {
+                rels.push(expected);
+            }
+        }
+        for rel in rels {
+            let rel_norm = strm_relative_to_display(&st, &rel);
+            let path = if rel_norm.is_empty() {
+                FsPath::new(&rel).to_path_buf()
+            } else {
+                root.join(&rel_norm)
+            };
+            if !strm_paths.contains(&path) {
+                strm_paths.push(path);
+            }
+        }
+    }
+    let mut deleted_strm = 0usize;
+    let mut strm_errors: Vec<String> = Vec::new();
+    if delete_strm {
+        for path in &strm_paths {
+            match tokio::fs::remove_file(path).await {
+                Ok(_) => {
+                    deleted_strm += 1;
+                    st.strm.mark_self_deleted(path);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => strm_errors.push(format!("{}: {e}", path.display())),
+            }
+        }
+    }
+    let mut deleted_cloud = 0usize;
+    if delete_video && !cloud_ids.is_empty() {
+        let del_body = Bytes::from(
+            json!({
+                "account_id": account_id,
+                "file_ids": cloud_ids,
+                "parent_id": json_str(&v, "parent_id"),
+            })
+            .to_string(),
+        );
+        match lp_delete(State(st.clone()), del_body).await {
+            Ok((_, JsonOk(val))) => {
+                deleted_cloud = val.get("deleted").and_then(Value::as_i64).unwrap_or(cloud_ids.len() as i64) as usize;
+            }
+            Err(e) => {
+                let msg = e.body.get("error").and_then(Value::as_str).unwrap_or("删除失败").to_string();
+                return Err(bad(format!("STRM 已删除 {deleted_strm} 个，但网盘删除失败：{msg}")));
+            }
+        }
+    }
+    if deleted_strm > 0 || deleted_cloud > 0 {
+        let svc = st.search.clone();
+        let state = st.state.clone();
+        let root = st.cfg.strm_root.clone();
+        tokio::spawn(async move {
+            let _ = indexer::run_strm_sync(&root, &svc, &state, false).await;
+        });
+    }
+    Ok(ok(json!({
+        "ok": true,
+        "deleted_cloud": deleted_cloud,
+        "deleted_strm": deleted_strm,
+        "deleted_video": delete_video,
+        "strm_paths": strm_paths.iter().map(|p| strm_relative_to_display(&st, &p.to_string_lossy().replace('\\', "/"))).collect::<Vec<_>>(),
+        "errors": strm_errors,
+    })))
 }
 
 /// 供删除联动监听器调用：按 account_id + file_id 删除网盘源文件。

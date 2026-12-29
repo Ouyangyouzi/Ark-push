@@ -2612,7 +2612,52 @@
   #browseFileList.grid-view.hide-cover #rows .ico{visibility:hidden}
   #browseFileList.grid-view #rows>.empty{grid-column:1/-1}
   #browseFileList #rows>.empty{border:0;background:transparent;margin:0}
-  .browse-more-menu{width:332px;max-width:min(92vw,332px);padding:12px;border-radius:12px;background:var(--top-bg);box-shadow:var(--shadow-lg);right:0;top:calc(100% + 8px);max-height:min(78vh,620px);overflow:auto}
+  .browse-more-menu{width:min(430px,94vw);max-width:min(430px,94vw);padding:10px 12px;border-radius:12px;background:var(--top-bg);box-shadow:var(--shadow-lg);right:0;top:calc(100% + 8px);max-height:calc(100vh - 90px);overflow:auto}
+  .bm-section{padding:0 0 7px;margin-bottom:7px;border-bottom:1px solid var(--line-soft)}
+  .bm-title{display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:5px}
+  .bm-view-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+  .bm-box{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:5px 8px;border:1px solid var(--line-soft);border-radius:8px;background:var(--glass-2);font-size:11px;color:var(--text);min-height:32px;cursor:pointer}
+  .bm-box>span{font-size:11px;font-weight:600;color:var(--muted)}
+  .bm-view-modes{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .bm-view-modes button{width:26px;height:20px;border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:12px}
+  .bm-view-modes button.on{background:var(--accent);color:#fff}
+  .bm-box input{display:none}
+  .bm-switch{width:28px;height:16px;border-radius:999px;background:var(--line);position:relative;flex:0 0 28px;transition:background .15s;cursor:pointer}
+  .bm-switch::after{content:"";position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:transform .15s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+  .bm-box input:checked+.bm-switch{background:#35c77a}
+  .bm-box input:checked+.bm-switch::after{transform:translateX(12px)}
+  .bm-sort-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+  .bm-sort-grid button{height:27px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--text);font-size:10.5px;cursor:pointer;white-space:nowrap;padding:0 3px}
+  .bm-sort-grid button:hover{background:var(--btn-hov-bg)}
+  .bm-sort-grid button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .bm-filter-grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}
+  .bm-filter-grid button{height:27px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--text);font-size:10.5px;cursor:pointer;padding:0 3px}
+  .bm-filter-grid button:hover{background:var(--btn-hov-bg)}
+  .bm-filter-grid button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .bm-quick-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+  .bm-quick-grid button{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:5px;padding:6px 4px;border:1px solid var(--line-soft);border-radius:8px;background:var(--glass-2);color:var(--text);font-size:11px;cursor:pointer}
+  .bm-quick-grid button span{font-size:14px;line-height:1}
+  .bm-quick-grid button:hover{border-color:var(--btn-hov-line);background:var(--btn-hov-bg)}
+  /* 存储池重命名弹窗 */
+  .rename-modal-card{width:min(500px,92vw);padding:0;border-radius:14px;overflow:hidden}
+  .rename-modal-head{justify-content:center;position:relative;padding:18px 18px 15px}
+  .rename-modal-head b{font-size:16px;font-weight:700}
+  .rename-modal-head .modal-x{position:absolute;right:14px;top:50%;transform:translateY(-50%);border:none;background:none;color:var(--muted);font-size:12px;cursor:pointer;padding:4px 6px}
+  .rename-modal-head .modal-x:hover{color:var(--text)}
+  .rename-modal-body{padding:18px 22px 22px}
+  .rename-input-wrap{position:relative;display:flex;align-items:center}
+  .rename-input-wrap input{width:100%;height:40px;padding:0 36px 0 12px;border:1px solid var(--accent);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;font-size:14px;outline:none}
+  .rename-input-wrap input:focus{box-shadow:0 0 0 3px var(--accent-soft)}
+  .rename-clear-btn{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:22px;height:22px;border:none;border-radius:50%;background:var(--btn-hov-bg);color:var(--muted);cursor:pointer;font-size:15px;line-height:1}
+  .rename-modal-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 22px 18px}
+  .rename-modal-actions{display:flex;gap:8px}
+  .rename-modal-actions .btn{min-width:64px}
+  .bm-hint{font-size:10.5px;color:var(--muted-2);line-height:1.4;margin:3px 2px 0}
+  @media (max-width:640px){
+    .browse-more-menu{position:fixed;right:10px;left:10px;top:110px;width:auto;max-width:none}
+    .bm-sort-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .bm-filter-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  }
   .bm-section{padding:0 0 11px;margin-bottom:10px;border-bottom:1px solid var(--line-soft)}
   .bm-title{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:8px}
   .bm-view-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
@@ -4469,11 +4514,18 @@
                 </div>
               </div>
               <div class="bm-section">
+                <div class="bm-title">STRM 关联</div>
+                <div class="bm-view-grid">
+                  <label class="bm-box" style="grid-column:1/-1"><span>删除文件时关联删除 STRM</span><input type="checkbox" id="bmStrmLinkDelete"><i class="bm-switch"></i></label>
+                </div>
+                <div class="bm-hint">开启后，在存储池删除视频会一并删除关联的 .strm（媒体库下次扫描会自动移除）；也可右键单独使用「关联 STRM」。</div>
+              </div>
+              <div class="bm-section">
                 <div class="bm-title">视频信息 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="是否在视频图标上显示分辨率和时长角标。默认关闭，按当前存储池分别保存（115、本地硬盘等互不影响）。开启后只会低频探测当前屏幕可见的视频，并缓存结果，避免频繁请求网盘接口。">?</span></div>
                 <div class="bm-view-grid">
                   <label class="bm-box" style="grid-column:1/-1"><span>显示分辨率 / 时长</span><input type="checkbox" id="bmVideoMeta"><i class="bm-switch"></i></label>
                 </div>
-                <div class="hint" style="margin:2px 2px 0;font-size:11px">仅对当前存储池生效，默认关闭；开启后只探测屏幕内可见的视频并缓存。</div>
+                <div class="bm-hint">仅对当前存储池生效，默认关闭；开启后只探测屏幕内可见的视频并缓存。</div>
               </div>
               <div class="bm-section">
                 <div class="bm-title">文件排序</div>
@@ -6369,6 +6421,29 @@
     <div class="modal-foot file-preview-foot">
       <span class="sub" id="filePreviewMeta"></span>
       <span class="sub" id="filePreviewHint" style="flex:0 0 auto;text-align:right"></span>
+    </div>
+  </div>
+</div>
+
+<!-- 存储池文件重命名弹窗（图一样式） -->
+<div class="modal-ov" id="renameOv" role="dialog" aria-modal="true" aria-labelledby="renameOvTitle">
+  <div class="modal-card rename-modal-card">
+    <div class="modal-head rename-modal-head">
+      <b id="renameOvTitle">重命名文件</b>
+      <button class="modal-x" id="renameOvClose" type="button" aria-label="关闭">按ESC关闭 ×</button>
+    </div>
+    <div class="modal-body rename-modal-body">
+      <div class="rename-input-wrap">
+        <input id="renameOvInput" type="text" autocomplete="off" spellcheck="false">
+        <button class="rename-clear-btn" id="renameOvClear" type="button" aria-label="清空">×</button>
+      </div>
+    </div>
+    <div class="modal-foot rename-modal-foot">
+      <button class="btn" id="renameOvAdvanced" type="button">高级模式</button>
+      <div class="rename-modal-actions">
+        <button class="btn" id="renameOvCancel" type="button">取消</button>
+        <button class="btn primary" id="renameOvOk" type="button">确认</button>
+      </div>
     </div>
   </div>
 </div>
@@ -12531,7 +12606,7 @@ async function runFilterScan(){
 /* ---------- 存储页视图偏好 / 分页 / 文件属性 (v0.1.138) ---------- */
 const BROWSE_PREFS_LS = "lps.browsePrefs.v1";
 function readBrowsePrefs(){
-  const def = { viewMode:"list", foldersFirst:true, hideDot:false, showCover:true, pageSize:"1150", propsOpen:true, shortcutFoldEnabled:true, shortcutCollapsed:false };
+  const def = { viewMode:"list", foldersFirst:true, hideDot:false, showCover:true, pageSize:"1150", propsOpen:true, shortcutFoldEnabled:true, shortcutCollapsed:false, strmLinkDelete:false };
   try {
     const raw = JSON.parse(localStorage.getItem(BROWSE_PREFS_LS) || "null");
     if (!raw || typeof raw !== "object") return def;
@@ -12543,7 +12618,8 @@ function readBrowsePrefs(){
       pageSize: ["auto","30","50","115","1150"].includes(String(raw.pageSize)) ? String(raw.pageSize) : "1150",
       propsOpen: raw.propsOpen !== false,
       shortcutFoldEnabled: raw.shortcutFoldEnabled !== false,
-      shortcutCollapsed: raw.shortcutCollapsed === true
+      shortcutCollapsed: raw.shortcutCollapsed === true,
+      strmLinkDelete: raw.strmLinkDelete === true
     };
   } catch(e){ return def; }
 }
@@ -12610,6 +12686,8 @@ function syncBrowseViewControls(){
   if (ffCb) ffCb.checked = !!browsePrefs.foldersFirst;
   if (coverCb) coverCb.checked = !!browsePrefs.showCover;
   if (sfCb) sfCb.checked = browsePrefs.shortcutFoldEnabled !== false;
+  const slCb = $("bmStrmLinkDelete");
+  if (slCb) slCb.checked = !!browsePrefs.strmLinkDelete;
   const vmCb = $("bmVideoMeta");
   if (vmCb) vmCb.checked = videoMetaEnabled(browse.accountId);
   document.querySelectorAll("#browseMoreMenu [data-viewmode]").forEach(b =>
@@ -14083,10 +14161,57 @@ document.addEventListener("keydown", e => {
   }
 });
 /* ---------- 重命名 / 删除(供行按钮与右键菜单共用) ---------- */
+let renameOvItem = null;
+function openRenameDialog(it){
+  renameOvItem = it;
+  $("renameOvTitle").textContent = it.is_dir ? "重命名文件夹" : "重命名文件";
+  const input = $("renameOvInput");
+  input.value = String(it.name || "");
+  $("renameOv").classList.add("show");
+  setTimeout(() => {
+    input.focus();
+    const dot = input.value.lastIndexOf(".");
+    try { input.setSelectionRange(0, dot > 0 ? dot : input.value.length); } catch(e){}
+  }, 30);
+}
+function closeRenameDialog(){
+  $("renameOv").classList.remove("show");
+  renameOvItem = null;
+}
 function renameItem(it){
+  if (it) openRenameDialog(it);
+}
+$("renameOvClose").addEventListener("click", closeRenameDialog);
+$("renameOvCancel").addEventListener("click", closeRenameDialog);
+$("renameOvClear").addEventListener("click", () => { $("renameOvInput").value = ""; $("renameOvInput").focus(); });
+$("renameOv").addEventListener("click", e => { if (e.target === $("renameOv")) closeRenameDialog(); });
+$("renameOvAdvanced").addEventListener("click", () => {
+  const it = renameOvItem;
+  closeRenameDialog();
+  if (!it) return;
   browse.editing = { id: String(it.id), name: it.name, parentId: it._filterParentId != null ? it._filterParentId : browse.parentId };
   renderRows();
-}
+});
+$("renameOvOk").addEventListener("click", async () => {
+  const it = renameOvItem;
+  if (!it) return;
+  const nn = String($("renameOvInput").value || "").trim();
+  if (!nn){ toast("名称不能为空", true); return; }
+  if (nn === it.name){ closeRenameDialog(); return; }
+  try {
+    await api("/api/litepan/rename", Object.assign({}, creds(), {
+      account_id: Number(browse.accountId), file_id: String(it.id), new_name: nn,
+      parent_id: it._filterParentId != null ? it._filterParentId : browse.parentId
+    }));
+    toast("已重命名:" + nn);
+    closeRenameDialog();
+    if (filterActive()) runFilterScan(); else loadDir(browse.parentId, currentPath(), browse.stack);
+  } catch(err){ toast("重命名失败:" + err.message, true); }
+});
+$("renameOvInput").addEventListener("keydown", e => {
+  if (e.key === "Enter"){ e.preventDefault(); $("renameOvOk").click(); }
+  else if (e.key === "Escape"){ e.preventDefault(); closeRenameDialog(); }
+});
 function cancelRename(){
   browse.editing = null;
   renderRows();
@@ -14369,34 +14494,87 @@ async function downloadItems(items){
   if (ok) toast("已开始下载 " + ok + " 个文件" + (fails.length ? "，失败 " + fails.length + " 个" : ""));
   if (fails.length) toast("下载失败：" + fails.slice(0, 2).join("；"), true);
 }
-async function deleteItems(ids, label){
+async function deleteItems(ids, label, forceStrm){
   if (!ids.length) return;
   const wantedIds = new Set(ids.map(String));
   const sourceItems = filterActive() ? (browse.filterResults || []) : browse.items;
   const targetItems = sourceItems.filter(i => wantedIds.has(String(i.id)));
   const names = targetItems.map(i => i.name);
   const delParentItem = targetItems.find(i => i._filterParentId != null);
-  const delParentId = delParentItem ? delParentItem._filterParentId : browse.parentId;
+  let delParentId = delParentItem ? delParentItem._filterParentId : browse.parentId;
+  // 关联 STRM：开启「删除文件时关联删除 STRM」时，先查出一并删除
+  const linkDelete = !!forceStrm || !!browsePrefs.strmLinkDelete;
+  let strmLinks = null;
+  if (linkDelete && targetItems.length){
+    try {
+      const r = await api("/api/litepan/strm-linked", Object.assign({}, creds(), {
+        account_id: Number(browse.accountId), items: targetItems
+      }));
+      strmLinks = r.items || [];
+    } catch(e){ strmLinks = null; }
+  }
+  const linkedCount = strmLinks ? strmLinks.reduce((n, x) => n + ((x.strm_paths || []).length), 0) : 0;
   let detail = "";
   if (label) detail = "「" + label + "」";
   else if (names.length && names.length <= 3) detail = names.map(n => "「" + n + "」").join("、");
   else if (names.length) detail = "「" + names.slice(0, 3).join("、") + "」等 " + ids.length + " 项";
   else detail = "已选的 " + ids.length + " 项";
+  let message = "确定要删除" + detail + " 吗？\n此操作会从网盘中删除所选项目，请确认不是误操作。";
+  if (linkDelete && linkedCount > 0) message += "\n将同时删除关联的 " + linkedCount + " 个 STRM 文件。";
   const ok = await showConfirmDialog({
     title: ids.length > 1 ? "确认批量删除" : "确认删除",
-    message: "确定要删除" + detail + " 吗？\n此操作会从网盘中删除所选项目，请确认不是误操作。",
+    message,
     okText: ids.length > 1 ? "确认删除 " + ids.length + " 项" : "确认删除",
     danger: true
   });
   if (!ok) return;
   try {
-    await api("/api/litepan/delete", Object.assign({}, creds(), {
-      account_id: Number(browse.accountId), file_ids: ids, parent_id: delParentId
-    }));
-    toast("已删除");
+    if (linkDelete && targetItems.length){
+      const r2 = await api("/api/litepan/strm-linked-delete", Object.assign({}, creds(), {
+        account_id: Number(browse.accountId), items: targetItems, parent_id: delParentId, delete_strm: true
+      }));
+      const nStrm = Number(r2.deleted_strm) || 0;
+      toast(nStrm > 0 ? ("已删除，并清理 " + nStrm + " 个关联 STRM") : "已删除");
+    } else {
+      await api("/api/litepan/delete", Object.assign({}, creds(), {
+        account_id: Number(browse.accountId), file_ids: ids, parent_id: delParentId
+      }));
+      toast("已删除");
+    }
     browse.sel.clear(); updateSelBar();
     if (filterActive()) runFilterScan(); else loadDir(browse.parentId, currentPath(), browse.stack);
   } catch(err){ toast("删除失败:" + err.message, true); }
+}
+/* ---------- 关联 STRM：查看/删除某个视频关联的 .strm ---------- */
+async function showStrmLinks(item){
+  if (!item) return;
+  let links = [];
+  try {
+    const r = await api("/api/litepan/strm-linked", Object.assign({}, creds(), {
+      account_id: Number(browse.accountId), items: [item]
+    }));
+    links = (r.items && r.items[0] && r.items[0].strm_paths) || [];
+  } catch(e){ toast("查询关联 STRM 失败:" + e.message, true); return; }
+  if (!links.length){
+    toast("未找到「" + item.name + "」关联的 STRM 文件");
+    return;
+  }
+  const ok = await showConfirmDialog({
+    title: "关联 STRM",
+    message: "「" + item.name + "」关联 " + links.length + " 个 STRM：\n" + links.slice(0, 6).join("\n")
+      + (links.length > 6 ? "\n…等 " + links.length + " 个" : "") + "\n\n是否删除这些 STRM 文件（不删除网盘视频）？",
+    okText: "删除 STRM",
+    cancelText: "关闭",
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    const r2 = await api("/api/litepan/strm-linked-delete", Object.assign({}, creds(), {
+      account_id: Number(browse.accountId), items: [item], delete_strm: true, delete_video: false
+    }));
+    toast("已删除 " + (Number(r2.deleted_strm) || links.length) + " 个 STRM 文件");
+    loadDir(browse.parentId, currentPath(), browse.stack);
+  } catch(err){ toast("删除 STRM 失败:" + err.message, true); }
 }
 $("rows").addEventListener("click", async e => {
   const t = e.target.closest(".op");
@@ -14787,6 +14965,10 @@ function openCtx(x, y, item, blank){
         const shortcut = hasShortcut(item);
         push("shortcut", "shortcut", shortcut ? "取消快捷入口" : "设为快捷入口", shortcut ? "从顶部快捷入口移除" : "显示在存储页顶部快捷入口");
       }
+      if (!item.is_dir && fileKind(item.name, false) === "video") {
+        push("strm_link", "shortcut", "关联 STRM", "查看/删除这个视频关联的 .strm");
+        push("del_strm", "trash", "删除文件 + STRM", "删除网盘视频并一起清理关联 STRM", true);
+      }
       if (item.is_dir || String(item.name).toLowerCase().endsWith(".strm"))
         push("poster", "image", "生成海报", item.is_dir ? "扫描该目录(含子目录)全部 strm" : "为这个 strm 生成");
       if (!item.is_dir){
@@ -14840,6 +15022,8 @@ function openCtx(x, y, item, blank){
     if (act === "move"){ openNetdiskPicker("move"); return; }
     if (act === "copy"){ openNetdiskPicker("copy"); return; }
     if (act === "share"){ openShareDialog(item); return; }
+    if (act === "strm_link"){ showStrmLinks(item); return; }
+    if (act === "del_strm"){ deleteItems([item.id], item.name, true); return; }
     if (act === "del"){
       deleteItems(multi ? [...browse.sel] : [item.id], multi ? "" : item.name);
     }
@@ -15924,6 +16108,12 @@ $("browseMoreMenu").addEventListener("change", e => {
     if (!browsePrefs.shortcutFoldEnabled) browsePrefs.shortcutCollapsed = false;
     saveBrowsePrefs();
     renderShortcuts();
+    return;
+  }
+  else if (id === "bmStrmLinkDelete"){
+    browsePrefs.strmLinkDelete = !!e.target.checked;
+    saveBrowsePrefs();
+    toast(e.target.checked ? "已开启：删除文件时关联删除 STRM" : "已关闭：删除文件时不再删除 STRM");
     return;
   }
   else return;
