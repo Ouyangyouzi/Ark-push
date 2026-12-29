@@ -2291,6 +2291,35 @@ impl Pan115Store {
         result
     }
 
+    /// 绕过搜索缓存直接向 115 查询（供 STRM 定位兜底，缓存未命中时调用）。
+    pub async fn search_files_fresh(&self, keyword: &str, limit: usize) -> Pan115Result<Vec<Value>> {
+        let keyword = keyword.trim();
+        if keyword.is_empty() {
+            return Ok(Vec::new());
+        }
+        let limit = limit.clamp(1, 100);
+        let _guard = self.search_lock.lock().await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            self.search_files_cookie(&cookie, ua, keyword, limit).await
+        } else {
+            self.search_files_token(keyword, limit).await
+        }
+    }
+
+    /// 绕过目录路径缓存直接查询父目录路径。
+    pub async fn category_path_fresh(&self, category_id: &str) -> Pan115Result<String> {
+        let cid = normalize_id(category_id);
+        if cid == "0" {
+            return Ok(String::new());
+        }
+        let _guard = self.search_lock.lock().await;
+        if let Some((cookie, ua)) = self.auth_cookie() {
+            self.category_path_cookie(&cookie, ua, &cid).await
+        } else {
+            self.category_path_token(&cid).await
+        }
+    }
+
     async fn category_path_token(&self, category_id: &str) -> Pan115Result<String> {
         let cid = normalize_id(category_id);
         if cid == "0" {

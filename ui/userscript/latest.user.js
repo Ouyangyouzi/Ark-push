@@ -8162,12 +8162,12 @@ html[data-theme="dark"] .jmm-state-fav,html.dark .jmm-state-fav,body.dark .jmm-s
         path: item.path || ""
       }, 8000);
       if (!r || r.ok === false || !openDirInfoValid(r)) {
-        toast("打开网盘目录", (r && r.error) || "未能从 STRM 定位到网盘目录", true);
+        toast("打开网盘目录", (r && r.error) || "未能从 STRM 定位到网盘目录");
         return;
       }
       openLocatedDir(r);
     } catch (e) {
-      toast("打开网盘目录", errMsg(e), true);
+      toast("打开网盘目录", errMsg(e));
     }
   }
   function openLocatedDir(info) {

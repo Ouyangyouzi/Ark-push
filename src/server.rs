@@ -16250,6 +16250,94 @@ async fn locate_emby_path(st: &AppState, raw_path: &str) -> Result<Value, String
     locate_emby_path_cached(st, raw_path, &mut labels).await
 }
 
+/// 缓存未命中时的实时兜底：用 STRM 里的 file_id + 文件名向网盘实时搜索，
+/// 再查询父目录路径，得到所在目录后直接返回，无需用户先打开目录或刷新索引。
+async fn locate_emby_path_live(st: &AppState, raw_path: &str) -> Result<Value, String> {
+    let raw = raw_path.trim();
+    if raw.is_empty() {
+        return Err("缺少媒体路径".into());
+    }
+    let (account_id, file_id, fallback_name) = if raw.contains("/api/strm/play/") {
+        locate_strm_target_from_text(raw)
+            .ok_or_else(|| "媒体路径不是 Ark-push 生成的播放地址".to_string())?
+    } else {
+        let file = find_strm_file_for_emby_path(st, raw)
+            .ok_or_else(|| "未找到对应的 STRM 文件".to_string())?;
+        let text = tokio::fs::read_to_string(&file)
+            .await
+            .map_err(|e| format!("读取 STRM 文件失败: {e}"))?;
+        locate_strm_target_from_text(&text)
+            .ok_or_else(|| "该 STRM 文件不是 Ark-push 生成的播放地址".to_string())?
+    };
+    if account_id == LOCAL_ACCOUNT_ID {
+        return Err("本地存储路径无需实时搜索".into());
+    }
+    if !st.pan115.is_connected() {
+        return Err("115 直连未连接，无法实时搜索源文件目录".into());
+    }
+    let keyword = if fallback_name.trim().is_empty() {
+        file_id.clone()
+    } else {
+        fallback_name.clone()
+    };
+    let rows = st
+        .pan115
+        .search_files_fresh(&keyword, 100)
+        .await
+        .map_err(|e| format!("实时搜索 115 失败: {e}"))?;
+    // 优先按 file_id 精确匹配，其次按文件名精确匹配（避免同名文件误定位）
+    let hit = rows
+        .iter()
+        .find(|r| json_str(r, "id") == file_id)
+        .or_else(|| {
+            rows.iter().find(|r| {
+                let name = json_str(r, "name");
+                !name.is_empty() && name.eq_ignore_ascii_case(&fallback_name)
+            })
+        })
+        .ok_or_else(|| format!("实时搜索未在 115 找到源文件：{keyword}"))?;
+    let parent_id = json_str(hit, "parent_id");
+    let parent_path = st
+        .pan115
+        .category_path_fresh(&parent_id)
+        .await
+        .unwrap_or_default()
+        .trim_matches('/')
+        .to_string();
+    let name = if fallback_name.is_empty() {
+        json_str(hit, "name")
+    } else {
+        fallback_name.clone()
+    };
+    let full = if parent_path.is_empty() {
+        name.clone()
+    } else {
+        format!("{parent_path}/{name}")
+    };
+    let norm = full.replace('\\', "/").trim_matches('/').to_string();
+    let (parent, name) = match norm.rsplit_once('/') {
+        Some((p, n)) => (p.to_string(), n.to_string()),
+        None => (String::new(), norm.clone()),
+    };
+    // 顺手把这条结果写进索引，下次同文件直接走缓存
+    let _ = st.fileindex.upsert(
+        0,
+        &[json!({"id": file_id, "name": name, "path": norm, "is_dir": false})],
+    );
+    let (_, raw_label) = actor_store_for_account_with_label(st, NATIVE_ACCOUNT_ID).await;
+    let label = user_facing_pool_label(&raw_label);
+    Ok(json!({
+        "ok": true,
+        "account_id": NATIVE_ACCOUNT_ID,
+        "path": parent,
+        "name": name,
+        "file_id": file_id,
+        "source_path": norm,
+        "label": if label.trim().is_empty() { "115网盘".to_string() } else { label },
+        "source": "live",
+    }))
+}
+
 async fn ark_v1_locate(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -16305,13 +16393,24 @@ async fn ark_v1_emby_locate(
             "emby-locate",
         );
     }
+    let mut live_err = String::new();
     for candidate in locate_path_candidates_for_emby(st.as_ref(), &candidates) {
+        // 有目录缓存时优先走缓存（最快，不触发 115 实时请求）
         if let Ok(info) = locate_emby_path(st.as_ref(), &candidate).await {
             return v1_value(info, "emby-locate");
         }
+        // 缓存未命中时走不经缓存的实时兜底
+        match locate_emby_path_live(st.as_ref(), &candidate).await {
+            Ok(info) => return v1_value(info, "emby-locate"),
+            Err(e) => {
+                if live_err.is_empty() {
+                    live_err = e;
+                }
+            }
+        }
     }
     v1_value(
-        json!({"ok": false, "error": "未能从 Emby 的 STRM 文件定位到网盘目录，请确认 STRM 已生成且目录缓存已刷新"}),
+        json!({"ok": false, "error": format!("未能从 Emby 的 STRM 文件定位到网盘目录：{live_err}")}),
         "emby-locate",
     )
 }
