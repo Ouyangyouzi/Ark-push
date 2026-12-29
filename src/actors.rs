@@ -1,3 +1,4 @@
+use crate::search::pinyin_key;
 use crate::search_fts::SearchStore;
 use crate::state::StateStore;
 use crate::util::{actor_from_path, norm_actor_name, read_json, sha1_hex, write_json};
@@ -772,7 +773,15 @@ impl ActorService {
         }
         let cleaned = last.replace('学', "学").replace('艺', "芸");
         let actual = norm_actor_name(&cleaned).to_lowercase();
-        actual == wanted || actual.contains(&wanted) || wanted.contains(&actual)
+        if actual == wanted || actual.contains(&wanted) || wanted.contains(&actual) {
+            return true;
+        }
+        // 繁简/异体/日文汉字读音兜底：只比较拼音，避免「椎名ひかる」误配「宮西ひかる」。
+        let pa_full = pinyin_key(&actual);
+        let pb_full = pinyin_key(&wanted);
+        let pa = pa_full.split_whitespace().next().unwrap_or("");
+        let pb = pb_full.split_whitespace().next().unwrap_or("");
+        !pa.is_empty() && !pb.is_empty() && (pa == pb || pa.contains(pb) || pb.contains(pa))
     }
 
     fn actor_folders(name: &str, values: &[Value]) -> Vec<Value> {
@@ -1025,5 +1034,18 @@ mod actor_folder_tests {
         assert_eq!(folders, vec![json!("movies/mov/mov-S1/小早川怜子")]);
         let folders = ActorService::actor_folders("川上优", &values);
         assert_eq!(folders, vec![json!("movies/mov/mov-A/川上優, 川上ゆう")]);
+        let false_positives = vec![
+            json!("Zpool/movies/步兵/mov-4/椎名ひかる"),
+            json!("Zpool/movies/mov/mov-A5/宮西ひかる"),
+            json!("Zpool/movies/mov/mov-A5/皆月ひかる"),
+        ];
+        assert_eq!(
+            ActorService::actor_folders("宮西ひかる", &false_positives),
+            vec![json!("Zpool/movies/mov/mov-A5/宮西ひかる")]
+        );
+        assert_eq!(
+            ActorService::actor_folders("宫西ひかる", &false_positives),
+            vec![json!("Zpool/movies/mov/mov-A5/宮西ひかる")]
+        );
     }
 }

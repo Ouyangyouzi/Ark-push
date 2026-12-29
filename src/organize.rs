@@ -525,15 +525,9 @@ pub async fn organize_dir(
             }
             keep.push(e.clone());
         } else {
-            // 没有残留文件夹时，只清理明显的广告图/非视频，且必须与本片有关
-            if residue_ids.is_empty() {
-                let belongs = detect_code(&e.name)
-                    .map(|c| c.to_uppercase() == code)
-                    .unwrap_or(false);
-                if !belongs && !has_ad_marker(&e.name) {
-                    continue;
-                }
-            }
+            // 没有残留文件夹时，本次整理扫到的都是目标目录直属文件；
+            // 过小视频、广告图、无番号图等垃圾一律清理，不再要求必须带本片番号
+            // （例如 19MB 的「三上悠亚想要跟你决胜负.mp4」之前被跳过而一直残留）。
             junk.push(e.clone());
         }
     }

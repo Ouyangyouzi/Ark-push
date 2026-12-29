@@ -319,6 +319,7 @@ fn parse_source_items(kind: &str, body: &str) -> Vec<Value> {
             "url": url,
             "lang": lang,
             "format": format,
+            "zh": is_chinese_lang(&lang),
         }));
     }
     out
@@ -333,18 +334,23 @@ fn guess_format(name: &str, url: &str) -> String {
         .unwrap_or_else(|| "srt".to_string())
 }
 
-/// 字幕猫列表页解析：抓取结果表格里的行，取链接、标题与语言列。
+/// 字幕猫列表页解析：抓取结果表格（table.sub-table）里的行，取链接、标题与语言。
 fn parse_subtitlecat_html(html: &str, out: &mut Vec<Value>) {
     let row_re = regex::Regex::new(r"(?is)<tr[^>]*>(.*?)</tr>").unwrap();
     let anchor_re = regex::Regex::new(r#"(?is)<a[^>]+href=["']([^"']+)["'][^>]*>(.*?)</a>"#).unwrap();
-    let cell_re = regex::Regex::new(r"(?is)<t[dh][^>]*>(.*?)</t[dh]>").unwrap();
+    let cell_re = regex::Regex::new(r"(?is)<td[^>]*>(.*?)</td>").unwrap();
     let tag_re = regex::Regex::new(r"(?is)<[^>]+>").unwrap();
     let ext_re = regex::Regex::new(r"(?i)\.(srt|ass|ssa|vtt|sub)\b").unwrap();
-    let mut rows = 0usize;
-    for row in row_re.captures_iter(html) {
+    // 只认结果表格里的行；thead 的表头行没有字幕链接，会被自动跳过。
+    let table_html = extract_subtitlecat_results(html);
+    for row in row_re.captures_iter(&table_html) {
         let row_html = row.get(1).map(|m| m.as_str()).unwrap_or("");
         let Some(anc) = anchor_re.captures(row_html) else { continue };
         let href = anc.get(1).map(|m| m.as_str()).unwrap_or("").trim().to_string();
+        // 字幕猫详情页形如 subs/1774/xxx.html，用它排除站点导航等无关链接。
+        if !href.starts_with("subs/") && !href.contains("/subs/") {
+            continue;
+        }
         let raw_name = anc.get(2).map(|m| m.as_str()).unwrap_or("");
         let name = html_decode(&tag_re.replace_all(raw_name, " ").to_string());
         let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -361,7 +367,15 @@ fn parse_subtitlecat_html(html: &str, out: &mut Vec<Value>) {
                     .join(" ")
             })
             .collect();
-        let lang = cells.get(1).cloned().unwrap_or_default();
+        // 第一格是标题（可能带 “translated from …”）；字幕猫列表页不逐条给语言，
+        // 语言要在详情页的下载链接（如 -zh-CN.srt）里判断，这里只记录可用信息。
+        let first_cell = cells.first().cloned().unwrap_or_default();
+        let lang = cells
+            .iter()
+            .skip(1)
+            .find(|c| !c.is_empty() && !c.contains("download") && !c.contains("Size"))
+            .cloned()
+            .unwrap_or_default();
         let format = ext_re
             .find(&name)
             .or_else(|| ext_re.find(&href))
@@ -373,43 +387,24 @@ fn parse_subtitlecat_html(html: &str, out: &mut Vec<Value>) {
             "detail_url": detail_url,
             "lang": lang,
             "format": format,
-            "zh": is_chinese_lang(&lang),
+            "zh": is_chinese_lang(&lang) || contains_chinese(&first_cell),
         }));
-        rows += 1;
-    }
-    if rows == 0 {
-        // 页面结构变化导致没抓到表格行时，退化为抓所有链接，避免整个源无结果。
-        parse_subtitlecat_links(html, out);
     }
 }
 
-/// 退化解析：抓取页面里所有字幕链接。
-fn parse_subtitlecat_links(html: &str, out: &mut Vec<Value>) {
-    let anchor_re = regex::Regex::new(r#"(?is)<a[^>]+href=["']([^"']+)["'][^>]*>(.*?)</a>"#).unwrap();
-    let tag_re = regex::Regex::new(r"(?is)<[^>]+>").unwrap();
-    let ext_re = regex::Regex::new(r"(?i)\.(srt|ass|ssa|vtt|sub)\b").unwrap();
-    for cap in anchor_re.captures_iter(html) {
-        let href = cap.get(1).map(|m| m.as_str()).unwrap_or("").trim().to_string();
-        let raw_name = cap.get(2).map(|m| m.as_str()).unwrap_or("");
-        let name = html_decode(&tag_re.replace_all(raw_name, " ").to_string());
-        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-        if name.is_empty() {
-            continue;
-        }
-        let format = ext_re
-            .find(&name)
-            .or_else(|| ext_re.find(&href))
-            .map(|m| m.as_str().trim_start_matches('.').to_ascii_lowercase())
-            .unwrap_or_else(|| "srt".to_string());
-        out.push(json!({
-            "name": name,
-            "url": "",
-            "detail_url": absolute_subtitlecat_url(&href),
-            "lang": "",
-            "format": format,
-            "zh": false,
-        }));
+/// 取出字幕猫页面里的结果表格内容（没有结果时是隐藏的 “0 subtitles found” 表）。
+fn extract_subtitlecat_results(html: &str) -> String {
+    let table_re = regex::Regex::new(r#"(?is)<table[^>]*class=["'][^"']*sub-table[^"']*["'][^>]*>(.*?)</table>"#).unwrap();
+    match table_re.captures(html) {
+        Some(cap) => cap.get(1).map(|m| m.as_str().to_string()).unwrap_or_default(),
+        None => String::new(),
     }
+}
+
+/// 文本里是否含中文字符。
+fn contains_chinese(text: &str) -> bool {
+    text.chars()
+        .any(|c| ('\u{4e00}'..='\u{9fa5}').contains(&c))
 }
 
 /// 是否中文语言标记。
@@ -432,13 +427,13 @@ fn absolute_subtitlecat_url(href: &str) -> String {
     if href.starts_with("http") {
         return href.to_string();
     }
-    if let Ok(base) = url::Url::parse("https://subtitlecat.com/index.php") {
+    if let Ok(base) = url::Url::parse("https://www.subtitlecat.com/index.php") {
         if let Ok(joined) = base.join(href) {
             return joined.to_string();
         }
     }
     format!(
-        "https://subtitlecat.com/{}",
+        "https://www.subtitlecat.com/{}",
         href.trim_start_matches("./").trim_start_matches('/')
     )
 }
@@ -473,14 +468,19 @@ pub fn resolve_subtitlecat_detail(html: &str, detail_url: &str) -> Option<String
         .iter()
         .find(|(href, text)| {
             let hay = format!("{href} {text}").to_lowercase();
-            hay.contains("zh-cn") || hay.contains("zh_cn") || hay.contains("simplified") || hay.contains("简体")
+            hay.contains("zh-cn")
+                || hay.contains("zh_cn")
+                || hay.contains("-zh.")
+                || hay.contains("simplified")
+                || hay.contains("简体")
+                || hay.contains("chinese")
         })
         .or_else(|| {
             candidates
                 .iter()
                 .find(|(href, text)| {
                     let hay = format!("{href} {text}").to_lowercase();
-                    hay.contains("zh") || hay.contains("chinese") || hay.contains("中文")
+                    hay.contains("zh") || hay.contains("中文")
                 })
         })
         .or_else(|| candidates.first());
@@ -601,18 +601,30 @@ pub async fn search_subtitles(keyword: &str, sources: &[Value], limit: usize) ->
 
 /// 挑选最适合做检索的关键词：优先纯番号，其次含中文的短词。
 fn preferred_keyword(keywords: &[String]) -> Option<String> {
-    let code_like = keywords
+    // 纯番号型（ABP-123 这种）最准，优先用。
+    let code_like: Vec<&String> = keywords
         .iter()
-        .find(|k| k.len() <= 20 && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
-    if let Some(k) = code_like {
-        return Some(k.clone());
+        .filter(|k| {
+            k.len() <= 20
+                && k.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == ' ')
+        })
+        .collect();
+    if let Some(best) = code_like.iter().min_by_key(|k| k.chars().count()) {
+        return Some((*best).clone());
+    }
+    // 含中文的关键词取最短的那个：长串（带压制信息）往往搜不到。
+    let cn: Vec<&String> = keywords
+        .iter()
+        .filter(|k| k.chars().any(|c| ('\u{4e00}'..='\u{9fa5}').contains(&c)))
+        .collect();
+    if let Some(best) = cn.iter().min_by_key(|k| k.chars().count()) {
+        return Some((*best).clone());
     }
     keywords
         .iter()
-        .find(|k| k.chars().any(|c| ('\u{4e00}'..='\u{9fa5}').contains(&c)))
+        .min_by_key(|k| k.chars().count())
         .cloned()
-        .or_else(|| keywords.last().cloned())
-        .or_else(|| keywords.first().cloned())
 }
 
 /// 抓取字幕正文，返回 (内容, 格式)。
@@ -935,19 +947,44 @@ mod tests {
 
     #[test]
     fn parse_subtitlecat_html_reads_table_rows() {
-        let html = r#"<table><tbody>
-          <tr><td><a href="./sub/1.html">ABP-123.srt</a></td><td>简体中文</td></tr>
-          <tr><td><a href="./sub/2.html">Other.srt</a></td><td>英语</td></tr>
+        let html = r#"<table class="table sub-table"><tbody>
+          <tr><td><a href="subs/1774/Avengers.srt">Avengers.srt</a> (translated from English)</td><td>👍</td></tr>
+          <tr><td><a href="subs/1571/Other.srt">Other.srt</a></td><td>⭐</td></tr>
         </tbody></table>"#;
         let mut out = Vec::new();
         parse_subtitlecat_html(html, &mut out);
         assert_eq!(out.len(), 2);
-        assert_eq!(out[0].get("lang").unwrap().as_str().unwrap(), "简体中文");
-        assert_eq!(out[0].get("zh").unwrap().as_bool().unwrap(), true);
         assert_eq!(
             out[0].get("detail_url").unwrap().as_str().unwrap(),
-            "https://subtitlecat.com/sub/1.html"
+            "https://www.subtitlecat.com/subs/1774/Avengers.srt"
         );
+        assert_eq!(out[0].get("name").unwrap().as_str().unwrap(), "Avengers.srt");
+    }
+
+    #[test]
+    fn parse_subtitlecat_html_ignores_nav_links() {
+        // 页面里没有字幕结果时，不应该把导航链接当成字幕条目。
+        let html = r#"<table class="table sub-table" style="display:none"><tbody></tbody></table>
+          <a href="register.php">Get Your</a>
+          <a href="about.php">About</a>
+          <a href="subtitles.php">Video to SRT</a>"#;
+        let mut out = Vec::new();
+        parse_subtitlecat_html(html, &mut out);
+        assert!(out.is_empty(), "unexpected items: {out:?}");
+    }
+
+    #[test]
+    fn resolve_subtitlecat_detail_picks_zh_cn_suffix() {
+        let html = r#"<a href="/subs/1863/Movie.-af.srt">Download</a><a href="/subs/1787/Movie.-zh-CN.srt">Download</a>"#;
+        let got = resolve_subtitlecat_detail(html, "https://www.subtitlecat.com/subs/1774/Movie.html").unwrap();
+        assert_eq!(got, "https://www.subtitlecat.com/subs/1787/Movie.-zh-CN.srt");
+    }
+
+    #[test]
+    fn preferred_keyword_picks_shortest_chinese() {
+        let kws = build_keywords("喜爱夜蒲1.高清720P.mp4");
+        let pick = preferred_keyword(&kws).unwrap();
+        assert!(pick.chars().count() <= 6, "pick: {pick} all: {kws:?}");
     }
 
     #[test]

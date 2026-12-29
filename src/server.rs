@@ -17,7 +17,7 @@ use crate::organize::{options_from, organize_dir, organize_summary, OrganizeBack
 use crate::pending::PendingStore;
 use crate::upload_records::{NewUploadRecord, UploadRecordStore};
 use crate::indexer::detect_code;
-use crate::search::{doc_id, match_keyword, normalize_key};
+use crate::search::{doc_id, match_keyword, normalize_key, pinyin_key};
 use crate::search_fts::SearchStore;
 use crate::state::StateStore;
 use crate::util::{
@@ -1069,14 +1069,18 @@ fn local_actor_scan_paths(
 
 fn sort_actor_dirs_for_name(name: &str, dirs: &mut Vec<String>) {
     let exact_key = norm_actor_name(name).to_lowercase();
+    let exact_py = pinyin_key(&exact_key).split_whitespace().next().unwrap_or("").to_string();
     dirs.sort_by_key(|p| {
         let base = norm_actor_name(p.rsplit('/').next().unwrap_or("")).to_lowercase();
+        let base_py = pinyin_key(&base).split_whitespace().next().unwrap_or("").to_string();
         let rank = if base == exact_key {
             0
-        } else if !exact_key.is_empty() && (base.contains(&exact_key) || exact_key.contains(&base)) {
+        } else if !exact_py.is_empty() && base_py == exact_py {
             1
-        } else {
+        } else if !exact_key.is_empty() && (base.contains(&exact_key) || exact_key.contains(&base)) {
             2
+        } else {
+            3
         };
         (rank, p.chars().count())
     });
@@ -11564,7 +11568,9 @@ fn lcs_len(a: &str, b: &str) -> usize {
     best
 }
 
-/// 演员名与目录名匹配：精确/包含，外加繁简、异体、日文写法的最长公共子串兜底。
+/// 演员名与目录名匹配：精确/包含，外加繁简、异体、日文汉字的读音兜底。
+/// 不能直接用最长公共子串：宮西ひかる 与 椎名ひかる / 皆月ひかる 共享「ひかる」，
+/// 会把别的演员误判成同一个。对含汉字的名字先用拼音键比较，再退回到公共子串。
 /// 与油猴脚本的 actorNameHit 对齐，避免 “Z/ZZ” 这种单字母目录被当成演员目录。
 fn actor_name_hit(dir_name: &str, want: &str) -> bool {
     let a = norm_actor_name(dir_name).to_lowercase();
@@ -11585,6 +11591,22 @@ fn actor_name_hit(dir_name: &str, want: &str) -> bool {
     }
     if a == b || a.contains(&b) || b.contains(&a) {
         return true;
+    }
+    // 两个名字里都有汉字时，用拼音键校验读音：繁简/异体/日文汉字同音可命中，
+    // 而「椎名ひかる」(chuimingひかる) 与「宮西ひかる」(gongxiひかる) 不会混。
+    let pa = pinyin_key(&a).split_whitespace().next().unwrap_or("").to_string();
+    let pb = pinyin_key(&b).split_whitespace().next().unwrap_or("").to_string();
+    if !pa.is_empty() && !pb.is_empty() {
+        if pa == pb || pa.contains(&pb) || pb.contains(&pa) {
+            return true;
+        }
+        let pshort = pa.chars().count().min(pb.chars().count());
+        let plong = pa.chars().count().max(pb.chars().count());
+        if plong - pshort <= 6 {
+            let need = std::cmp::max(3, (pshort as f64 * 0.6).ceil() as usize);
+            return lcs_len(&pa, &pb) >= need;
+        }
+        return false;
     }
     let need = std::cmp::max(3, (short as f64 * 0.6).ceil() as usize);
     lcs_len(&a, &b) >= need
@@ -24009,5 +24031,33 @@ mod v1_helpers_tests {
             assert!(path.starts_with("/api/ark/v1/"), "endpoint 未走统一前缀: {path}");
         }
         assert!(V1_ENDPOINTS.len() >= 60);
+    }
+}
+
+#[cfg(test)]
+mod actor_name_hit_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_shared_kana_given_name() {
+        for want in ["宮西ひかる", "宫西ひかる"] {
+            assert!(actor_name_hit("宮西ひかる", want));
+            assert!(!actor_name_hit("椎名ひかる", want), "{want} 不应命中 椎名ひかる");
+            assert!(!actor_name_hit("皆月ひかる", want), "{want} 不应命中 皆月ひかる");
+        }
+    }
+
+    #[test]
+    fn accepts_traditional_simplified_and_japanese_kanji_variants() {
+        assert!(actor_name_hit("川上優, 川上ゆう", "川上优"));
+        assert!(actor_name_hit("波多野結衣", "波多野结衣"));
+        assert!(actor_name_hit("三上悠亜", "三上悠亚"));
+        assert!(actor_name_hit("宮西ひかる", "宫西ひかる"));
+    }
+
+    #[test]
+    fn rejects_short_placeholder_dirs() {
+        assert!(!actor_name_hit("ZZ", "测试演员ZZ"));
+        assert!(!actor_name_hit("Z", "测试演员Z"));
     }
 }
