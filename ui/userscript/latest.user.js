@@ -2,7 +2,7 @@
 // @name         JAV老司机-魔改pro
 // @name:zh-CN   JAV老司机-魔改pro
 // @namespace    https://greasyfork.org/zh-CN/users/1424712
-// @version      v3.3.30
+// @version      v3.3.31
 // @author       Ouyang Yuyu（魔改）
 // @contributor  Hobby
 // @contributor  JAV-JHS
@@ -47,6 +47,8 @@
 // @connect      localhost
 // @connect      127.0.0.1
 // @license      MIT
+// @updateURL    https://ark-push.fanfan528.top:16665/userscript/latest.user.js
+// @downloadURL  https://ark-push.fanfan528.top:16665/userscript/latest.user.js
 // @homepageURL  https://github.com/Ouyangyouzi/jav-laosiji-pro
 // @supportURL   https://greasyfork.org/zh-CN/scripts/605253-jav%E8%80%81%E5%8F%B8%E6%9C%BA-%E9%AD%94%E6%94%B9pro/feedback
 
@@ -11660,23 +11662,26 @@ html[data-theme="dark"] .jmm-state-fav,html.dark .jmm-state-fav,body.dark .jmm-s
   // 在 Emby 匹配按钮组里同步「打开网盘目录」浮标：只显示，不请求定位。
   function jmmSyncEmbyOpenDirBadge(group) {
     if (!group || group.dataset.laosijiJump !== "1") return;
-    fetchMatchConfig(false).catch(() => {});
-    group.querySelectorAll(".jmm-emby-dir-badge").forEach(el => el.remove());
-    if (typeof jmmEmbyOpenDirAllowed !== "function") return;
-    if (!jmmEmbyOpenDirAllowed()) return;
-    const item = { id: jmmEmbyItemIdFromPage(), path: "" };
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "jmm-play-btn jmm-emby-dir-badge";
-    btn.textContent = "📂 打开网盘目录";
-    btn.title = "点击后通过 Emby 的 STRM 文件定位并打开对应网盘目录";
-    btn.addEventListener("click", ev => {
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      ev.stopPropagation();
-      jmmOpenDirFromStrm(item);
-    }, true);
-    group.appendChild(btn);
+    const draw = () => {
+      if (!group.isConnected) return;
+      group.querySelectorAll(".jmm-emby-dir-badge").forEach(el => el.remove());
+      if (typeof jmmEmbyOpenDirAllowed !== "function" || !jmmEmbyOpenDirAllowed()) return;
+      const item = { id: jmmEmbyItemIdFromPage(), path: "" };
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "jmm-play-btn jmm-emby-dir-badge";
+      btn.textContent = "📂 打开网盘目录";
+      btn.title = "点击后通过 Emby 的 STRM 文件定位并打开对应网盘目录";
+      btn.addEventListener("click", ev => {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        ev.stopPropagation();
+        jmmOpenDirFromStrm(item);
+      }, true);
+      group.appendChild(btn);
+    };
+    if (matchCfgAt && Date.now() - matchCfgAt < 10 * 1000) { draw(); return; }
+    fetchMatchConfig(false).then(draw).catch(() => {});
   }
   // 只显示浮标，不预定位；只有用户点击时才通过 Emby 的 STRM 定位并打开网盘目录。
   async function attachOpenDirCompanions(anchorEl, p, item, code, mode) {
