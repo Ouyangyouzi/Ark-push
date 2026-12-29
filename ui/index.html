@@ -15004,7 +15004,7 @@ const ROW_HOVER_ICONS = {
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13a1.5 1.5 0 0 0 1.5 1.3h7A1.5 1.5 0 0 0 17 20L18 7M9 7V4h6v3"/></svg>',
   caret: '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>'
 };
-const rowHoverBar = { item: null, row: null, x: 0, y: 0, timer: null, el: null, leaveTimer: null };
+const rowHoverBar = { item: null, row: null, x: 0, y: 0, timer: null, el: null, leaveTimer: null, switchTimer: null, frozen: false };
 function rowHoverBarEl(){
   if (rowHoverBar.el && rowHoverBar.el.isConnected) return rowHoverBar.el;
   let el = document.getElementById("rowHoverBar");
@@ -15020,6 +15020,8 @@ function rowHoverBarEl(){
 function hideRowHoverBar(){
   if (rowHoverBar.timer){ clearTimeout(rowHoverBar.timer); rowHoverBar.timer = null; }
   if (rowHoverBar.leaveTimer){ clearTimeout(rowHoverBar.leaveTimer); rowHoverBar.leaveTimer = null; }
+  if (rowHoverBar.switchTimer){ clearTimeout(rowHoverBar.switchTimer); rowHoverBar.switchTimer = null; }
+  rowHoverBar.frozen = false;
   if (rowHoverBar.el) rowHoverBar.el.classList.remove("show");
   rowHoverBar.item = null;
   rowHoverBar.row = null;
@@ -15084,16 +15086,17 @@ function renderRowHoverBar(){
 }
 /* 鼠标从行移到悬浮条上时不收起（保证能点到按钮） */
 function rowHoverBarKeepAlive(){
+  rowHoverBar.frozen = true;
   if (rowHoverBar.leaveTimer){ clearTimeout(rowHoverBar.leaveTimer); rowHoverBar.leaveTimer = null; }
 }
 function rowHoverBarScheduleHide(){
-  rowHoverBarKeepAlive();
+  if (rowHoverBar.frozen) return;
   if (rowHoverBar.leaveTimer) clearTimeout(rowHoverBar.leaveTimer);
   rowHoverBar.leaveTimer = setTimeout(() => {
     rowHoverBar.leaveTimer = null;
     if (rowHoverBar.el && rowHoverBar.el.matches(":hover")) return;
     hideRowHoverBar();
-  }, 260);
+  }, 360);
 }
 function runRowAction(act, item){
   if (!item) return;
@@ -15242,26 +15245,40 @@ $("rows").addEventListener("contextmenu", e => {
 $("rows").addEventListener("mousemove", e => {
   if (rowDrag.active || browse.editing || browse.creating || !hasCreds()){ hideRowHoverBar(); return; }
   if (window.matchMedia && window.matchMedia("(hover:none)").matches){ hideRowHoverBar(); return; }
+  // 鼠标停在悬浮条上（浮条压在上一行上方）时，不要切换目标行
+  if (rowHoverBar.frozen && rowHoverBar.el && rowHoverBar.el.matches(":hover")) return;
   const row = e.target.closest(".li");
   if (!row){ rowHoverBarScheduleHide(); return; }
   const it = rowItemById(row.dataset.fid);
   if (!it){ rowHoverBarScheduleHide(); return; }
   rowHoverBar.x = e.clientX; rowHoverBar.y = e.clientY;
-  rowHoverBarKeepAlive();
   if (rowHoverBar.item && String(rowHoverBar.item.id) === String(it.id)){
     rowHoverBar.row = row;
     placeRowHoverBar(row);
     return;
   }
-  if (rowHoverBar.timer){ clearTimeout(rowHoverBar.timer); rowHoverBar.timer = null; }
-  rowHoverBar.item = it;
-  rowHoverBar.row = row;
-  rowHoverBar.timer = setTimeout(() => {
-    rowHoverBar.timer = null;
-    if (rowHoverBar.item && String(rowHoverBar.item.id) === String(it.id) && !rowDrag.active){
-      renderRowHoverBar();
-    }
-  }, 140);
+  // 悬浮条已经显示时，换目标行要延时，避免鼠标经过上一行就乱跳
+  const switchTo = () => {
+    rowHoverBar.switchTimer = null;
+    if (rowHoverBar.frozen && rowHoverBar.el && rowHoverBar.el.matches(":hover")) return;
+    if (rowHoverBar.el && rowHoverBar.el.matches(":hover")) return;
+    if (!it || !row.isConnected || rowDrag.active) return;
+    if (rowHoverBar.timer){ clearTimeout(rowHoverBar.timer); rowHoverBar.timer = null; }
+    rowHoverBar.item = it;
+    rowHoverBar.row = row;
+    rowHoverBar.timer = setTimeout(() => {
+      rowHoverBar.timer = null;
+      if (rowHoverBar.item && String(rowHoverBar.item.id) === String(it.id) && !rowDrag.active){
+        renderRowHoverBar();
+      }
+    }, 140);
+  };
+  if (rowHoverBar.switchTimer) clearTimeout(rowHoverBar.switchTimer);
+  if (rowHoverBar.el && rowHoverBar.el.classList.contains("show")){
+    rowHoverBar.switchTimer = setTimeout(switchTo, 500);
+  } else {
+    switchTo();
+  }
 });
 $("rows").addEventListener("mouseleave", () => rowHoverBarScheduleHide());
 // 悬浮条自身：鼠标移入保持显示，移出后延时收起
@@ -15271,7 +15288,10 @@ document.addEventListener("mouseover", e => {
 });
 document.addEventListener("mouseout", e => {
   const bar = e.target && e.target.closest && e.target.closest("#rowHoverBar");
-  if (bar) rowHoverBarScheduleHide();
+  if (bar && !bar.contains(e.relatedTarget)){
+    rowHoverBar.frozen = false;
+    rowHoverBarScheduleHide();
+  }
 });
 window.addEventListener("scroll", hideRowHoverBar, true);
 document.addEventListener("mousedown", e => {
