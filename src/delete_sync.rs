@@ -333,17 +333,15 @@ pub fn spawn(st: Arc<AppState>) {
     tokio::spawn(async move {
         let state = Arc::new(parking_lot::Mutex::new(SyncState::default()));
         let mut last_full: Option<Instant> = None;
-        // Emby 媒体库快照：以「上次在库、这次不在库」判断 Emby 删除。
-        // Emby 删除条目时通常不删共享目录的 .strm，所以必须直接对照媒体库。
-        let mut emby_prev: HashMap<String, String> = HashMap::new();
-        let mut emby_ready = false;
-        let mut emby_has_emby = false;
-        // Emby WebSocket 实时监听：删除事件立即触发，不等 60s 全库轮询。
+        // Emby WebSocket 实时监听：删除事件立即触发，不依赖周期性全库轮询。
         let mut ws_handle: Option<tokio::task::JoinHandle<()>> = None;
-        let mut ws_at: Option<Instant> = None;
         // Emby 删除后 /Items/{id} 会 404，必须靠全库扫描记录过的
         // item_id -> STRM 播放地址立即反查网盘源文件。
         let emby_seen = Arc::new(parking_lot::Mutex::new(EmbySeenIndex::default()));
+        // 只做一次启动基线索引；之后仅保持 WebSocket 并低频刷新，不再每 60s 扫描 28k+ 媒体库。
+        let mut bootstrapped = false;
+        let mut last_emby_index: Option<Instant> = None;
+        let emby_index_secs = env_u64("EMBY_INDEX_REFRESH_SEC", 1800, 300, 86400);
         let mut tick = tokio::time::interval(Duration::from_secs(interval_secs));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         tick.tick().await;
@@ -388,11 +386,11 @@ pub fn spawn(st: Arc<AppState>) {
             if force {
                 last_full = Some(Instant::now());
             }
-            // Emby 媒体库差集：发现 Emby 里被删掉的影片，解析其 .strm 目标并加入删除队列。
-            // 首次成功拉取只建立基线，不删除任何历史文件。
-            let mut emby_removed: Vec<(String, CloudTarget)> = Vec::new();
-            if can_delete_cloud {
-                emby_has_emby = st
+            // Emby 实时删除联动：启动时拉一次全库建立 item_id -> STRM 索引，
+            // 之后仅维持 WebSocket 监听；仅每 30 分钟做一次轻量索引刷新，
+            // 不再每 60s 全库分页拉取/差集，避免开启后 CPU 和 NAS/SMB 飙升。
+            let emby_has_emby = can_delete_cloud
+                && st
                     .state
                     .match_config()
                     .get("svcs")
@@ -401,17 +399,20 @@ pub fn spawn(st: Arc<AppState>) {
                     .and_then(|svc| svc.get("delete_sync"))
                     .and_then(serde_json::Value::as_bool)
                     == Some(true);
-            }
-            if can_delete_cloud && emby_has_emby {
-                // 实时 WebSocket 只在开启 Emby 删除联动时运行，断线自动重连。
+            if !emby_has_emby {
+                // 关闭后断开实时监听；下次开启时重新建立索引。
+                if let Some(h) = ws_handle.take() {
+                    h.abort();
+                }
+                bootstrapped = false;
+                last_emby_index = None;
+            } else {
+                // 实时 WebSocket：只在真正断开时重连，不再强制每 3 分钟重连。
                 let ws_dead = ws_handle
                     .as_ref()
                     .map(|h| h.is_finished())
                     .unwrap_or(true);
-                let ws_expired = ws_at
-                    .map(|at| at.elapsed() >= Duration::from_secs(180))
-                    .unwrap_or(true);
-                if ws_dead || ws_expired {
+                if ws_dead {
                     if let Some(h) = ws_handle.take() {
                         h.abort();
                     }
@@ -422,61 +423,30 @@ pub fn spawn(st: Arc<AppState>) {
                             tracing::warn!("删除联动: Emby WebSocket 断开: {e}");
                         }
                     }));
-                    ws_at = Some(Instant::now());
                 }
-                match emby_library_strm_items(&st).await {
-                    Ok(cur) => {
-                        emby_seen.lock().update(&cur);
-                        let strm_count = cur
-                            .iter()
-                            .filter(|(_, raw, _)| parse_emby_play_url(raw).is_some())
-                            .count();
-                        tracing::info!(
-                            "删除联动: 拉取 Emby 媒体库完成 total={} strm={} ready={}",
-                            cur.len(),
-                            strm_count,
-                            emby_ready
-                        );
-                        let cur_map: HashMap<String, String> = cur
-                            .into_iter()
-                            .map(|(key, raw, _)| (key, raw))
-                            .collect();
-                        // 库里突然一条都没有，多半是接口异常/服务重启/用户切换；
-                        // 这种情况下直接做差集会误删整个网盘库，跳过本次比较。
-                        if cur_map.is_empty() && !emby_prev.is_empty() {
-                            tracing::warn!(
-                                "删除联动: Emby 媒体库返回空列表（之前 {} 条），跳过本次 Emby 差集",
-                                emby_prev.len()
+                // 索引只在首次开启时全量建立，之后低频刷新（默认 30 分钟）。
+                let index_due = !bootstrapped
+                    || last_emby_index
+                        .map(|at| at.elapsed() >= Duration::from_secs(emby_index_secs))
+                        .unwrap_or(true);
+                if index_due {
+                    match emby_library_strm_items(&st).await {
+                        Ok(cur) => {
+                            let strm_count = cur
+                                .iter()
+                                .filter(|(_, raw, _)| parse_emby_play_url(raw).is_some())
+                                .count();
+                            tracing::info!(
+                                "删除联动: Emby 索引刷新完成 total={} strm={}",
+                                cur.len(),
+                                strm_count
                             );
-                            continue;
+                            emby_seen.lock().update(&cur);
+                            bootstrapped = true;
+                            last_emby_index = Some(Instant::now());
                         }
-                        if emby_ready {
-                            let still_referenced: HashSet<(i64, String)> = cur_map
-                                .values()
-                                .filter_map(|raw| resolve_emby_strm_target(&st, raw))
-                                .map(|t| (t.account_id, t.file_id.clone()))
-                                .collect();
-                            let mut seen: HashSet<(i64, String)> = HashSet::new();
-                            for (key, raw) in &emby_prev {
-                                if cur_map.contains_key(key) {
-                                    continue;
-                                }
-                                let Some(target) = resolve_emby_strm_target(&st, raw) else {
-                                    continue;
-                                };
-                                if target.file_id.is_empty()
-                                    || still_referenced.contains(&(target.account_id, target.file_id.clone()))
-                                    || !seen.insert((target.account_id, target.file_id.clone()))
-                                {
-                                    continue;
-                                }
-                                emby_removed.push((key.clone(), target));
-                            }
-                        }
-                        emby_prev = cur_map;
-                        emby_ready = true;
+                        Err(e) => tracing::warn!("删除联动: 拉取 Emby 媒体库失败: {e}"),
                     }
-                    Err(e) => tracing::warn!("删除联动: 拉取 Emby 媒体库失败: {e}"),
                 }
             }
             for (strm_path, target) in removed {
@@ -530,50 +500,6 @@ pub fn spawn(st: Arc<AppState>) {
                     ),
                     Err(e) => tracing::warn!(
                         "删除联动: 网盘文件删除失败 account={} file_id={} name={}: {e}",
-                        target.account_id,
-                        target.file_id,
-                        target.name
-                    ),
-                }
-            }
-            // Emby 删除的条目：先清匹配缓存，再按开关同步删除网盘源视频。
-            for (key, target) in emby_removed {
-                let cloud_paths = if target.account_id == LOCAL_ACCOUNT_ID {
-                    Vec::new()
-                } else {
-                    st.fileindex
-                        .paths_by_file_ids(target.account_id.max(0), &[target.file_id.clone()])
-                };
-                let deleted_path = cloud_paths.first().cloned().unwrap_or_default();
-                let cleared = crate::server::cache_watch_deleted(
-                    &st,
-                    "emby_delete",
-                    target.account_id,
-                    &target.file_id,
-                    &deleted_path,
-                    &target.name,
-                    "Emby 媒体库删除影片，已清理匹配缓存",
-                );
-                tracing::info!(
-                    "删除联动: Emby 条目已删除 {} -> account={} file_id={} name={} cleared={}",
-                    key,
-                    target.account_id,
-                    target.file_id,
-                    target.name,
-                    cleared
-                );
-                if !can_delete_cloud || target.account_id == LOCAL_ACCOUNT_ID {
-                    continue;
-                }
-                match delete_cloud_target(&st, target.account_id, &target.file_id).await {
-                    Ok(_) => tracing::info!(
-                        "删除联动: Emby 删除联动网盘文件成功 account={} file_id={} name={}",
-                        target.account_id,
-                        target.file_id,
-                        target.name
-                    ),
-                    Err(e) => tracing::warn!(
-                        "删除联动: Emby 删除联动网盘文件失败 account={} file_id={} name={}: {e}",
                         target.account_id,
                         target.file_id,
                         target.name
@@ -875,39 +801,49 @@ fn emby_item_id(item: &serde_json::Value) -> String {
 #[derive(Default)]
 struct EmbySeenIndex {
     by_id: HashMap<String, String>,
-    active_targets: HashSet<(i64, String)>,
+    target_ids: HashMap<(i64, String), HashSet<String>>,
 }
 
 impl EmbySeenIndex {
     fn update(&mut self, items: &[(String, String, serde_json::Value)]) {
-        let mut active = HashSet::new();
-        for (_, raw, _) in items {
-            if let Some(t) = parse_emby_play_url(raw) {
-                active.insert((t.account_id, t.file_id));
-            }
-        }
-        if !active.is_empty() {
-            self.active_targets = active;
-        }
         for (_, raw, item) in items {
             let id = emby_item_id(item);
-            if !id.is_empty() && !raw.is_empty() {
-                self.by_id.insert(id, raw.clone());
+            if id.is_empty() || raw.is_empty() {
+                continue;
+            }
+            self.by_id.insert(id.clone(), raw.clone());
+            if let Some(t) = parse_emby_play_url(raw) {
+                self.target_ids
+                    .entry((t.account_id, t.file_id))
+                    .or_default()
+                    .insert(id);
             }
         }
     }
 
+    /// 删除事件对应的网盘目标：同一网盘文件若仍被其它 Emby 条目引用则跳过。
     fn target_for_deleted(&self, item_id: &str) -> Option<CloudTarget> {
         let raw = self.by_id.get(item_id)?;
         let target = parse_emby_play_url(raw)?;
-        // 当前媒体库里仍有其它条目引用同一网盘文件时，不删源文件（多版本/同名副本）。
-        if self
-            .active_targets
-            .contains(&(target.account_id, target.file_id.clone()))
+        if let Some(ids) = self
+            .target_ids
+            .get(&(target.account_id, target.file_id.clone()))
         {
-            return None;
+            if ids.iter().any(|x| x != item_id) {
+                return None;
+            }
         }
         Some(target)
+    }
+
+    fn mark_deleted(&mut self, item_id: &str, target: &CloudTarget) {
+        self.by_id.remove(item_id);
+        if let Some(ids) = self
+            .target_ids
+            .get_mut(&(target.account_id, target.file_id.clone()))
+        {
+            ids.remove(item_id);
+        }
     }
 }
 
@@ -1143,14 +1079,18 @@ async fn handle_emby_deleted_item(
                 tracing::warn!("删除联动: WebSocket 删除事件无法解析 STRM 目标 item={item_id} raw={raw}");
                 return;
             };
-            let active = seen.lock().active_targets.clone();
-            if active.contains(&(t.account_id, t.file_id.clone())) {
+            // 索引里存在该条目但目标仍被其它条目引用时跳过（多版本/同名副本）。
+            let still_referenced = {
+                let idx = seen.lock();
+                idx.by_id.contains_key(item_id) && idx.target_for_deleted(item_id).is_none()
+            };
+            if still_referenced {
                 return;
             }
             t
         }
     };
-    seen.lock().by_id.remove(item_id);
+    seen.lock().mark_deleted(item_id, &target);
     if target.account_id == LOCAL_ACCOUNT_ID || target.file_id.is_empty() {
         return;
     }
