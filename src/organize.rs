@@ -84,23 +84,49 @@ fn is_junk_ext(name: &str) -> bool {
             | "log" | "cue" | "sfv" | "exe" | "msi" | "bat" | "cmd" | "lnk" | "db" | "torrent"
             | "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "ini" | "bak" | "tmp"
             | "diz" | "webloc" | "website" | "apk" | "swf" | "vbs" | "scr" | "hta" | "zip"
-            | "rar" | "7z" | "chm"
+            | "rar" | "7z" | "chm" | "tif" | "tiff" | "heic" | "jfif"
     )
 }
 
-fn has_ad_marker(name: &str) -> bool {
+/// 与油猴脚本 115 离线的 JUNK_KEYWORDS 对齐：每个规则的所有空白分词都要命中文件名。
+/// 例如 `"社 區 最 新 情 報"` 必须四个词都出现；单看「社区」会误伤正片。
+fn matches_junk_keyword(name: &str) -> bool {
+    const RULES: &[&str] = &[
+        "#論壇文宣",
+        "#宣傳文本",
+        "#文宣",
+        "最新地址",
+        "最新网址",
+        "论坛地址",
+        "永久地址",
+        "地址发布",
+        "扫码 安装",
+        "扫码 下载",
+        "免費 掃碼",
+        "澳门 赌场",
+        "皇冠 赌场",
+        "免费18禁手游",
+        "免费黄游手游",
+        "在线影城",
+        "秀场 小视频",
+        "裸秀 主播 免费看",
+        "第一会所 宣传",
+        "SIS 影视联盟",
+        "\"最 新 位 址 獲 取\"",
+        "\"社 區 最 新 情 報\"",
+        "\"聚 合 全 網 H 直 播\"",
+    ];
     let low = name.to_lowercase();
-    low.contains("最新地址")
-        || low.contains("最新网址")
-        || low.contains("论坛地址")
-        || low.contains("永久地址")
-        || low.contains("地址发布")
-        || low.contains("扫码")
-        || low.contains("赌场")
-        || low.contains("秀场")
-        || low.contains("1024")
-        || low.contains("2048")
-        || low.contains("qr")
+    RULES.iter().any(|rule| {
+        let quoted = rule.starts_with('"') && rule.ends_with('"');
+        let body = if quoted { &rule[1..rule.len() - 1] } else { rule };
+        let tokens: Vec<&str> = body.split_whitespace().filter(|s| !s.is_empty()).collect();
+        !tokens.is_empty() && tokens.iter().all(|t| low.contains(&t.to_lowercase()))
+    })
+}
+
+fn has_ad_marker(name: &str) -> bool {
+    matches_junk_keyword(name)
 }
 
 fn classify(name: &str, size: i64, min_size: i64) -> (bool, &'static str) {
@@ -114,7 +140,21 @@ fn classify(name: &str, size: i64, min_size: i64) -> (bool, &'static str) {
         let artwork = regex::Regex::new(r"(?i)poster|cover|fanart|folder|thumb|海报|封面|预览")
             .map(|r| r.is_match(name))
             .unwrap_or(false);
-        if detect_code(name).is_some() || artwork {
+        let stem = name
+            .rsplit_once('.')
+            .map(|(s, _)| s)
+            .unwrap_or(name)
+            .trim();
+        let has_code = detect_code(name).is_some();
+        let ad_image = stem.to_lowercase().contains("1024")
+            || stem.to_lowercase().contains("2048")
+            || regex::Regex::new(r"(?:^|[^a-z])qr")
+                .map(|r| r.is_match(&stem.to_lowercase()))
+                .unwrap_or(false);
+        if ad_image {
+            return (false, "ad-image");
+        }
+        if has_code || artwork {
             return (true, "image");
         }
         return (false, "image-no-code");
@@ -131,7 +171,105 @@ fn classify(name: &str, size: i64, min_size: i64) -> (bool, &'static str) {
     (true, "unknown")
 }
 
+fn strip_domain_prefix(name: &str) -> String {
+    // 与油猴脚本 x("stripDomainPrefix") 一致：域名@/域名开头都不是正片标题的一部分。
+    let domain_re = regex::Regex::new(
+        r"(?i)(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9-]+\.)+(?:com|net|org|co|la|cc|tv|me|vip|xyz)(?![A-Za-z0-9])",
+    )
+    .ok();
+    let mut s = name.trim().to_string();
+    if let (Some(at), Some(re)) = (s.rfind('@'), domain_re.as_ref()) {
+        if re.is_match(&s[..at]) {
+            s = s[at + 1..].trim().to_string();
+        }
+    }
+    if let Some(re) = domain_re.as_ref() {
+        let bracket = regex::Regex::new(
+            r"(?i)^\s*(?:\[[^\]]*(?:\.com|\.net|\.org|\.co|\.la|\.cc|\.tv|\.me|\.vip|\.xyz)[^\]]*\]|\([^)]*(?:\.com|\.net|\.org|\.co|\.la|\.cc|\.tv|\.me|\.vip|\.xyz)[^)]*\)|【[^】]*(?:\.com|\.net|\.org|\.co|\.la|\.cc|\.tv|\.me|\.vip|\.xyz)[^】]*】)\s*",
+        )
+        .ok();
+        if let Some(br) = bracket {
+            s = br.replace(&s, "").trim().to_string();
+        }
+    }
+    s
+}
+
+/// 与油猴脚本 fc2Marker / fc2Base 一致：FC2 只看紧挨番号的 _1 / -CD1 / -sp 等标记。
+fn fc2_marker(stem: &str, code: &str) -> String {
+    let num = code.trim_start_matches("FC2-PPV-").trim_start_matches('0');
+    let esc = regex::escape(num);
+    let body = format!(r"(?:FC2[-_.\s]*(?:PPV[-_.\s]*)?|PPV[-_.\s]*)0*{esc}");
+    let sep = r"[-_.\s\[\](){}]*";
+    let code_span = regex::Regex::new(&format!(r"(?i){body}(?![0-9])"))
+        .ok()
+        .and_then(|r| r.find(stem))
+        .map(|m| m.end())
+        .unwrap_or(0);
+    let after = if code_span <= stem.len() { &stem[code_span..] } else { "" };
+    let cd = regex::Regex::new(&format!(
+        r"(?i)^{sep}(?:cd|part|pt|disc|vol|volume|ep){sep}0*(\d{{1,3}}|[ab])(?=$|[^A-Za-z0-9])"
+    ))
+    .ok()
+    .and_then(|r| r.captures(after))
+    .map(|c| c.get(1).map(|m| m.as_str()).unwrap_or(""));
+    if let Some(m) = cd {
+        let v = if m.chars().all(|c| c.is_ascii_digit()) {
+            format!("cd{}", m.trim_start_matches('0'))
+        } else {
+            format!("cd{}", m.to_lowercase())
+        };
+        return v;
+    }
+    let sp = regex::Regex::new(&format!(r"(?i)^{sep}sp0*(\d{{0,3}})(?=$|[^A-Za-z0-9])"))
+        .ok()
+        .and_then(|r| r.captures(after));
+    if let Some(c) = sp {
+        return format!("sp{}", c.get(1).map(|m| m.as_str()).unwrap_or(""));
+    }
+    let simple = regex::Regex::new(
+        r"(?i)^[-_.\s\[\](){}]+0*(\d{1,3})(?=$|[^A-Za-z0-9])",
+    )
+    .ok()
+    .and_then(|r| r.captures(after));
+    if let Some(c) = simple {
+        return format!("cd{}", c.get(1).map(|m| m.as_str()).unwrap_or("").trim_start_matches('0'));
+    }
+    String::new()
+}
+
+/// FC2 改名规则（与油猴脚本 fc2Base / fc2Layout 一致）：
+/// 结果固定为 `FC2-PPV-<数字>[-cdN/-sp]`，绝不把广告站点名或 `PPV-` 当成 C 字幕后缀。
+fn fc2_target_name(original: &str, code: &str) -> String {
+    // 先按合法扩展名拆一次（像 hhd800.com@FC2-PPV-4524307_1.mp4 里的 .com 不是扩展名）。
+    let (raw_stem, ext) = match original.rfind('.') {
+        Some(i)
+            if i + 1 < original.len()
+                && regex::Regex::new(r"(?i)^\.[a-z0-9]{1,8}$")
+                    .map(|r| r.is_match(&original[i..]))
+                    .unwrap_or(false) =>
+        {
+            (&original[..i], &original[i..])
+        }
+        _ => (original, ""),
+    };
+    let stem = strip_domain_prefix(raw_stem);
+    let canonical = format!("FC2-PPV-{}", code.trim_start_matches("FC2-PPV-").trim_start_matches('0'));
+    if is_subtitle(original) {
+        return format!("{canonical}{ext}");
+    }
+    let marker = fc2_marker(&stem, &canonical);
+    if marker.is_empty() {
+        format!("{canonical}{ext}")
+    } else {
+        format!("{canonical}-{marker}{ext}")
+    }
+}
+
 fn suffixes(name: &str, code: &str) -> Vec<String> {
+    if code.to_uppercase().starts_with("FC2-PPV-") {
+        return Vec::new();
+    }
     let low = name.to_lowercase();
     let up = code.to_uppercase();
     // 与油猴脚本 115 改名规范一致：先剥离番号本体，避免把 PPV-1234567 当成后缀，
@@ -216,6 +354,9 @@ fn suffixes(name: &str, code: &str) -> Vec<String> {
     tags
 }
 fn target_name(original: &str, code: &str) -> String {
+    if code.to_uppercase().starts_with("FC2-PPV-") {
+        return fc2_target_name(original, code);
+    }
     let ext = match original.rfind('.') {
         Some(i) if i + 1 < original.len() => &original[i..],
         _ => "",
@@ -642,4 +783,43 @@ pub fn organize_summary(report: &OrganizeReport) -> Value {
         "renamed": report.renamed,
         "removed_folders": report.removed_folders,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn junk_matches_userscript_keywords_and_extensions() {
+        assert_eq!(classify("社 區 最 新 情 報.mp4", 23 * 1024 * 1024, 150 * 1024 * 1024), (false, "ad"));
+        assert_eq!(classify("START-141.mp4", 23 * 1024 * 1024, 150 * 1024 * 1024), (false, "too-small"));
+        assert_eq!(classify("offkab@sukebei.txt", 72, 150 * 1024 * 1024), (false, "not-video"));
+        assert_eq!(classify("FC2-PPV-5025632.mp4", 4 * 1024 * 1024 * 1024, 150 * 1024 * 1024), (true, "video"));
+        // 精确广告词不会误伤含「社区」的正片标题
+        assert_eq!(classify("社区最新情.mp4", 1024 * 1024 * 1024, 150 * 1024 * 1024), (true, "video"));
+    }
+
+    #[test]
+    fn fc2_rename_uses_canonical_code_and_only_adjacent_disc_marker() {
+        assert_eq!(
+            target_name("hhd800.com@FC2-PPV-4524307_1.mp4", "FC2-PPV-4524307"),
+            "FC2-PPV-4524307-cd1.mp4"
+        );
+        assert_eq!(
+            target_name("PPV-4524307.mp4", "FC2-PPV-4524307"),
+            "FC2-PPV-4524307.mp4"
+        );
+        assert_eq!(
+            target_name("4k688.com@FC2-PPV-5025632.mp4", "FC2-PPV-5025632"),
+            "FC2-PPV-5025632.mp4"
+        );
+        assert_eq!(
+            target_name("FC2-PPV-4524307_C.mp4", "FC2-PPV-4524307"),
+            "FC2-PPV-4524307.mp4"
+        );
+        assert_eq!(
+            target_name("ABC-123-1080P-C.mp4", "ABC-123"),
+            "ABC-123-C-1080P.mp4"
+        );
+    }
 }
