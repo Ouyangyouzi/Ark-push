@@ -301,27 +301,35 @@ pub fn spawn(st: Arc<AppState>) {
     if root.as_os_str().is_empty() {
         return;
     }
-    // 网络文件系统（SMB/NFS/FUSE）上的目录 mtime 缓存不可靠，递归轮询代价极高；
-    // 默认关闭监听，避免空闲时持续产生大量 NAS 请求。
-    if let Some((mp, fs)) = crate::util::network_mount_for_path(&root) {
-        if !crate::util::env_truthy("STRM_WATCH_NETWORK") {
-            tracing::warn!(
-                "STRM 目录监听已停用：STRM_ROOT={} 位于网络文件系统 {}（{}）。为避免频繁扫描 NAS，默认不再后台递归轮询；如确需启用请设置 STRM_WATCH_NETWORK=1",
-                root.display(),
-                fs,
-                mp.display()
-            );
-            return;
-        }
-        tracing::warn!(
-            "STRM 目录监听运行在网络文件系统上：{}（{}），已按 STRM_WATCH_INTERVAL_SEC 限速",
-            mp.display(),
-            fs
-        );
-    }
     let interval_secs = env_u64("STRM_WATCH_INTERVAL_SEC", 60, 10, 3600);
     let full_secs = env_u64("STRM_WATCH_FULL_INTERVAL_SEC", 3600, 60, 86400);
-    tracing::info!("STRM 目录监听间隔：普通 {interval_secs}s / 完整 {full_secs}s");
+    // 网络文件系统（SMB/NFS/FUSE）上递归扫描 STRM_ROOT 代价高，默认关掉磁盘差集；
+    // 但 Emby WebSocket 实时删除联动不依赖本地目录扫描，必须继续运行，
+    // 确保「在 Emby 删除媒体 → 同步删除网盘文件」始终有效。
+    let disk_watch_network = crate::util::env_truthy("STRM_WATCH_NETWORK");
+    let on_network = crate::util::network_mount_for_path(&root);
+    let disk_watch_allowed = match &on_network {
+        Some((mp, fs)) => {
+            if disk_watch_network {
+                tracing::warn!(
+                    "STRM 目录监听运行在网络文件系统上：{}（{}），已按 STRM_WATCH_INTERVAL_SEC 限速",
+                    mp.display(),
+                    fs
+                );
+                true
+            } else {
+                tracing::warn!(
+                    "STRM 目录磁盘差集已停用：STRM_ROOT={} 位于网络文件系统 {}（{}）；Emby 实时删除联动仍启用。如确需启用磁盘扫描请设置 STRM_WATCH_NETWORK=1",
+                    root.display(),
+                    fs,
+                    mp.display()
+                );
+                false
+            }
+        }
+        None => true,
+    };
+    tracing::info!("STRM 目录监听间隔：普通 {interval_secs}s / 完整 {full_secs}s；磁盘差集={}", disk_watch_allowed);
     tokio::spawn(async move {
         let state = Arc::new(parking_lot::Mutex::new(SyncState::default()));
         let mut last_full: Option<Instant> = None;
@@ -341,40 +349,45 @@ pub fn spawn(st: Arc<AppState>) {
         tick.tick().await;
         loop {
             tick.tick().await;
-            if !root.is_dir() {
-                continue;
-            }
-            // 没有任何匹配缓存且未开启删除联动时，目录监听没有实际工作，直接跳过。
-            if !st.match_cache.has_records() && !delete_sync_enabled(&st) {
+            let can_delete_cloud = delete_sync_enabled(&st);
+            // 没有任何匹配缓存且未开启删除联动时没有实际工作，直接跳过。
+            if !st.match_cache.has_records() && !can_delete_cloud {
                 continue;
             }
             let force = last_full.map_or(true, |at| at.elapsed() >= Duration::from_secs(full_secs));
-            let root_scan = root.clone();
-            let st_scan = st.clone();
-            let state_scan = state.clone();
-            let removed = match tokio::task::spawn_blocking(move || {
-                let mut guard = state_scan.lock();
-                let new_dirs = scan_dirs(&root_scan, &guard.dirs, force);
-                let current = flatten(&new_dirs);
-                let removed = diff_removed_entries(&guard.prev, &current, |path| {
-                    st_scan.strm.take_self_deleted(path)
-                });
-                guard.dirs = new_dirs;
-                guard.prev = current;
-                removed
-            })
-            .await
-            {
-                Ok(list) => list,
-                Err(e) => {
-                    tracing::warn!("删除联动: 扫描 STRM 目录失败: {e}");
-                    continue;
+            let removed = if disk_watch_allowed {
+                if !root.is_dir() {
+                    Vec::new()
+                } else {
+                    let root_scan = root.clone();
+                    let st_scan = st.clone();
+                    let state_scan = state.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        let mut guard = state_scan.lock();
+                        let new_dirs = scan_dirs(&root_scan, &guard.dirs, force);
+                        let current = flatten(&new_dirs);
+                        let removed = diff_removed_entries(&guard.prev, &current, |path| {
+                            st_scan.strm.take_self_deleted(path)
+                        });
+                        guard.dirs = new_dirs;
+                        guard.prev = current;
+                        removed
+                    })
+                    .await
+                    {
+                        Ok(list) => list,
+                        Err(e) => {
+                            tracing::warn!("删除联动: 扫描 STRM 目录失败: {e}");
+                            continue;
+                        }
+                    }
                 }
+            } else {
+                Vec::new()
             };
             if force {
                 last_full = Some(Instant::now());
             }
-            let can_delete_cloud = delete_sync_enabled(&st);
             // Emby 媒体库差集：发现 Emby 里被删掉的影片，解析其 .strm 目标并加入删除队列。
             // 首次成功拉取只建立基线，不删除任何历史文件。
             let mut emby_removed: Vec<(String, CloudTarget)> = Vec::new();
