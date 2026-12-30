@@ -2907,6 +2907,13 @@ async fn get_settings(State(st): State<Arc<AppState>>) -> Response {
         "fnos_api_key_set": !st.state.get_str("fnos_api_key", "").is_empty(),
         "fnos_direct_strm_clients": st.state.get_str("fnos_direct_strm_clients", ""),
         "fnos_strm_path_maps": st.state.get_str("fnos_strm_path_maps", ""),
+        "crawler_web_enabled": st.state.get_bool("crawler_web_enabled", Some(true)).unwrap_or(true),
+        "crawler_web_title": st.state.get_str("crawler_web_title", "爬虫影院"),
+        "crawler_web_only_video": st.state.get_bool("crawler_web_only_video", Some(true)).unwrap_or(true),
+        "crawler_web_autoplay": st.state.get_bool("crawler_web_autoplay", Some(true)).unwrap_or(true),
+        "crawler_web_prefer_resolution": st.state.get_str("crawler_web_prefer_resolution", ""),
+        "crawler_web_cache_ttl_min": st.state.get_setting("crawler_web_cache_ttl_min", json!(15)).as_i64().unwrap_or(15).clamp(1, 240),
+        "crawler_web_port": crate::crawler_web::port(),
     }))
 }
 
@@ -2955,6 +2962,29 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
             patch.insert(key.into(), Value::String(raw));
         }
     }
+    if let Some(v) = body.get("crawler_web_title") {
+        let raw = v.as_str().unwrap_or("").trim().to_string();
+        let title = if raw.is_empty() { "爬虫影院".to_string() } else { raw.chars().take(40).collect() };
+        patch.insert("crawler_web_title".into(), Value::String(title));
+    }
+    if let Some(v) = body.get("crawler_web_prefer_resolution") {
+        let raw = v.as_str().unwrap_or("").trim().to_string();
+        let allowed = ["", "2160", "1080", "720", "480", "360", "240"];
+        if !allowed.contains(&raw.as_str()) {
+            return Err(bad("crawler_web_prefer_resolution 仅支持 2160/1080/720/480/360/240 或留空"));
+        }
+        patch.insert("crawler_web_prefer_resolution".into(), Value::String(raw));
+    }
+    if let Some(v) = body.get("crawler_web_cache_ttl_min") {
+        let raw = v
+            .as_i64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            .ok_or_else(|| bad("crawler_web_cache_ttl_min 需为整数"))?;
+        if !(1..=240).contains(&raw) {
+            return Err(bad("爬虫影院缓存时间需在 1 ~ 240 分钟之间"));
+        }
+        patch.insert("crawler_web_cache_ttl_min".into(), json!(raw));
+    }
     if let Some(v) = body.get("theme_color") {
         let raw = v.as_str().unwrap_or("").trim().to_lowercase();
         let allowed = ["blue", "teal", "violet", "orange", "rose", "green", "graphite", "graywhite", "frosted", "liquid"];
@@ -2979,7 +3009,7 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
         }
         patch.insert("player_default_volume".into(), json!(raw));
     }
-    for key in ["emby_proxy_enabled", "fnos_proxy_enabled", "cli_enabled"] {
+    for key in ["emby_proxy_enabled", "fnos_proxy_enabled", "cli_enabled", "crawler_web_enabled", "crawler_web_only_video", "crawler_web_autoplay"] {
         if let Some(v) = body.get(key) {
             patch.insert(key.into(), Value::Bool(bool_from(Some(v), false)));
         }

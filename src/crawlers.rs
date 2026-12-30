@@ -1960,6 +1960,60 @@ pub fn parse_article_video_with_pref(
     Some((chosen.url, title))
 }
 
+/// 文章页解析结果：视频直链 + 标题 + 封面图（og:image / twitter:image / video poster）。
+#[derive(Debug, Clone, Serialize)]
+pub struct ArticleMedia {
+    pub video_url: String,
+    pub title: String,
+    pub cover_url: String,
+}
+
+/// 从文章 HTML 里提取封面图地址（只做文本解析，不下载图片）。
+pub fn parse_article_cover(html: &str) -> String {
+    let patterns = [
+        r#"(?is)<meta[^>]+(?:property|name)\s*=\s*["'](?:og:image|og:image:secure_url|twitter:image|twitter:image:src)["'][^>]*>"#,
+        r#"(?is)<video[^>]+poster\s*=\s*["']([^"']+)["']"#,
+    ];
+    for (i, pat) in patterns.iter().enumerate() {
+        let Ok(re) = Regex::new(pat) else { continue };
+        if i == 0 {
+            for m in re.find_iter(html) {
+                let tag = m.as_str();
+                let Ok(cre) = Regex::new(r#"(?is)content\s*=\s*["']([^"']+)["']"#) else { continue };
+                if let Some(c) = cre.captures(tag) {
+                    let u = decode_html_entities(c.get(1).map(|x| x.as_str()).unwrap_or("").trim());
+                    if !u.is_empty() {
+                        return u;
+                    }
+                }
+            }
+        } else if let Some(c) = re.captures(html) {
+            let u = decode_html_entities(c.get(1).map(|x| x.as_str()).unwrap_or("").trim());
+            if !u.is_empty() {
+                return u;
+            }
+        }
+    }
+    String::new()
+}
+
+fn absolutize_url(base: &str, raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        return raw.to_string();
+    }
+    if raw.starts_with("//") {
+        if let Ok(base_url) = url::Url::parse(base) {
+            return format!("{}:{}", base_url.scheme(), raw);
+        }
+    }
+    url::Url::parse(base)
+        .ok()
+        .and_then(|b| b.join(raw).ok())
+        .map(|u| u.to_string())
+        .unwrap_or_else(|| raw.to_string())
+}
+
 pub fn parse_article_video_with(entry: &CrawlerEntry, html: &str) -> Option<(String, String)> {
     parse_article_video_with_pref(entry, html, "")
 }
@@ -3072,6 +3126,211 @@ impl CrawlerStore {
             }
         }
         Ok(Some((video_url, title)))
+    }
+
+    /// 文章页解析：视频直链 + 标题 + 封面图，用于爬虫影院直接播放和海报展示。
+    pub async fn fetch_article_media(
+        &self,
+        entry: &CrawlerEntry,
+        url: &str,
+        prefer_resolution: &str,
+    ) -> Result<Option<ArticleMedia>, String> {
+        let html = self
+            .fetch_text_paced(entry, url, "文章页面")
+            .await?
+            .ok_or_else(|| "文章页面不存在（HTTP 404）".to_string())?;
+        let Some((video_url, title)) = parse_article_video_with_pref(entry, &html, prefer_resolution) else {
+            return Ok(None);
+        };
+        let video_url = absolutize_url(url, &video_url);
+        let cover = parse_article_cover(&html);
+        let cover_url = if cover.is_empty() {
+            String::new()
+        } else {
+            absolutize_url(url, &cover)
+        };
+        Ok(Some(ArticleMedia {
+            video_url,
+            title,
+            cover_url,
+        }))
+    }
+
+    /// 按 crawler_id（或 URL 自动匹配）找到爬虫条目。
+    pub fn entry_for_url_or_id(&self, crawler_id: &str, url: &str) -> Option<CrawlerEntry> {
+        let id = crawler_id.trim();
+        if !id.is_empty() {
+            return self.get(id).filter(|e| e.manifest.enabled)
+        }
+        let entries = self.state.read().entries.clone();
+        for entry in entries.iter().filter(|e| e.manifest.enabled) {
+            let Ok(re) = Regex::new(&entry.manifest.url.match_regex) else {
+                continue;
+            };
+            if re.is_match(url) {
+                return Some(entry.clone());
+            }
+        }
+        // 流媒体 CDN 链接通常不是作者页链接：退回到站点 host 相同的已启用爬虫。
+        let host = url::Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
+        if let Some(host) = host {
+            for entry in entries.iter().filter(|e| e.manifest.enabled) {
+                let site = entry.manifest.site.trim();
+                let site_host = if site.is_empty() {
+                    entry
+                        .manifest
+                        .url
+                        .author_url
+                        .trim()
+                        .trim_start_matches("http://")
+                        .trim_start_matches("https://")
+                        .split('/')
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase()
+                } else {
+                    site.trim_start_matches("http://")
+                        .trim_start_matches("https://")
+                        .split('/')
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase()
+                };
+                if !site_host.is_empty() && (host == site_host || host.ends_with(&format!(".{site_host}"))) {
+                    return Some(entry.clone());
+                }
+            }
+        }
+        entries.iter().find(|e| e.manifest.enabled).cloned()
+    }
+
+    fn build_upstream_headers(
+        &self,
+        entry: &CrawlerEntry,
+        url: &str,
+        referer: &str,
+    ) -> Result<reqwest::header::HeaderMap, String> {
+        let ua = if entry.manifest.user_agent.trim().is_empty() {
+            USER_AGENT
+        } else {
+            entry.manifest.user_agent.trim()
+        };
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::USER_AGENT,
+            reqwest::header::HeaderValue::from_str(ua)
+                .map_err(|e| format!("User-Agent 无效：{e}"))?,
+        );
+        headers.insert(
+            reqwest::header::ACCEPT,
+            reqwest::header::HeaderValue::from_static("*/*"),
+        );
+        let mut has_referer = false;
+        for (k, v) in &entry.manifest.headers {
+            if k.trim().eq_ignore_ascii_case("referer") {
+                has_referer = true;
+            }
+            let name = reqwest::header::HeaderName::from_bytes(k.as_bytes())
+                .map_err(|e| format!("爬虫请求头名称 `{k}` 无效：{e}"))?;
+            let value = reqwest::header::HeaderValue::from_str(v)
+                .map_err(|e| format!("爬虫请求头 `{k}` 的值无效：{e}"))?;
+            headers.insert(name, value);
+        }
+        if !has_referer {
+            let ref_url = if !referer.trim().is_empty() {
+                referer.trim().to_string()
+            } else if !entry.manifest.site.trim().is_empty() {
+                let s = entry.manifest.site.trim().trim_end_matches('/');
+                if s.starts_with("http://") || s.starts_with("https://") {
+                    format!("{s}/")
+                } else {
+                    format!("https://{s}/")
+                }
+            } else {
+                url::Url::parse(url)
+                    .ok()
+                    .map(|u| {
+                        let mut origin = format!("{}://{}", u.scheme(), u.host_str().unwrap_or(""));
+                        if let Some(port) = u.port() {
+                            origin.push_str(&format!(":{port}"));
+                        }
+                        format!("{origin}/")
+                    })
+                    .unwrap_or_default()
+            };
+            if let Ok(v) = reqwest::header::HeaderValue::from_str(&ref_url) {
+                headers.insert(reqwest::header::REFERER, v);
+            }
+        }
+        if !entry.manifest.cookie.trim().is_empty() {
+            let value = reqwest::header::HeaderValue::from_str(entry.manifest.cookie.trim())
+                .map_err(|e| format!("Cookie 无效：{e}"))?;
+            headers.insert(reqwest::header::COOKIE, value);
+        } else if let Some(origin) = pow_origin(url) {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            let mut map = self.pow_cookies.lock();
+            if let Some((cookie, exp)) = map.get(&origin) {
+                if *exp > now {
+                    if let Ok(v) = reqwest::header::HeaderValue::from_str(cookie) {
+                        headers.insert(reqwest::header::COOKIE, v);
+                    }
+                } else {
+                    map.remove(&origin);
+                }
+            }
+        }
+        Ok(headers)
+    }
+
+    fn stream_client_for(&self, entry: &CrawlerEntry) -> Result<reqwest::Client, String> {
+        let proxy = entry.manifest.proxy.trim();
+        let builder = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .pool_idle_timeout(Duration::from_secs(45));
+        let builder = if proxy.is_empty() {
+            builder
+        } else {
+            let p = reqwest::Proxy::all(proxy).map_err(|e| format!("代理地址无效：{e}"))?;
+            builder.proxy(p)
+        };
+        builder
+            .build()
+            .map_err(|e| format!("创建流媒体请求客户端失败：{e}"))
+    }
+
+    /// 给爬虫影院流代理/封面代理发上游 GET；不设总超时，避免长视频流被 25s 客户端超时掐断。
+    pub async fn open_upstream(
+        &self,
+        crawler_id: &str,
+        url: &str,
+        referer: &str,
+        range: Option<&str>,
+    ) -> Result<reqwest::Response, String> {
+        let url = url.trim();
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return Err("只允许代理 http/https 地址".into());
+        }
+        let entry = self
+            .entry_for_url_or_id(crawler_id, url)
+            .ok_or_else(|| "未找到可用的爬虫配置".to_string())?;
+        let mut headers = self.build_upstream_headers(&entry, url, referer)?;
+        if let Some(r) = range.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Ok(v) = reqwest::header::HeaderValue::from_str(r) {
+                headers.insert(reqwest::header::RANGE, v);
+            }
+        }
+        let client = self.stream_client_for(&entry)?;
+        client
+            .get(url)
+            .headers(headers)
+            .send()
+            .await
+            .map_err(|e| format!("请求上游失败：{}", error_chain(&e)))
     }
 
     pub async fn test_crawler(

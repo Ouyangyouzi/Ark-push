@@ -50,13 +50,14 @@ COPY docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 ENV TZ=Asia/Shanghai \
     HTTP_PORT=5866 \
+    CRAWLER_WEB_PORT=5867 \
     STATE_DIR=/state \
     STRM_ROOT=/app/strm \
     UI_DIR=/app/ui \
     ARK_EMBEDDED_ENGINE=on \
     LINK_ENABLED=off \
     LOG_LEVEL=info
-EXPOSE 5866
+EXPOSE 5866 5867
 VOLUME ["/state"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=5 \
   CMD wget -qO- "http://127.0.0.1:${HTTP_PORT:-5866}/health" || exit 1
