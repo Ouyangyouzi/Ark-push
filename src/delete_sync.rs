@@ -752,6 +752,9 @@ async fn emby_library_strm_items(
     let mut out: Vec<(String, String, serde_json::Value)> = Vec::new();
     let mut start = 0usize;
     let page = 500usize;
+    // Emby 全库 28k+ 条必须分页扫完；只看前 20000 条会漏掉后面的 STRM，
+    // 导致新删的影片不在基线里，实时删除与差集都找不到对应网盘文件。
+    const MAX_ITEMS: usize = 200_000;
     loop {
         let url = if uid.is_empty() {
             format!(
@@ -806,7 +809,7 @@ async fn emby_library_strm_items(
             out.push((key, strm, it.clone()));
         }
         start += items.len();
-        if items.len() < page || start >= 20000 {
+        if items.len() < page || start >= MAX_ITEMS {
             break;
         }
     }
