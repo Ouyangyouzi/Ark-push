@@ -163,7 +163,9 @@ fn classify(name: &str, size: i64, min_size: i64) -> (bool, &'static str) {
         return (false, "not-video");
     }
     if is_video(name) {
-        if min_size > 0 && size > 0 && size < min_size {
+        // 与油猴脚本 classify 一致：size 为 0（115/网络盘拿不到精确大小）时不能放行，
+        // 否则缺少大小字段的垃圾视频会被当成正常片源留下甚至改名。
+        if min_size > 0 && size < min_size {
             return (false, "too-small");
         }
         return (true, "video");
@@ -791,7 +793,11 @@ mod tests {
 
     #[test]
     fn junk_matches_userscript_keywords_and_extensions() {
-        assert_eq!(classify("社 區 最 新 情 報.mp4", 23 * 1024 * 1024, 150 * 1024 * 1024), (false, "ad"));
+        let min_size = 150 * 1024 * 1024;
+        assert_eq!(classify("JUR-909.mp4", 1_900_000, min_size), (false, "too-small"));
+        assert_eq!(classify("JUR-909.mp4", 0, min_size), (false, "too-small"));
+        assert_eq!(classify("JUR-909-LTX.mp4", 7_300_000_000, min_size), (true, "video"));
+        assert_eq!(classify("社 區 最 新 情 報.mp4", 23 * 1024 * 1024, min_size), (false, "ad"));
         assert_eq!(classify("START-141.mp4", 23 * 1024 * 1024, 150 * 1024 * 1024), (false, "too-small"));
         assert_eq!(classify("offkab@sukebei.txt", 72, 150 * 1024 * 1024), (false, "not-video"));
         assert_eq!(classify("FC2-PPV-5025632.mp4", 4 * 1024 * 1024 * 1024, 150 * 1024 * 1024), (true, "video"));

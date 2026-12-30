@@ -888,7 +888,10 @@ async fn ws_bridge(
         url.push('?');
         url.push_str(&query);
     }
-    let mut request = match axum::http::Request::builder().uri(&url).body(()) {
+    // 用 IntoClientRequest 生成合规的 WebSocket 升级请求（自动带 Sec-WebSocket-Key/Version）。
+    // 手工构造 axum Request 会缺少这些握手头，导致 Emby 每次断开重连都报
+    // "Missing, duplicated or incorrect header sec-websocket-key" 并疯狂重试。
+    let mut request = match tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(url) {
         Ok(r) => r,
         Err(e) => {
             tracing::warn!("WebSocket 上游地址无效: {e}");
@@ -904,7 +907,12 @@ async fn ws_bridge(
         ) {
             continue;
         }
-        request.headers_mut().insert(key.clone(), value.clone());
+        if let (Ok(name), Ok(val)) = (
+            axum::http::header::HeaderName::from_bytes(key.as_str().as_bytes()),
+            axum::http::HeaderValue::from_str(value.to_str().unwrap_or("")),
+        ) {
+            request.headers_mut().insert(name, val);
+        }
     }
     let token = match proxy_auth_token(&st).await {
         Ok(token) => token,
