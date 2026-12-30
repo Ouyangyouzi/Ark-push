@@ -9,7 +9,7 @@ Ark-push 是 `Arkpan-push` 的 Rust 重写实现：搜索、离线推送、STRM�
 ## 主要特性
 
 - 单进程 HTTP 服务（工作台、播放器、油猴脚本、插件 SDK 均在 `5866` 端口）
-- 爬虫影院：把已添加爬虫抓到的视频按发布者做成海报墙网页，直接在浏览器/手机播放（独立预览端口，默认 `5867`，环境变量 `CRAWLER_WEB_PORT` 可改；不落盘）
+- 爬虫影院：把已添加爬虫抓到的视频按发布者做成海报墙网页，直接在浏览器/手机播放（容器内直接访问 `/crawler-web`，或独立预览端口 `5867`；不落盘）
 - 认证：PBKDF2-SHA256 + HttpOnly Cookie，支持 `X-Auth-Token` / `X-Ark-Key`
 - 内置多平台存储引擎：容器内自动启动并保活，无需用户登录 LitePan，不占用宿主机端口
 - 115 原生直连：OAuth/refresh token 保活、文件管理、离线、302 直连或本机代理播放
@@ -29,7 +29,7 @@ Ark-push 是 `Arkpan-push` 的 Rust 重写实现：搜索、离线推送、STRM�
 cd Ark-push
 docker compose up -d          # 默认拉取 GHCR 预构建镜像
 # 打开 http://<NAS-IP>:5866，默认账号 admin / admin，登录后请立即修改密码
-# 爬虫影院预览：http://<NAS-IP>:5867（可在「增强功能 → 爬虫影院」启用/修改设置）
+# 爬虫影院：http://<NAS-IP>:5866/crawler-web（增强功能 → 爬虫影院可开关；设置与海报比例在影院右上角 ⚙）
 ```
 
 完整安装、配置、备份与排错见 **[INSTALL.md](./INSTALL.md)**。

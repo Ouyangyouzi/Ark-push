@@ -5648,85 +5648,30 @@
             <div class="enh-hero-main">
               <span class="enh-hero-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></svg></span>
               <div class="enh-hero-copy">
-                <h3>爬虫影院 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="爬虫影院把已添加爬虫抓到的视频按发布者归类成海报墙，点击即可在网页里直接播放。不长期保存文件，作者列表、作品列表、解析结果和封面都只放在内存缓存中，重启后自动重新抓取。">?</span></h3>
-                <div class="enh-hero-desc">用现有爬虫把作者作品变成自己的海报墙网页，电脑和手机都能直接打开播放；不落盘、不占存储。</div>
+                <h3>爬虫影院 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="爬虫影院把已配置爬虫抓到的所有视频按发布者做成海报墙，点击即可在网页/手机直接播放。不长期保存文件，只使用内存缓存。">?</span></h3>
+                <div class="enh-hero-desc">直接打开容器内 <b>/crawler-web</b> 即可观看；默认展示所有爬虫的全部内容，底部「订阅」可只看订阅作者。所有设置请点击右上角 ⚙ 设置图标。</div>
               </div>
               <div class="enh-hero-actions">
                 <span class="sub-badge on" id="crawlerWebBadge">已启用</span>
+                <button class="btn sm" type="button" id="btnCrawlerWebOpen" title="打开爬虫影院">⚙ 设置 / 打开</button>
                 <label class="switch" id="crawlerWebSwitch" title="启用/关闭爬虫影院"></label>
               </div>
             </div>
           </div>
-
-          <div class="enh-grid-2">
-            <div class="settings-card enh-card">
-              <div class="enh-card-head">
-                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="m9 10 3 2-3 2z"/><path d="M16 10v4"/></svg></span>
-                <div class="enh-card-copy">
-                  <div class="enh-card-title">预览入口 <span class="q-tip" tabindex="0" role="button" aria-label="说明" data-tip="爬虫影院运行在独立端口，需要把这个端口映射到宿主机后才能从外部打开。默认端口 5867，可用环境变量 CRAWLER_WEB_PORT 修改。">?</span></div>
-                  <div class="enh-card-sub">独立端口 · 手机/电脑浏览器直接访问</div>
-                </div>
-              </div>
-              <div class="cli-field">
-                <label class="cli-label" for="crawlerWebPreviewUrl">预览地址</label>
-                <div class="cli-copy-row">
-                  <input id="crawlerWebPreviewUrl" type="text" autocomplete="off" spellcheck="false" placeholder="http://你的域名或IP:5867/">
-                  <button class="btn sm primary" type="button" id="btnCrawlerWebOpen">打开</button>
-                  <button class="btn sm" type="button" id="btnCrawlerWebCopy">复制</button>
-                </div>
-                <div class="hint" id="crawlerWebPortHint">正在读取端口…</div>
-              </div>
-              <div class="hint" style="margin-top:10px">作者来源：「订阅下载」里的作者订阅会自动出现在影院首页；也可以在影院页面手动粘贴作者主页链接临时添加（只存内存，重启后清空）。</div>
-            </div>
-
-            <div class="settings-card enh-card">
-              <div class="enh-card-head">
-                <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></span>
-                <div class="enh-card-copy">
-                  <div class="enh-card-title">播放与缓存设置</div>
-                  <div class="enh-card-sub">默认只展示视频 · 海报墙按作者发布顺序</div>
-                </div>
-              </div>
-              <div class="cli-field">
-                <label class="cli-label" for="crawlerWebTitle">影院标题</label>
-                <input id="crawlerWebTitle" type="text" autocomplete="off" maxlength="40" placeholder="爬虫影院">
-              </div>
-              <div class="cli-field cw-switch-row">
-                <div>
-                  <div class="cli-label">只展示有视频的作品</div>
-                  <div class="hint">进入作者页时检查文章页并过滤无视频作品；关闭后直接列出作者全部作品。</div>
-                </div>
-                <label class="switch" id="crawlerWebOnlyVideo" title="只展示有视频的作品"></label>
-              </div>
-              <div class="cli-field cw-switch-row">
-                <div>
-                  <div class="cli-label">点击播放后自动开始</div>
-                  <div class="hint">解析到视频地址后自动播放；手机浏览器可能仍需要点一次播放按钮。</div>
-                </div>
-                <label class="switch" id="crawlerWebAutoplay" title="自动播放"></label>
-              </div>
-              <div class="cli-field">
-                <label class="cli-label" for="crawlerWebResolution">优先分辨率</label>
-                <select id="crawlerWebResolution">
-                  <option value="">自动（按爬虫解析顺序）</option>
-                  <option value="2160">2160p / 4K</option>
-                  <option value="1080">1080p</option>
-                  <option value="720">720p</option>
-                  <option value="480">480p</option>
-                  <option value="360">360p</option>
-                  <option value="240">240p</option>
-                </select>
-              </div>
-              <div class="cli-field">
-                <label class="cli-label" for="crawlerWebCacheTtl">内存缓存时间（分钟）</label>
-                <input id="crawlerWebCacheTtl" type="number" min="1" max="240" step="1" value="15">
-                <div class="hint">作者作品列表、文章解析结果和封面在内存中缓存多久；1 ~ 240 分钟。</div>
-              </div>
-              <div class="cli-actions">
-                <button class="btn sm primary" type="button" id="btnCrawlerWebSave">保存设置</button>
-                <span class="hint" id="crawlerWebSaveHint"></span>
+          <div class="settings-card enh-card">
+            <div class="enh-card-head">
+              <span class="card-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="m9 10 3 2-3 2z"/><path d="M16 10v4"/></svg></span>
+              <div class="enh-card-copy">
+                <div class="enh-card-title">容器内直达</div>
+                <div class="enh-card-sub">主端口 5866 直接访问 /crawler-web，无需额外映射端口</div>
               </div>
             </div>
+            <div class="cli-copy-row">
+              <input id="crawlerWebPreviewUrl" type="text" readonly>
+              <button class="btn sm primary" type="button" id="btnCrawlerWebGo">打开影院</button>
+              <button class="btn sm" type="button" id="btnCrawlerWebCopy">复制链接</button>
+            </div>
+            <div class="hint" id="crawlerWebPortHint" style="margin-top:10px"></div>
           </div>
         </div>
       </div>
@@ -24069,12 +24014,8 @@ window.addEventListener("popstate", cliRefreshEndpointIfOpen);
 window.addEventListener("focus", cliRefreshEndpointIfOpen);
 
 let crawlerWebInfo = null;
-function cwPreviewUrl(port){
-  const saved = "";
-  try { const v = localStorage.getItem("ark_crawler_web_preview_url"); if (v) return v; } catch(e){}
-  const host = location.hostname || "localhost";
-  const proto = location.protocol === "https:" ? "http:" : location.protocol;
-  return proto + "//" + host + ":" + (port || 5867) + "/";
+function cwPreviewUrl(){
+  return location.origin + "/crawler-web";
 }
 function renderCrawlerWebPanel(){
   const info = crawlerWebInfo || {};
@@ -24086,30 +24027,17 @@ function renderCrawlerWebPanel(){
   }
   const sw = $("crawlerWebSwitch");
   if (sw) sw.classList.toggle("on", enabled);
-  const only = info.crawler_web_only_video !== false;
-  const ov = $("crawlerWebOnlyVideo");
-  if (ov) ov.classList.toggle("on", only);
-  const auto = info.crawler_web_autoplay !== false;
-  const av = $("crawlerWebAutoplay");
-  if (av) av.classList.toggle("on", auto);
-  if ($("crawlerWebTitle") && document.activeElement !== $("crawlerWebTitle")) $("crawlerWebTitle").value = info.crawler_web_title || "爬虫影院";
-  if ($("crawlerWebResolution")) $("crawlerWebResolution").value = info.crawler_web_prefer_resolution || "";
-  if ($("crawlerWebCacheTtl") && document.activeElement !== $("crawlerWebCacheTtl")) $("crawlerWebCacheTtl").value = info.crawler_web_cache_ttl_min || 15;
-  const port = info.crawler_web_port || 5867;
   const input = $("crawlerWebPreviewUrl");
-  if (input && document.activeElement !== input) input.value = cwPreviewUrl(port);
+  if (input && document.activeElement !== input) input.value = cwPreviewUrl();
   const hint = $("crawlerWebPortHint");
-  if (hint) hint.innerHTML = "后端预览端口：<b>" + esc(port) + "</b>（环境变量 <code>CRAWLER_WEB_PORT</code> 可改）。如果打不开，请确认容器/防火墙已映射该端口；反向代理时把该端口代理到 HTTPS 域名即可。";
+  if (hint) hint.innerHTML = "影院已集成到容器主端口，打开 <b>/crawler-web</b> 即可观看；独立预览端口 " + esc(info.crawler_web_port || 5867) + "（<code>CRAWLER_WEB_PORT</code>）仍保留供单独映射。海报比例、只展示视频、自动播放、优先级、缓存时间等设置，请在影院右上角 ⚙ 中设置。";
 }
 async function loadCrawlerWebSettings(){
   try{
     const d = await api("/api/settings");
     crawlerWebInfo = d || {};
     renderCrawlerWebPanel();
-  }catch(err){
-    const hint = $("crawlerWebSaveHint");
-    if (hint) hint.textContent = "读取失败：" + (err.message || err);
-  }
+  }catch(err){}
 }
 async function saveCrawlerWebSettings(partial, okMsg){
   try{
@@ -24127,38 +24055,9 @@ $("crawlerWebSwitch").addEventListener("click", async () => {
   const next = !(crawlerWebInfo && crawlerWebInfo.crawler_web_enabled !== false);
   await saveCrawlerWebSettings({ crawler_web_enabled: next }, next ? "爬虫影院已启用" : "爬虫影院已停用");
 });
-$("crawlerWebOnlyVideo").addEventListener("click", async () => {
-  const next = !(crawlerWebInfo && crawlerWebInfo.crawler_web_only_video !== false);
-  await saveCrawlerWebSettings({ crawler_web_only_video: next }, next ? "已开启：只展示有视频的作品" : "已关闭：展示全部作品");
-});
-$("crawlerWebAutoplay").addEventListener("click", async () => {
-  const next = !(crawlerWebInfo && crawlerWebInfo.crawler_web_autoplay !== false);
-  await saveCrawlerWebSettings({ crawler_web_autoplay: next }, next ? "已开启自动播放" : "已关闭自动播放");
-});
-$("btnCrawlerWebSave").addEventListener("click", async () => {
-  const title = ($("crawlerWebTitle").value || "").trim();
-  const resolution = $("crawlerWebResolution").value || "";
-  const ttl = Number($("crawlerWebCacheTtl").value || 15);
-  if (!Number.isFinite(ttl) || ttl < 1 || ttl > 240){ toast("缓存时间需在 1 ~ 240 分钟之间", true); return; }
-  const ok = await saveCrawlerWebSettings({
-    crawler_web_title: title,
-    crawler_web_prefer_resolution: resolution,
-    crawler_web_cache_ttl_min: Math.round(ttl)
-  }, "爬虫影院设置已保存");
-  if (ok) $("crawlerWebSaveHint").textContent = "已保存";
-});
-$("btnCrawlerWebCopy").addEventListener("click", async () => {
-  const url = ($("crawlerWebPreviewUrl").value || "").trim();
-  if (!url){ toast("请先填写预览地址", true); return; }
-  try { localStorage.setItem("ark_crawler_web_preview_url", url); } catch(e){}
-  await copyText(url);
-});
-$("btnCrawlerWebOpen").addEventListener("click", () => {
-  const url = ($("crawlerWebPreviewUrl").value || "").trim();
-  if (!url){ toast("请先填写预览地址", true); return; }
-  try { localStorage.setItem("ark_crawler_web_preview_url", url); } catch(e){}
-  window.open(url, "_blank", "noopener");
-});
+$("btnCrawlerWebOpen").addEventListener("click", () => window.open(cwPreviewUrl(), "_blank", "noopener"));
+$("btnCrawlerWebGo").addEventListener("click", () => window.open(cwPreviewUrl(), "_blank", "noopener"));
+$("btnCrawlerWebCopy").addEventListener("click", async () => copyText(cwPreviewUrl()));
 function enhShowTab(name){
   enhTab = name;
   document.querySelectorAll("#enhTabs [data-enh]").forEach(b => {

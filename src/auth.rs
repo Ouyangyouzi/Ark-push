@@ -18,6 +18,8 @@ pub const FAIL_LOCK_SECONDS: i64 = 0;
 
 const EXACT_ALLOW: &[&str] = &[
     "/",
+    "/crawler-web",
+    "/crawler-web/",
     "/player",
     "/native",
     "/health",
@@ -41,10 +43,12 @@ const EXACT_ALLOW: &[&str] = &[
 ];
 
 const PREFIX_ALLOW: &[&str] = &[
+    "/api/settings",
     "/api/auth/",
     "/api/public/share/",
     "/share/",
     "/api/ark/",
+    "/api/crawler-web/",
     "/api/strm/play/",
     "/api/play/transcode/",
     "/emby-proxy/",

@@ -1960,6 +1960,81 @@ pub fn parse_article_video_with_pref(
     Some((chosen.url, title))
 }
 
+/// 从文章页按出现顺序提取图片链接（og:image / twitter:image / video poster / <img>）。
+/// 用于爬虫影院海报：优先取网站提供的首张海报，跳过明显广告/图标。
+pub fn parse_article_images(html: &str, base_url: &str) -> Vec<String> {
+    static META_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static CONTENT_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static VIDEO_POSTER_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static VIDEO_SRC_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static IMG_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static IMG_ATTR_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let meta_re = META_RE.get_or_init(|| Regex::new(r#"(?is)<meta[^>]+(?:property|name)\s*=\s*["'](?:og:image(?::secure_url|:url)?|twitter:image(?::src)?)["'][^>]*>"#).unwrap());
+    let content_re = CONTENT_RE.get_or_init(|| Regex::new(r#"(?is)content\s*=\s*["']([^"']+)["']"#).unwrap());
+    let video_poster_re = VIDEO_POSTER_RE.get_or_init(|| Regex::new(r#"(?is)<video[^>]+poster\s*=\s*["']([^"']+)["']"#).unwrap());
+    let video_src_re = VIDEO_SRC_RE.get_or_init(|| Regex::new(r#"(?is)<video[^>]+src\s*=\s*["']([^"']+)["']"#).unwrap());
+    let img_re = IMG_RE.get_or_init(|| Regex::new(r#"(?is)<img[^>]*>"#).unwrap());
+    let img_attr_re = IMG_ATTR_RE.get_or_init(|| Regex::new(r#"(?is)(?:data-src|data-original|data-lazy-src|src)\s*=\s*["']([^"']+)["']"#).unwrap());
+
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |raw: &str| {
+        let u = decode_html_entities(raw.trim());
+        if u.is_empty() { return; }
+        if u.starts_with("data:") { return; }
+        let lower = u.to_ascii_lowercase();
+        if lower.contains("blank.gif") || lower.contains("placeholder") || lower.contains("loading.")
+            || lower.contains("/icon") || lower.contains("avatar") || lower.contains("qrcode")
+            || lower.contains("ad-banner") || lower.contains("advert") || lower.contains("/ads/")
+            || lower.contains("banner") || lower.contains("/ad/") || lower.contains("ad_") || lower.ends_with("_ad.jpg")
+            || lower.ends_with(".svg") || lower.ends_with(".ico") || lower.contains("favicon") || lower.ends_with("ico.png") { return; }
+        let abs = absolutize_url(base_url, &u);
+        if !abs.starts_with("http://") && !abs.starts_with("https://") { return; }
+        if !out.contains(&abs) { out.push(abs); }
+    };
+    // 按 HTML 中的出现顺序取第一张内容图：多张图片时默认首张。
+    let mut found: Vec<(usize, String)> = Vec::new();
+    for m in meta_re.find_iter(html) {
+        if let Some(cm) = content_re.captures(m.as_str()) {
+            let raw = cm.get(1).map(|x| x.as_str()).unwrap_or("");
+            let u = decode_html_entities(raw.trim());
+            if !u.is_empty() && !u.starts_with("data:") {
+                found.push((m.start(), absolutize_url(base_url, &u)));
+            }
+        }
+    }
+    for re in [video_poster_re, video_src_re] {
+        if let Some(cm) = re.captures(html) {
+            found.push((cm.get(0).unwrap().start(), absolutize_url(base_url, cm.get(1).map(|x| x.as_str()).unwrap_or(""))));
+        }
+    }
+    for m in img_re.find_iter(html) {
+        if let Some(cm) = img_attr_re.captures(m.as_str()) {
+            found.push((m.start(), absolutize_url(base_url, cm.get(1).map(|x| x.as_str()).unwrap_or(""))));
+        }
+    }
+    found.sort_by_key(|(pos, _)| *pos);
+    for (_, abs) in found {
+        let lower = abs.to_ascii_lowercase();
+        if lower.contains("blank.gif") || lower.contains("placeholder") || lower.contains("loading.")
+            || lower.contains("/icon") || lower.contains("avatar") || lower.contains("qrcode")
+            || lower.contains("ad-banner") || lower.contains("advert") || lower.contains("/ads/")
+            || lower.contains("banner") || lower.contains("/ad/") || lower.contains("ad_")
+            || lower.ends_with("_ad.jpg") || lower.ends_with(".svg") || lower.ends_with(".ico")
+            || lower.ends_with("ico.png") || lower.contains("favicon") { continue; }
+        if !abs.starts_with("http://") && !abs.starts_with("https://") { continue; }
+        push(&abs);
+    }
+    out
+}
+
+/// 从作者/列表页提取首张可用图片作为作者头像（跳过广告、图标、头像框）。
+pub fn parse_first_content_image(html: &str, base_url: &str) -> String {
+    parse_article_images(html, base_url)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+}
+
 /// 文章页解析结果：视频直链 + 标题 + 封面图（og:image / twitter:image / video poster）。
 #[derive(Debug, Clone, Serialize)]
 pub struct ArticleMedia {
@@ -2391,6 +2466,71 @@ impl CrawlerStore {
         Ok(crawler_public_info(&entry))
     }
 
+    /// 爬虫影院「全部内容」：翻某个爬虫的站点首页/列表页，抓该爬虫规则匹配的所有作品，不依赖订阅。
+    pub async fn fetch_site_posts_paced(
+        &self,
+        entry: &CrawlerEntry,
+        origin: &str,
+        max_pages: u32,
+    ) -> Result<(String, Vec<CrawlerPost>), String> {
+        let mut vars: HashMap<String, String> = HashMap::new();
+        vars.insert("origin".into(), origin.to_string());
+        vars.insert("host".into(), url::Url::parse(origin).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default());
+        vars.insert("base".into(), origin.to_string());
+        vars.insert("author_id".into(), "all".to_string());
+        vars.insert("author_url".into(), origin.to_string());
+        vars.insert("page".into(), "1".to_string());
+        vars.insert("next_page".into(), "2".to_string());
+        let mut resolved = ResolvedUrl {
+            raw: origin.to_string(),
+            origin: origin.to_string(),
+            host: url::Url::parse(origin).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default(),
+            author_id: "all".to_string(),
+            author_url: origin.to_string(),
+            vars,
+            keyword: String::new(),
+        };
+        let site_label = if entry.manifest.name.trim().is_empty() {
+            entry.manifest.id.clone()
+        } else {
+            entry.manifest.name.trim().to_string()
+        };
+        let first_url = self.page_url_for(entry, &resolved, 1)?;
+        let Some(first_html) = self.fetch_text_paced(entry, &first_url, "站点首页").await? else {
+            return Err(format!("无法打开站点首页：{first_url}"));
+        };
+        let author_name = parse_author_name_with(entry, &first_html, &resolved);
+        let name = if author_name.trim().is_empty() { site_label } else { author_name };
+        let mut all: Vec<CrawlerPost> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let limit = max_pages.clamp(1, 50);
+        for page in 1..=limit {
+            let (html, page_url) = if page == 1 {
+                (first_html.clone(), first_url.clone())
+            } else {
+                resolved.vars.insert("page".into(), page.to_string());
+                resolved.vars.insert("next_page".into(), (page + 1).to_string());
+                let page_url = self.page_url_for(entry, &resolved, page)?;
+                let Some(h) = self.fetch_text_paced(entry, &page_url, "站点列表页").await? else {
+                    break;
+                };
+                (h, page_url)
+            };
+            let posts = parse_page_posts_with(entry, &html, &page_url, &resolved)?;
+            if posts.is_empty() { break; }
+            let mut new_count = 0usize;
+            for p in posts {
+                if seen.insert(p.id.clone()) {
+                    all.push(p);
+                    new_count += 1;
+                }
+            }
+            if page > 1 && new_count == 0 { break; }
+            if !self.page_has_next(entry, &resolved, &html, page)? { break; }
+        }
+        Ok((name, all))
+    }
+
     pub fn resolve_entry_url(&self, entry: &CrawlerEntry, raw: &str) -> Result<ResolvedUrl, String> {
         entry.resolve_url(raw)
     }
@@ -2603,7 +2743,7 @@ impl CrawlerStore {
     }
 
     /// 订阅后台检查 / 文章抓取：未配置 cooldown_secs 时也自动加入随机间隔，降低触发站点风控的概率。
-    async fn fetch_text_paced(&self, entry: &CrawlerEntry, url: &str, label: &str) -> Result<Option<String>, String> {
+    pub async fn fetch_text_paced(&self, entry: &CrawlerEntry, url: &str, label: &str) -> Result<Option<String>, String> {
         self.fetch_text_mode(entry, url, label, true).await
     }
 
@@ -3126,6 +3266,51 @@ impl CrawlerStore {
             }
         }
         Ok(Some((video_url, title)))
+    }
+
+    /// 文章页解析：视频直链 + 标题 + 封面图（优先使用页面提供的首张海报图，多张取首张）。
+    pub async fn fetch_article_media_best_effort(
+        &self,
+        entry: &CrawlerEntry,
+        url: &str,
+        prefer_resolution: &str,
+    ) -> Result<Option<ArticleMedia>, String> {
+        let html = self
+            .fetch_text_paced(entry, url, "文章页面")
+            .await?
+            .ok_or_else(|| "文章页面不存在（HTTP 404）".to_string())?;
+        let title = if entry.manifest.article.title_regex.trim().is_empty() {
+            String::new()
+        } else {
+            Regex::new(entry.manifest.article.title_regex.trim())
+                .ok()
+                .and_then(|re| re.captures(&html))
+                .and_then(|caps| extract_capture(&caps, &entry.manifest.article.title_group, &["title"]))
+                .map(|s| decode_html_entities(s.trim()))
+                .unwrap_or_default()
+        };
+        let title = if title.is_empty() {
+            Regex::new(r"(?is)<title[^>]*>\s*([^<]+)\s*</title>")
+                .ok()
+                .and_then(|re| re.captures(&html))
+                .and_then(|caps| caps.get(1))
+                .map(|m| decode_html_entities(m.as_str().trim()))
+                .unwrap_or_default()
+        } else {
+            title
+        };
+        let cover_url = parse_article_images(&html, url)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        let video_url = parse_article_video_with_pref(entry, &html, prefer_resolution)
+            .map(|(u, _)| absolutize_url(url, &u))
+            .unwrap_or_default();
+        Ok(Some(ArticleMedia {
+            video_url,
+            title,
+            cover_url,
+        }))
     }
 
     /// 文章页解析：视频直链 + 标题 + 封面图，用于爬虫影院直接播放和海报展示。

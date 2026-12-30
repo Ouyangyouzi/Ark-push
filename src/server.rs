@@ -1296,6 +1296,7 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/userscript/latest.user.js", get(userscript_latest))
         .route("/plugins/sdk.js", get(plugin_sdk))
         .route("/hls.js", get(hls_script))
+        .route("/crawler-web", get(crawler_web_page))
         .route("/mpegts.js", get(mpegts_script))
         .route("/api/auth/login", post(auth_login))
         .route("/api/auth/logout", post(auth_logout))
@@ -1647,6 +1648,8 @@ pub fn build_router(st: Arc<AppState>) -> Router {
         .route("/api/plugins/{id}/uninstall", post(plugin_uninstall))
         .route("/api/plugins/{id}/config", post(plugin_config))
         .fallback(not_found);
+
+    let router = router.merge(crate::crawler_web::api_router());
 
     router
         // auth_middleware 在 cors 内层：401/302 等早退响应也必须带 CORS 头，
@@ -2349,6 +2352,15 @@ async fn serve_file(st: &AppState, rel: &str, ctype: &str) -> Response {
     }
 }
 
+async fn crawler_web_page() -> Response {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        crate::crawler_web::PAGE_HTML,
+    )
+        .into_response()
+}
+
 async fn index_page(State(st): State<Arc<AppState>>) -> Response {
     serve_file(&st, "index.html", "text/html; charset=utf-8").await
 }
@@ -2913,6 +2925,7 @@ async fn get_settings(State(st): State<Arc<AppState>>) -> Response {
         "crawler_web_autoplay": st.state.get_bool("crawler_web_autoplay", Some(true)).unwrap_or(true),
         "crawler_web_prefer_resolution": st.state.get_str("crawler_web_prefer_resolution", ""),
         "crawler_web_cache_ttl_min": st.state.get_setting("crawler_web_cache_ttl_min", json!(15)).as_i64().unwrap_or(15).clamp(1, 240),
+        "crawler_web_poster_ratio": st.state.get_str("crawler_web_poster_ratio", "2:3"),
         "crawler_web_port": crate::crawler_web::port(),
     }))
 }
@@ -2961,6 +2974,13 @@ async fn post_settings(State(st): State<Arc<AppState>>, body: Bytes) -> ApiResul
             }
             patch.insert(key.into(), Value::String(raw));
         }
+    }
+    if let Some(v) = body.get("crawler_web_poster_ratio") {
+        let raw = v.as_str().unwrap_or("").trim();
+        if raw != "2:3" && raw != "16:9" {
+            return Err(bad("crawler_web_poster_ratio 仅支持 2:3 或 16:9"));
+        }
+        patch.insert("crawler_web_poster_ratio".into(), Value::String(raw.to_string()));
     }
     if let Some(v) = body.get("crawler_web_title") {
         let raw = v.as_str().unwrap_or("").trim().to_string();

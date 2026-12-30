@@ -4,7 +4,7 @@
 //! 重启后重新抓取。视频由 `/api/crawler-web/stream` 带爬虫的 Cookie/UA/Referer 代理给浏览器，
 //! m3u8 会重写分片/密钥 URI，mp4 透传 Range。
 
-use crate::crawlers::CrawlerPost;
+use crate::crawlers::{parse_first_content_image, CrawlerPost};
 use crate::server::AppState;
 use axum::body::{Body, Bytes};
 use axum::extract::{Query, State};
@@ -19,7 +19,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 const DEFAULT_PORT: u16 = 5867;
-const PAGE_HTML: &str = include_str!("../ui/crawler-web.html");
+pub const PAGE_HTML: &str = include_str!("../ui/crawler-web.html");
 
 pub fn port() -> u16 {
     std::env::var("CRAWLER_WEB_PORT")
@@ -71,6 +71,7 @@ fn config_json(st: &AppState) -> Value {
         "autoplay": setting_bool(st, "crawler_web_autoplay", true),
         "prefer_resolution": st.state.get_str("crawler_web_prefer_resolution", ""),
         "cache_ttl_min": setting_i64(st, "crawler_web_cache_ttl_min", 15).clamp(1, 240),
+        "poster_ratio": st.state.get_str("crawler_web_poster_ratio", "2:3"),
         "port": port(),
     })
 }
@@ -95,8 +96,39 @@ fn author_key(crawler_id: &str, url: &str) -> String {
     format!("{}|{}", crawler_id.trim(), url.trim())
 }
 
+fn site_origin(entry: &crate::crawlers::CrawlerEntry) -> String {
+    let site = entry.manifest.site.trim();
+    if !site.is_empty() {
+        return site.trim_end_matches('/').to_string();
+    }
+    let s = entry.manifest.search.site.trim();
+    if !s.is_empty() {
+        return s.trim_end_matches('/').to_string();
+    }
+    entry.manifest.url.author_url.trim()
+        .split('/')
+        .take(3)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 fn authors_list(st: &AppState) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
+    // 每个已启用爬虫的「全部内容」入口（不依赖订阅）
+    for entry in st.crawlers.list().into_iter().filter(|e| e.manifest.enabled) {
+        let origin = site_origin(&entry);
+        if origin.is_empty() { continue; }
+        let key = author_key(&entry.manifest.id, &origin);
+        out.push(json!({
+            "id": key,
+            "name": entry.manifest.name,
+            "url": origin,
+            "crawler_id": entry.manifest.id,
+            "source": "all",
+            "avatar": "",
+            "post_count": 0,
+        }));
+    }
     let mut seen: HashSet<String> = HashSet::new();
     for sub in st.subscriptions.list() {
         if sub.source.eq_ignore_ascii_case("search") || sub.author_url.trim().is_empty() {
@@ -236,9 +268,32 @@ async fn posts_handler(
     if author_url.trim().is_empty() {
         return json_err(StatusCode::BAD_REQUEST, "缺少 author_url");
     }
-    let (entry, resolved) = match st.crawlers.resolve_for_subscription(&crawler_id, &author_url) {
-        Ok(x) => x,
-        Err(e) => return json_err(StatusCode::BAD_REQUEST, e),
+    // 「全部内容」入口：不依赖 url.match，直接读取爬虫站点列表页。
+    let is_all_site = !crawler_id.trim().is_empty()
+        && st.crawlers.get(crawler_id.trim()).map(|e| site_origin(&e) == author_url.trim().trim_end_matches('/')).unwrap_or(false);
+    let (entry, resolved) = if is_all_site {
+        let e = st.crawlers.get(crawler_id.trim()).filter(|e| e.manifest.enabled)
+            .unwrap_or_else(|| st.crawlers.list().into_iter().find(|e| e.manifest.enabled).unwrap());
+        let origin = author_url.trim().trim_end_matches('/').to_string();
+        let mut vars: HashMap<String, String> = HashMap::new();
+        vars.insert("origin".into(), origin.clone());
+        vars.insert("host".into(), url::Url::parse(&origin).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default());
+        vars.insert("base".into(), origin.clone());
+        vars.insert("author_id".into(), "all".to_string());
+        vars.insert("author_url".into(), origin.clone());
+        vars.insert("page".into(), "1".to_string());
+        vars.insert("next_page".into(), "2".to_string());
+        let r = crate::crawlers::ResolvedUrl {
+            raw: origin.clone(), origin: origin.clone(),
+            host: vars.get("host").cloned().unwrap_or_default(),
+            author_id: "all".into(), author_url: origin.clone(), vars, keyword: String::new(),
+        };
+        (e, r)
+    } else {
+        match st.crawlers.resolve_for_subscription(&crawler_id, &author_url) {
+            Ok(x) => x,
+            Err(e) => return json_err(StatusCode::BAD_REQUEST, e),
+        }
     };
     let key = author_key(&entry.manifest.id, &resolved.author_url);
     let ttl = cache_ttl(&st);
@@ -249,15 +304,42 @@ async fn posts_handler(
             }
         }
     }
+    if is_all_site {
+        let max_pages = q.get("pages").and_then(|s| s.parse::<u32>().ok()).unwrap_or(24);
+        let (author_name, posts) = match st.crawlers.fetch_site_posts_paced(&entry, &resolved.author_url, max_pages).await {
+            Ok(x) => x,
+            Err(e) => return json_err(StatusCode::BAD_GATEWAY, e),
+        };
+        let key = author_key(&entry.manifest.id, &resolved.author_url);
+        let name = if author_name.trim().is_empty() { entry.manifest.name.clone() } else { author_name };
+        cache().author_names.write().insert(key.clone(), name.clone());
+        let items: Vec<Value> = posts.iter().enumerate().map(|(i, p)| post_json(p, i)).collect();
+        let out = json!({
+            "ok": true,
+            "author": { "id": key, "name": name, "url": resolved.author_url, "crawler_id": entry.manifest.id, "source": "all" },
+            "posts": items,
+            "total": items.len(),
+            "cached": false,
+            "mode": "all",
+        });
+        {
+            let mut map = cache().posts.write();
+            map.retain(|_, (at, _)| at.elapsed() < ttl);
+            map.insert(key, (Instant::now(), out.clone()));
+        }
+        return json_ok(out);
+    }
     let (author_name, posts) = match st.crawlers.fetch_all_posts_paced(&entry, &resolved).await {
         Ok(x) => x,
         Err(e) => return json_err(StatusCode::BAD_GATEWAY, e),
     };
+    let first_html_for_avatar = st.crawlers.fetch_text_paced(&entry, &resolved.author_url, "作者主页").await.unwrap_or(None).unwrap_or_default();
     let name = if author_name.trim().is_empty() {
         resolved.author_id.clone()
     } else {
         author_name
     };
+    let avatar = parse_first_content_image(&first_html_for_avatar, &resolved.author_url);
     cache()
         .author_names
         .write()
@@ -322,9 +404,14 @@ async fn resolve_media(
         .entry_for_url_or_id(crawler_id, post_url)
         .ok_or_else(|| "未找到匹配该文章页的爬虫".to_string())?;
     let prefer = st.state.get_str("crawler_web_prefer_resolution", "");
+    let previous_cover = if !refresh {
+        cache().media.read().get(&key).and_then(|(_, v)| v.get("cover_url").and_then(Value::as_str).map(str::to_string)).unwrap_or_default()
+    } else {
+        String::new()
+    };
     let media = st
         .crawlers
-        .fetch_article_media(&entry, post_url, &prefer)
+        .fetch_article_media_best_effort(&entry, post_url, &prefer)
         .await?;
     let Some(media) = media else {
         let val = json!({
@@ -343,13 +430,35 @@ async fn resolve_media(
         }
         return Ok(Some(val));
     };
+    let cover_url = if media.cover_url.is_empty() { previous_cover } else { media.cover_url };
+    if cover_url.to_ascii_lowercase().contains(".m3u8") || cover_url.to_ascii_lowercase().contains(".mp4") {
+        // 视频直链不是海报，忽略
+        let val = json!({
+            "ok": true,
+            "has_video": !media.video_url.is_empty(),
+            "video_url": media.video_url,
+            "title": media.title,
+            "cover_url": "",
+            "post_url": post_url,
+            "referer": post_url,
+            "crawler_id": entry.manifest.id,
+            "is_hls": media.video_url.to_ascii_lowercase().contains(".m3u8"),
+        });
+        {
+            let mut map = cache().media.write();
+            map.retain(|_, (at, _)| at.elapsed() < ttl);
+            map.insert(key, (Instant::now(), val.clone()));
+        }
+        return Ok(Some(val));
+    }
+    let has_video = !media.video_url.is_empty();
     let is_hls = media.video_url.to_ascii_lowercase().contains(".m3u8");
     let val = json!({
         "ok": true,
-        "has_video": true,
+        "has_video": has_video,
         "video_url": media.video_url,
         "title": media.title,
-        "cover_url": media.cover_url,
+        "cover_url": cover_url,
         "post_url": post_url,
         "referer": post_url,
         "crawler_id": entry.manifest.id,
@@ -621,11 +730,8 @@ async fn hls_handler(State(st): State<Arc<AppState>>) -> Response {
     }
 }
 
-pub fn router(st: Arc<AppState>) -> Router {
+pub fn api_router() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/", get(page_handler))
-        .route("/crawler-web", get(page_handler))
-        .route("/hls.js", get(hls_handler))
         .route("/api/crawler-web/config", get(config_handler))
         .route("/api/crawler-web/crawlers", get(crawlers_handler))
         .route("/api/crawler-web/authors", get(authors_get).post(authors_post))
@@ -634,6 +740,14 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/crawler-web/media", get(media_handler))
         .route("/api/crawler-web/stream", get(stream_handler).head(stream_handler))
         .route("/api/crawler-web/cover", get(cover_handler))
+}
+
+pub fn router(st: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/", get(page_handler))
+        .route("/crawler-web", get(page_handler))
+        .route("/hls.js", get(hls_handler))
+        .merge(api_router())
         .with_state(st)
 }
 
@@ -644,7 +758,7 @@ pub fn spawn(st: Arc<AppState>) {
         match tokio::net::TcpListener::bind(&addr).await {
             Ok(listener) => {
                 tracing::info!("爬虫影院预览端口监听 http://{addr}/");
-                if let Err(e) = axum::serve(listener, router(st)).await {
+                if let Err(e) = axum::serve(listener, router(st.clone())).await {
                     tracing::warn!("爬虫影院服务异常退出: {e}");
                 }
             }
@@ -676,6 +790,17 @@ mod tests {
         assert_eq!(resolve_url(base, "seg.ts"), "https://site.example.com/media/video/seg.ts");
         assert_eq!(resolve_url(base, "../key.bin"), "https://site.example.com/media/key.bin");
         assert_eq!(resolve_url(base, "https://cdn.example.com/a.ts"), "https://cdn.example.com/a.ts");
+    }
+
+    #[test]
+    fn parses_first_image_and_skips_ads() {
+        let html = r#"<html><head><meta property="og:image" content="/img/ad-banner.jpg"></head><body>
+          <img src="/img/favicon.png"><img data-src="/img/poster1.jpg"><img src="/img/poster2.jpg">
+          <video poster="/img/video-poster.jpg" src="/v.mp4"></video></body></html>"#;
+        let base = "https://site.example.com/post/1/";
+        assert_eq!(parse_first_content_image(html, base), "https://site.example.com/img/poster1.jpg");
+        let html2 = r#"<html><head><meta property="og:image" content="https://cdn.example.com/og-cover.jpg"></head><body><img src="/img/a.jpg"></body></html>"#;
+        assert_eq!(parse_first_content_image(html2, base), "https://cdn.example.com/og-cover.jpg");
     }
 
     #[test]

@@ -15,10 +15,12 @@
     font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
     min-height:100%;}
   body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);}
-  .wrap{max-width:1180px;margin:0 auto;padding:14px 14px 40px;}
+  .wrap{max-width:1280px;margin:0 auto;padding:14px 16px 110px;}
   header.top{display:flex;align-items:center;gap:10px;margin-bottom:14px;}
-  .logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,var(--accent),var(--accent2));
-    display:flex;align-items:center;justify-content:center;font-size:20px;flex:0 0 auto;}
+  .server-dot{width:38px;height:38px;border-radius:50%;border:1px solid rgba(255,255,255,.25);
+    background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;flex:0 0 auto;
+    box-shadow:0 0 0 4px rgba(108,140,255,.14);}
   .top h1{font-size:20px;margin:0;line-height:1.2;}
   .top .sub{font-size:12px;color:var(--muted);margin-top:2px;}
   .spacer{flex:1;}
@@ -28,12 +30,13 @@
   .btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));border:none;color:#fff;font-weight:650;}
   .btn.ghost{background:transparent;}
   .btn.sm{padding:6px 10px;font-size:13px;border-radius:9px;}
+  .btn.on{background:rgba(108,140,255,.22);border-color:rgba(108,140,255,.6);color:#dfe7ff;}
   .add-bar{display:flex;gap:8px;flex-wrap:wrap;background:var(--bg2);border:1px solid var(--line);
     border-radius:14px;padding:10px;margin-bottom:16px;}
   .add-bar input{flex:1;min-width:180px;background:#0e111a;border:1px solid var(--line);border-radius:10px;padding:9px 11px;outline:none;}
   .add-bar select{background:#0e111a;border:1px solid var(--line);border-radius:10px;padding:9px 11px;max-width:200px;}
   .add-bar input:focus,.add-bar select:focus{border-color:var(--accent);}
-  .authors{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;}
+  .authors{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;}
   .author-card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;cursor:pointer;
     display:flex;flex-direction:column;gap:8px;min-width:0;transition:border-color .15s,transform .15s;}
   .author-card:active{transform:scale(.98)}
@@ -43,59 +46,89 @@
   .avatar img{width:100%;height:100%;object-fit:cover;}
   .author-name{font-weight:650;font-size:15px;word-break:break-word;line-height:1.35;}
   .author-meta{font-size:12px;color:var(--muted);word-break:break-all;}
-  .section-title{display:flex;align-items:center;gap:10px;margin:16px 0 10px;font-size:14px;color:var(--muted);}
+  .section-title{display:flex;align-items:center;gap:10px;margin:14px 0 10px;font-size:14px;color:var(--muted);}
   .section-title b{color:var(--text);font-size:16px;}
-  .posts{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;}
-  @media (min-width:700px){ .posts{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:16px;} .authors{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));} }
-  .post-card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;
-    display:flex;flex-direction:column;min-width:0;transition:transform .15s,border-color .15s;}
-  .post-card:active{transform:scale(.98)}
-  .post-card:hover{border-color:rgba(108,140,255,.55)}
-  .poster{position:relative;width:100%;aspect-ratio:16/10;background:linear-gradient(135deg,#1c2540,#2a2146 55%,#3a2440);
-    display:flex;align-items:center;justify-content:center;overflow:hidden;}
-  .poster img{width:100%;height:100%;object-fit:cover;display:block;}
-  .poster .ph{font-size:12px;color:rgba(255,255,255,.55);padding:8px;text-align:center;word-break:break-word;
-    display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;}
-  .poster .badge{position:absolute;left:8px;top:8px;background:rgba(0,0,0,.55);border-radius:6px;padding:2px 6px;font-size:11px;color:#fff;}
-  .post-body{padding:9px 10px 11px;display:flex;flex-direction:column;gap:4px;min-width:0;}
-  .post-title{font-size:13.5px;font-weight:600;line-height:1.4;word-break:break-word;
+  .posts{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:14px;}
+  body.ratio-16x9 .posts{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));}
+  @media (min-width:700px){
+    .posts{grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:16px;}
+    body.ratio-16x9 .posts{grid-template-columns:repeat(auto-fill,minmax(220px,1fr));}
+    .authors{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));}
+  }
+  .post-card{background:transparent;border:none;cursor:pointer;display:flex;flex-direction:column;min-width:0;padding:0;text-align:left;}
+  .post-card:active .poster{transform:scale(.985)}
+  .poster{position:relative;width:100%;aspect-ratio:2/3;border-radius:10px;overflow:hidden;background:linear-gradient(155deg,#1c2540,#2a2146 55%,#3a2440);transition:transform .15s;}
+  body.ratio-16x9 .poster{aspect-ratio:16/9;}
+  .poster img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;}
+  .poster .ph{position:absolute;inset:0;font-size:12px;color:rgba(255,255,255,.6);padding:12px;text-align:center;
+    display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;align-items:center;justify-content:center;}
+  .poster .badge{position:absolute;left:7px;top:7px;background:rgba(0,0,0,.65);border-radius:6px;padding:2px 6px;font-size:10.5px;color:#fff;z-index:2;}
+  .post-body{padding:7px 2px 4px;display:flex;flex-direction:column;gap:2px;min-width:0;}
+  .post-title{font-size:12.5px;font-weight:600;line-height:1.35;word-break:break-word;
     display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
-  .post-date{font-size:11.5px;color:var(--muted);}
+  .post-date{font-size:11px;color:var(--muted);}
+  body.ratio-16x9 .post-title{font-size:14px;}
   .empty{color:var(--muted);text-align:center;padding:26px 10px;font-size:13px;}
   .hidden{display:none!important;}
   .status-line{font-size:12px;color:var(--muted);margin:8px 0;}
-  .toast{position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);
+  .toast{position:fixed;left:50%;bottom:calc(78px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);
     background:rgba(20,24,36,.96);border:1px solid var(--line);color:var(--text);padding:10px 16px;border-radius:999px;
     font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:100;max-width:88vw;text-align:center;}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
-  /* detail / player modal */
-  .modal{position:fixed;inset:0;z-index:60;background:rgba(5,7,12,.82);backdrop-filter:blur(8px);
+  /* server switcher */
+  .server-overlay{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:70;}
+  .server-pop{position:fixed;left:14px;top:62px;width:min(300px,calc(100vw - 28px));z-index:71;
+    background:#161b2a;border:1px solid var(--line);border-radius:16px;padding:10px;box-shadow:0 18px 50px rgba(0,0,0,.45);max-height:70vh;overflow:auto;}
+  .server-pop-head{font-size:12px;color:var(--muted);padding:4px 8px 8px;}
+  .server-item{display:flex;align-items:center;gap:10px;width:100%;border:1px solid transparent;border-radius:10px;padding:9px 10px;
+    background:transparent;cursor:pointer;text-align:left;color:var(--text);}
+  .server-item:hover{background:rgba(255,255,255,.05)}
+  .server-item.active{background:rgba(108,140,255,.16);border-color:rgba(108,140,255,.45)}
+  .server-ic{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));
+    display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:#fff;flex:0 0 auto;}
+  .server-name{flex:1;min-width:0;font-size:13.5px;font-weight:650;word-break:break-word;}
+  .server-sub{font-size:11px;color:var(--muted);}
+  /* bottom dock */
+  .dock{position:fixed;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:50;
+    display:flex;gap:6px;padding:6px;background:rgba(20,25,38,.94);border:1px solid var(--line);border-radius:999px;
+    box-shadow:0 10px 34px rgba(0,0,0,.45);backdrop-filter:blur(10px);}
+  .dock-btn{border:none;background:transparent;color:var(--muted);border-radius:999px;padding:9px 16px;cursor:pointer;
+    font-size:13.5px;font-weight:650;display:flex;align-items:center;gap:6px;white-space:nowrap;}
+  .dock-btn.on{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;}
+  /* settings modal */
+  .modal{position:fixed;inset:0;z-index:80;background:rgba(5,7,12,.78);backdrop-filter:blur(6px);
     display:flex;align-items:flex-end;justify-content:center;}
   @media (min-width:700px){.modal{align-items:center;}}
-  .sheet{background:#121622;border:1px solid var(--line);width:100%;max-width:760px;max-height:94vh;overflow:auto;
-    border-radius:20px 20px 0 0;padding:14px 14px calc(18px + env(safe-area-inset-bottom));}
+  .sheet{background:#121622;border:1px solid var(--line);width:100%;max-width:520px;max-height:92vh;overflow:auto;
+    border-radius:20px 20px 0 0;padding:14px 16px calc(18px + env(safe-area-inset-bottom));}
   @media (min-width:700px){.sheet{border-radius:20px;}}
-  .sheet-head{display:flex;align-items:center;gap:8px;margin-bottom:10px;}
-  .sheet-head b{font-size:15px;flex:1;min-width:0;word-break:break-word;}
+  .sheet-head{display:flex;align-items:center;gap:8px;margin-bottom:14px;}
+  .sheet-head b{font-size:16px;flex:1;}
+  .cw-field{display:flex;flex-direction:column;gap:6px;margin-bottom:13px;}
+  .cw-field > label{font-size:12.5px;color:var(--muted);font-weight:650;}
+  .cw-field input,.cw-field select{width:100%;height:38px;padding:0 11px;border-radius:9px;background:#0e111a;border:1px solid var(--line);outline:none;}
+  .cw-field input:focus,.cw-field select:focus{border-color:var(--accent);}
+  .cw-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line);}
+  .cw-row .sub{font-size:11.5px;color:var(--muted);margin-top:2px;}
+  .cw-switch{width:44px;height:25px;border-radius:999px;border:none;background:#3a4052;position:relative;cursor:pointer;flex:0 0 auto;}
+  .cw-switch::after{content:"";position:absolute;top:3px;left:3px;width:19px;height:19px;border-radius:50%;background:#fff;transition:.18s;}
+  .cw-switch.on{background:var(--ok);}
+  .cw-switch.on::after{transform:translateX(19px);}
+  .hint{font-size:12px;color:var(--muted);line-height:1.55;}
+  /* detail / player */
   .player-box{background:#000;border-radius:14px;overflow:hidden;aspect-ratio:16/9;width:100%;display:flex;align-items:center;justify-content:center;position:relative;}
   .player-box video{width:100%;height:100%;background:#000;display:block;}
   .player-box .play-cover{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35);cursor:pointer;}
   .play-cover .play-btn{width:64px;height:64px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));
     display:flex;align-items:center;justify-content:center;font-size:26px;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.4);}
-  .detail-cover{width:100%;max-height:260px;object-fit:cover;border-radius:14px;margin-bottom:10px;background:#1a2033;}
+  .detail-cover{width:100%;max-height:220px;object-fit:contain;border-radius:12px;margin-bottom:10px;background:#0e111a;}
   .detail-title{font-size:17px;font-weight:700;line-height:1.4;margin:4px 0 6px;word-break:break-word;}
   .detail-meta{font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;}
   .detail-actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;}
-  .hint{font-size:12px;color:var(--muted);line-height:1.55;}
-  .back{display:inline-flex;align-items:center;gap:4px;}
   @media (max-width:480px){
-    .wrap{padding:10px 10px 28px;}
+    .wrap{padding:10px 10px 100px;}
     .top h1{font-size:18px;}
-    .add-bar{padding:8px;}
-    .authors{grid-template-columns:repeat(2,minmax(0,1fr));}
     .posts{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
-    .poster{aspect-ratio:4/3;}
-    .post-title{font-size:12.5px;}
     .sheet{max-height:96vh;padding:12px 12px calc(16px + env(safe-area-inset-bottom));}
   }
 </style>
@@ -103,39 +136,85 @@
 <body>
 <div class="wrap">
   <header class="top">
-    <div class="logo">🎬</div>
+    <button class="server-dot" id="btnServer" title="选择爬虫">ALL</button>
     <div>
       <h1 id="pageTitle">爬虫影院</h1>
-      <div class="sub" id="pageSub">直接抓取 · 直接播放 · 不保存文件</div>
+      <div class="sub" id="pageSub">全部内容 · 直接播放 · 不保存文件</div>
     </div>
     <div class="spacer"></div>
     <button class="btn sm ghost hidden" id="btnBack">← 返回</button>
     <button class="btn sm ghost" id="btnReload">刷新</button>
+    <button class="btn sm ghost" id="btnSettings" title="设置">⚙</button>
   </header>
 
   <section id="homeView">
     <div class="add-bar">
       <select id="crawlerSel" title="爬虫（自动识别可留空）"><option value="">自动识别爬虫</option></select>
-      <input id="authorInput" type="text" autocomplete="off" placeholder="粘贴作者主页链接，例如 https://example.com/author/123/">
+      <input id="authorInput" type="text" autocomplete="off" placeholder="粘贴作者主页链接，临时添加（只存内存）">
       <button class="btn primary" id="btnAddAuthor">添加作者</button>
     </div>
-    <div class="section-title"><b>发布者</b><span id="authorsCount"></span></div>
+    <div class="section-title"><b id="homeSectionTitle">全部内容</b><span id="authorsCount"></span></div>
     <div class="authors" id="authorsList"><div class="empty">加载中…</div></div>
   </section>
 
   <section id="authorView" class="hidden">
-    <div class="section-title"><b id="authorTitle">作者</b><span id="postsCount"></span></div>
+    <div class="section-title"><b id="authorTitle">作品</b><span id="postsCount"></span></div>
     <div class="status-line" id="authorStatus"></div>
     <div class="posts" id="postsList"></div>
   </section>
 </div>
 
-<div class="modal hidden" id="detailModal">
+<div class="server-overlay hidden" id="serverOverlay"></div>
+<div class="server-pop hidden" id="serverPop">
+  <div class="server-pop-head">选择爬虫（切换内容源）</div>
+  <div id="serverList"></div>
+</div>
+
+<nav class="dock" aria-label="底部导航">
+  <button class="dock-btn on" id="dockAll">全部</button>
+  <button class="dock-btn" id="dockSubs">订阅</button>
+</nav>
+
+<div class="modal hidden" id="settingsModal">
   <div class="sheet">
-    <div class="sheet-head">
-      <b id="detailHeadTitle">视频详情</b>
-      <button class="btn sm ghost" id="btnCloseDetail">关闭</button>
+    <div class="sheet-head"><b>爬虫影院设置</b><button class="btn sm ghost" id="btnCloseSettings">关闭</button></div>
+    <div class="cw-field">
+      <label for="setTitle">影院标题</label>
+      <input id="setTitle" type="text" maxlength="40" placeholder="爬虫影院">
     </div>
+    <div class="cw-row">
+      <div><div style="font-weight:650">海报比例</div><div class="sub">2:3 竖版海报（Emby 风格）或 16:9 横版</div></div>
+      <select id="setRatio" style="width:120px;height:34px"><option value="2:3">2:3 竖版</option><option value="16:9">16:9 横版</option></select>
+    </div>
+    <div class="cw-row">
+      <div><div style="font-weight:650">默认只展示视频</div><div class="sub">进入作者页时检查文章页，过滤无视频作品</div></div>
+      <button class="cw-switch" id="setOnlyVideo"></button>
+    </div>
+    <div class="cw-row">
+      <div><div style="font-weight:650">点击播放后自动开始</div><div class="sub">手机浏览器可能仍需手动点一次播放</div></div>
+      <button class="cw-switch" id="setAutoplay"></button>
+    </div>
+    <div class="cw-field" style="margin-top:12px">
+      <label for="setResolution">优先分辨率</label>
+      <select id="setResolution">
+        <option value="">自动（按爬虫解析顺序）</option>
+        <option value="2160">2160p / 4K</option><option value="1080">1080p</option>
+        <option value="720">720p</option><option value="480">480p</option>
+        <option value="360">360p</option><option value="240">240p</option>
+      </select>
+    </div>
+    <div class="cw-field">
+      <label for="setTtl">内存缓存时间（分钟）</label>
+      <input id="setTtl" type="number" min="1" max="240" step="1" value="15">
+    </div>
+    <div class="hint" id="setHint">设置直接写入 Ark-push，电脑和手机端共用。</div>
+    <div style="margin-top:12px;display:flex;gap:8px"><button class="btn primary" id="btnSaveSettings">保存设置</button></div>
+  </div>
+</div>
+
+<div class="modal hidden" id="detailModal">
+  <div class="sheet" style="max-width:760px">
+    <div class="sheet-head"><b id="detailHeadTitle">视频详情</b><button class="btn sm ghost" id="btnCloseDetail">关闭</button></div>
     <img id="detailCover" class="detail-cover hidden" alt="">
     <div class="detail-title" id="detailTitle"></div>
     <div class="detail-meta" id="detailMeta"></div>
@@ -148,7 +227,7 @@
       <a class="btn ghost" id="btnSource" target="_blank" rel="noopener">打开原网页 ↗</a>
       <button class="btn ghost" id="btnReloadMedia">重新解析</button>
     </div>
-    <div class="hint" id="detailHint">点击播放后由后端带爬虫 Cookie/Referer 代理视频流；不保存文件。</div>
+    <div class="hint" id="detailHint">由后端带爬虫 Cookie/Referer 代理播放；不保存文件。</div>
   </div>
 </div>
 
@@ -159,24 +238,76 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
-  const state = { cfg: null, authors: [], author: null, posts: [], hls: null, current: null, checkAbort: 0 };
+  const state = { cfg: null, crawlers: [], authors: [], subs: [], author: null, posts: [],
+    hls: null, current: null, checkAbort: 0, mode: "all", crawlerId: "" };
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
   let toastTimer = null;
   function toast(msg, isErr){
-    const el = $("toast");
-    el.textContent = msg;
+    const el = $("toast"); el.textContent = msg;
     el.style.borderColor = isErr ? "rgba(255,122,122,.5)" : "var(--line)";
-    el.classList.add("show");
-    clearTimeout(toastTimer);
+    el.classList.add("show"); clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
   }
   async function api(path, opts){
     const r = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}));
-    const txt = await r.text();
-    let d = null;
+    const txt = await r.text(); let d = null;
     try { d = JSON.parse(txt); } catch(e){}
     if (!r.ok || (d && d.ok === false)) throw new Error((d && (d.error || d.message)) || txt.trim() || ("HTTP " + r.status));
     return d || { ok: true };
+  }
+  function setSettingsFromApi(d){
+    state.cfg = Object.assign({}, state.cfg || {}, d || {});
+    const ratio = state.cfg.poster_ratio === "16:9" ? "16:9" : "2:3";
+    document.body.classList.toggle("ratio-16x9", ratio === "16:9");
+    if (state.cfg.title){ $("pageTitle").textContent = state.cfg.title; document.title = state.cfg.title; }
+    $("setTitle").value = state.cfg.title || "爬虫影院";
+    $("setRatio").value = ratio;
+    $("setResolution").value = state.cfg.prefer_resolution || "";
+    $("setTtl").value = state.cfg.cache_ttl_min || 15;
+    $("setOnlyVideo").classList.toggle("on", state.cfg.only_video !== false);
+    $("setAutoplay").classList.toggle("on", state.cfg.autoplay !== false);
+  }
+  async function loadConfig(){
+    try {
+      const d = await api("/api/crawler-web/config");
+      setSettingsFromApi(d);
+      if (!d.enabled){
+        $("authorsList").innerHTML = '<div class="empty">爬虫影院未启用，请到 Ark-push「增强功能 → 爬虫影院」打开开关。</div>';
+        return false;
+      }
+      return true;
+    } catch(e){
+      $("authorsList").innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>';
+      return false;
+    }
+  }
+  async function loadCrawlers(){
+    try {
+      const d = await api("/api/crawler-web/crawlers");
+      state.crawlers = d.items || [];
+      const opts = ['<option value="">自动识别爬虫</option>'].concat(state.crawlers.map(c =>
+        '<option value="' + esc(c.id) + '">' + esc(c.name || c.id) + '</option>'));
+      $("crawlerSel").innerHTML = opts.join("");
+      renderServerList();
+    } catch(e){}
+  }
+  function renderServerList(){
+    const items = [{ id: "", name: "全部爬虫", sub: "所有已启用爬虫的内容" }]
+      .concat(state.crawlers.map(c => ({ id: c.id, name: c.name || c.id, sub: c.site || "" })));
+    $("serverList").innerHTML = items.map((c, i) =>
+      '<button class="server-item' + (state.crawlerId === c.id ? ' active' : '') + '" data-server-idx="' + i + '">'
+      + '<span class="server-ic">' + esc((c.name || "A").slice(0, 2).toUpperCase()) + '</span>'
+      + '<span class="server-name">' + esc(c.name) + '<div class="server-sub">' + esc(c.sub) + '</div></span>'
+      + (state.crawlerId === c.id ? '<span style="color:var(--ok)">✓</span>' : '')
+      + '</button>').join("");
+    const label = state.crawlerId
+      ? (state.crawlers.find(c => c.id === state.crawlerId)?.name || "ALL")
+      : "ALL";
+    $("btnServer").textContent = label.replace(/[^\x00-\x7F]/g, "").slice(0, 2).toUpperCase() || (state.crawlerId ? label.slice(0, 1) : "ALL");
+  }
+  function toggleServerPop(show){
+    $("serverPop").classList.toggle("hidden", !show);
+    $("serverOverlay").classList.toggle("hidden", !show);
   }
   function streamUrl(media){
     return "/api/crawler-web/stream?url=" + encodeURIComponent(media.video_url)
@@ -191,47 +322,29 @@
   }
   function initial(name){ return String(name || "?").trim().slice(0, 1).toUpperCase() || "?"; }
 
-  async function loadConfig(){
-    try {
-      state.cfg = await api("/api/crawler-web/config");
-      if (state.cfg.title){
-        $("pageTitle").textContent = state.cfg.title;
-        document.title = state.cfg.title;
-      }
-      if (!state.cfg.enabled){
-        $("authorsList").innerHTML = '<div class="empty">爬虫影院未启用，请到 Ark-push「增强功能 → 爬虫影院」打开开关。</div>';
-        return false;
-      }
-      return true;
-    } catch(e){
-      $("authorsList").innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>';
-      return false;
-    }
-  }
-  async function loadCrawlers(){
-    try {
-      const d = await api("/api/crawler-web/crawlers");
-      const sel = $("crawlerSel");
-      const opts = ['<option value="">自动识别爬虫</option>'].concat((d.items || []).map(c =>
-        '<option value="' + esc(c.id) + '">' + esc(c.name || c.id) + (c.site ? ' · ' + esc(c.site) : '') + '</option>'));
-      sel.innerHTML = opts.join("");
-    } catch(e){}
-  }
   async function loadAuthors(){
     const list = $("authorsList");
     try {
       const d = await api("/api/crawler-web/authors");
-      state.authors = d.items || [];
-      $("authorsCount").textContent = state.authors.length ? (state.authors.length + " 位") : "";
-      if (!state.authors.length){
-        list.innerHTML = '<div class="empty">还没有作者。上方粘贴作者主页链接，或先在「增强功能 → 订阅下载」添加作者订阅。</div>';
+      const all = d.items || [];
+      state.subs = all.filter(a => a.source === "subscription");
+      let items = state.mode === "subs" ? state.subs : all;
+      if (state.crawlerId) items = items.filter(a =>
+        a.crawler_id === state.crawlerId || a.source === "all" && a.crawler_id === state.crawlerId);
+      state.authors = items;
+      $("authorsCount").textContent = items.length ? (items.length + " 位") : "";
+      $("homeSectionTitle").textContent = state.mode === "subs" ? "我的订阅" : (state.crawlerId ? "该爬虫内容" : "全部内容");
+      if (!items.length){
+        list.innerHTML = state.mode === "subs"
+          ? '<div class="empty">还没有订阅作者，请先在 Ark-push「订阅下载」添加作者订阅。</div>'
+          : '<div class="empty">没有可用爬虫。请先在「增强功能 → 爬虫」添加并启用爬虫。</div>';
         return;
       }
-      list.innerHTML = state.authors.map((a, i) =>
+      list.innerHTML = items.map((a, i) =>
         '<div class="author-card" data-author-idx="' + i + '">'
-        + '<div class="avatar">' + (a.avatar ? '<img src="' + esc(a.avatar) + '" alt="">' : esc(initial(a.name))) + '</div>'
+        + '<div class="avatar">' + (a.avatar ? '<img loading="lazy" src="' + esc(a.avatar) + '" alt="" onerror="this.remove()">' : esc(initial(a.name))) + '</div>'
         + '<div class="author-name">' + esc(a.name || a.url) + '</div>'
-        + '<div class="author-meta">' + esc(a.source === "subscription" ? "订阅作者" : "手动添加") + '</div>'
+        + '<div class="author-meta">' + esc(a.source === "all" ? "全部内容" : (a.source === "subscription" ? "订阅作者" : "手动添加")) + '</div>'
         + '</div>').join("");
     } catch(e){
       list.innerHTML = '<div class="empty">作者加载失败：' + esc(e.message) + '</div>';
@@ -239,31 +352,27 @@
   }
 
   function showHome(){
-    state.checkAbort++;
-    state.author = null;
-    state.posts = [];
+    state.checkAbort++; state.author = null; state.posts = [];
     $("homeView").classList.remove("hidden");
     $("authorView").classList.add("hidden");
     $("btnBack").classList.add("hidden");
-    $("pageSub").textContent = "直接抓取 · 直接播放 · 不保存文件";
+    $("pageSub").textContent = state.mode === "subs" ? "订阅内容 · 直接播放" : "全部内容 · 直接播放 · 不保存文件";
     $("pageTitle").textContent = (state.cfg && state.cfg.title) || "爬虫影院";
+    loadAuthors();
   }
   function showAuthor(){
     $("homeView").classList.add("hidden");
     $("authorView").classList.remove("hidden");
     $("btnBack").classList.remove("hidden");
-    $("pageSub").textContent = "作者作品 · 按发布顺序";
-    $("pageTitle").textContent = (state.cfg && state.cfg.title) || "爬虫影院";
+    $("pageSub").textContent = "按发布顺序 · 直接播放";
   }
 
   async function openAuthor(author){
-    state.author = author;
-    state.posts = [];
-    state.checkAbort++;
+    state.author = author; state.posts = []; state.checkAbort++;
     showAuthor();
     $("authorTitle").textContent = author.name || author.url;
     $("postsCount").textContent = "";
-    $("authorStatus").textContent = "正在读取作者主页…";
+    $("authorStatus").textContent = "正在读取作品…";
     $("postsList").innerHTML = "";
     try {
       const d = await api("/api/crawler-web/posts?crawler_id=" + encodeURIComponent(author.crawler_id || "")
@@ -274,38 +383,36 @@
       $("postsCount").textContent = state.posts.length ? (state.posts.length + " 个作品") : "";
       $("authorStatus").textContent = "";
       renderPosts();
-      if (state.cfg && state.cfg.only_video) checkVideos();
+      if (state.cfg && state.cfg.only_video !== false) checkVideos();
+      else $("postsCount").textContent = state.posts.length + " 个作品";
     } catch(e){
       $("authorStatus").textContent = "读取失败：" + e.message;
     }
   }
 
+  function postHtml(p){
+    const idx = state.posts.indexOf(p);
+    const cover = p.cover_url ? coverProxy(p.cover_url, p.crawler_id, p.url) : "";
+    return '<div class="post-card" data-post-idx="' + idx + '">'
+      + '<div class="poster">'
+      + (cover ? '<img loading="lazy" src="' + esc(cover) + '" alt="" onerror="this.style.display=\'none\';if(this.nextElementSibling)this.nextElementSibling.style.display=\'flex\'">' : '')
+      + '<div class="ph"' + (cover ? ' style="display:none"' : '') + '>' + esc(p.title || p.id) + '</div>'
+      + (p.date ? '<span class="badge">' + esc(String(p.date).slice(0, 10)) + '</span>' : '')
+      + '</div>'
+      + '<div class="post-body"><div class="post-title">' + esc(p.title || p.id) + '</div>'
+      + '<div class="post-date">' + esc(p.date || "") + '</div></div>'
+      + '</div>';
+  }
   function renderPosts(){
     const wrap = $("postsList");
-    if (!state.posts.length){
-      wrap.innerHTML = '<div class="empty">没有作品</div>';
-      return;
-    }
-    wrap.innerHTML = state.posts.map((p, i) => {
-      const cover = p.cover_url ? coverProxy(p.cover_url, p.crawler_id, p.url) : "";
-      return '<div class="post-card" data-post-idx="' + i + '">'
-        + '<div class="poster">'
-        + (cover ? '<img loading="lazy" src="' + esc(cover) + '" alt="" onerror="this.style.display=\'none\';if(this.nextElementSibling)this.nextElementSibling.style.display=\'\'">' : '')
-        + '<div class="ph"' + (cover ? ' style="display:none"' : '') + '>' + esc(p.title || p.id) + '</div>'
-        + (p.date ? '<span class="badge">' + esc(String(p.date).slice(0, 10)) + '</span>' : '')
-        + '</div>'
-        + '<div class="post-body"><div class="post-title">' + esc(p.title || p.id) + '</div>'
-        + '<div class="post-date">' + esc(p.date || "") + '</div></div>'
-        + '</div>';
-    }).join("");
+    wrap.innerHTML = state.posts.length ? state.posts.map(postHtml).join("") : '<div class="empty">没有作品</div>';
   }
 
   async function checkVideos(){
     const token = state.checkAbort;
     const queue = state.posts.slice();
     const total = queue.length;
-    let done = 0, ok = 0, fail = 0;
-    const concurrency = 2;
+    let done = 0, fail = 0;
     const worker = async () => {
       while (queue.length && token === state.checkAbort){
         const p = queue.shift();
@@ -317,34 +424,15 @@
             p._hide = true;
             fail++;
           } else {
-            ok++;
             if (d.cover_url) p.cover_url = d.cover_url;
             if (d.title && !p.title) p.title = d.title;
           }
-        } catch(e){
-          // 解析失败时不误删，保留卡片
-          ok++;
-        }
+        } catch(e){}
         done++;
         if (done % 2 === 0 || done === total){
           $("authorStatus").textContent = "正在筛选视频 " + done + "/" + total + "（无视频 " + fail + "）";
           const visible = state.posts.filter(x => !x._hide);
-          const wrap = $("postsList");
-          if (visible.length){
-            wrap.innerHTML = visible.map((p) => {
-              const idx = state.posts.indexOf(p);
-              const cover = p.cover_url ? coverProxy(p.cover_url, p.crawler_id, p.url) : "";
-              return '<div class="post-card" data-post-idx="' + idx + '">'
-                + '<div class="poster">'
-                + (cover ? '<img loading="lazy" src="' + esc(cover) + '" alt="" onerror="this.style.display=\'none\';if(this.nextElementSibling)this.nextElementSibling.style.display=\'\'">' : '')
-                + '<div class="ph"' + (cover ? ' style="display:none"' : '') + '>' + esc(p.title || p.id) + '</div>'
-                + (p.date ? '<span class="badge">' + esc(String(p.date).slice(0, 10)) + '</span>' : '')
-                + '</div>'
-                + '<div class="post-body"><div class="post-title">' + esc(p.title || p.id) + '</div>'
-                + '<div class="post-date">' + esc(p.date || "") + '</div></div>'
-                + '</div>';
-            }).join("");
-          }
+          if (visible.length) $("postsList").innerHTML = visible.map(postHtml).join("");
         }
       }
     };
@@ -353,6 +441,7 @@
     const visible = state.posts.filter(x => !x._hide);
     $("postsCount").textContent = visible.length + " 个视频";
     $("authorStatus").textContent = visible.length ? "" : "没有解析到可播放视频";
+    if (visible.length) $("postsList").innerHTML = visible.map(postHtml).join("");
   }
 
   function destroyPlayer(){
@@ -361,20 +450,18 @@
     try { v.pause(); v.removeAttribute("src"); v.load(); } catch(e){}
   }
   async function openDetail(p){
-    state.current = p;
-    destroyPlayer();
+    state.current = p; destroyPlayer();
     $("playCover").classList.remove("hidden");
     $("detailHeadTitle").textContent = "视频详情";
     $("detailTitle").textContent = p.title || p.id || "";
     $("detailMeta").textContent = [state.author && state.author.name, p.date].filter(Boolean).join(" · ");
     $("btnSource").href = p.url || "#";
-    const cover = p.cover_url ? coverProxy(p.cover_url, p.crawler_id, p.url) : "";
     const img = $("detailCover");
     img.onerror = () => img.classList.add("hidden");
+    const cover = p.cover_url ? coverProxy(p.cover_url, p.crawler_id, p.url) : "";
     if (cover){ img.src = cover; img.classList.remove("hidden"); } else { img.classList.add("hidden"); }
-    $("detailHint").textContent = "点击播放后由后端带爬虫 Cookie/Referer 代理视频流；不保存文件。";
+    $("detailHint").textContent = "由后端带爬虫 Cookie/Referer 代理播放；不保存文件。";
     $("detailModal").classList.remove("hidden");
-    // 尝试提前解析封面
     try {
       const d = await api("/api/crawler-web/media?crawler_id=" + encodeURIComponent(p.crawler_id || "")
         + "&post_url=" + encodeURIComponent(p.url || ""));
@@ -383,12 +470,11 @@
         img.src = coverProxy(d.cover_url, p.crawler_id, p.url);
         img.classList.remove("hidden");
       }
-      if (d.title && !p.title) $("detailTitle").textContent = d.title;
+      if (d.title && (!p.title || p.title === p.id)) $("detailTitle").textContent = d.title;
     } catch(e){}
   }
   async function playCurrent(refresh){
-    const p = state.current;
-    if (!p) return;
+    const p = state.current; if (!p) return;
     $("detailHint").textContent = "正在解析视频地址…";
     $("btnPlay").disabled = true;
     try {
@@ -396,12 +482,12 @@
         + "&post_url=" + encodeURIComponent(p.url || "") + (refresh ? "&refresh=1" : ""));
       if (!d.has_video || !d.video_url){
         $("detailHint").textContent = "这个作品没有解析到可播放视频。";
-        toast("没有解析到视频", true);
-        return;
+        toast("没有解析到视频", true); return;
       }
-      if (d.cover_url && $("detailCover").classList.contains("hidden")){
-        $("detailCover").src = coverProxy(d.cover_url, p.crawler_id, p.url);
-        $("detailCover").classList.remove("hidden");
+      if (d.cover_url){
+        const img = $("detailCover");
+        img.src = coverProxy(d.cover_url, p.crawler_id, p.url);
+        img.classList.remove("hidden");
       }
       if (d.title) $("detailTitle").textContent = d.title;
       const src = streamUrl(d);
@@ -411,43 +497,48 @@
       $("playCover").classList.add("hidden");
       if (isHls && window.Hls && window.Hls.isSupported()){
         const hls = new window.Hls({ enableWorker: true, lowLatencyMode: false });
-        state.hls = hls;
-        hls.loadSource(src);
-        hls.attachMedia(video);
+        state.hls = hls; hls.loadSource(src); hls.attachMedia(video);
         hls.on(window.Hls.Events.ERROR, (_, data) => {
-          if (data && data.fatal){
-            $("detailHint").textContent = "播放出错：" + (data.details || "HLS 加载失败");
-          }
+          if (data && data.fatal) $("detailHint").textContent = "播放出错：" + (data.details || "HLS 加载失败");
         });
       } else {
         video.src = src;
       }
-      if (state.cfg && state.cfg.autoplay !== false){
-        try { await video.play(); } catch(e){}
-      }
+      if (!state.cfg || state.cfg.autoplay !== false){ try { await video.play(); } catch(e){} }
       $("detailHint").textContent = "代理播放中；如卡顿可点「重新解析」。";
     } catch(e){
       $("detailHint").textContent = "解析失败：" + e.message;
       toast("解析失败：" + e.message, true);
-    } finally {
-      $("btnPlay").disabled = false;
-    }
+    } finally { $("btnPlay").disabled = false; }
   }
 
   // events
-  $("btnReload").addEventListener("click", async () => {
-    if (state.author) await openAuthor(state.author);
-    else { await loadConfig(); await loadAuthors(); }
+  $("btnReload").addEventListener("click", () => { if (state.author) openAuthor(state.author); else { loadConfig().then(ok => { if(ok) loadAuthors(); }); } });
+  $("btnBack").addEventListener("click", showHome);
+  $("btnServer").addEventListener("click", () => { renderServerList(); toggleServerPop(true); });
+  $("serverOverlay").addEventListener("click", () => toggleServerPop(false));
+  $("serverList").addEventListener("click", e => {
+    const btn = e.target.closest("[data-server-idx]"); if (!btn) return;
+    const items = [{ id: "", name: "全部爬虫" }].concat(state.crawlers.map(c => ({ id: c.id, name: c.name || c.id })));
+    const c = items[Number(btn.dataset.serverIdx)];
+    state.crawlerId = c ? c.id : "";
+    $("crawlerSel").value = state.crawlerId;
+    toggleServerPop(false);
+    showHome();
   });
-  $("btnBack").addEventListener("click", () => { showHome(); loadAuthors(); });
+  $("crawlerSel").addEventListener("change", () => {
+    state.crawlerId = $("crawlerSel").value || "";
+    renderServerList(); showHome();
+  });
+  $("dockAll").addEventListener("click", () => { state.mode = "all"; $("dockAll").classList.add("on"); $("dockSubs").classList.remove("on"); showHome(); });
+  $("dockSubs").addEventListener("click", () => { state.mode = "subs"; $("dockSubs").classList.add("on"); $("dockAll").classList.remove("on"); showHome(); });
   $("btnAddAuthor").addEventListener("click", async () => {
     const url = $("authorInput").value.trim();
     if (!url){ toast("请填写作者主页链接", true); return; }
     $("btnAddAuthor").disabled = true;
     try {
       const d = await api("/api/crawler-web/authors", {
-        method: "POST",
-        body: JSON.stringify({ url, crawler_id: $("crawlerSel").value || "" })
+        method: "POST", body: JSON.stringify({ url, crawler_id: $("crawlerSel").value || "" })
       });
       $("authorInput").value = "";
       await loadAuthors();
@@ -456,28 +547,53 @@
     finally { $("btnAddAuthor").disabled = false; }
   });
   $("authorsList").addEventListener("click", e => {
-    const card = e.target.closest("[data-author-idx]");
-    if (!card) return;
-    const a = state.authors[Number(card.dataset.authorIdx)];
-    if (a) openAuthor(a);
+    const card = e.target.closest("[data-author-idx]"); if (!card) return;
+    const a = state.authors[Number(card.dataset.authorIdx)]; if (a) openAuthor(a);
   });
   $("postsList").addEventListener("click", e => {
-    const card = e.target.closest("[data-post-idx]");
-    if (!card) return;
-    const p = state.posts[Number(card.dataset.postIdx)];
-    if (p) openDetail(p);
+    const card = e.target.closest("[data-post-idx]"); if (!card) return;
+    const p = state.posts[Number(card.dataset.postIdx)]; if (p) openDetail(p);
   });
-  $("btnCloseDetail").addEventListener("click", () => {
-    destroyPlayer();
-    $("detailModal").classList.add("hidden");
-    state.current = null;
-  });
-  $("detailModal").addEventListener("click", e => {
-    if (e.target === $("detailModal")) $("btnCloseDetail").click();
-  });
+  $("btnCloseDetail").addEventListener("click", () => { destroyPlayer(); $("detailModal").classList.add("hidden"); state.current = null; });
+  $("detailModal").addEventListener("click", e => { if (e.target === $("detailModal")) $("btnCloseDetail").click(); });
   $("btnPlay").addEventListener("click", () => playCurrent(false));
   $("playCover").addEventListener("click", () => playCurrent(false));
   $("btnReloadMedia").addEventListener("click", () => playCurrent(true));
+
+  // settings
+  $("btnSettings").addEventListener("click", () => {
+    setSettingsFromApi(state.cfg || {});
+    $("settingsModal").classList.remove("hidden");
+  });
+  $("btnCloseSettings").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
+  $("settingsModal").addEventListener("click", e => { if (e.target === $("settingsModal")) $("btnCloseSettings").click(); });
+  $("setOnlyVideo").addEventListener("click", () => $("setOnlyVideo").classList.toggle("on"));
+  $("setAutoplay").addEventListener("click", () => $("setAutoplay").classList.toggle("on"));
+  $("btnSaveSettings").addEventListener("click", async () => {
+    const ttl = Number($("setTtl").value || 15);
+    if (!Number.isFinite(ttl) || ttl < 1 || ttl > 240){ toast("缓存时间需在 1 ~ 240 分钟之间", true); return; }
+    const payload = {
+      crawler_web_title: ($("setTitle").value || "").trim(),
+      crawler_web_poster_ratio: $("setRatio").value,
+      crawler_web_only_video: $("setOnlyVideo").classList.contains("on"),
+      crawler_web_autoplay: $("setAutoplay").classList.contains("on"),
+      crawler_web_prefer_resolution: $("setResolution").value || "",
+      crawler_web_cache_ttl_min: Math.round(ttl),
+    };
+    try {
+      const d = await api("/api/settings", { method: "POST", body: JSON.stringify(payload) });
+      setSettingsFromApi(Object.assign({}, d, {
+        title: payload.crawler_web_title,
+        poster_ratio: payload.crawler_web_poster_ratio,
+        only_video: payload.crawler_web_only_video,
+        autoplay: payload.crawler_web_autoplay,
+        prefer_resolution: payload.crawler_web_prefer_resolution,
+        cache_ttl_min: payload.crawler_web_cache_ttl_min,
+      }));
+      $("settingsModal").classList.add("hidden");
+      toast("设置已保存");
+    } catch(e){ $("setHint").textContent = "保存失败：" + e.message; toast("保存失败：" + e.message, true); }
+  });
 
   (async () => {
     const ok = await loadConfig();
