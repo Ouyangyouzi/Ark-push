@@ -427,6 +427,16 @@ pub fn spawn(st: Arc<AppState>) {
                 match emby_library_strm_items(&st).await {
                     Ok(cur) => {
                         emby_seen.lock().update(&cur);
+                        let strm_count = cur
+                            .iter()
+                            .filter(|(_, raw, _)| parse_emby_play_url(raw).is_some())
+                            .count();
+                        tracing::info!(
+                            "删除联动: 拉取 Emby 媒体库完成 total={} strm={} ready={}",
+                            cur.len(),
+                            strm_count,
+                            emby_ready
+                        );
                         let cur_map: HashMap<String, String> = cur
                             .into_iter()
                             .map(|(key, raw, _)| (key, raw))
@@ -1092,6 +1102,7 @@ async fn emby_ws_watch(
             _ => continue,
         };
         if let Some(ids_csv) = ws_is_delete_message(&text) {
+            tracing::info!("删除联动: 收到 Emby 删除事件 {ids_csv}");
             for item_id in ids_csv.split(',').filter(|s| !s.is_empty()) {
                 handle_emby_deleted_item(&st, &seen, item_id).await;
             }
@@ -1117,7 +1128,7 @@ async fn handle_emby_deleted_item(
         match emby_item_strm_by_id(st, item_id).await {
             Ok(Some(r)) => r,
             _ => {
-                tracing::debug!("删除联动: Emby 删除事件 item={item_id} 无 STRM 缓存且条目已不可读");
+                tracing::warn!("删除联动: Emby 删除事件 item={item_id} 无 STRM 缓存且条目已不可读");
                 return;
             }
         }
@@ -1126,7 +1137,7 @@ async fn handle_emby_deleted_item(
         Some(t) => t,
         None => {
             let Some(t) = resolve_emby_strm_target(st, &raw) else {
-                tracing::debug!("删除联动: WebSocket 删除事件无法解析 STRM 目标 item={item_id} raw={raw}");
+                tracing::warn!("删除联动: WebSocket 删除事件无法解析 STRM 目标 item={item_id} raw={raw}");
                 return;
             };
             let active = seen.lock().active_targets.clone();
