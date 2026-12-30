@@ -244,23 +244,6 @@
     border-radius:999px;background:var(--accent);color:#fff;font-size:12.5px;font-weight:700;white-space:nowrap;
     box-shadow:0 8px 22px rgba(0,0,0,.35);max-width:280px;overflow:hidden;text-overflow:ellipsis}
   .row-drag-ghost.show{display:inline-flex}
-  /* 鼠标悬停文件/文件夹行时跟随鼠标的悬浮操作条 */
-  .row-hover-bar{position:fixed;left:0;top:0;z-index:190;display:none;align-items:center;gap:2px;
-    padding:4px 6px;border:1px solid var(--line);border-radius:999px;background:var(--glass-2);
-    box-shadow:0 10px 30px rgba(0,0,0,.42),0 2px 8px rgba(0,0,0,.2);
-    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);pointer-events:auto;white-space:nowrap}
-  .row-hover-bar.show{display:inline-flex}
-  .row-hover-bar button{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 9px;border:none;
-    border-radius:999px;background:transparent;color:var(--text);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
-  .row-hover-bar button:hover{background:var(--accent-soft);color:var(--accent)}
-  .row-hover-bar button.danger:hover{background:rgba(239,68,68,.16);color:#f87171}
-  .row-hover-bar button svg{width:15px;height:15px;flex:0 0 15px;fill:none;stroke:currentColor;stroke-width:1.8;
-    stroke-linecap:round;stroke-linejoin:round}
-  .row-hover-bar .hb-sep{width:1px;height:16px;background:var(--line);margin:0 2px}
-  .row-hover-bar .hb-more{border:1px solid var(--line);padding:0 8px;height:28px}
-  .row-hover-bar .hb-more svg{width:13px;height:13px}
-  .row-hover-bar .hb-more.on{background:var(--accent-soft);border-color:var(--chip-on-line);color:var(--accent)}
-  .row-hover-bar.hidden{display:none!important}
   /* 行内 6 点拖拽把手(按住即可拖到文件夹或顶部快捷入口) */
   .row-drag-handle{width:24px;height:24px;flex:0 0 24px;display:inline-flex;align-items:center;justify-content:center;
     border:none;border-radius:7px;background:transparent;color:var(--muted);cursor:grab;opacity:.35;
@@ -271,7 +254,6 @@
   .row-drag-handle svg{width:14px;height:14px;fill:currentColor;display:block}
   .row-check-cell{gap:0}
   @media (hover:none){
-    .row-hover-bar{display:none!important}
     .row-drag-handle{opacity:.75}
   }
   .li.dragging{opacity:.45}
@@ -14993,111 +14975,6 @@ $("shareExpireQuick").addEventListener("click", e => {
   syncShareOptionUI();
 });
 
-/* ---------- 文件/文件夹悬浮操作条(鼠标悬停自动显示并跟随鼠标) ---------- */
-const ROW_HOVER_ICONS = {
-  dl: '<svg viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M4 17v4h16v-4"/></svg>',
-  share: '<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.3 13.3 7.4 4.3M15.7 6.4l-7.4 4.3"/></svg>',
-  move: '<svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16"/></svg>',
-  edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3zM14 7l3 3"/></svg>',
-  pin: '<svg viewBox="0 0 24 24"><path d="M9 3h6l-1 7 4 3v2H6v-2l4-3z"/><path d="M12 15v6"/></svg>',
-  star: '<svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>',
-  trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13a1.5 1.5 0 0 0 1.5 1.3h7A1.5 1.5 0 0 0 17 20L18 7M9 7V4h6v3"/></svg>',
-  caret: '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>'
-};
-const rowHoverBar = { item: null, row: null, x: 0, y: 0, timer: null, el: null, leaveTimer: null, switchTimer: null, frozen: false };
-function rowHoverBarEl(){
-  if (rowHoverBar.el && rowHoverBar.el.isConnected) return rowHoverBar.el;
-  let el = document.getElementById("rowHoverBar");
-  if (!el){
-    el = document.createElement("div");
-    el.id = "rowHoverBar";
-    el.className = "row-hover-bar";
-    document.body.appendChild(el);
-  }
-  rowHoverBar.el = el;
-  return el;
-}
-function hideRowHoverBar(){
-  if (rowHoverBar.timer){ clearTimeout(rowHoverBar.timer); rowHoverBar.timer = null; }
-  if (rowHoverBar.leaveTimer){ clearTimeout(rowHoverBar.leaveTimer); rowHoverBar.leaveTimer = null; }
-  if (rowHoverBar.switchTimer){ clearTimeout(rowHoverBar.switchTimer); rowHoverBar.switchTimer = null; }
-  rowHoverBar.frozen = false;
-  if (rowHoverBar.el) rowHoverBar.el.classList.remove("show");
-  rowHoverBar.item = null;
-  rowHoverBar.row = null;
-}
-/* 悬浮条固定贴在当前行的一侧（不跟鼠标跑），鼠标可以直接移到上面点按钮 */
-function placeRowHoverBar(row){
-  const el = rowHoverBarEl();
-  el.classList.add("show");
-  if (!row || !row.isConnected){
-    el.style.left = "0px";
-    el.style.top = "0px";
-    return;
-  }
-  const r = row.getBoundingClientRect();
-  const w = el.offsetWidth || 460, h = el.offsetHeight || 40;
-  // 悬浮条放在当前文件行的后面（下方），不压在上一行/文件名前面。
-  // 下方放不下时退到行上方；再不行才夹在视口里。
-  let top = r.bottom + 6;
-  if (top + h > window.innerHeight - 8) top = r.top - h - 6;
-  if (top < 8) top = Math.max(8, r.bottom + 6);
-  if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
-  let left = r.left + 6;
-  if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8;
-  if (left < 8) left = 8;
-  el.style.left = Math.round(left) + "px";
-  el.style.top = Math.round(top) + "px";
-}
-function renderRowHoverBar(){
-  const it = rowHoverBar.item;
-  if (!it) return;
-  const el = rowHoverBarEl();
-  const acts = [];
-  if (!it.is_dir) acts.push(["download", "dl", "下载", ROW_HOVER_ICONS.dl]);
-  acts.push(["share", "share", "分享", ROW_HOVER_ICONS.share]);
-  acts.push(["move", "move", "移动到…", ROW_HOVER_ICONS.move]);
-  acts.push(["rename", "edit", "重命名", ROW_HOVER_ICONS.edit]);
-  if (it.is_dir) acts.push(["pin", "pin", isPinned(it) ? "取消置顶" : "置顶", ROW_HOVER_ICONS.pin]);
-  if (it.is_dir) acts.push(["star", "star", isStarred(it) ? "取消星标" : "星标", ROW_HOVER_ICONS.star]);
-  acts.push(["del", "trash", "删除", ROW_HOVER_ICONS.trash]);
-  el.innerHTML = acts.map(([act, ic, label, svg]) =>
-    '<button type="button" data-act="' + act + '"' + (act === "del" ? ' class="danger"' : '') + ' title="' + esc(label) + '">'
-    + svg + '<span>' + esc(label) + '</span></button>'
-  ).join('')
-    + '<span class="hb-sep"></span>'
-    + '<button type="button" class="hb-more" data-act="more" title="更多操作">更多' + ROW_HOVER_ICONS.caret + '</button>';
-  el.querySelectorAll("button").forEach(b => b.addEventListener("mousedown", e => e.stopPropagation()));
-  el.querySelectorAll("button").forEach(b => b.addEventListener("click", e => {
-    e.stopPropagation();
-    const act = b.dataset.act;
-    const target = rowHoverBar.item;
-    hideRowHoverBar();
-    if (!target) return;
-    if (act === "more"){
-      const row = document.querySelector('#rows .li[data-fid="' + String(target.id).replace(/"/g, '\\"') + '"]');
-      const rect = row ? row.getBoundingClientRect() : { left: rowHoverBar.x, top: rowHoverBar.y + 30 };
-      openCtx(rect.left + 40, rect.top + 32, target, false);
-      return;
-    }
-    runRowAction(act, target);
-  }));
-  placeRowHoverBar(rowHoverBar.row);
-}
-/* 鼠标从行移到悬浮条上时不收起（保证能点到按钮） */
-function rowHoverBarKeepAlive(){
-  rowHoverBar.frozen = true;
-  if (rowHoverBar.leaveTimer){ clearTimeout(rowHoverBar.leaveTimer); rowHoverBar.leaveTimer = null; }
-}
-function rowHoverBarScheduleHide(){
-  if (rowHoverBar.frozen) return;
-  if (rowHoverBar.leaveTimer) clearTimeout(rowHoverBar.leaveTimer);
-  rowHoverBar.leaveTimer = setTimeout(() => {
-    rowHoverBar.leaveTimer = null;
-    if (rowHoverBar.el && rowHoverBar.el.matches(":hover")) return;
-    hideRowHoverBar();
-  }, 360);
-}
 function runRowAction(act, item){
   if (!item) return;
   if (act === "download"){ downloadItems([item]); return; }
@@ -15228,9 +15105,7 @@ function openCtx(x, y, item, blank){
   }));
 }
 $("rows").addEventListener("contextmenu", e => {
-  e.preventDefault();
-  hideRowHoverBar();
-  if (rowDrag.suppressCtx) return;
+  e.preventDefault();  if (rowDrag.suppressCtx) return;
   const row = e.target.closest(".li");
   if (!row){ openCtx(e.clientX, e.clientY, null, true); return; }
   const it = (browse.sorted || []).find(i => String(i.id) === row.dataset.fid);
@@ -15242,58 +15117,6 @@ $("rows").addEventListener("contextmenu", e => {
   }
   openCtx(e.clientX, e.clientY, it, false);
 });
-$("rows").addEventListener("mousemove", e => {
-  if (rowDrag.active || browse.editing || browse.creating || !hasCreds()){ hideRowHoverBar(); return; }
-  if (window.matchMedia && window.matchMedia("(hover:none)").matches){ hideRowHoverBar(); return; }
-  // 鼠标停在悬浮条上（浮条压在上一行上方）时，不要切换目标行
-  if (rowHoverBar.frozen && rowHoverBar.el && rowHoverBar.el.matches(":hover")) return;
-  const row = e.target.closest(".li");
-  if (!row){ rowHoverBarScheduleHide(); return; }
-  const it = rowItemById(row.dataset.fid);
-  if (!it){ rowHoverBarScheduleHide(); return; }
-  rowHoverBar.x = e.clientX; rowHoverBar.y = e.clientY;
-  if (rowHoverBar.item && String(rowHoverBar.item.id) === String(it.id)){
-    rowHoverBar.row = row;
-    placeRowHoverBar(row);
-    return;
-  }
-  // 悬浮条已经显示时，换目标行要延时，避免鼠标经过上一行就乱跳
-  const switchTo = () => {
-    rowHoverBar.switchTimer = null;
-    if (rowHoverBar.frozen && rowHoverBar.el && rowHoverBar.el.matches(":hover")) return;
-    if (rowHoverBar.el && rowHoverBar.el.matches(":hover")) return;
-    if (!it || !row.isConnected || rowDrag.active) return;
-    if (rowHoverBar.timer){ clearTimeout(rowHoverBar.timer); rowHoverBar.timer = null; }
-    rowHoverBar.item = it;
-    rowHoverBar.row = row;
-    rowHoverBar.timer = setTimeout(() => {
-      rowHoverBar.timer = null;
-      if (rowHoverBar.item && String(rowHoverBar.item.id) === String(it.id) && !rowDrag.active){
-        renderRowHoverBar();
-      }
-    }, 140);
-  };
-  if (rowHoverBar.switchTimer) clearTimeout(rowHoverBar.switchTimer);
-  if (rowHoverBar.el && rowHoverBar.el.classList.contains("show")){
-    rowHoverBar.switchTimer = setTimeout(switchTo, 500);
-  } else {
-    switchTo();
-  }
-});
-$("rows").addEventListener("mouseleave", () => rowHoverBarScheduleHide());
-// 悬浮条自身：鼠标移入保持显示，移出后延时收起
-document.addEventListener("mouseover", e => {
-  const bar = e.target && e.target.closest && e.target.closest("#rowHoverBar");
-  if (bar) rowHoverBarKeepAlive();
-});
-document.addEventListener("mouseout", e => {
-  const bar = e.target && e.target.closest && e.target.closest("#rowHoverBar");
-  if (bar && !bar.contains(e.relatedTarget)){
-    rowHoverBar.frozen = false;
-    rowHoverBarScheduleHide();
-  }
-});
-window.addEventListener("scroll", hideRowHoverBar, true);
 document.addEventListener("mousedown", e => {
   if (!$("ctxMenu").contains(e.target)) closeCtx();
 });
@@ -16050,9 +15873,7 @@ function rowDragMove(e){
   if (!rowDrag.row) return;
   if (!rowDrag.active && Math.hypot(e.clientX - rowDrag.startX, e.clientY - rowDrag.startY) > 6){
     rowDrag.active = true;
-    if (typeof closeCtx === "function") closeCtx();
-    hideRowHoverBar();
-    setDraggingRows(rowDrag.ids);
+    if (typeof closeCtx === "function") closeCtx();    setDraggingRows(rowDrag.ids);
     document.body.style.cursor = "grabbing";
   }
   if (!rowDrag.active) return;
@@ -16128,9 +15949,7 @@ $("rows").addEventListener("mousedown", e => {
     const it = rowItemById(row.dataset.fid);
     if (!it) return;
     e.preventDefault();
-    e.stopPropagation();
-    hideRowHoverBar();
-    rowDrag.row = row; rowDrag.item = it;
+    e.stopPropagation();    rowDrag.row = row; rowDrag.item = it;
     rowDrag.startX = e.clientX; rowDrag.startY = e.clientY;
     rowDrag.active = false; rowDrag.target = null; rowDrag.shortcut = null;
     rowDrag.ids = dragIdsForRow(it.id);
