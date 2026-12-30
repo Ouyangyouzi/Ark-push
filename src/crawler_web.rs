@@ -35,6 +35,8 @@ struct WebCache {
     author_names: parking_lot::RwLock<HashMap<String, String>>,
     posts: parking_lot::RwLock<HashMap<String, (Instant, Value)>>,
     media: parking_lot::RwLock<HashMap<String, (Instant, Value)>>,
+    /// 同一作者/同一批文章里所有图片 URL 的出现次数，用于剔除全站重复横幅。
+    image_freq: parking_lot::RwLock<HashMap<String, (Instant, HashMap<String, String>)>>,
 }
 
 fn cache() -> &'static WebCache {
@@ -420,6 +422,7 @@ async fn resolve_media(
             "video_url": "",
             "title": "",
             "cover_url": "",
+            "image_candidates": [],
             "post_url": post_url,
             "crawler_id": entry.manifest.id,
         });
@@ -439,6 +442,7 @@ async fn resolve_media(
             "video_url": media.video_url,
             "title": media.title,
             "cover_url": "",
+            "image_candidates": media.image_candidates,
             "post_url": post_url,
             "referer": post_url,
             "crawler_id": entry.manifest.id,
@@ -459,6 +463,7 @@ async fn resolve_media(
         "video_url": media.video_url,
         "title": media.title,
         "cover_url": cover_url,
+        "image_candidates": media.image_candidates,
         "post_url": post_url,
         "referer": post_url,
         "crawler_id": entry.manifest.id,
@@ -470,6 +475,45 @@ async fn resolve_media(
         map.insert(key, (Instant::now(), val.clone()));
     }
     Ok(Some(val))
+}
+
+fn record_and_pick_poster(author_key: &str, post_url: &str, candidates: &[String]) -> String {
+    let ttl = Duration::from_secs(3600);
+    let mut freq = cache().image_freq.write();
+    let entry = freq.entry(author_key.to_string()).or_insert_with(|| (Instant::now(), HashMap::new()));
+    let (at, seen_posts) = (&mut entry.0, &mut entry.1);
+    if at.elapsed() > ttl {
+        *at = Instant::now();
+        seen_posts.clear();
+    }
+    let mut local_rank: HashMap<String, usize> = HashMap::new();
+    let mut local_idx = 0usize;
+    let mut first_seen_in_this_post: HashSet<String> = HashSet::new();
+    for u in candidates {
+        if first_seen_in_this_post.insert(u.clone()) {
+            local_idx += 1;
+            local_rank.insert(u.clone(), local_idx);
+            seen_posts.entry(u.clone()).or_insert_with(|| post_url.to_string());
+        }
+    }
+    let is_video = |u: &String| {
+        let low = u.to_ascii_lowercase();
+        low.contains(".m3u8") || low.contains(".mp4")
+    };
+    // 首篇：取第一张内容图。后续文章：跳过已在別的文章出现过的全站横幅/广告，取首张未出现过的内容图。
+    let best = candidates.iter().find(|u| {
+        !is_video(u) && local_rank.get(*u).copied().unwrap_or(99) == 1
+            && seen_posts.get(*u).map(|s| s == post_url).unwrap_or(true)
+    }).or_else(|| candidates.iter().find(|u| {
+        !is_video(u) && seen_posts.get(*u).map(|s| s == post_url).unwrap_or(true)
+    })).or_else(|| candidates.iter().find(|u| !is_video(u)));
+    best.cloned().unwrap_or_default()
+}
+
+fn author_scope_key(crawler_id: &str, author_url: &str) -> String {
+    // 同一作者/同一批文章共用去重桶；首页「全部内容」按爬虫分桶。
+    let base = author_url.split("/archives/").next().unwrap_or(author_url);
+    author_key(crawler_id, base)
 }
 
 async fn check_handler(
@@ -485,7 +529,24 @@ async fn check_handler(
         return json_err(StatusCode::BAD_REQUEST, "缺少 post_url");
     }
     match resolve_media(&st, &crawler_id, &post_url, false).await {
-        Ok(Some(v)) => json_ok(v),
+        Ok(Some(mut v)) => {
+            let scope = q.get("author_url").map(|s| s.as_str()).unwrap_or("");
+            let scope_key = if scope.trim().is_empty() {
+                author_scope_key(&crawler_id, &post_url)
+            } else {
+                author_scope_key(&crawler_id, scope)
+            };
+            if let Some(cands) = v.get("image_candidates").and_then(Value::as_array) {
+                let urls: Vec<String> = cands.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+                if !urls.is_empty() {
+                    let picked = record_and_pick_poster(&scope_key, &post_url, &urls);
+                    if !picked.is_empty() {
+                        v["cover_url"] = json!(picked);
+                    }
+                }
+            }
+            json_ok(v)
+        }
         Ok(None) => json_ok(json!({"ok": true, "has_video": false, "video_url": "", "cover_url": ""})),
         Err(e) => json_err(StatusCode::BAD_GATEWAY, e),
     }
@@ -810,5 +871,28 @@ mod tests {
         let html2 = r#"<video poster="/poster.jpg" src="/a.mp4"></video>"#;
         assert_eq!(parse_article_cover(html2), "/poster.jpg");
         assert_eq!(parse_article_cover("<html></html>"), "");
+    }
+}
+
+#[cfg(test)]
+mod poster_tests {
+    use super::*;
+
+    #[test]
+    fn skips_sitewide_repeated_banner_across_posts() {
+        cache().image_freq.write().clear();
+        let scope = "test|https://site.example.com/author/1/";
+        let banner = "https://site.example.com/img/hjw-banner.jpg".to_string();
+        for i in 1..=3 {
+            let unique = format!("https://site.example.com/img/post-{i}.jpg");
+            let url = format!("https://site.example.com/archives/{i}/");
+            let candidates = if i == 1 {
+                vec![unique.clone(), banner.clone()]
+            } else {
+                vec![banner.clone(), unique.clone()]
+            };
+            let picked = record_and_pick_poster(scope, &url, &candidates);
+            assert_eq!(picked, unique);
+        }
     }
 }

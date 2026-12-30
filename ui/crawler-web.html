@@ -418,6 +418,7 @@
         const p = queue.shift();
         try {
           const d = await api("/api/crawler-web/check?crawler_id=" + encodeURIComponent(p.crawler_id || "")
+            + "&author_url=" + encodeURIComponent(state.author ? (state.author.url || "") : "")
             + "&post_url=" + encodeURIComponent(p.url || ""));
           if (token !== state.checkAbort) return;
           if (!d.has_video){

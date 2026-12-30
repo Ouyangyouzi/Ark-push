@@ -2041,6 +2041,8 @@ pub struct ArticleMedia {
     pub video_url: String,
     pub title: String,
     pub cover_url: String,
+    /// 文章页按出现顺序提取的前几张内容图，供容器端剔除全站重复横幅后选用。
+    pub image_candidates: Vec<String>,
 }
 
 /// 从文章 HTML 里提取封面图地址（只做文本解析，不下载图片）。
@@ -3299,10 +3301,8 @@ impl CrawlerStore {
         } else {
             title
         };
-        let cover_url = parse_article_images(&html, url)
-            .into_iter()
-            .next()
-            .unwrap_or_default();
+        let images: Vec<String> = parse_article_images(&html, url).into_iter().take(8).collect();
+        let cover_url = images.first().cloned().unwrap_or_default();
         let video_url = parse_article_video_with_pref(entry, &html, prefer_resolution)
             .map(|(u, _)| absolutize_url(url, &u))
             .unwrap_or_default();
@@ -3310,6 +3310,7 @@ impl CrawlerStore {
             video_url,
             title,
             cover_url,
+            image_candidates: images,
         }))
     }
 
@@ -3338,6 +3339,7 @@ impl CrawlerStore {
             video_url,
             title,
             cover_url,
+            image_candidates: parse_article_images(&html, url).into_iter().take(8).collect(),
         }))
     }
 
