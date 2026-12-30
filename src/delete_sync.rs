@@ -330,6 +330,9 @@ pub fn spawn(st: Arc<AppState>) {
         let mut emby_prev: HashMap<String, String> = HashMap::new();
         let mut emby_ready = false;
         let mut emby_has_emby = false;
+        // Emby WebSocket 实时监听：删除事件立即触发，不等 60s 全库轮询。
+        let mut ws_handle: Option<tokio::task::JoinHandle<()>> = None;
+        let mut ws_at: Option<Instant> = None;
         let mut tick = tokio::time::interval(Duration::from_secs(interval_secs));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         tick.tick().await;
@@ -384,6 +387,26 @@ pub fn spawn(st: Arc<AppState>) {
                     == Some(true);
             }
             if can_delete_cloud && emby_has_emby {
+                // 实时 WebSocket 只在开启 Emby 删除联动时运行，断线自动重连。
+                let ws_dead = ws_handle
+                    .as_ref()
+                    .map(|h| h.is_finished())
+                    .unwrap_or(true);
+                let ws_expired = ws_at
+                    .map(|at| at.elapsed() >= Duration::from_secs(180))
+                    .unwrap_or(true);
+                if ws_dead || ws_expired {
+                    if let Some(h) = ws_handle.take() {
+                        h.abort();
+                    }
+                    let st_ws = st.clone();
+                    ws_handle = Some(tokio::spawn(async move {
+                        if let Err(e) = emby_ws_watch(st_ws).await {
+                            tracing::warn!("删除联动: Emby WebSocket 断开: {e}");
+                        }
+                    }));
+                    ws_at = Some(Instant::now());
+                }
                 match emby_library_strm_items(&st).await {
                     Ok(cur) => {
                         let cur_map: HashMap<String, String> = cur.into_iter().collect();
@@ -828,4 +851,168 @@ fn resolve_emby_strm_target(st: &Arc<AppState>, raw: &str) -> Option<CloudTarget
     let file = crate::server::find_strm_file_for_emby_path(st, raw)?;
     let text = std::fs::read_to_string(&file).ok()?;
     parse_strm_target(&text)
+}
+
+// ---------------------------------------------------------------- Emby WebSocket 实时删除监听
+// 定时全库差集在大媒体库下可能超时/基线丢失；Emby 的 /embywebsocket 会在
+// 条目被删除时推送 item.deleted / library.deleted，收到后立刻按 item_id
+// 从 STRM 播放地址定位网盘源文件并删除，无需等下一轮轮询。
+
+fn ws_is_delete_message(msg: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(msg).ok()?;
+    let kind = v
+        .get("MessageType")
+        .or_else(|| v.get("messageType"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if kind != "item.deleted" && kind != "library.deleted" {
+        return None;
+    }
+    let data = v
+        .get("Data")
+        .or_else(|| v.get("data"))
+        .unwrap_or(&serde_json::Value::Null);
+    let id = data
+        .get("Id")
+        .or_else(|| data.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !id.is_empty() {
+        return Some(id);
+    }
+    let mut ids = Vec::new();
+    if let Some(arr) = data.get("Items").and_then(serde_json::Value::as_array) {
+        for it in arr {
+            if let Some(x) = it
+                .get("Id")
+                .or_else(|| it.get("id"))
+                .and_then(serde_json::Value::as_str)
+            {
+                if !x.is_empty() {
+                    ids.push(x.to_string());
+                }
+            }
+        }
+    }
+    if ids.is_empty() {
+        None
+    } else {
+        Some(ids.join(","))
+    }
+}
+
+async fn emby_ws_watch(st: Arc<AppState>) -> Result<(), String> {
+    use futures::StreamExt;
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+    let (auth, _) = crate::server::emby_auth_stored_cached(&st).await?;
+    let base = auth.base.trim_end_matches('/');
+    let scheme = if base.starts_with("https://") { "wss" } else { "ws" };
+    let rest = base
+        .strip_prefix("https://")
+        .or_else(|| base.strip_prefix("http://"))
+        .unwrap_or(base);
+    let url = format!(
+        "{}://{}{}/embywebsocket?api_key={}&deviceId=ark-push-delete-sync",
+        scheme,
+        rest,
+        auth.prefix,
+        urlencoding::encode(&auth.token)
+    );
+    let mut req = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(url)
+        .map_err(|e| format!("构造 Emby WebSocket 请求失败:{e}"))?;
+    if let Ok(v) = axum::http::HeaderValue::from_str(&auth.token) {
+        req.headers_mut().insert("X-MediaBrowser-Token", v);
+    }
+    let (socket, _) = tokio_tungstenite::connect_async(req)
+        .await
+        .map_err(|e| format!("连接 Emby WebSocket 失败:{e}"))?;
+    tracing::info!("删除联动: Emby WebSocket 已连接，实时监听删除事件");
+    let (mut writer, mut reader) = socket.split();
+    // Emby 要求先发 IdentityMessage 同步，否则不会推送后续事件
+    let hello = serde_json::json!({
+        "MessageType": "IdentityMessage",
+        "Data": {
+            "Client": "Ark-push",
+            "Device": "Ark-push",
+            "DeviceId": "ark-push-delete-sync",
+            "Version": "1.0"
+        }
+    })
+    .to_string();
+    let _ = writer.send(WsMessage::Text(hello.into())).await;
+
+    while let Some(msg) = reader.next().await {
+        let Ok(msg) = msg else { break };
+        let text = match msg {
+            WsMessage::Text(t) => t.to_string(),
+            WsMessage::Ping(p) => {
+                let _ = writer.send(WsMessage::Pong(p)).await;
+                continue;
+            }
+            WsMessage::Close(_) => break,
+            _ => continue,
+        };
+        if let Some(ids_csv) = ws_is_delete_message(&text) {
+            for item_id in ids_csv.split(',').filter(|s| !s.is_empty()) {
+                handle_emby_deleted_item(&st, item_id).await;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn handle_emby_deleted_item(st: &Arc<AppState>, item_id: &str) {
+    if !delete_sync_enabled(st) {
+        return;
+    }
+    let Ok(Some(raw)) = emby_item_strm_by_id(st, item_id).await else {
+        return;
+    };
+    // 条目已从 Emby 删除，/Items/{id} 通常返回 404；
+    // 用缓存里的 STRM 路径或从删除事件里带出的路径继续解析。
+    // 这里 raw 有值时正常走解析，缺失时忽略（定时差集兜底）。
+    let Some(target) = resolve_emby_strm_target(st, &raw) else {
+        tracing::debug!("删除联动: WebSocket 删除事件无法解析 STRM 目标 item={item_id} raw={raw}");
+        return;
+    };
+    if target.account_id == LOCAL_ACCOUNT_ID || target.file_id.is_empty() {
+        return;
+    }
+    let cloud_paths = st
+        .fileindex
+        .paths_by_file_ids(target.account_id.max(0), &[target.file_id.clone()]);
+    let deleted_path = cloud_paths.first().cloned().unwrap_or_default();
+    crate::server::cache_watch_deleted(
+        st,
+        "emby_ws_delete",
+        target.account_id,
+        &target.file_id,
+        &deleted_path,
+        &target.name,
+        "Emby 实时删除事件，已清理匹配缓存",
+    );
+    tracing::info!(
+        "删除联动: Emby WebSocket 删除 item={item_id} -> account={} file_id={} name={}",
+        target.account_id,
+        target.file_id,
+        target.name
+    );
+    match delete_cloud_target(st, target.account_id, &target.file_id).await {
+        Ok(_) => tracing::info!(
+            "删除联动: Emby 实时删除联动网盘文件成功 account={} file_id={} name={}",
+            target.account_id,
+            target.file_id,
+            target.name
+        ),
+        Err(e) => tracing::warn!(
+            "删除联动: Emby 实时删除联动网盘文件失败 account={} file_id={} name={}: {e}",
+            target.account_id,
+            target.file_id,
+            target.name
+        ),
+    }
 }
