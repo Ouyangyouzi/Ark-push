@@ -597,6 +597,26 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn resolves_emby_media_source_play_url() {
+        // Emby MediaSources[].Path 实际格式：完整播放地址
+        let full = "https://ark.example:16665/api/strm/play/1/MTIz?t=lpk_strm_x&n=ABC-001.mp4";
+        let target = parse_emby_play_url(full).unwrap();
+        assert_eq!(target.account_id, 1);
+        assert_eq!(target.file_id, "123");
+        assert_eq!(target.name, "ABC-001.mp4");
+
+        // 仅路径形式
+        let rel = "/api/strm/play/1/MTIz?t=lpk_strm_x&n=ABC-001.mp4";
+        let target = parse_emby_play_url(rel).unwrap();
+        assert_eq!(target.account_id, 1);
+        assert_eq!(target.file_id, "123");
+        assert_eq!(target.name, "ABC-001.mp4");
+
+        // 普通 .strm 路径不算播放地址，走文件读取分支
+        assert!(parse_emby_play_url("/STRM/mov/ABC-001.strm").is_none());
+    }
 }
 
 // ---------------------------------------------------------------- Emby 库删除检测
@@ -784,18 +804,25 @@ pub(crate) async fn emby_item_strm_by_id(
     Ok(if text.is_empty() { None } else { Some(text) })
 }
 
+/// 已经是 Ark-push 播放地址（完整 URL 或 `/api/strm/play/...` 相对路径）时，
+/// 直接按播放地址解析出网盘目标。
+fn parse_emby_play_url(raw: &str) -> Option<CloudTarget> {
+    let raw = raw.trim();
+    if raw.is_empty() || !raw.contains("/api/strm/play/") {
+        return None;
+    }
+    parse_strm_target(raw)
+}
+
 /// 把 Emby 条目的 .strm 路径解析成网盘目标（account_id / file_id / name）。
 fn resolve_emby_strm_target(st: &Arc<AppState>, raw: &str) -> Option<CloudTarget> {
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
     }
-    // 已经是 Ark-push 播放地址
-    if raw.contains("/api/strm/play/") {
-        let text = format!("http://x/api/strm/play/{raw}");
-        if let Some(t) = parse_strm_target(&text) {
-            return Some(t);
-        }
+    // 已经是 Ark-push 播放地址（MediaSources[].Path 实际就是这个格式），直接解析
+    if let Some(t) = parse_emby_play_url(raw) {
+        return Some(t);
     }
     // 否则当成 .strm 文件路径，读出里面的播放地址再解析
     let file = crate::server::find_strm_file_for_emby_path(st, raw)?;
