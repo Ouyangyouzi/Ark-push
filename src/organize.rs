@@ -201,7 +201,7 @@ fn fc2_marker(stem: &str, code: &str) -> String {
     let esc = regex::escape(num);
     let body = format!(r"(?:FC2[-_.\s]*(?:PPV[-_.\s]*)?|PPV[-_.\s]*)0*{esc}");
     let sep = r"[-_.\s\[\](){}]*";
-    let code_span = regex::Regex::new(&format!(r"(?i){body}(?![0-9])"))
+    let code_span = regex::Regex::new(&format!(r"(?i){body}"))
         .ok()
         .and_then(|r| r.find(stem))
         .map(|m| m.end())
@@ -228,7 +228,7 @@ fn fc2_marker(stem: &str, code: &str) -> String {
         return format!("sp{}", c.get(1).map(|m| m.as_str()).unwrap_or(""));
     }
     let simple = regex::Regex::new(
-        r"(?i)^[-_.\s\[\](){}]+0*(\d{1,3})(?=$|[^A-Za-z0-9])",
+        r"(?i)^[-_.\s\[\](){}]+0*(\d{1,3})(?:$|[^A-Za-z0-9])",
     )
     .ok()
     .and_then(|r| r.captures(after));
