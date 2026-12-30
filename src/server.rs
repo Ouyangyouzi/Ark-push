@@ -3129,7 +3129,15 @@ fn organize_run_ctx_from(payload: &Value) -> OrganizeRunContext {
         cleanup: flag("cleanup", true),
         rename: flag("rename", true),
         keep_code_folder: flag("keep_code_folder", false),
-        min_size: opts.get("min_size").and_then(Value::as_i64).unwrap_or(150),
+        // organize_opts.min_size 与油猴脚本一致，单位是 MB；这里转成字节，
+        // 否则 task_local 覆盖会把 options_from 已换算好的 150MB 降成 150 字节，
+        // 导致 13MB/23MB 广告小视频逃过清理甚至被改名。
+        min_size: opts
+            .get("min_size")
+            .and_then(Value::as_i64)
+            .unwrap_or(150)
+            .max(0)
+            .saturating_mul(1024 * 1024),
     }
 }
 
