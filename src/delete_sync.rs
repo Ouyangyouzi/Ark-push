@@ -1009,7 +1009,7 @@ async fn emby_ws_watch(
     use futures::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message as WsMessage;
 
-    let (auth, _) = crate::server::emby_auth_stored_cached(&st).await?;
+    let (auth, service) = crate::server::emby_stored_auth(&st).await?;
     let base = auth.base.trim_end_matches('/');
     let host = base
         .strip_prefix("https://")
@@ -1026,11 +1026,17 @@ async fn emby_ws_watch(
     } else {
         None
     };
+    let ws_path = if service == "jellyfin" {
+        "/Socket"
+    } else {
+        "/embywebsocket"
+    };
     let url = format!(
-        "{}://{}{}/embywebsocket?api_key={}&deviceId=ark-push-delete-sync",
+        "{}://{}{}{}?api_key={}&deviceId=ark-push-delete-sync",
         scheme,
         host,
         auth.prefix,
+        ws_path,
         urlencoding::encode(&auth.token)
     );
     let mut req = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(url)
@@ -1045,8 +1051,8 @@ async fn emby_ws_watch(
         connector,
     )
     .await
-    .map_err(|e| format!("连接 Emby WebSocket 失败:{e}"))?;
-    tracing::info!("删除联动: Emby WebSocket 已连接，实时监听删除事件");
+    .map_err(|e| format!("连接 Emby WebSocket 失败({service}, {scheme}://{host}{}{}): {e}", auth.prefix, ws_path))?;
+    tracing::info!("删除联动: {service} WebSocket 已连接，实时监听删除事件");
     let (mut writer, mut reader) = socket.split();
     // Emby 要求先发 IdentityMessage 同步，否则不会推送后续事件
     let hello = serde_json::json!({

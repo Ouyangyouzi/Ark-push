@@ -13174,6 +13174,11 @@ async fn emby_auth_stored(st: &AppState) -> Result<(EmbyAuth, String), String> {
 
 /// 匹配搜索用的鉴权缓存：列表页一次会并发几十个番号，
 /// 每个番号都重新探测 System/Info + Users 会把 Emby 的元数据接口打爆。
+/// 读取匹配服务里保存的 Emby/Jellyfin 地址与 API Key，供后台实时删除联动复用。
+pub(crate) async fn emby_stored_auth(st: &AppState) -> Result<(EmbyAuth, String), String> {
+    emby_auth_stored_cached(st).await
+}
+
 pub(crate) async fn emby_auth_stored_cached(st: &AppState) -> Result<(EmbyAuth, String), String> {
     let (service, cfg) = emby_stored_cfg(st)?;
     let sig = format!(
