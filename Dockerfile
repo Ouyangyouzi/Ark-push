@@ -28,6 +28,7 @@ ENV CARGO_NET_RETRY=10 \
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY ui/ark-cli.sh ./ui/ark-cli.sh
+COPY ui/crawler-web.html ./ui/crawler-web.html
 # 关键：依赖源码/编译产物全部走 BuildKit 持久缓存。
 # 只改业务代码时不会再重新下载 crates，也不会从零编译依赖。
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
