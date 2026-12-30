@@ -333,6 +333,9 @@ pub fn spawn(st: Arc<AppState>) {
         // Emby WebSocket 实时监听：删除事件立即触发，不等 60s 全库轮询。
         let mut ws_handle: Option<tokio::task::JoinHandle<()>> = None;
         let mut ws_at: Option<Instant> = None;
+        // Emby 删除后 /Items/{id} 会 404，必须靠全库扫描记录过的
+        // item_id -> STRM 播放地址立即反查网盘源文件。
+        let emby_seen = Arc::new(parking_lot::Mutex::new(EmbySeenIndex::default()));
         let mut tick = tokio::time::interval(Duration::from_secs(interval_secs));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         tick.tick().await;
@@ -400,8 +403,9 @@ pub fn spawn(st: Arc<AppState>) {
                         h.abort();
                     }
                     let st_ws = st.clone();
+                    let seen_ws = emby_seen.clone();
                     ws_handle = Some(tokio::spawn(async move {
-                        if let Err(e) = emby_ws_watch(st_ws).await {
+                        if let Err(e) = emby_ws_watch(st_ws, seen_ws).await {
                             tracing::warn!("删除联动: Emby WebSocket 断开: {e}");
                         }
                     }));
@@ -409,7 +413,11 @@ pub fn spawn(st: Arc<AppState>) {
                 }
                 match emby_library_strm_items(&st).await {
                     Ok(cur) => {
-                        let cur_map: HashMap<String, String> = cur.into_iter().collect();
+                        emby_seen.lock().update(&cur);
+                        let cur_map: HashMap<String, String> = cur
+                            .into_iter()
+                            .map(|(key, raw, _)| (key, raw))
+                            .collect();
                         // 库里突然一条都没有，多半是接口异常/服务重启/用户切换；
                         // 这种情况下直接做差集会误删整个网盘库，跳过本次比较。
                         if cur_map.is_empty() && !emby_prev.is_empty() {
@@ -709,22 +717,22 @@ fn emby_item_strm_text(item: &serde_json::Value) -> String {
     path
 }
 
-/// 拉取 Emby 媒体库全部条目，返回 (key -> .strm 路径/播放地址)。
+/// 拉取 Emby 媒体库全部条目，返回 (key, STRM 路径/播放地址, 原始条目 JSON)。
 async fn emby_library_strm_items(
     st: &Arc<AppState>,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<(String, String, serde_json::Value)>, String> {
     let (auth, _service) = crate::server::emby_auth_stored_cached(st).await?;
     let uid = crate::server::emby_user_id_cached(&auth, "")
         .await
         .unwrap_or_default();
     let client = crate::server::emby_client();
-    let mut out: Vec<(String, String)> = Vec::new();
+    let mut out: Vec<(String, String, serde_json::Value)> = Vec::new();
     let mut start = 0usize;
     let page = 500usize;
     loop {
         let url = if uid.is_empty() {
             format!(
-                "{}{}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Fields=Path,MediaSources&StartIndex={}&Limit={}&api_key={}",
+                "{}{}/Items?Recursive=true&IncludeItemTypes=Movie,Episode,Video&Fields=Path,MediaSources&StartIndex={}&Limit={}&api_key={}",
                 auth.base,
                 auth.prefix,
                 start,
@@ -733,7 +741,7 @@ async fn emby_library_strm_items(
             )
         } else {
             format!(
-                "{}{}/Users/{}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Fields=Path,MediaSources&StartIndex={}&Limit={}&api_key={}",
+                "{}{}/Users/{}/Items?Recursive=true&IncludeItemTypes=Movie,Episode,Video&Fields=Path,MediaSources&StartIndex={}&Limit={}&api_key={}",
                 auth.base,
                 auth.prefix,
                 urlencoding::encode(&uid),
@@ -772,7 +780,7 @@ async fn emby_library_strm_items(
             if strm.is_empty() {
                 continue;
             }
-            out.push((key, strm));
+            out.push((key, strm, it.clone()));
         }
         start += items.len();
         if items.len() < page || start >= 20000 {
@@ -827,6 +835,56 @@ pub(crate) async fn emby_item_strm_by_id(
     Ok(if text.is_empty() { None } else { Some(text) })
 }
 
+fn emby_item_id(item: &serde_json::Value) -> String {
+    item.get("Id")
+        .or_else(|| item.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+/// Emby 已见条目的内存索引：删除事件到达时 /Items/{id} 已 404，
+/// 必须靠之前全库扫描记下的 item_id -> STRM 播放地址来反查网盘文件。
+#[derive(Default)]
+struct EmbySeenIndex {
+    by_id: HashMap<String, String>,
+    active_targets: HashSet<(i64, String)>,
+}
+
+impl EmbySeenIndex {
+    fn update(&mut self, items: &[(String, String, serde_json::Value)]) {
+        let mut active = HashSet::new();
+        for (_, raw, _) in items {
+            if let Some(t) = parse_emby_play_url(raw) {
+                active.insert((t.account_id, t.file_id));
+            }
+        }
+        if !active.is_empty() {
+            self.active_targets = active;
+        }
+        for (_, raw, item) in items {
+            let id = emby_item_id(item);
+            if !id.is_empty() && !raw.is_empty() {
+                self.by_id.insert(id, raw.clone());
+            }
+        }
+    }
+
+    fn target_for_deleted(&self, item_id: &str) -> Option<CloudTarget> {
+        let raw = self.by_id.get(item_id)?;
+        let target = parse_emby_play_url(raw)?;
+        // 当前媒体库里仍有其它条目引用同一网盘文件时，不删源文件（多版本/同名副本）。
+        if self
+            .active_targets
+            .contains(&(target.account_id, target.file_id.clone()))
+        {
+            return None;
+        }
+        Some(target)
+    }
+}
+
 /// 已经是 Ark-push 播放地址（完整 URL 或 `/api/strm/play/...` 相对路径）时，
 /// 直接按播放地址解析出网盘目标。
 fn parse_emby_play_url(raw: &str) -> Option<CloudTarget> {
@@ -857,6 +915,46 @@ fn resolve_emby_strm_target(st: &Arc<AppState>, raw: &str) -> Option<CloudTarget
 // 定时全库差集在大媒体库下可能超时/基线丢失；Emby 的 /embywebsocket 会在
 // 条目被删除时推送 item.deleted / library.deleted，收到后立刻按 item_id
 // 从 STRM 播放地址定位网盘源文件并删除，无需等下一轮轮询。
+
+#[derive(Debug)]
+struct NoCertVerify;
+
+impl rustls::client::danger::ServerCertVerifier for NoCertVerify {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
 
 fn ws_is_delete_message(msg: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(msg).ok()?;
@@ -904,21 +1002,34 @@ fn ws_is_delete_message(msg: &str) -> Option<String> {
     }
 }
 
-async fn emby_ws_watch(st: Arc<AppState>) -> Result<(), String> {
-    use futures::StreamExt;
+async fn emby_ws_watch(
+    st: Arc<AppState>,
+    seen: Arc<parking_lot::Mutex<EmbySeenIndex>>,
+) -> Result<(), String> {
+    use futures::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message as WsMessage;
 
     let (auth, _) = crate::server::emby_auth_stored_cached(&st).await?;
     let base = auth.base.trim_end_matches('/');
-    let scheme = if base.starts_with("https://") { "wss" } else { "ws" };
-    let rest = base
+    let host = base
         .strip_prefix("https://")
         .or_else(|| base.strip_prefix("http://"))
         .unwrap_or(base);
+    // tokio-tungstenite 默认用 rustls 原生根证书；自签证书的 Emby 要显式禁用校验。
+    let scheme = if base.starts_with("https://") { "wss" } else { "ws" };
+    let connector = if scheme == "wss" {
+        let cfg = rustls::ClientConfig::builder()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoCertVerify))
+            .with_no_client_auth();
+        Some(tokio_tungstenite::Connector::Rustls(Arc::new(cfg)))
+    } else {
+        None
+    };
     let url = format!(
         "{}://{}{}/embywebsocket?api_key={}&deviceId=ark-push-delete-sync",
         scheme,
-        rest,
+        host,
         auth.prefix,
         urlencoding::encode(&auth.token)
     );
@@ -927,9 +1038,14 @@ async fn emby_ws_watch(st: Arc<AppState>) -> Result<(), String> {
     if let Ok(v) = axum::http::HeaderValue::from_str(&auth.token) {
         req.headers_mut().insert("X-MediaBrowser-Token", v);
     }
-    let (socket, _) = tokio_tungstenite::connect_async(req)
-        .await
-        .map_err(|e| format!("连接 Emby WebSocket 失败:{e}"))?;
+    let (socket, _) = tokio_tungstenite::connect_async_tls_with_config(
+        req,
+        None,
+        false,
+        connector,
+    )
+    .await
+    .map_err(|e| format!("连接 Emby WebSocket 失败:{e}"))?;
     tracing::info!("删除联动: Emby WebSocket 已连接，实时监听删除事件");
     let (mut writer, mut reader) = socket.split();
     // Emby 要求先发 IdentityMessage 同步，否则不会推送后续事件
@@ -958,27 +1074,50 @@ async fn emby_ws_watch(st: Arc<AppState>) -> Result<(), String> {
         };
         if let Some(ids_csv) = ws_is_delete_message(&text) {
             for item_id in ids_csv.split(',').filter(|s| !s.is_empty()) {
-                handle_emby_deleted_item(&st, item_id).await;
+                handle_emby_deleted_item(&st, &seen, item_id).await;
             }
         }
     }
     Ok(())
 }
 
-async fn handle_emby_deleted_item(st: &Arc<AppState>, item_id: &str) {
+async fn handle_emby_deleted_item(
+    st: &Arc<AppState>,
+    seen: &Arc<parking_lot::Mutex<EmbySeenIndex>>,
+    item_id: &str,
+) {
     if !delete_sync_enabled(st) {
         return;
     }
-    let Ok(Some(raw)) = emby_item_strm_by_id(st, item_id).await else {
-        return;
+    // 删除事件到达时 Emby 通常已经删除该条目，/Items/{id} 返回 404；
+    // 优先用全库扫描记录下的 item_id -> STRM 播放地址反查网盘目标。
+    let cached_target = seen.lock().target_for_deleted(item_id);
+    let raw = if cached_target.is_some() {
+        String::new()
+    } else {
+        match emby_item_strm_by_id(st, item_id).await {
+            Ok(Some(r)) => r,
+            _ => {
+                tracing::debug!("删除联动: Emby 删除事件 item={item_id} 无 STRM 缓存且条目已不可读");
+                return;
+            }
+        }
     };
-    // 条目已从 Emby 删除，/Items/{id} 通常返回 404；
-    // 用缓存里的 STRM 路径或从删除事件里带出的路径继续解析。
-    // 这里 raw 有值时正常走解析，缺失时忽略（定时差集兜底）。
-    let Some(target) = resolve_emby_strm_target(st, &raw) else {
-        tracing::debug!("删除联动: WebSocket 删除事件无法解析 STRM 目标 item={item_id} raw={raw}");
-        return;
+    let target = match cached_target {
+        Some(t) => t,
+        None => {
+            let Some(t) = resolve_emby_strm_target(st, &raw) else {
+                tracing::debug!("删除联动: WebSocket 删除事件无法解析 STRM 目标 item={item_id} raw={raw}");
+                return;
+            };
+            let active = seen.lock().active_targets.clone();
+            if active.contains(&(t.account_id, t.file_id.clone())) {
+                return;
+            }
+            t
+        }
     };
+    seen.lock().by_id.remove(item_id);
     if target.account_id == LOCAL_ACCOUNT_ID || target.file_id.is_empty() {
         return;
     }
