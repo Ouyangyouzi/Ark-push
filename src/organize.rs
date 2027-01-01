@@ -45,6 +45,10 @@ pub fn options_from(v: &Value) -> OrganizeOptions {
         o.cleanup = ctx.cleanup && o.cleanup;
         o.rename = ctx.rename && o.rename;
         o.keep_code_folder = ctx.keep_code_folder;
+        if !ctx.organize {
+            o.cleanup = false;
+            o.rename = false;
+        }
         if ctx.min_size > 0 {
             o.min_size = ctx.min_size;
         }
@@ -90,7 +94,10 @@ fn is_junk_ext(name: &str) -> bool {
 
 /// 与油猴脚本 115 离线的 JUNK_KEYWORDS 对齐：每个规则的所有空白分词都要命中文件名。
 /// 例如 `"社 區 最 新 情 報"` 必须四个词都出现；单看「社区」会误伤正片。
-fn matches_junk_keyword(name: &str) -> bool {
+/// 与油猴脚本 matchesKeyword(name, "file" | "folder") 对齐：
+/// 带 # 前缀的规则只用于垃圾文件夹名，其余规则用于文件名；
+/// 引号包裹的规则要求所有空白分词都命中，避免「社区」等单字误伤正片。
+fn matches_junk_keyword(name: &str, folder: bool) -> bool {
     const RULES: &[&str] = &[
         "#論壇文宣",
         "#宣傳文本",
@@ -118,15 +125,20 @@ fn matches_junk_keyword(name: &str) -> bool {
     ];
     let low = name.to_lowercase();
     RULES.iter().any(|rule| {
-        let quoted = rule.starts_with('"') && rule.ends_with('"');
-        let body = if quoted { &rule[1..rule.len() - 1] } else { rule };
+        let folder_only = rule.starts_with('#');
+        if folder_only && !folder {
+            return false;
+        }
+        let body = if folder_only { &rule[1..] } else { rule };
+        let quoted = body.starts_with('"') && body.ends_with('"');
+        let body = if quoted { &body[1..body.len() - 1] } else { body };
         let tokens: Vec<&str> = body.split_whitespace().filter(|s| !s.is_empty()).collect();
         !tokens.is_empty() && tokens.iter().all(|t| low.contains(&t.to_lowercase()))
     })
 }
 
 fn has_ad_marker(name: &str) -> bool {
-    matches_junk_keyword(name)
+    matches_junk_keyword(name, false)
 }
 
 fn classify(name: &str, size: i64, min_size: i64) -> (bool, &'static str) {
@@ -356,14 +368,16 @@ fn suffixes(name: &str, code: &str) -> Vec<String> {
     tags
 }
 fn target_name(original: &str, code: &str) -> String {
-    if code.to_uppercase().starts_with("FC2-PPV-") {
-        return fc2_target_name(original, code);
+    let code = canonical_code_folder(code);
+    if code.starts_with("FC2-PPV-") {
+        return fc2_target_name(original, &code);
     }
+    let original = strip_domain_prefix(original);
     let ext = match original.rfind('.') {
         Some(i) if i + 1 < original.len() => &original[i..],
         _ => "",
     };
-    let tags = suffixes(original, code);
+    let tags = suffixes(&original, &code);
     if tags.is_empty() {
         format!("{code}{ext}")
     } else {
@@ -544,6 +558,31 @@ pub struct OrganizeReport {
     pub removed_folders: usize,
 }
 
+/// 与油猴脚本 fc2Layout 一致：FC2-PPV 与番号文件夹本身都是规范名，不带 -HD/-1080P 之类尾巴。
+fn canonical_code_folder(code: &str) -> String {
+    let up = code.trim().to_uppercase();
+    if up.starts_with("FC2-PPV-") {
+        format!("FC2-PPV-{}", up.trim_start_matches("FC2-PPV-").trim_start_matches('0'))
+    } else {
+        up
+    }
+}
+
+/// 判断目录名是否就是这个番号（允许大小写/下划线/hd 等尾巴）的文件夹。
+fn is_code_folder_name(name: &str, code: &str) -> bool {
+    let low = name.trim().to_lowercase();
+    let canonical = canonical_code_folder(code).to_lowercase();
+    if low == canonical {
+        return true;
+    }
+    let norm = low.replace(['_', ' ', '.'], "-");
+    let c_norm = canonical.replace(['_', ' ', '.'], "-");
+    if norm == c_norm || norm.starts_with(&format!("{c_norm}-")) {
+        return true;
+    }
+    detect_code(name).map(|c| c.to_uppercase() == code).unwrap_or(false)
+}
+
 pub async fn organize_dir(
     backend: &OrganizeBackend,
     account_id: i64,
@@ -552,7 +591,7 @@ pub async fn organize_dir(
     opts: &OrganizeOptions,
 ) -> Result<OrganizeReport, String> {
     let path = path.trim_matches('/').to_string();
-    let code = code.trim().to_uppercase();
+    let code = canonical_code_folder(code);
     if code.is_empty() {
         return Err("整理需要番号".into());
     }
@@ -562,10 +601,21 @@ pub async fn organize_dir(
         return Err(format!("目录不存在:{path}"));
     }
     let mut top = Vec::new();
-    walk(backend, account_id, &root_id, 0, 1, &mut top).await;
+    // 第一层用 max_depth=2，把番号文件夹的子目录也一并扫到，
+    // 否则「論壇文宣」这类垃圾目录和里面的广告文件会被完全跳过。
+    walk(backend, account_id, &root_id, 0, 2, &mut top).await;
+
+    let root_is_code_folder = path
+        .rsplit('/')
+        .next()
+        .map(|tail| is_code_folder_name(tail, &code))
+        .unwrap_or(false);
+    let flat_mode = !opts.keep_code_folder;
+
+    // 在 top 中找出与本次番号对应的文件夹（允许 fc2-ppv-4534539-HD 这类尾巴）。
     let mut residue: Vec<Entry> = top
         .iter()
-        .filter(|e| e.is_dir && detect_code(&e.name).map(|c| c.to_uppercase()) == Some(code.clone()))
+        .filter(|e| e.is_dir && is_code_folder_name(&e.name, &code))
         .cloned()
         .collect();
     // 番号文件夹名本身可能不含可识别番号（例如「新建文件夹」「1080P」等）：
@@ -605,7 +655,7 @@ pub async fn organize_dir(
     let residue_ids: HashSet<String> = residue.iter().map(|e| e.id.clone()).collect();
     let mut entries = Vec::new();
     if residue_ids.is_empty() {
-        // 没有残留番号文件夹：只处理目标目录本身
+        // 没有残留番号文件夹：处理目标目录本身（以及已扫到的子目录垃圾）
         entries = top;
     } else {
         for d in &residue {
@@ -621,12 +671,18 @@ pub async fn organize_dir(
                 entries.push(e.clone());
             }
         }
-        // 残留番号文件夹本身也要参与最后的“搬空即删”
+        // 残留番号文件夹本身也要参与最后的“搬空即删”/改名
         entries.extend(residue.iter().cloned());
     }
 
     let scope_ids: HashSet<String> = if residue_ids.is_empty() {
-        HashSet::from([root_id.clone()])
+        let mut ids = HashSet::from([root_id.clone()]);
+        for e in &entries {
+            if e.is_dir {
+                ids.insert(e.id.clone());
+            }
+        }
+        ids
     } else {
         let mut ids = residue_ids.clone();
         for e in &entries {
@@ -637,27 +693,65 @@ pub async fn organize_dir(
         ids
     };
 
+    // 与油猴脚本 115 离线一致：保留番号文件夹时，如果当前目录本身就是番号文件夹
+    // （或只有一个已匹配的残留番号文件夹），直接把它规范改名，绝不再嵌套一层 {path}/{code}。
     let mut target_id = root_id.clone();
     let mut target_path = path.clone();
+    let mut renamed_folders = 0usize;
     if opts.keep_code_folder {
-        let folder = code.clone();
-        let resolved = backend
-            .resolve_dir(account_id, &format!("{path}/{folder}"), true)
-            .await?;
-        target_id = resolved.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
-        target_path = format!("{path}/{folder}");
+        let single_residue = if residue.len() == 1 { Some(&residue[0]) } else { None };
+        if root_is_code_folder {
+            if opts.rename && path.rsplit('/').next() != Some(code.as_str()) {
+                let parent = path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+                let new_path = if parent.is_empty() { code.clone() } else { format!("{parent}/{code}") };
+                if backend.rename_file(account_id, &root_id, &code, parent).await.is_ok() {
+                    target_path = new_path;
+                    renamed_folders += 1;
+                }
+            }
+        } else if let Some(d) = single_residue {
+            target_id = d.id.clone();
+            target_path = format!("{path}/{}", d.name);
+            if opts.rename && d.name != code {
+                if backend.rename_file(account_id, &d.id, &code, &root_id).await.is_ok() {
+                    target_path = format!("{path}/{code}");
+                    renamed_folders += 1;
+                }
+            }
+        } else {
+            let folder = code.clone();
+            let resolved = backend
+                .resolve_dir(account_id, &format!("{path}/{folder}"), true)
+                .await?;
+            target_id = resolved.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string();
+            target_path = format!("{path}/{folder}");
+        }
     }
 
     let mut keep: Vec<Entry> = Vec::new();
     let mut junk: Vec<Entry> = Vec::new();
+    let mut junk_folders: Vec<Entry> = Vec::new();
+    let mut flatten_folders: HashSet<String> = HashSet::new();
     for e in &entries {
-        if e.is_dir || !scope_ids.contains(&e.parent_id) {
+        if !scope_ids.contains(&e.parent_id) {
+            continue;
+        }
+        if e.is_dir {
+            // 与油猴脚本 scanJunkTree 一致：垃圾规则命中的文件夹整棵删除，
+            // 其余目录里的文件继续扫描，不留「論壇文宣」这类广告目录。
+            if opts.cleanup && matches_junk_keyword(&e.name, true) {
+                junk_folders.push(e.clone());
+            } else if flat_mode && residue_ids.contains(&e.id) {
+                // 平铺模式：已识别的番号文件夹在内容搬走后删除
+                flatten_folders.insert(e.id.clone());
+            }
             continue;
         }
         let (ok, _reason) = classify(&e.name, e.size, opts.min_size);
         if ok {
-            // 平铺模式只碰与本片番号相关的文件，避免误动演员目录里的其他影片
-            if residue_ids.is_empty() {
+            // 平铺模式只碰与本片番号相关的文件，避免误动演员目录里的其他影片；
+            // 但扫描到的广告/垃圾文件始终按规则清理。
+            if residue_ids.is_empty() && !root_is_code_folder {
                 let belongs = detect_code(&e.name)
                     .map(|c| c.to_uppercase() == code)
                     .unwrap_or(false)
@@ -710,6 +804,16 @@ pub async fn organize_dir(
                 }
             }
         }
+        // 深层的垃圾文件夹先删，避免父目录删掉后子目录 ID 失效
+        junk_folders.sort_by_key(|d| std::cmp::Reverse(d.depth));
+        for d in junk_folders {
+            if d.id == target_id {
+                continue;
+            }
+            if backend.delete_files(account_id, &[d.id.clone()], &d.parent_id).await.is_ok() {
+                cleaned += 1;
+            }
+        }
     }
 
     let mut renamed = 0usize;
@@ -747,11 +851,13 @@ pub async fn organize_dir(
     }
 
     // 删除已搬空的残留番号文件夹（最深优先）
-    let mut removed_folders = 0usize;
+    let mut removed_folders = renamed_folders;
     let mut dirs: Vec<Entry> = entries.into_iter().filter(|e| e.is_dir).collect();
     dirs.sort_by_key(|d| std::cmp::Reverse(d.depth));
     for d in dirs {
-        if d.id == target_id || !residue_ids.contains(&d.id) {
+        if d.id == target_id || d.id == root_id
+            || (!flatten_folders.contains(&d.id) && !residue_ids.contains(&d.id))
+        {
             continue;
         }
         if let Ok(listed) = backend.list_dir(account_id, &d.id).await {
@@ -802,6 +908,19 @@ mod tests {
         assert_eq!(classify("FC2-PPV-5025632.mp4", 4 * 1024 * 1024 * 1024, 150 * 1024 * 1024), (true, "video"));
         // 精确广告词不会误伤含「社区」的正片标题
         assert_eq!(classify("社区最新情.mp4", 1024 * 1024 * 1024, 150 * 1024 * 1024), (true, "video"));
+    }
+
+    #[test]
+    fn junk_folder_and_code_folder_rules_match_userscript() {
+        assert!(matches_junk_keyword("論壇文宣", true));
+        assert!(!matches_junk_keyword("論壇文宣", false));
+        assert!(matches_junk_keyword("#論壇文宣", true));
+        assert!(matches_junk_keyword("★★★三國志侵略版-免费18禁手游-扫码安装.png", false));
+        assert_eq!(canonical_code_folder("fc2-ppv-4534539"), "FC2-PPV-4534539");
+        assert!(is_code_folder_name("fc2-ppv-4534539-HD", "FC2-PPV-4534539"));
+        assert!(is_code_folder_name("FC2-PPV-4534539", "FC2-PPV-4534539"));
+        assert!(!is_code_folder_name("論壇文宣", "FC2-PPV-4534539"));
+        assert!(is_code_folder_name("JUR-909", "JUR-909"));
     }
 
     #[test]

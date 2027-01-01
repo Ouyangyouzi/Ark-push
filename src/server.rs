@@ -554,6 +554,7 @@ impl BucketCache {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OrganizeRunContext {
     pub auto_generate: bool,
+    pub organize: bool,
     pub cleanup: bool,
     pub rename: bool,
     pub keep_code_folder: bool,
@@ -2319,6 +2320,12 @@ fn replace_strm_base_in_tree(root: &FsPath, base_url: &str, _strm: &crate::strm_
     replaced
 }
 fn cleanup_allowed_for_account(st: &AppState, account_id: i64) -> bool {
+    // 115 直连（NATIVE_ACCOUNT_ID=-1）在「清理范围」列表里没有可勾选项，
+    // 如果只保存了其它 LitePan 账号，native 会被误判为不允许清理。
+    // 油猴脚本的清理开关已经由 organize_opts.cleanup 明确表达，这里直接放行 native。
+    if account_id == NATIVE_ACCOUNT_ID {
+        return true;
+    }
     let selected = st.state.get_setting("cleanup_accounts", json!([]));
     let ids: Vec<i64> = match selected {
         Value::Array(items) => items
@@ -3121,11 +3128,24 @@ async fn submit_push(st: Arc<AppState>, body: Bytes, gate: bool) -> ApiResult {
     Ok(ok_status(status, value))
 }
 
+/// 请求是否需要后台自动整理（与「自动生成 STRM」相互独立）：
+/// 只要勾选了整理改名 / 清理垃圾 / 保留番号文件夹，离线完成后就必须跑 organize_dir，
+/// 即便用户没勾选自动生成 STRM。
+fn organize_requested(payload: &Value) -> bool {
+    if payload.get("organize").and_then(Value::as_bool) == Some(false) {
+        return false;
+    }
+    let opts = payload.get("organize_opts").unwrap_or(&Value::Null);
+    let flag = |key: &str| opts.get(key).and_then(Value::as_bool).unwrap_or(false);
+    flag("cleanup") || flag("rename") || flag("keep_code_folder")
+}
+
 fn organize_run_ctx_from(payload: &Value) -> OrganizeRunContext {
     let opts = payload.get("organize_opts").unwrap_or(&Value::Null);
     let flag = |key: &str, default: bool| opts.get(key).and_then(Value::as_bool).unwrap_or(default);
     OrganizeRunContext {
         auto_generate: flag("auto_generate", false),
+        organize: payload.get("organize").map(|v| bool_from(Some(v), false)).unwrap_or(true),
         cleanup: flag("cleanup", true),
         rename: flag("rename", true),
         keep_code_folder: flag("keep_code_folder", false),
@@ -3139,6 +3159,13 @@ fn organize_run_ctx_from(payload: &Value) -> OrganizeRunContext {
             .max(0)
             .saturating_mul(1024 * 1024),
     }
+}
+
+fn run_ctx_from_stored_opts(raw_opts: &str, organize: bool) -> OrganizeRunContext {
+    let opts: Value = serde_json::from_str(raw_opts).unwrap_or_else(|_| json!({}));
+    let mut ctx = organize_run_ctx_from(&opts);
+    ctx.organize = organize;
+    ctx
 }
 
 async fn submit_push_value(
@@ -3362,18 +3389,24 @@ async fn push_chain(st: &Arc<AppState>, job_id: &str, payload: &Value) -> Result
         "password": payload.get("password").cloned().unwrap_or(json!(saved_pwd)),
     });
     let auto = opts.get("auto_generate").and_then(Value::as_bool).unwrap_or(false);
-    if auto && !reg_ids.is_empty() {
-        st.jobs.step(job_id, "auto", "pending", "等待离线下载完成后自动整理+生成 STRM");
+    let do_organize = organize || organize_requested(payload);
+    if (auto || do_organize) && !reg_ids.is_empty() {
+        let run_ctx = organize_run_ctx_from(payload);
+        st.jobs.step(
+            job_id,
+            "auto",
+            "pending",
+            if auto { "等待离线下载完成后自动整理+生成 STRM" } else { "等待离线下载完成后自动整理改名/清理垃圾" },
+        );
         let st2 = st.clone();
         let jid = job_id.to_string();
         let tids = task_ids.clone();
         let tp = target_path.clone();
-        let run_ctx = organize_run_ctx_from(payload);
         tokio::spawn(with_organize_run_ctx(run_ctx, async move {
-            watch_and_auto(st2, jid, tids, tp, reg_ids, creds).await;
+            watch_and_auto(st2, jid, tids, tp, reg_ids, creds, auto).await;
         }));
     } else {
-        st.jobs.step(job_id, "auto", "skip", "未勾选自动生成,等用户在「待生成」页点「生成」");
+        st.jobs.step(job_id, "auto", "skip", "未勾选自动整理/自动生成,等用户在「待生成」页点「生成」");
     }
 
     let cache_aid = if native_active_payload(st, payload) {
@@ -3477,19 +3510,20 @@ async fn push_chain_native(
         .get("auto_generate")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    if auto && !reg_ids.is_empty() {
+    let do_organize = organize || organize_requested(payload);
+    if (auto || do_organize) && !reg_ids.is_empty() {
         st.jobs.step(
             job_id,
             "auto",
             "pending",
-            "等待 115 离线完成后自动生成 STRM",
+            if auto { "等待 115 离线完成后自动整理+生成 STRM" } else { "等待 115 离线完成后自动整理改名/清理垃圾" },
         );
         let st2 = st.clone();
         let jid = job_id.to_string();
         let tids = task_ids.clone();
         let run_ctx = organize_run_ctx_from(payload);
         tokio::spawn(with_organize_run_ctx(run_ctx, async move {
-            watch_native_auto(st2, jid, tids, reg_ids).await;
+            watch_native_auto(st2, jid, tids, reg_ids, auto).await;
         }));
     }
     st.fileindex.invalidate_dir(0, &target_path);
@@ -3563,6 +3597,7 @@ async fn watch_native_auto(
     job_id: String,
     task_ids: Vec<String>,
     pending_ids: Vec<i64>,
+    auto_generate: bool,
 ) {
     let wanted: HashSet<String> = task_ids
         .iter()
@@ -3709,18 +3744,22 @@ async fn watch_native_auto(
     }
     if !finished {
         st.jobs
-            .step(&job_id, "auto", "warn", "等待 115 离线超时，仍尝试生成 STRM");
+            .step(&job_id, "auto", "warn", "等待 115 离线超时，仍尝试整理/生成 STRM");
     } else {
-        st.jobs
-            .step(&job_id, "auto", "ok", "离线完成，开始自动整理+生成 STRM");
+        st.jobs.step(
+            &job_id,
+            "auto",
+            "ok",
+            if auto_generate { "离线完成，开始自动整理+生成 STRM" } else { "离线完成，开始自动整理改名/清理垃圾" },
+        );
     }
-    match generate_pending_native(&st, &pending_ids).await {
+    match generate_pending_native_ex(&st, &pending_ids, auto_generate).await {
         Ok(rep) => {
             st.jobs.step(
                 &job_id,
                 "auto",
                 "ok",
-                &format!("原生 115 整理/STRM 完成: {}", rep),
+                &format!("原生 115 整理{}完成: {}", if auto_generate { "/STRM " } else { "" }, rep),
             );
         }
         Err(e) => st.jobs.step(&job_id, "auto", "error", &e),
@@ -3728,6 +3767,14 @@ async fn watch_native_auto(
 }
 
 async fn generate_pending_native(st: &AppState, ids: &[i64]) -> Result<Value, String> {
+    generate_pending_native_ex(st, ids, true).await
+}
+
+async fn generate_pending_native_ex(
+    st: &AppState,
+    ids: &[i64],
+    generate_strm: bool,
+) -> Result<Value, String> {
     let mut groups: HashMap<String, Vec<Value>> = HashMap::new();
     for id in ids {
         if let Some(entry) = st.pending.get(*id) {
@@ -3763,7 +3810,12 @@ async fn generate_pending_native(st: &AppState, ids: &[i64]) -> Result<Value, St
             let parsed_opts: Value =
                 serde_json::from_str(raw_opts).unwrap_or_else(|_| json!({}));
             let mut opts = options_from(&json!({"organize_opts": parsed_opts}));
-            opts.cleanup = opts.cleanup && cleanup_allowed_for_account(st, NATIVE_ACCOUNT_ID);
+            let cleanup_allowed = cleanup_allowed_for_account(st, NATIVE_ACCOUNT_ID);
+            tracing::info!(
+                "原生115整理开始 path={} code={} cleanup={} rename={} keep_code_folder={} min_size={} cleanup_allowed={}",
+                target, code, opts.cleanup, opts.rename, opts.keep_code_folder, opts.min_size, cleanup_allowed
+            );
+            opts.cleanup = opts.cleanup && cleanup_allowed;
             match organize_dir(&backend, 0, &target, &code, &opts).await {
                 Ok(report) => {
                     target = report.target_path.clone();
@@ -3797,6 +3849,19 @@ async fn generate_pending_native(st: &AppState, ids: &[i64]) -> Result<Value, St
             &json_str(&resolved, "parent_id"),
             &items,
         );
+        if !generate_strm {
+            // 用户没勾选「自动生成 STRM」：整理/改名/清理已经完成，
+            // 登记项保持 pending，方便之后在「待生成」页手动生成 STRM。
+            reports.push(json!({
+                "path": path,
+                "target": target,
+                "items": items.len(),
+                "organize": organize_report,
+                "ok": true,
+                "strm": "skipped",
+            }));
+            continue;
+        }
         let matched = strm_matching_task(st, NATIVE_ACCOUNT_ID, &target);
         let output = matched
             .as_ref()
@@ -3864,8 +3929,12 @@ async fn generate_pending_native(st: &AppState, ids: &[i64]) -> Result<Value, St
             "result": result.ok(),
         }));
     }
-    let index = indexer::run_strm_sync(&st.cfg.strm_root, &st.search, &st.state, false).await;
-    Ok(json!({"ok": true, "reports": reports, "index": index}))
+    if generate_strm {
+        let index = indexer::run_strm_sync(&st.cfg.strm_root, &st.search, &st.state, false).await;
+        Ok(json!({"ok": true, "reports": reports, "index": index}))
+    } else {
+        Ok(json!({"ok": true, "reports": reports}))
+    }
 }
 
 fn task_ids_from(v: &Value) -> Vec<String> {
@@ -4045,7 +4114,7 @@ fn offline_sel_by_target<'a>(tasks: &'a [Value], target_path: &str, expect_code:
         .collect()
 }
 
-async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>, target_path: String, reg_ids: Vec<i64>, creds: Value) {
+async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>, target_path: String, reg_ids: Vec<i64>, creds: Value, auto_generate: bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3 * 3600);
     // 统一小写：离线任务里的 info_hash 是小写，脚本磁力链接里的 btih 可能是大写。
     let wanted: HashSet<String> = task_ids
@@ -4148,10 +4217,15 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
             st.jobs.step(&job_id, "auto", "running", &note);
         }
         if finished {
-            st.jobs.step(&job_id, "auto", "ok", "离线完成,开始自动整理+生成 STRM");
-            match generate_pending(&st, &reg_ids, &creds).await {
+            st.jobs.step(
+                &job_id,
+                "auto",
+                "ok",
+                if auto_generate { "离线完成,开始自动整理+生成 STRM" } else { "离线完成,开始自动整理改名/清理垃圾" },
+            );
+            match generate_pending_ex(&st, &reg_ids, &creds, auto_generate).await {
                 Ok(rep) => {
-                    st.jobs.step(&job_id, "auto", "ok", &format!("自动整理+生成 STRM 完成:{rep}"));
+                    st.jobs.step(&job_id, "auto", "ok", &format!("自动整理{}完成:{rep}", if auto_generate { "+生成 STRM " } else { "" }));
                 }
                 Err(e) => {
                     st.jobs.step(&job_id, "auto", "error", &format!("自动整理失败:{e}"));
@@ -4164,7 +4238,7 @@ async fn watch_and_auto(st: Arc<AppState>, job_id: String, task_ids: Vec<String>
     st.jobs.step(&job_id, "auto", "warn", "等待离线完成超时(3小时),登记保留,可手动点「生成」");
 }
 
-/// 容器重启后恢复「离线完成后自动整理+生成 STRM」。
+/// 容器重启后恢复「离线完成后自动整理/生成 STRM」。
 /// 任务状态可能不可靠，这里同样走目标目录落盘检测。
 pub fn resume_auto_pending(st: &Arc<AppState>) {
     let rows = st.pending.list(Some("pending"), 200);
@@ -4172,7 +4246,10 @@ pub fn resume_auto_pending(st: &Arc<AppState>) {
         let Some(id) = e.get("id").and_then(Value::as_i64) else { continue };
         let raw = e.get("organize_opts").and_then(Value::as_str).unwrap_or("");
         let opts: Value = serde_json::from_str(raw).unwrap_or_else(|_| json!({}));
-        if !opts.get("auto_generate").and_then(Value::as_bool).unwrap_or(false) {
+        let auto_generate = opts.get("auto_generate").and_then(Value::as_bool).unwrap_or(false);
+        let organize = e.get("organize").and_then(Value::as_i64).unwrap_or(0) != 0
+            || organize_requested(&opts);
+        if !auto_generate && !organize {
             continue;
         }
         let target_path = json_str(&e, "path");
@@ -4194,9 +4271,9 @@ pub fn resume_auto_pending(st: &Arc<AppState>) {
             }
         }
         let st2 = st.clone();
-        let run_ctx = OrganizeRunContext { auto_generate: true, ..Default::default() };
+        let run_ctx = run_ctx_from_stored_opts(raw, organize);
         tokio::spawn(with_organize_run_ctx(run_ctx, async move {
-            watch_and_auto(st2, job_id, task_ids, target_path, vec![id], creds).await;
+            watch_and_auto(st2, job_id, task_ids, target_path, vec![id], creds, auto_generate).await;
         }));
         tracing::info!("恢复自动整理任务 pending_id={id} path={}", json_str(&e, "path"));
     }
@@ -4360,8 +4437,13 @@ async fn pending_generate(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
     let st2 = st.clone();
     let ids_for_task = ids.clone();
     let run_ctx = ids_for_task.first().and_then(|id| st.pending.get(*id))
-        .and_then(|e| e.get("organize_opts").and_then(Value::as_str).and_then(|raw| serde_json::from_str::<Value>(raw).ok()))
-        .map(|opts| organize_run_ctx_from(&opts))
+        .map(|e| {
+            let raw = e.get("organize_opts").and_then(Value::as_str).unwrap_or("");
+            let parsed: Value = serde_json::from_str(raw).unwrap_or_else(|_| json!({}));
+            let organize = e.get("organize").and_then(Value::as_i64).unwrap_or(0) != 0
+                || organize_requested(&parsed);
+            run_ctx_from_stored_opts(raw, organize)
+        })
         .unwrap_or_default();
     tokio::spawn(with_organize_run_ctx(run_ctx, async move {
         if let Err(e) = generate_pending(&st2, &ids_for_task, &creds).await {
@@ -4374,11 +4456,20 @@ async fn pending_generate(State(st): State<Arc<AppState>>, body: Bytes) -> ApiRe
 }
 
 async fn generate_pending(st: &AppState, ids: &[i64], creds: &Value) -> Result<Value, String> {
+    generate_pending_ex(st, ids, creds, true).await
+}
+
+async fn generate_pending_ex(
+    st: &AppState,
+    ids: &[i64],
+    creds: &Value,
+    generate_strm: bool,
+) -> Result<Value, String> {
     let has_litepan_item = ids.iter().filter_map(|id| st.pending.get(*id)).any(|e| {
         e.get("account_id").and_then(Value::as_i64).unwrap_or(0) > 0
     });
     if native_active(st) && !has_litepan_item {
-        return generate_pending_native(st, ids).await;
+        return generate_pending_native_ex(st, ids, generate_strm).await;
     }
     let client = st.pool.client_for(creds).await.map_err(|e| e.to_string())?;
     let backend = OrganizeBackend::Lite(client.clone());
@@ -4482,6 +4573,11 @@ async fn generate_pending(st: &AppState, ids: &[i64], creds: &Value) -> Result<V
             st.fileindex.replace_dir(account_id, &cache_target, &parent_id, &items);
         }
         let _ = code;
+        if !generate_strm {
+            // 未勾选「自动生成 STRM」：只完成整理/改名/清理，登记项保持 pending 供手动生成。
+            reports.push(json!({"path": path, "items": items.len(), "ok": true, "strm": "skipped"}));
+            continue;
+        }
         // 嵌入式引擎(以及原生 115 账号)在 Ark 本地生成 STRM；
         // 只有未启用嵌入式引擎时才转交 LitePan 的 STRM 任务，避免目录不在 LitePan 任务范围时整项报错。
         let embedded = st.cfg.embedded_engine || account_id == LOCAL_ACCOUNT_ID;
