@@ -2,7 +2,7 @@
 // @name         JAV老司机-魔改pro
 // @name:zh-CN   JAV老司机-魔改pro
 // @namespace    https://greasyfork.org/zh-CN/users/1424712
-// @version      v3.3.49
+// @version      v3.3.50
 // @author       Ouyang Yuyu（魔改）
 // @contributor  Hobby
 // @contributor  JAV-JHS
